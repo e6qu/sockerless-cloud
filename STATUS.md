@@ -343,6 +343,6 @@ with consoles embedded (linux and darwin, amd64 and arm64), the console
 bundles and the per-architecture images composed into an unsuffixed OCI index,
 then reconciles them (`scripts/verify-release-complete.sh`). Release images
 are immortal; the per-commit image stream is pruned. Go consumers pin the
-release commit. The latest release is v3.0.0, which lacks its darwin binaries
-and AWS images (`PLAN.md` M1); release-please runs with the Actions token
+release commit. Release v3.9.0 passed reconciliation with all 30 assets and all three
+multi-architecture image indexes; release-please runs with the Actions token
 until the owner installs a GitHub App for it (BUG-3465).

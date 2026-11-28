@@ -5,6 +5,19 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Runtime security patches
+
+The simulator, sidecar and microVM-agent builders adopted Go 1.27.4. The
+runtime images installed exact signed Alpine packages from SHA-256 manifests
+for AMD64 and ARM64, including OpenSSL 3.5.9-r1 and zlib 1.4-r0. Installation
+rejected changed hashes or publication dates and versions younger than
+24 hours. Both native architectures passed the package installation check.
+The manifests included wget's complete dependency closure, so APK resolved
+no floating package versions during an image build. Linux build constraints
+kept the guest-init and network sidecar executables and their kernel tests
+out of Darwin package loads;
+the Linux suites continued to build and exercise them.
+
 ## Origin
 
 The simulators came out of the sockerless monorepo as a fresh snapshot without

@@ -212,7 +212,7 @@ func (e *encoder) encodeAttrs(want bitmap, a fileAttrs) {
 			}
 		case attrNumLinks:
 			if a.st != nil {
-				vals.uint32(uint32(a.st.Nlink))
+				vals.uint32(uint32(a.st.Nlink)) //nolint:unconvert // Nlink has different widths across supported architectures.
 			} else {
 				vals.uint32(2)
 			}

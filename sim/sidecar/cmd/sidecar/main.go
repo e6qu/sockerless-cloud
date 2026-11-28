@@ -1,3 +1,5 @@
+//go:build linux
+
 // Command sidecar stands in for a cloud network's fixed addresses from inside
 // the network: it answers DNS at the cloud's resolver address and the
 // metadata endpoints at the address the cloud serves them on, and forwards

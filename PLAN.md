@@ -128,7 +128,8 @@ consoles' patterns.
   these fixes is the first complete 3.x release.
   CI now builds every simulator for the four release platforms —
   `build-gates` the runner's, the `release platform build` jobs the other
-  three — and checks each Dockerfile's workspace.
+  three — and checks each Dockerfile's workspace. Release v3.9.0 passed
+  reconciliation with all 30 assets and three multi-architecture indexes.
 - **Remaining.** Create a GitHub App with contents, pull-requests and
   workflows permissions, install it on the repository, store its ID and
   private key as Actions secrets, and run release-please with its

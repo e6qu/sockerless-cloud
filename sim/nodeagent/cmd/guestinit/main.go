@@ -1,3 +1,5 @@
+//go:build linux
+
 // Command guestinit is the first process of a Firecracker guest the node
 // agent boots. It mounts the kernel filesystems, names the host, points the
 // resolver at the cloud's, runs the workload the guest exists for as its

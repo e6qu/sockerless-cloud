@@ -1,0 +1,8 @@
+042026082cc9bc7872d1baa81755c50efa70b05f03b5369fdc5f0a1303009720 1795045784 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcrypto3-3.5.9-r1.apk
+7d038ac558dde464964b033ce5126dd2eaf84cc414dc15e77c5424a321d0ebee 1776764787 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libidn2-2.3.8-r0.apk
+18c5778cbe52e1991303f8531970b05d4e6e036ea08349322f7422f42a689dc7 1795045784 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libssl3-3.5.9-r1.apk
+3aa6030e603e34d96192742f327c0509f409c6769ce2e7b1463685dede38d714 1776764787 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libunistring-1.4.2-r0.apk
+e142255d0fa397f14318996bc10378093dcc069dc3dd1b6818c8f28a789c21da 1792606288 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/musl-1.2.6-r3.apk
+2919897914820f42a17a8d7d37df310d2dfad1c82ebe5f539cc5c765f916752a 1790852276 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/pcre2-10.49-r0.apk
+14c535a2c9348a01cd4e1fdd7bb4a78f181939d2d8435efeb364e67c28fcda4e 1776764871 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/wget-1.25.0-r3.apk
+7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb 1793989334 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zlib-1.4-r0.apk

@@ -13,10 +13,9 @@
 - **The fidelity gaps the comment pass surfaced** (BUG-3779, 3780, 3782 to 3784, 3786 to 3789 and 3791), service
   by service, each with its SDK, CLI and Terraform tests.
 
-- **M1 of `PLAN.md`: a complete 3.x release, then the App token**
-  (BUG-3465). Merge the release pull request release-please opens after this
-  pull request and confirm its run attaches darwin binaries and the AWS images,
-  with `scripts/verify-release-complete.sh` passing; then the owner creates a
+- **M1 of `PLAN.md`: the App token**
+  (BUG-3465). Release v3.9.0 passed `scripts/verify-release-complete.sh` with
+  all 30 assets and three multi-architecture indexes. The owner creates a
   GitHub App with contents, pull-requests and workflows permissions, stores
   its ID and private key as Actions secrets, and release-please runs with its
   installation token.

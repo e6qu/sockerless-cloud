@@ -118,6 +118,8 @@ jobs:
           cache: 'true'
       - name: Install script check tools
         run: bash scripts/ci-apt-install.sh jq shellcheck zsh
+      - name: Qualify signed runtime packages and rejection controls
+        run: bash scripts/test-runtime-packages.sh
       - name: Check shell scripts
         run: |
           shellcheck -x -s bash scripts/*.sh
