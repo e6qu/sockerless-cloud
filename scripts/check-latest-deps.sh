@@ -428,11 +428,40 @@ done < <(git ls-files 'go.mod' '*/go.mod' | sort)
 # /v1/providers/<namespace>/<type>/<version>, whose `published_at` is the
 # moment that provider build became downloadable. The index at
 # /v1/providers/<namespace>/<type> lists every version to walk.
+tf_registry_value() {
+  local endpoint=$1 query=$2 version=${3:-}
+  local cache_file="$work/terraform/$endpoint.value" response value attempt
+  if ! [[ "$endpoint" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(/[0-9]+[.][0-9]+[.][0-9]+)?$ ]]; then
+    printf '  ..    Invalid Terraform registry endpoint %s\n' "$endpoint" >&3
+    return 1
+  fi
+  if [[ -s "$cache_file" ]]; then
+    cat "$cache_file"
+    return
+  fi
+  mkdir -p "$(dirname "$cache_file")" || return
+  for attempt in 1 2 3; do
+    if response=$(curl -fsSL --connect-timeout 8 --max-time 15 \
+        "$terraform_registry/v1/providers/$endpoint" 2>"$cache_file.err") &&
+        value=$(jq -er --arg version "$version" "$query" <<<"$response" 2>>"$cache_file.err") &&
+        [[ -n "$value" ]]; then
+      printf '%s\n' "$value" >"$cache_file" || return
+      printf '%s\n' "$value"
+      return
+    fi
+    printf '  ..    Terraform registry %s returned no usable metadata (attempt %s of 3)\n' "$endpoint" "$attempt" >&3
+    cat "$cache_file.err" >&3
+    if [[ "$attempt" -lt 3 ]]; then
+      sleep "$attempt"
+    fi
+  done
+  return 1
+}
+
 tf_provider_publish_time() {
-  # A registry that does not answer once is retried, as the npm lookup is:
-  # a transient refusal is not a version of unknown age.
-  curl -fsSL --max-time 30 --retry 3 --retry-delay 3 --retry-all-errors \
-    "$terraform_registry/v1/providers/$LOOKUP_SUBJECT/$1" 2>/dev/null | jq -r '.published_at // empty'
+  tf_registry_value "$LOOKUP_SUBJECT/$1" \
+    "select(.version == \$version) | .published_at | strings |
+     select(test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?([Zz]|[+]00:00)$\"))" "$1"
 }
 
 echo
@@ -480,26 +509,9 @@ while IFS= read -r tf; do
       fail=$((fail + 1))
       continue
     fi
-    index="$work/tf-index.json"
-    # A registry that will not answer is not evidence of a stale pin. Retry
-    # first: the answer is the same document each time, so a read that fails once
-    # and succeeds on the next attempt was a transport failure.
-    tf_index_read=1
-    for attempt in 1 2 3; do
-      if curl -fsSL --max-time 30 --retry 3 --retry-delay 3 --retry-all-errors -o "$index" "$terraform_registry/v1/providers/${source}" 2>/dev/null; then
-        tf_index_read=0
-        break
-      fi
-      sleep "$((attempt * 3))"
-    done
-    if [[ "$tf_index_read" -ne 0 ]]; then
-      echo "  FAIL  $tf: $name ($source) could not be read from the Terraform registry after three attempts — this is the registry being unreachable, not a stale pin"
-      fail=$((fail + 1))
-      continue
-    fi
-    versions=$(jq -r '.versions[]? // empty' "$index" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true)
-    if [[ -z "$versions" ]]; then
-      echo "  FAIL  $tf: $name ($source) publishes no comparable version in the Terraform registry"
+    if ! versions=$(tf_registry_value "$source" \
+        '.versions[]? | strings | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))'); then
+      echo "  FAIL  $tf: $name ($source) has no usable Terraform registry version index after three attempts"
       fail=$((fail + 1))
       continue
     fi

@@ -307,7 +307,8 @@ a gate whose scan set can go empty exits non-zero.
   working tree's content), `check-installable-build.sh` (each simulator
   builds with `GOWORK=off`), `check-latest-deps.sh` (Go modules, Terraform
   providers, Actions, tools, npm packages and digest-pinned images at their
-  newest release past a 24-hour quarantine), `simulators-jscpd.sh`, the
+  newest release past a 24-hour quarantine, with bounded retries and per-run
+  reuse of verified Terraform metadata), `simulators-jscpd.sh`, the
   pre-commit set again, and the spec-violation allowlists, which only shrink.
 - **Tests**: spec conformance in every simulator's unit tests; the race
   detector over every module on every pull request; the nightly fuzz

@@ -2877,6 +2877,9 @@ ranges let the resolver pick what the quarantine refuses. The check fails when
 the proxy refuses a version listing: it once skipped such a module as current
 and, on a full disk, reported everything current. Its self-test serves every
 registry from fixtures, and reading `GOPROXY` runs with `GOTOOLCHAIN=local`.
+The Terraform check retried incomplete or failed registry responses and reused
+each verified index and timestamp within a run. It still failed when the
+registry could not confirm publication.
 An npm release is as young as the youngest release it pins exactly, followed
 through those pins: the check had called `@playwright/test` 1.65.0 adoptable
 while bun refused it for the hour-old `playwright-core` 1.65.0 it pins.

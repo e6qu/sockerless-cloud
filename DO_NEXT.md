@@ -7,8 +7,8 @@
   assets, attachments, search, and the export configuration. The documented
   custom asset type operations still have a signed HTTP test while the CLI
   exercises the published DataSet type. The two AWS test modules now pin the
-  64 versions that cleared quarantine. Verify the full AWS matrices and live
-  dependency freshness on this head.
+  64 versions that cleared quarantine. The simulator matrices passed. Check
+  the Terraform registry retry in the dependency freshness rerun.
   The Google Storage cache test covers disable and resume. The Azure CLI
   test passes the discovered runtime identifier to app creation. The
   ElastiCache cutover guide is pinned at its current published location.
