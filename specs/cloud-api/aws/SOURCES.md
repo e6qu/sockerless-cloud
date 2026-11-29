@@ -48,7 +48,7 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `rds.smithy.json.gz` | `aws/aws-sdk-go-v2` | `codegen/sdk-codegen/aws-models/rds.json` | Apache-2.0 | `5ee00b8b4a4f174db1ad83beb2c36651a41150a1` | 2026-10-21T11:39:01Z |
 | `auto-scaling.smithy.json.gz` | `aws/aws-sdk-go-v2` | `codegen/sdk-codegen/aws-models/auto-scaling.json` | Apache-2.0 | `e92707e9ed82a8800ab086bc2f5be33524b9d06b` | 2026-10-22T11:38:33Z |
 | `sfn.smithy.json.gz` | `aws/aws-sdk-go-v2` | `codegen/sdk-codegen/aws-models/sfn.json` | Apache-2.0 | `e92707e9ed82a8800ab086bc2f5be33524b9d06b` | 2026-10-22T11:38:45Z |
-| `glue.smithy.json.gz` | `aws/aws-sdk-go-v2` | `codegen/sdk-codegen/aws-models/glue.json` | Apache-2.0 | `414c9e49432f7b6e585ea6a8d1abcf9f13573768` | 2026-10-22T21:20:37Z |
+| `glue.smithy.json.gz` | `aws/aws-sdk-go-v2` | `codegen/sdk-codegen/aws-models/glue.json` | Apache-2.0 | `28f075bdbf8b2065a37fe83e1f5b6251e0fc3010` | 2026-11-29T01:38:48Z |
 | `lambda.smithy.json.gz` | `aws/aws-sdk-go-v2` | `codegen/sdk-codegen/aws-models/lambda.json` | Apache-2.0 | `414c9e49432f7b6e585ea6a8d1abcf9f13573768` | 2026-10-22T21:20:37Z |
 | `ec2-instance-metadata-categories.md.gz` | `awsdocs/amazon-ec2-user-guide@master` | `doc_source/instancedata-data-categories.md` | CC-BY-SA-4.0 | `d289961421fa79447add68ca26e3ec5ae96fdf41` | 2026-10-23T08:57:31Z |
 | `codebuild-batch-build-buildspec.md.gz` | `awsdocs/aws-codebuild-user-guide@main` | `doc_source/batch-build-buildspec.md` | CC-BY-SA-4.0 | `4559e91530d50870e135129c8a3a6685ff8edf2d` | 2026-10-23T14:40:16Z |

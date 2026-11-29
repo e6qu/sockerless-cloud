@@ -257,21 +257,14 @@ func TestAWSServiceStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 		Schema: aws.String("structure PersistentMetadata { owner: String }"),
 	})
 	require.NoError(t, err)
-	_, err = glueAPI.PutAssetType(testCtx, &glue.PutAssetTypeInput{
-		Name: aws.String("PersistentDataSet"),
-		Forms: map[string]gluetypes.AssetTypeFormReference{
-			"metadata": {FormTypeIdentifier: aws.String("PersistentMetadata")},
-		},
-	})
-	require.NoError(t, err)
 	_, err = glueAPI.PutAsset(testCtx, &glue.PutAssetInput{
-		AssetTypeId: aws.String("PersistentDataSet"),
-		Identifier:  aws.String("persistent-business-asset"),
-		Name:        aws.String("Persistent business asset"),
-		Forms: map[string]gluetypes.AssetFormEntry{
+		AssetTypeIdentifier: aws.String("DataSet"),
+		Identifier:          aws.String("persistent-business-asset"),
+		Name:                aws.String("Persistent business asset"),
+		Forms: map[string]gluetypes.AssetFormInput{
 			"metadata": {
-				FormTypeId: aws.String("PersistentMetadata"),
-				Content:    aws.String(`{"owner":"platform"}`),
+				FormTypeIdentifier: aws.String("PersistentMetadata"),
+				Content:            aws.String(`{"owner":"platform"}`),
 			},
 		},
 	})
@@ -657,7 +650,7 @@ func TestAWSServiceStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 		Identifier: aws.String("persistent-business-asset"),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "PersistentDataSet", aws.ToString(persistedBusinessAsset.AssetTypeId))
+	assert.Equal(t, "DataSet", aws.ToString(persistedBusinessAsset.AssetTypeId))
 	require.Contains(t, persistedBusinessAsset.Forms, "metadata")
 	assert.Equal(t, []string{aws.ToString(persistentTerm.Id)}, persistedBusinessAsset.GlossaryTerms)
 	persistedGlossary, err := glueAPI.GetGlossary(testCtx, &glue.GetGlossaryInput{

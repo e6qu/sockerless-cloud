@@ -19,24 +19,21 @@ func TestGlueBusinessContextAndEntityRecords_CLI(t *testing.T) {
 	assert.Equal(t, "CliBusinessMetadata", form)
 	runCLI(t, awsCLI("glue", "list-form-types", "--max-results", "10"))
 
-	runCLI(t, awsCLI("glue", "put-asset-type",
-		"--name", "CliBusinessDataSet",
-		"--forms", `{"metadata":{"FormTypeIdentifier":"CliBusinessMetadata"}}`))
 	assetType := strings.TrimSpace(runCLI(t, awsCLI("glue", "get-asset-type",
-		"--identifier", "CliBusinessDataSet", "--query", "Id", "--output", "text")))
-	assert.Equal(t, "CliBusinessDataSet", assetType)
+		"--identifier", "DataSet", "--query", "Id", "--output", "text")))
+	assert.Equal(t, "DataSet", assetType)
 	runCLI(t, awsCLI("glue", "list-asset-types", "--max-results", "10"))
 
 	runCLI(t, awsCLI("glue", "put-asset",
-		"--asset-type-id", "CliBusinessDataSet",
+		"--asset-type-identifier", "DataSet",
 		"--identifier", "cli-quarterly-sales",
 		"--name", "CLI Quarterly Sales",
 		"--description", "CLI revenue data",
-		"--forms", `{"metadata":{"FormTypeId":"CliBusinessMetadata","Content":"{\"owner\":\"finance\"}"}}`))
+		"--forms", `{"metadata":{"FormTypeIdentifier":"CliBusinessMetadata","Content":"{\"owner\":\"finance\"}"}}`))
 	runCLI(t, awsCLI("glue", "put-attachment",
 		"--asset-identifier", "cli-quarterly-sales",
 		"--attachment-name", "review",
-		"--form-type-id", "CliBusinessMetadata",
+		"--form-type-identifier", "CliBusinessMetadata",
 		"--content", `{"owner":"controller"}`))
 	asset := runCLI(t, awsCLI("glue", "get-asset", "--identifier", "cli-quarterly-sales"))
 	assert.Contains(t, asset, "controller")
@@ -45,7 +42,7 @@ func TestGlueBusinessContextAndEntityRecords_CLI(t *testing.T) {
 		"--name", "CLI Quarterly Net Sales"))
 	search := runCLI(t, awsCLI("glue", "search-assets",
 		"--search-text", "net sales",
-		"--filter-clause", `{"AttributeFilter":{"Attribute":"AssetTypeId","Operator":"equals","Value":{"StringValue":"CliBusinessDataSet"}}}`))
+		"--filter-clause", `{"AttributeFilter":{"Attribute":"AssetTypeId","Comparator":"EQUALS","Value":{"StringValue":"DataSet"}}}`))
 	assert.Contains(t, search, "cli-quarterly-sales")
 
 	glossaryID := strings.TrimSpace(runCLI(t, awsCLI("glue", "create-glossary",
@@ -119,6 +116,5 @@ func TestGlueBusinessContextAndEntityRecords_CLI(t *testing.T) {
 	runCLI(t, awsCLI("glue", "delete-glossary-term", "--identifier", termID))
 	runCLI(t, awsCLI("glue", "delete-glossary", "--identifier", glossaryID))
 	runCLI(t, awsCLI("glue", "delete-asset", "--identifier", "cli-quarterly-sales"))
-	runCLI(t, awsCLI("glue", "delete-asset-type", "--identifier", "CliBusinessDataSet"))
 	runCLI(t, awsCLI("glue", "delete-form-type", "--identifier", "CliBusinessMetadata"))
 }
