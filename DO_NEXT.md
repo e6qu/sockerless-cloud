@@ -2,6 +2,14 @@
 
 ## Next
 
+- Finish CI for the simulator runtime patch in PR #412. Update the AWS Glue
+  business-context test workflows and product wire shapes to the current
+  released SDK and CLI. The older custom asset type create/delete operations
+  are absent, and the published request fields and search operators changed.
+  The Google Storage SDK cache lifecycle now tests disable and resume. The
+  Azure CLI runtime-list contract now expects colon-separated names. The
+  ElastiCache cutover guidance is pinned at its current published location.
+
 - **Elastic Load Balancing's recalled messages, the Gateway Load Balancer's
   unsourced details, and IPv6 in VPCs** (BUG-3554): source the refusals'
   messages and the data plane's details; on an engine with IPv6, give

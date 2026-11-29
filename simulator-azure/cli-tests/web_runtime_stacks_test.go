@@ -40,7 +40,7 @@ func TestWebApp_CLI_NodeStackRunsTheDeployedZip(t *testing.T) {
 		assert.Equal(t, "Linux", r.OS)
 		runtimes = append(runtimes, r.Config)
 	}
-	assert.ElementsMatch(t, []string{"NODE|20-lts", "NODE|22-lts", "PYTHON|3.12"}, runtimes)
+	assert.ElementsMatch(t, []string{"NODE:20-lts", "NODE:22-lts", "PYTHON:3.12"}, runtimes)
 
 	rg, plan, app := "stacks-cli-rg", "stacks-cli-plan", "stacks-cli-node"
 	runCLI(t, env.command("group", "create", "-n", rg, "-l", "eastus", "-o", "json"))
