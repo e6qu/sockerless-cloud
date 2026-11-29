@@ -240,6 +240,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	registerS3ControlTagging(srv)
 	registerFirehose(awsRouter, srv)
 	registerACMPrivateCA(awsRouter, srv)
+	registerAWSJSONCBORRoutes(srv, awsRouter)
 	registerCloudFront(srv)
 	registerRoute53(srv, options.startBackgroundEvaluators)
 	registerAmplify(srv)

@@ -12,6 +12,14 @@
   The Google Storage cache test covers disable and resume. The Azure CLI
   test passes the discovered runtime identifier to app creation. The
   ElastiCache cutover guide is pinned at its current published location.
+  The refreshed Glue model excluded two documented custom asset actions, which
+  the simulator continued to serve and exercise over signed HTTP. The new
+  evaluation-configuration and job-upgrade-analysis operations were recorded
+  in BUG-3996 pending their job and scheduling implementations.
+  The released Go SDK's CodeBuild, Cloud Map and ACM Private CA clients moved
+  to Smithy CBOR. Their signed routes used the same authorization, audit and
+  operations as JSON. Each cloud's specification check received its own
+  bounded CI job after the serial check timed out in the Google Cloud scan.
 
 - **Elastic Load Balancing's recalled messages, the Gateway Load Balancer's
   unsourced details, and IPv6 in VPCs** (BUG-3554): source the refusals'

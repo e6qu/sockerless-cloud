@@ -392,7 +392,7 @@ var serviceCoverageFloor = map[string]int{
 	"AmazonElastiCacheV9":                  77,
 	"AmazonRDSv19":                         168,
 	"AutoScaling_2011_01_01":               66,
-	"AWSGlue":                              306,
+	"AWSGlue":                              304, // Smithy withdrew PutAssetType and DeleteAssetType; the signed routes still serve both.
 	"AWSWAF_20190729":                      59,
 	"CloudTrail_20131101":                  60,
 	"CodeBuild_20161006":                   59,

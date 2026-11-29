@@ -51,6 +51,7 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   schemas and Amazon Security Lake mappings CloudWatch Logs' `parseToOCSF`
   writes, and the CLDR 39 data and JDK 17 sources its `dateTimeConverter`
   formats with; `specs/SIM_SURFACE_TABLES/` holds the per-operation tables.
+  The CI workflow checks and captures specification drift per provider.
 - **No built artifacts in git.** The console `dist/` directories are
   ignored; the network sidecar, the node agent and Amazon RDS's
   `AWSAuthenticationPlugin` are built on the container engine from embedded

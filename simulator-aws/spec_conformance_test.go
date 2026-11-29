@@ -178,7 +178,13 @@ func buildConformanceSimulator(t *testing.T) (*sim.Server, *AWSRouter, *AWSQuery
 // are real, documented AWS JSON-RPC surfaces but are NOT described by any
 // vendored Smithy model. Each entry MUST be justified — this is never a place
 // to hide an invented AWS operation.
-var allowedNonSpecTargets = map[string]string{}
+var allowedNonSpecTargets = map[string]string{
+	// Both custom asset type actions remain in the AWS Glue Business Context
+	// API guide and have a signed lifecycle test in the SDK suite. The
+	// released Go SDK's Glue model no longer includes these actions.
+	"AWSGlue.PutAssetType":    "https://docs.aws.amazon.com/glue/latest/webapi/API_PutAssetType.html",
+	"AWSGlue.DeleteAssetType": "https://docs.aws.amazon.com/glue/latest/webapi/API_DeleteAssetType.html",
+}
 
 func TestJSONTargetsExistInSmithyModels(t *testing.T) {
 	models := loadSmithyModels(t)

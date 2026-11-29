@@ -29,6 +29,15 @@ import (
 // sweep; an entry citing "BUGS.md <id>" waits on that open row, which
 // TestScopedDriftExemptionsCiteOpenBugs holds.
 var modelScopedDriftExemptions = map[string]string{
+	"glue.smithy.json.gz:CreateDataQualityEvaluationConfig": "BUGS.md 3996",
+	"glue.smithy.json.gz:DeleteDataQualityEvaluationConfig": "BUGS.md 3996",
+	"glue.smithy.json.gz:GetDataQualityEvaluationConfig":    "BUGS.md 3996",
+	"glue.smithy.json.gz:ListDataQualityEvaluationConfigs":  "BUGS.md 3996",
+	"glue.smithy.json.gz:UpdateDataQualityEvaluationConfig": "BUGS.md 3996",
+	"glue.smithy.json.gz:GetJobUpgradeAnalysis":             "BUGS.md 3996",
+	"glue.smithy.json.gz:StartJobUpgradeAnalysis":           "BUGS.md 3996",
+	"glue.smithy.json.gz:StopJobUpgradeAnalysis":            "BUGS.md 3996",
+
 	// The Amazon Cognito user pools slice serves pools, app clients, prefix
 	// domains, users and API sign-in; the rest of the service is unserved.
 	"cognito-identity-provider.smithy.json.gz:AddCustomAttributes":                  "BUGS.md 3889",
