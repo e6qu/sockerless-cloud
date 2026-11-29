@@ -42,6 +42,11 @@ func signedAWSJSONCBOR(srv *sim.Server, model awsCBORModel, operation string, ha
 		}
 	})
 	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Smithy-Protocol") != "rpc-v2-cbor" ||
+			len(r.Header.Values("X-Amz-Target")) != 0 || len(r.Header.Values("X-Amzn-Target")) != 0 {
+			awsCBORWriteError(w, model.model, "SerializationException", "Invalid Smithy RPC v2 protocol headers", http.StatusBadRequest)
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		_ = r.Body.Close()
 		if err != nil {

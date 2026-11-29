@@ -112,7 +112,11 @@ type awsCBORModel struct {
 
 // awsCBORWriteError writes a model's error in rpc-v2-cbor.
 func awsCBORWriteError(w http.ResponseWriter, model, code, message string, status int) {
-	data, err := cwEncMode.Marshal(awsErrorBody(model, code, message))
+	body := awsErrorBody(model, code, message)
+	// A generic Smithy error reads the protocol's message member. Keep the
+	// modeled spelling as well for clients that deserialize a concrete error.
+	body["message"] = message
+	data, err := cwEncMode.Marshal(body)
 	if err != nil {
 		AWSError(w, "InternalFailure", "Failed to encode error", http.StatusInternalServerError)
 		return
