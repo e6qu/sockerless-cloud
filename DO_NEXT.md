@@ -6,10 +6,12 @@
   handlers and conformance tests now use the released SDK and CLI fields for
   assets, attachments, search, and the export configuration. The documented
   custom asset type operations still have a signed HTTP test while the CLI
-  exercises the published DataSet type. Verify the full AWS matrices.
-  The Google Storage cache test covers disable and resume. Azure runtime
-  discovery uses colon-separated names, and the ElastiCache cutover guide is
-  pinned at its current published location.
+  exercises the published DataSet type. The two AWS test modules now pin the
+  64 versions that cleared quarantine. Verify the full AWS matrices and live
+  dependency freshness on this head.
+  The Google Storage cache test covers disable and resume. The Azure CLI
+  test passes the discovered runtime identifier to app creation. The
+  ElastiCache cutover guide is pinned at its current published location.
 
 - **Elastic Load Balancing's recalled messages, the Gateway Load Balancer's
   unsourced details, and IPv6 in VPCs** (BUG-3554): source the refusals'

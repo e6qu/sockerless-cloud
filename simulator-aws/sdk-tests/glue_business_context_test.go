@@ -171,6 +171,8 @@ func TestGlueBusinessContextLifecycle_SDK(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, search.Items, 1)
 	assert.Equal(t, "quarterly-sales", aws.ToString(search.Items[0].Id))
+	assert.Equal(t, "Quarterly Net Sales", aws.ToString(search.Items[0].Name))
+	assert.NotNil(t, search.Items[0].CreatedAt)
 
 	// The asset names no Data Catalog object, so it carries no iterable form and
 	// both readers answer the service's not-found code.
@@ -512,6 +514,8 @@ func TestGlueIterableFormsOfATableAsset_SDK(t *testing.T) {
 		GlossaryTermIdentifiers: []string{aws.ToString(term.Id)},
 	})
 	require.NoError(t, err)
+	assert.Equal(t, tableARN, aws.ToString(associated.AssetId))
+	assert.Equal(t, "order_id", aws.ToString(associated.ItemId))
 	assert.Equal(t, "columns", aws.ToString(associated.IterableFormName))
 	assert.Equal(t, []string{aws.ToString(term.Id)}, associated.GlossaryTerms)
 

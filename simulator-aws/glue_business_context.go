@@ -147,7 +147,7 @@ func glueDecodeBusinessRequest(w http.ResponseWriter, r *http.Request, dst any) 
 }
 
 func glueBusinessID(prefix string) string {
-	return prefix + "-" + strings.ReplaceAll(glueHashID(), "-", "")[:20]
+	return prefix + strings.ReplaceAll(glueHashID(), "-", "")[:20]
 }
 
 func glueBusinessTokenKey(operation, token string) string {
@@ -883,7 +883,7 @@ func glueUpdateAssetGlossaryTerms(w http.ResponseWriter, r *http.Request, associ
 		}
 		selected[term.Id] = true
 	}
-	response := map[string]any{"AssetIdentifier": asset.Id}
+	response := map[string]any{"AssetId": asset.Id}
 	if req.IterableFormName == "" {
 		asset.GlossaryTerms = glueApplyGlossaryTerms(asset.GlossaryTerms, selected, associate)
 		response["GlossaryTerms"] = asset.GlossaryTerms
@@ -900,7 +900,7 @@ func glueUpdateAssetGlossaryTerms(w http.ResponseWriter, r *http.Request, associ
 		item.GlossaryTerms = glueApplyGlossaryTerms(item.GlossaryTerms, selected, associate)
 		glueStoreIterableItemAnnotations(&asset, req.IterableFormName, item)
 		response["IterableFormName"] = req.IterableFormName
-		response["ItemIdentifier"] = req.ItemIdentifier
+		response["ItemId"] = req.ItemIdentifier
 		response["GlossaryTerms"] = item.GlossaryTerms
 	}
 	asset.UpdatedAt = glueEpochNow()
@@ -1063,12 +1063,12 @@ func handleGlueDeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	glueBusinessAssets.Put(asset.Id, asset)
 	// The two item members are present only when the deletion targeted an
 	// iterable form item, which is what "if applicable" means on them.
-	response := map[string]any{"AssetIdentifier": asset.Id}
+	response := map[string]any{"AssetId": asset.Id}
 	if req.IterableFormName != "" {
 		response["IterableFormName"] = req.IterableFormName
 	}
 	if req.ItemIdentifier != "" {
-		response["ItemIdentifier"] = req.ItemIdentifier
+		response["ItemId"] = req.ItemIdentifier
 	}
 	glueWriteJSON(w, http.StatusOK, response)
 }
@@ -1222,8 +1222,8 @@ func handleGlueSearchAssets(w http.ResponseWriter, r *http.Request) {
 	page := make([]map[string]any, 0, len(paged))
 	for _, asset := range paged {
 		page = append(page, map[string]any{
-			"Id": asset.Id, "AssetName": asset.Name, "AssetDescription": asset.Description,
-			"AssetTypeId": asset.AssetTypeId, "UpdatedAt": asset.UpdatedAt,
+			"Id": asset.Id, "Name": asset.Name, "Description": asset.Description,
+			"AssetTypeId": asset.AssetTypeId, "CreatedAt": asset.CreatedAt, "UpdatedAt": asset.UpdatedAt,
 		})
 	}
 	response := map[string]any{"Items": page}
