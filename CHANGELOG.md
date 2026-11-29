@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.9.1](https://github.com/e6qu/sockerless-cloud/compare/v3.9.0...v3.9.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* patch simulator runtimes and verify dependency quarantine ([#412](https://github.com/e6qu/sockerless-cloud/issues/412)) ([d67e5b9](https://github.com/e6qu/sockerless-cloud/commit/d67e5b932eaaedb454c76a923179c028e5d18524))
+
 ## [3.9.0](https://github.com/e6qu/sockerless-cloud/compare/v3.8.0...v3.9.0) (2026-11-10)
 
 
