@@ -65,7 +65,6 @@ import (
 //	GET /storage/v1/b/{bucket}/anywhereCaches/{anywhereCacheId}
 //	POST /storage/v1/b/{bucket}/anywhereCaches
 //	PATCH /storage/v1/b/{bucket}/anywhereCaches/{anywhereCacheId}
-//	POST /storage/v1/b/{bucket}/anywhereCaches/{anywhereCacheId}/pause
 //	POST /storage/v1/b/{bucket}/anywhereCaches/{anywhereCacheId}/resume
 //	POST /storage/v1/b/{bucket}/anywhereCaches/{anywhereCacheId}/disable
 //	POST /storage/v1/b/{bucket}/o
@@ -490,15 +489,15 @@ func TestGCS_AnywhereCaches_RoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "us-central1-a", got.Zone)
 
-	paused, err := svc.AnywhereCaches.Pause(bucketCacheBucket, id).Do()
+	disabled, err := svc.AnywhereCaches.Disable(bucketCacheBucket, id).Do()
 	require.NoError(t, err)
-	assert.Equal(t, "paused", paused.State)
+	assert.Equal(t, "disabled", disabled.State)
 
 	resumed, err := svc.AnywhereCaches.Resume(bucketCacheBucket, id).Do()
 	require.NoError(t, err)
 	assert.Equal(t, "running", resumed.State)
 
-	disabled, err := svc.AnywhereCaches.Disable(bucketCacheBucket, id).Do()
+	disabled, err = svc.AnywhereCaches.Disable(bucketCacheBucket, id).Do()
 	require.NoError(t, err)
 	assert.Equal(t, "disabled", disabled.State)
 }

@@ -35,39 +35,38 @@ func TestGlueBusinessContextLifecycle_SDK(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, formTypes.Items)
 
-	assetType, err := client.PutAssetType(ctx, &glue.PutAssetTypeInput{
-		Name: aws.String("BusinessDataSet"),
-		Forms: map[string]gluetypes.AssetTypeFormReference{
-			"metadata": {FormTypeIdentifier: formType.Id},
-		},
+	// The signed HTTP form keeps exercising the documented preview operation
+	// even though the released SDK no longer generates a method for it.
+	assetType := glueAssetTypePreview(t, "PutAssetType", map[string]any{
+		"Name":  "BusinessDataSet",
+		"Forms": map[string]any{"metadata": map[string]string{"FormTypeIdentifier": aws.ToString(formType.Id)}},
 	})
-	require.NoError(t, err)
-	assert.Equal(t, "BusinessDataSet", aws.ToString(assetType.Id))
-
-	gotAssetType, err := client.GetAssetType(ctx, &glue.GetAssetTypeInput{Identifier: assetType.Id})
+	require.Equal(t, "BusinessDataSet", assetType)
+	gotAssetType, err := client.GetAssetType(ctx, &glue.GetAssetTypeInput{Identifier: aws.String(assetType)})
 	require.NoError(t, err)
 	require.Contains(t, gotAssetType.Forms, "metadata")
+	assert.Equal(t, aws.ToString(formType.Id), aws.ToString(gotAssetType.Forms["metadata"].FormTypeId))
 	assetTypes, err := client.ListAssetTypes(ctx, &glue.ListAssetTypesInput{})
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(assetTypes.Items), 2)
 
 	asset, err := client.PutAsset(ctx, &glue.PutAssetInput{
-		AssetTypeId: assetType.Id,
-		Identifier:  aws.String("quarterly-sales"),
-		Name:        aws.String("Quarterly Sales"),
-		Description: aws.String("Revenue data for the quarter"),
-		Forms: map[string]gluetypes.AssetFormEntry{
-			"metadata": {FormTypeId: formType.Id, Content: aws.String(`{"owner":"finance"}`)},
+		AssetTypeIdentifier: aws.String(assetType),
+		Identifier:          aws.String("quarterly-sales"),
+		Name:                aws.String("Quarterly Sales"),
+		Description:         aws.String("Revenue data for the quarter"),
+		Forms: map[string]gluetypes.AssetFormInput{
+			"metadata": {FormTypeIdentifier: formType.Id, Content: aws.String(`{"owner":"finance"}`)},
 		},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "quarterly-sales", aws.ToString(asset.Id))
 
 	_, err = client.PutAttachment(ctx, &glue.PutAttachmentInput{
-		AssetIdentifier: aws.String("quarterly-sales"),
-		AttachmentName:  aws.String("review"),
-		FormTypeId:      formType.Id,
-		Content:         aws.String(`{"owner":"controller"}`),
+		AssetIdentifier:    aws.String("quarterly-sales"),
+		AttachmentName:     aws.String("review"),
+		FormTypeIdentifier: formType.Id,
+		Content:            aws.String(`{"owner":"controller"}`),
 	})
 	require.NoError(t, err)
 
@@ -157,8 +156,8 @@ func TestGlueBusinessContextLifecycle_SDK(t *testing.T) {
 		SearchText: aws.String("net sales"),
 		FilterClause: &gluetypes.SearchFilterClauseMemberAttributeFilter{
 			Value: gluetypes.SearchAttributeFilter{
-				Attribute: aws.String("AssetTypeId"),
-				Operator:  gluetypes.SearchFilterOperatorEquals,
+				Attribute:  aws.String("AssetTypeId"),
+				Comparator: gluetypes.SearchFilterComparatorEquals,
 				Value: &gluetypes.SearchFilterValueMemberStringValue{
 					Value: "BusinessDataSet",
 				},
@@ -172,6 +171,8 @@ func TestGlueBusinessContextLifecycle_SDK(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, search.Items, 1)
 	assert.Equal(t, "quarterly-sales", aws.ToString(search.Items[0].Id))
+	assert.Equal(t, "Quarterly Net Sales", aws.ToString(search.Items[0].Name))
+	assert.NotNil(t, search.Items[0].CreatedAt)
 
 	// The asset names no Data Catalog object, so it carries no iterable form and
 	// both readers answer the service's not-found code.
@@ -227,10 +228,27 @@ func TestGlueBusinessContextLifecycle_SDK(t *testing.T) {
 	require.NoError(t, err)
 	_, err = client.DeleteAsset(ctx, &glue.DeleteAssetInput{Identifier: aws.String("quarterly-sales")})
 	require.NoError(t, err)
-	_, err = client.DeleteAssetType(ctx, &glue.DeleteAssetTypeInput{Identifier: assetType.Id})
-	require.NoError(t, err)
+	glueAssetTypePreview(t, "DeleteAssetType", map[string]any{"Identifier": assetType})
 	_, err = client.DeleteFormType(ctx, &glue.DeleteFormTypeInput{Identifier: formType.Id})
 	require.NoError(t, err)
+}
+
+func glueAssetTypePreview(t *testing.T, action string, input map[string]any) string {
+	t.Helper()
+	body, err := json.Marshal(input)
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/", bytes.NewReader(body))
+	require.NoError(t, err)
+	request.Header.Set("X-Amz-Target", "AWSGlue."+action)
+	request.Header.Set("Content-Type", "application/x-amz-json-1.1")
+	signRawSigV4JSON(t, request, "glue", body)
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	var result struct{ Id string }
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&result))
+	return result.Id
 }
 
 func TestGlueEntityRecordsAndBatchEvaluationRuns_SDK(t *testing.T) {
@@ -407,25 +425,15 @@ func TestGlueIterableFormsOfATableAsset_SDK(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = client.DeleteFormType(ctx, &glue.DeleteFormTypeInput{Identifier: formType.Id})
 	})
-	assetType, err := client.PutAssetType(ctx, &glue.PutAssetTypeInput{
-		Name: aws.String("GovernedTable"),
-		Forms: map[string]gluetypes.AssetTypeFormReference{
-			"governance": {FormTypeIdentifier: formType.Id},
-		},
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = client.DeleteAssetType(ctx, &glue.DeleteAssetTypeInput{Identifier: assetType.Id})
-	})
 
 	// AWS names a Data Catalog table asset by the table's ARN.
 	tableARN := "arn:aws:glue:us-east-1:123456789012:table/iterable_forms/orders"
 	_, err = client.PutAsset(ctx, &glue.PutAssetInput{
-		AssetTypeId: assetType.Id,
-		Identifier:  aws.String(tableARN),
-		Name:        aws.String("orders"),
-		Forms: map[string]gluetypes.AssetFormEntry{
-			"governance": {FormTypeId: formType.Id, Content: aws.String(`{"classification":"internal"}`)},
+		AssetTypeIdentifier: aws.String("DataSet"),
+		Identifier:          aws.String(tableARN),
+		Name:                aws.String("orders"),
+		Forms: map[string]gluetypes.AssetFormInput{
+			"governance": {FormTypeIdentifier: formType.Id, Content: aws.String(`{"classification":"internal"}`)},
 		},
 	})
 	require.NoError(t, err)
@@ -472,16 +480,16 @@ func TestGlueIterableFormsOfATableAsset_SDK(t *testing.T) {
 	// PutAttachment's and AssociateGlossaryTerms' IterableFormName and
 	// ItemIdentifier members annotate an item that exists.
 	attachment, err := client.PutAttachment(ctx, &glue.PutAttachmentInput{
-		AssetIdentifier:  aws.String(tableARN),
-		IterableFormName: aws.String("columns"),
-		ItemIdentifier:   aws.String("order_id"),
-		AttachmentName:   aws.String("governance"),
-		FormTypeId:       formType.Id,
-		Content:          aws.String(`{"classification":"pii"}`),
+		AssetIdentifier:    aws.String(tableARN),
+		IterableFormName:   aws.String("columns"),
+		ItemIdentifier:     aws.String("order_id"),
+		AttachmentName:     aws.String("governance"),
+		FormTypeIdentifier: formType.Id,
+		Content:            aws.String(`{"classification":"pii"}`),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "columns", aws.ToString(attachment.IterableFormName))
-	assert.Equal(t, "order_id", aws.ToString(attachment.ItemIdentifier))
+	assert.Equal(t, "order_id", aws.ToString(attachment.ItemId))
 
 	glossary, err := client.CreateGlossary(ctx, &glue.CreateGlossaryInput{
 		Name:        aws.String("Column Terms"),
@@ -506,6 +514,8 @@ func TestGlueIterableFormsOfATableAsset_SDK(t *testing.T) {
 		GlossaryTermIdentifiers: []string{aws.ToString(term.Id)},
 	})
 	require.NoError(t, err)
+	assert.Equal(t, tableARN, aws.ToString(associated.AssetId))
+	assert.Equal(t, "order_id", aws.ToString(associated.ItemId))
 	assert.Equal(t, "columns", aws.ToString(associated.IterableFormName))
 	assert.Equal(t, []string{aws.ToString(term.Id)}, associated.GlossaryTerms)
 

@@ -9,6 +9,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 go run scripts/gen-cloudwatch-cbor-shapes.go
 go run scripts/gen-cloudwatch-cbor-shapes.go pi com.amazonaws.pi pi simulator-aws/pi_cbor_shapes_gen.go
+go run scripts/gen-cloudwatch-cbor-shapes.go acm-pca com.amazonaws.acmpca pca simulator-aws/acm_pca_cbor_shapes_gen.go
+go run scripts/gen-cloudwatch-cbor-shapes.go codebuild com.amazonaws.codebuild codeBuild simulator-aws/codebuild_cbor_shapes_gen.go
+go run scripts/gen-cloudwatch-cbor-shapes.go servicediscovery com.amazonaws.servicediscovery cloudMap simulator-aws/cloudmap_cbor_shapes_gen.go
 go run scripts/gen-aws-service-quotas.go
 go run scripts/gen-cloudwatch-logs-ocsf.go
 go run scripts/gen-cloudwatch-logs-cldr.go

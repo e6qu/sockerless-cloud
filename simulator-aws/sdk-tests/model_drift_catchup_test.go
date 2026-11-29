@@ -25,15 +25,19 @@ func TestGlue_DataCatalogExportConfigurationRoundTrips(t *testing.T) {
 	t.Parallel()
 	c := glueClient()
 	put, err := c.PutDataCatalogExportConfiguration(ctx, &glue.PutDataCatalogExportConfigurationInput{
-		ExportSetting: gluetypes.ExportSettingEnabled,
+		Assets: &gluetypes.AssetsExport{S3TablesExport: gluetypes.ExportSettingEnabled},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, gluetypes.ExportSettingEnabled, put.ExportSetting)
+	require.NotNil(t, put.Assets)
+	assert.Equal(t, gluetypes.ExportSettingEnabled, put.Assets.S3TablesExport)
 
 	got, err := c.GetDataCatalogExportConfiguration(ctx, &glue.GetDataCatalogExportConfigurationInput{})
 	require.NoError(t, err)
-	assert.Equal(t, gluetypes.ExportSettingEnabled, got.ExportSetting,
+	require.NotNil(t, got.Assets)
+	assert.Equal(t, gluetypes.ExportSettingEnabled, got.Assets.S3TablesExport,
 		"the configuration that was put must be the one returned")
+	require.NotNil(t, got.Assets.S3TablesExportState)
+	assert.Equal(t, gluetypes.ExportStatusEnabled, got.Assets.S3TablesExportState.Status)
 	assert.NotNil(t, got.CreatedAt)
 }
 

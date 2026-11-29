@@ -2,6 +2,26 @@
 
 ## Next
 
+- Finish CI for the simulator runtime patch in PR #412. The AWS Glue
+  handlers and conformance tests now use the released SDK and CLI fields for
+  assets, attachments, search, and the export configuration. The documented
+  custom asset type operations still have a signed HTTP test while the CLI
+  exercises the published DataSet type. The two AWS test modules now pin the
+  64 versions that cleared quarantine. The simulator matrices passed. Check
+  the Terraform registry retry in the dependency freshness rerun.
+  The Google Storage cache test covers disable and resume. The Azure CLI
+  test passes the discovered runtime identifier to app creation. The
+  ElastiCache cutover guide is pinned at its current published location.
+  The refreshed Glue model excluded two documented custom asset actions, which
+  the simulator continued to serve and exercise over signed HTTP. The new
+  evaluation-configuration and job-upgrade-analysis operations were recorded
+  in BUG-3996 pending their job and scheduling implementations.
+  The released Go SDK's CodeBuild, Cloud Map and ACM Private CA clients moved
+  to Smithy CBOR. Their signed routes used the same authorization, audit and
+  operations as JSON, including the IAM denial message. Each cloud's
+  specification check received its own bounded CI job after the serial check
+  timed out in the Google Cloud scan.
+
 - **Elastic Load Balancing's recalled messages, the Gateway Load Balancer's
   unsourced details, and IPv6 in VPCs** (BUG-3554): source the refusals'
   messages and the data plane's details; on an engine with IPv6, give
@@ -13,10 +33,9 @@
 - **The fidelity gaps the comment pass surfaced** (BUG-3779, 3780, 3782 to 3784, 3786 to 3789 and 3791), service
   by service, each with its SDK, CLI and Terraform tests.
 
-- **M1 of `PLAN.md`: a complete 3.x release, then the App token**
-  (BUG-3465). Merge the release pull request release-please opens after this
-  pull request and confirm its run attaches darwin binaries and the AWS images,
-  with `scripts/verify-release-complete.sh` passing; then the owner creates a
+- **M1 of `PLAN.md`: the App token**
+  (BUG-3465). Release v3.9.0 passed `scripts/verify-release-complete.sh` with
+  all 30 assets and three multi-architecture indexes. The owner creates a
   GitHub App with contents, pull-requests and workflows permissions, stores
   its ID and private key as Actions secrets, and release-please runs with its
   installation token.

@@ -5,6 +5,19 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Runtime security patches
+
+The simulator, sidecar and microVM-agent builders adopted Go 1.27.4. The
+runtime images installed exact signed Alpine packages from SHA-256 manifests
+for AMD64 and ARM64, including OpenSSL 3.5.9-r1 and zlib 1.4-r0. Installation
+rejected changed hashes or publication dates and versions younger than
+24 hours. Both native architectures passed the package installation check.
+The manifests included wget's complete dependency closure, so APK resolved
+no floating package versions during an image build. Linux build constraints
+kept the guest-init and network sidecar executables and their kernel tests
+out of Darwin package loads;
+the Linux suites continued to build and exercise them.
+
 ## Origin
 
 The simulators came out of the sockerless monorepo as a fresh snapshot without
@@ -2864,6 +2877,9 @@ ranges let the resolver pick what the quarantine refuses. The check fails when
 the proxy refuses a version listing: it once skipped such a module as current
 and, on a full disk, reported everything current. Its self-test serves every
 registry from fixtures, and reading `GOPROXY` runs with `GOTOOLCHAIN=local`.
+The Terraform check retried incomplete or failed registry responses and reused
+each verified index and timestamp within a run. It still failed when the
+registry could not confirm publication.
 An npm release is as young as the youngest release it pins exactly, followed
 through those pins: the check had called `@playwright/test` 1.65.0 adoptable
 while bun refused it for the hour-old `playwright-core` 1.65.0 it pins.

@@ -51,6 +51,7 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   schemas and Amazon Security Lake mappings CloudWatch Logs' `parseToOCSF`
   writes, and the CLDR 39 data and JDK 17 sources its `dateTimeConverter`
   formats with; `specs/SIM_SURFACE_TABLES/` holds the per-operation tables.
+  The CI workflow checks and captures specification drift per provider.
 - **No built artifacts in git.** The console `dist/` directories are
   ignored; the network sidecar, the node agent and Amazon RDS's
   `AWSAuthenticationPlugin` are built on the container engine from embedded
@@ -306,7 +307,8 @@ a gate whose scan set can go empty exits non-zero.
   working tree's content), `check-installable-build.sh` (each simulator
   builds with `GOWORK=off`), `check-latest-deps.sh` (Go modules, Terraform
   providers, Actions, tools, npm packages and digest-pinned images at their
-  newest release past a 24-hour quarantine), `simulators-jscpd.sh`, the
+  newest release past a 24-hour quarantine, with bounded retries and per-run
+  reuse of verified Terraform metadata), `simulators-jscpd.sh`, the
   pre-commit set again, and the spec-violation allowlists, which only shrink.
 - **Tests**: spec conformance in every simulator's unit tests; the race
   detector over every module on every pull request; the nightly fuzz
@@ -343,6 +345,6 @@ with consoles embedded (linux and darwin, amd64 and arm64), the console
 bundles and the per-architecture images composed into an unsuffixed OCI index,
 then reconciles them (`scripts/verify-release-complete.sh`). Release images
 are immortal; the per-commit image stream is pruned. Go consumers pin the
-release commit. The latest release is v3.0.0, which lacks its darwin binaries
-and AWS images (`PLAN.md` M1); release-please runs with the Actions token
+release commit. Release v3.9.0 passed reconciliation with all 30 assets and all three
+multi-architecture image indexes; release-please runs with the Actions token
 until the owner installs a GitHub App for it (BUG-3465).

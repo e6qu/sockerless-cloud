@@ -87,6 +87,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(404, b'{"message":"Not Found"}')
         if os.path.isdir(path):
             path = os.path.join(path, ".index")
+        if os.path.isfile(path + ".once"):
+            os.rename(path + ".once", path + ".served")
+            path += ".served"
         try:
             with open(path, "rb") as f:
                 body = f.read()
@@ -498,6 +501,15 @@ run_check "$tf_repo" "DEPS_ADOPTION_QUARANTINE_SECONDS=$wide_window"
 expect_status 0 'terraform: a range constraint inside the window is held'
 expect_says 'HELD' 'terraform: a range constraint inside the window is held'
 expect_silent_about 'FAIL' 'terraform: a range constraint inside the window is held'
+
+# Recover when the index lists a release before the first metadata read has its timestamp.
+fixture_doc "$tf_index/3.3.3.once" '{"version": "3.3.3"}'
+write_tf 3.3.2
+run_check "$tf_repo"
+expect_status 0 'terraform: retry an incomplete publication document'
+expect_says 'returned no usable metadata (attempt 1 of 3)' 'terraform: retry an incomplete publication document'
+expect_says "3.3.3 published $tf_fresh" 'terraform: use the verified publication time after retry'
+expect_silent_about 'FAIL' 'terraform: retry an incomplete publication document'
 
 # The registry can list a version in the provider index before that version's
 # document carries published_at. A version of unknown age is never adopted, so

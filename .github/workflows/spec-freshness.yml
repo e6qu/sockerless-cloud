@@ -1,6 +1,6 @@
 # The blocking half of vendored-specification freshness.
 #
-# CI's check-deps job runs the same check with --baseline origin/main, which
+# CI's per-cloud jobs run the same check with --baseline origin/main, which
 # holds a branch to the specification rows that branch touched. Rows it left
 # exactly as main recorded them are reported as INHERITED there, because
 # upstream moving during a branch's life says nothing about the change under
@@ -19,7 +19,7 @@
 # re-reports it. So the run opens the bump as its own pull request — but only
 # when no pull request is open, because this project allows exactly one at a
 # time and scripts/check-single-open-pr.sh enforces it. While one is open, the
-# refresh belongs in it: check-deps annotates that pull request with each
+# refresh belongs in it: the CI jobs annotate that pull request with each
 # inherited row, which is where the person who can act on it is looking.
 name: Specification freshness
 
@@ -84,7 +84,7 @@ jobs:
       # scripts/check-single-open-pr.sh fails every commit while a second
       # exists. A bump opened on top of somebody's branch would therefore break
       # their next commit rather than help them, so it is opened only when
-      # nothing is open. While a pull request is in flight, check-deps already
+      # nothing is open. While a pull request is in flight, CI already
       # annotates it with each inherited row and the refresh belongs there.
       - name: Nothing else may be open
         id: gate

@@ -36,18 +36,23 @@ func TestWebApp_CLI_NodeStackRunsTheDeployedZip(t *testing.T) {
 	}
 	parseJSON(t, runCLI(t, env.command("webapp", "list-runtimes", "--os", "linux", "-o", "json")), &listed)
 	var runtimes []string
+	var selectedRuntime string
 	for _, r := range listed {
 		assert.Equal(t, "Linux", r.OS)
-		runtimes = append(runtimes, r.Config)
+		name := strings.Replace(r.Config, "|", ":", 1)
+		runtimes = append(runtimes, name)
+		if name == "NODE:20-lts" {
+			selectedRuntime = r.Config
+		}
 	}
-	assert.ElementsMatch(t, []string{"NODE|20-lts", "NODE|22-lts", "PYTHON|3.12"}, runtimes)
+	assert.ElementsMatch(t, []string{"NODE:20-lts", "NODE:22-lts", "PYTHON:3.12"}, runtimes)
 
 	rg, plan, app := "stacks-cli-rg", "stacks-cli-plan", "stacks-cli-node"
 	runCLI(t, env.command("group", "create", "-n", rg, "-l", "eastus", "-o", "json"))
 	runCLI(t, env.command("appservice", "plan", "create", "-g", rg, "-n", plan,
 		"--is-linux", "--sku", "B1", "-o", "json"))
 	runCLI(t, env.command("webapp", "create", "-g", rg, "-p", plan, "-n", app,
-		"--runtime", "NODE:20-lts", "-o", "json"))
+		"--runtime", selectedRuntime, "-o", "json"))
 
 	var shown struct {
 		LinuxFxVersion string `json:"linuxFxVersion"`

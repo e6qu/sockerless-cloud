@@ -147,7 +147,7 @@ func glueDecodeBusinessRequest(w http.ResponseWriter, r *http.Request, dst any) 
 }
 
 func glueBusinessID(prefix string) string {
-	return prefix + "-" + strings.ReplaceAll(glueHashID(), "-", "")[:20]
+	return prefix + strings.ReplaceAll(glueHashID(), "-", "")[:20]
 }
 
 func glueBusinessTokenKey(operation, token string) string {
@@ -625,7 +625,11 @@ func handleGlueGetAssetType(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Asset type not found: "+req.Identifier)
 		return
 	}
-	glueWriteJSON(w, http.StatusOK, assetType)
+	forms := make(map[string]map[string]string, len(assetType.Forms))
+	for name, ref := range assetType.Forms {
+		forms[name] = map[string]string{"FormTypeId": ref.FormTypeIdentifier}
+	}
+	glueWriteJSON(w, http.StatusOK, map[string]any{"Id": assetType.Id, "Name": assetType.Name, "Forms": forms})
 }
 
 func handleGlueDeleteAssetType(w http.ResponseWriter, r *http.Request) {
@@ -702,28 +706,45 @@ func glueValidateAssetForms(assetType GlueBusinessAssetType, forms map[string]Gl
 
 func handleGluePutAsset(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AssetTypeId string                                `json:"AssetTypeId"`
-		Identifier  string                                `json:"Identifier"`
-		Name        string                                `json:"Name"`
-		Description string                                `json:"Description"`
-		Forms       map[string]GlueBusinessAssetFormEntry `json:"Forms"`
-		ClientToken string                                `json:"ClientToken"`
+		AssetTypeIdentifier string `json:"AssetTypeIdentifier"`
+		AssetTypeId         string `json:"AssetTypeId"`
+		Identifier          string `json:"Identifier"`
+		Name                string `json:"Name"`
+		Description         string `json:"Description"`
+		Forms               map[string]struct {
+			FormTypeIdentifier string `json:"FormTypeIdentifier"`
+			FormTypeId         string `json:"FormTypeId"`
+			Content            string `json:"Content"`
+		} `json:"Forms"`
+		ClientToken string `json:"ClientToken"`
 	}
 	if !glueDecodeBusinessRequest(w, r, &req) {
 		return
 	}
-	if req.AssetTypeId == "" || req.Identifier == "" || req.Name == "" || req.Forms == nil {
-		glueWriteError(w, "InvalidInputException", "AssetTypeId, Identifier, Name, and Forms are required")
+	assetTypeIdentifier := req.AssetTypeIdentifier
+	if assetTypeIdentifier == "" {
+		assetTypeIdentifier = req.AssetTypeId
+	}
+	if assetTypeIdentifier == "" || req.Identifier == "" || req.Name == "" || req.Forms == nil {
+		glueWriteError(w, "InvalidInputException", "AssetTypeIdentifier, Identifier, Name, and Forms are required")
 		return
 	}
 	glueMu.Lock()
 	defer glueMu.Unlock()
-	assetType, ok := glueResolveAssetType(req.AssetTypeId)
+	assetType, ok := glueResolveAssetType(assetTypeIdentifier)
 	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "Asset type not found: "+req.AssetTypeId)
+		glueWriteError(w, "EntityNotFoundException", "Asset type not found: "+assetTypeIdentifier)
 		return
 	}
-	if err := glueValidateAssetForms(assetType, req.Forms); err != nil {
+	forms := make(map[string]GlueBusinessAssetFormEntry, len(req.Forms))
+	for name, form := range req.Forms {
+		formType := form.FormTypeIdentifier
+		if formType == "" {
+			formType = form.FormTypeId
+		}
+		forms[name] = GlueBusinessAssetFormEntry{FormTypeId: formType, Content: form.Content}
+	}
+	if err := glueValidateAssetForms(assetType, forms); err != nil {
 		glueWriteError(w, "InvalidInputException", err.Error())
 		return
 	}
@@ -738,11 +759,11 @@ func handleGluePutAsset(w http.ResponseWriter, r *http.Request) {
 	asset.AssetTypeId = assetType.Id
 	asset.Name = req.Name
 	asset.Description = req.Description
-	asset.Forms = req.Forms
+	asset.Forms = forms
 	asset.UpdatedAt = now
 	glueBusinessAssets.Put(asset.Id, asset)
 	glueWriteJSON(w, http.StatusOK, map[string]any{
-		"Id": asset.Id, "Name": asset.Name, "Description": asset.Description,
+		"Id": asset.Id, "AssetTypeId": asset.AssetTypeId, "Name": asset.Name, "Description": asset.Description,
 		"CreatedAt": asset.CreatedAt, "Forms": asset.Forms,
 	})
 }
@@ -862,7 +883,7 @@ func glueUpdateAssetGlossaryTerms(w http.ResponseWriter, r *http.Request, associ
 		}
 		selected[term.Id] = true
 	}
-	response := map[string]any{"AssetIdentifier": asset.Id}
+	response := map[string]any{"AssetId": asset.Id}
 	if req.IterableFormName == "" {
 		asset.GlossaryTerms = glueApplyGlossaryTerms(asset.GlossaryTerms, selected, associate)
 		response["GlossaryTerms"] = asset.GlossaryTerms
@@ -879,7 +900,7 @@ func glueUpdateAssetGlossaryTerms(w http.ResponseWriter, r *http.Request, associ
 		item.GlossaryTerms = glueApplyGlossaryTerms(item.GlossaryTerms, selected, associate)
 		glueStoreIterableItemAnnotations(&asset, req.IterableFormName, item)
 		response["IterableFormName"] = req.IterableFormName
-		response["ItemIdentifier"] = req.ItemIdentifier
+		response["ItemId"] = req.ItemIdentifier
 		response["GlossaryTerms"] = item.GlossaryTerms
 	}
 	asset.UpdatedAt = glueEpochNow()
@@ -921,18 +942,23 @@ func removeGlueBusinessStrings(values []string, remove map[string]bool) []string
 
 func handleGluePutAttachment(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		AssetIdentifier  string `json:"AssetIdentifier"`
-		AttachmentName   string `json:"AttachmentName"`
-		FormTypeId       string `json:"FormTypeId"`
-		Content          string `json:"Content"`
-		IterableFormName string `json:"IterableFormName"`
-		ItemIdentifier   string `json:"ItemIdentifier"`
+		AssetIdentifier    string `json:"AssetIdentifier"`
+		AttachmentName     string `json:"AttachmentName"`
+		FormTypeIdentifier string `json:"FormTypeIdentifier"`
+		FormTypeId         string `json:"FormTypeId"`
+		Content            string `json:"Content"`
+		IterableFormName   string `json:"IterableFormName"`
+		ItemIdentifier     string `json:"ItemIdentifier"`
 	}
 	if !glueDecodeBusinessRequest(w, r, &req) {
 		return
 	}
-	if req.AssetIdentifier == "" || req.AttachmentName == "" || req.FormTypeId == "" || req.Content == "" {
-		glueWriteError(w, "InvalidInputException", "AssetIdentifier, AttachmentName, FormTypeId, and Content are required")
+	formType := req.FormTypeIdentifier
+	if formType == "" {
+		formType = req.FormTypeId
+	}
+	if req.AssetIdentifier == "" || req.AttachmentName == "" || formType == "" || req.Content == "" {
+		glueWriteError(w, "InvalidInputException", "AssetIdentifier, AttachmentName, FormTypeIdentifier, and Content are required")
 		return
 	}
 	if !json.Valid([]byte(req.Content)) {
@@ -946,11 +972,11 @@ func handleGluePutAttachment(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Asset not found: "+req.AssetIdentifier)
 		return
 	}
-	if _, ok := glueResolveFormType(req.FormTypeId); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Form type not found: "+req.FormTypeId)
+	if _, ok := glueResolveFormType(formType); !ok {
+		glueWriteError(w, "EntityNotFoundException", "Form type not found: "+formType)
 		return
 	}
-	entry := GlueBusinessAssetFormEntry{FormTypeId: req.FormTypeId, Content: req.Content}
+	entry := GlueBusinessAssetFormEntry{FormTypeId: formType, Content: req.Content}
 	if req.IterableFormName == "" && req.ItemIdentifier == "" {
 		if asset.Attachments == nil {
 			asset.Attachments = map[string]GlueBusinessAssetFormEntry{}
@@ -982,13 +1008,13 @@ func handleGluePutAttachment(w http.ResponseWriter, r *http.Request) {
 	// IterableFormName to a real identifier, so omit the member rather than send it
 	// empty.
 	response := map[string]any{
-		"AssetIdentifier": asset.Id, "AttachmentName": req.AttachmentName, "FormTypeId": req.FormTypeId,
+		"AssetId": asset.Id, "AttachmentName": req.AttachmentName, "FormTypeId": formType,
 	}
 	if req.IterableFormName != "" {
 		response["IterableFormName"] = req.IterableFormName
 	}
 	if req.ItemIdentifier != "" {
-		response["ItemIdentifier"] = req.ItemIdentifier
+		response["ItemId"] = req.ItemIdentifier
 	}
 	glueWriteJSON(w, http.StatusOK, response)
 }
@@ -1037,12 +1063,12 @@ func handleGlueDeleteAttachment(w http.ResponseWriter, r *http.Request) {
 	glueBusinessAssets.Put(asset.Id, asset)
 	// The two item members are present only when the deletion targeted an
 	// iterable form item, which is what "if applicable" means on them.
-	response := map[string]any{"AssetIdentifier": asset.Id}
+	response := map[string]any{"AssetId": asset.Id}
 	if req.IterableFormName != "" {
 		response["IterableFormName"] = req.IterableFormName
 	}
 	if req.ItemIdentifier != "" {
-		response["ItemIdentifier"] = req.ItemIdentifier
+		response["ItemId"] = req.ItemIdentifier
 	}
 	glueWriteJSON(w, http.StatusOK, response)
 }
@@ -1196,8 +1222,8 @@ func handleGlueSearchAssets(w http.ResponseWriter, r *http.Request) {
 	page := make([]map[string]any, 0, len(paged))
 	for _, asset := range paged {
 		page = append(page, map[string]any{
-			"Id": asset.Id, "AssetName": asset.Name, "AssetDescription": asset.Description,
-			"AssetTypeId": asset.AssetTypeId, "UpdatedAt": asset.UpdatedAt,
+			"Id": asset.Id, "Name": asset.Name, "Description": asset.Description,
+			"AssetTypeId": asset.AssetTypeId, "CreatedAt": asset.CreatedAt, "UpdatedAt": asset.UpdatedAt,
 		})
 	}
 	response := map[string]any{"Items": page}
@@ -1230,7 +1256,10 @@ func glueBusinessAssetMatchesFilter(asset GlueBusinessAsset, clause map[string]a
 		return false
 	}
 	attribute, _ := filter["Attribute"].(string)
-	operator, _ := filter["Operator"].(string)
+	operator, _ := filter["Comparator"].(string)
+	if operator == "" {
+		operator, _ = filter["Operator"].(string)
+	}
 	valueMap, _ := filter["Value"].(map[string]any)
 	expected := fmt.Sprint(valueMap["StringValue"])
 	if longValue, ok := valueMap["LongValue"].(float64); ok {
@@ -1250,17 +1279,17 @@ func glueBusinessAssetMatchesFilter(asset GlueBusinessAsset, clause map[string]a
 		actual = strconv.FormatInt(int64(asset.UpdatedAt), 10)
 	}
 	switch operator {
-	case "equals":
+	case "EQUALS", "equals":
 		return actual == expected
-	case "greaterThan":
+	case "GREATER_THAN", "greaterThan":
 		return actual > expected
-	case "greaterThanOrEquals":
+	case "GREATER_THAN_OR_EQUALS", "greaterThanOrEquals":
 		return actual >= expected
-	case "lessThan":
+	case "LESS_THAN", "lessThan":
 		return actual < expected
-	case "lessThanOrEquals":
+	case "LESS_THAN_OR_EQUALS", "lessThanOrEquals":
 		return actual <= expected
-	case "notExists":
+	case "NOT_EXISTS", "notExists":
 		return actual == ""
 	default:
 		return false

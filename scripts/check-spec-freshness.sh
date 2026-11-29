@@ -52,8 +52,9 @@ fail=0
 # row for that file. The row layout is the same for all three clouds:
 #   | `file` | `origin` | `path` | licence | `pin` | timestamp |
 baseline_pin() {
-  local sources="$1" want="$2" rel row_file row_pin
+  local sources="$1" want="$2" rel snapshot row_file row_pin
   rel="${sources#"$ROOT"/}"
+  snapshot="$(git -C "$ROOT" show "$BASELINE:$rel" 2>/dev/null)" || return 1
   while IFS='|' read -r _ row_file _ _ _ row_pin _; do
     row_file="$(echo "$row_file" | tr -d ' \`')"
     row_pin="$(echo "$row_pin" | tr -d ' \`')"
@@ -61,7 +62,7 @@ baseline_pin() {
       printf '%s\n' "$row_pin"
       return 0
     fi
-  done < <(git -C "$ROOT" show "$BASELINE:$rel" 2>/dev/null | grep '^| `' || true)
+  done <<< "$snapshot"
   return 1
 }
 

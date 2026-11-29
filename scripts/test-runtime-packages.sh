@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+image=mirror.gcr.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+name="runtime-packages-$$"
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+
+timeout --kill-after=5 240 docker run --rm --name "$name" --memory 512m --cpus 1 \
+  -v "$root/scripts:/qualification:ro" -i "$image" sh -eu <<'SH'
+    installer=/qualification/install-runtime-packages.sh
+    sh "$installer" /qualification/runtime-apks
+    apk info -e wget libcrypto3 libssl3 zlib
+    mkdir /tmp/rejected
+    case "$(apk --print-arch)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; *) exit 1 ;; esac
+    original=/qualification/runtime-apks/$arch.txt
+    target=/tmp/rejected/$arch.txt
+    reject() {
+      if sh "$installer" /tmp/rejected > /tmp/rejection.log 2>&1; then
+        echo "Invalid package manifest was accepted: $1" >&2
+        exit 1
+      fi
+      grep -F "$2" /tmp/rejection.log >/dev/null
+    }
+    head -n 1 "$original" | awk -v now="$(date +%s)" "{\$2=now; print}" > "$target"
+    reject quarantine "inside the 24-hour quarantine"
+    head -n 1 "$original" | awk "{\$2=1; print}" > "$target"
+    reject timestamp "publication date changed"
+    head -n 1 "$original" | sed "s/^[^ ]*/0000000000000000000000000000000000000000000000000000000000000000/" > "$target"
+    reject checksum FAILED
+    : > "$target"
+    reject empty "Empty runtime package manifest"
+    echo "Signed runtime packages installed; quarantine, timestamp, checksum and empty-manifest controls passed"
+SH
