@@ -7,7 +7,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/config v1.33.23
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.5
 	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.14
-	github.com/aws/aws-sdk-go-v2/service/acm v1.52.2
+	github.com/aws/aws-sdk-go-v2/service/acm v1.53.0
 	github.com/aws/aws-sdk-go-v2/service/acmpca v1.57.2
 	github.com/aws/aws-sdk-go-v2/service/amplify v1.49.9
 	github.com/aws/aws-sdk-go-v2/service/apigateway v1.53.2
@@ -23,15 +23,15 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/codebuild v1.79.2
 	github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider v1.80.2
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.3
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.350.2
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.69.2
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.351.0
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.0
 	github.com/aws/aws-sdk-go-v2/service/ecs v1.106.2
-	github.com/aws/aws-sdk-go-v2/service/efs v1.51.8
+	github.com/aws/aws-sdk-go-v2/service/efs v1.52.0
 	github.com/aws/aws-sdk-go-v2/service/elasticache v1.66.2
 	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.2
 	github.com/aws/aws-sdk-go-v2/service/eventbridge v1.55.13
 	github.com/aws/aws-sdk-go-v2/service/firehose v1.52.14
-	github.com/aws/aws-sdk-go-v2/service/glue v1.177.2
+	github.com/aws/aws-sdk-go-v2/service/glue v1.178.0
 	github.com/aws/aws-sdk-go-v2/service/iam v1.68.2
 	github.com/aws/aws-sdk-go-v2/service/kinesis v1.58.2
 	github.com/aws/aws-sdk-go-v2/service/kms v1.63.2
@@ -40,8 +40,8 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/pi v1.46.11
 	github.com/aws/aws-sdk-go-v2/service/rds v1.135.0
 	github.com/aws/aws-sdk-go-v2/service/route53 v1.73.2
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.116.2
-	github.com/aws/aws-sdk-go-v2/service/s3control v1.81.3
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
+	github.com/aws/aws-sdk-go-v2/service/s3control v1.82.0
 	github.com/aws/aws-sdk-go-v2/service/scheduler v1.27.2
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.51.2
 	github.com/aws/aws-sdk-go-v2/service/servicediscovery v1.50.2
@@ -55,17 +55,17 @@ require (
 	github.com/aws/smithy-go v1.28.11
 	github.com/e6qu/sockerless-cloud/testutil v0.1.0
 	github.com/go-jose/go-jose/v4 v4.1.9
-	github.com/go-sql-driver/mysql v1.10.1
+	github.com/go-sql-driver/mysql v1.11.0
 	github.com/golang/snappy v1.0.0
 	github.com/google/go-containerregistry v0.22.1
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
-	github.com/jackc/pgx/v5 v5.12.0
-	github.com/redis/go-redis/v9 v9.23.0
+	github.com/jackc/pgx/v5 v5.13.0
+	github.com/redis/go-redis/v9 v9.24.1
 	github.com/stretchr/testify v1.12.1
-	golang.org/x/crypto v0.58.0
+	golang.org/x/crypto v0.59.0
 	golang.org/x/image v0.48.0
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.63.0
 )
 
 replace github.com/e6qu/sockerless-cloud/testutil => ../../testutil
