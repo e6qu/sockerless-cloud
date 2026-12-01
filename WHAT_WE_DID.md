@@ -14,6 +14,8 @@ Essentials read contract. The ElastiCache migration checks passed an explicit
 The sidecar and RDS plugin builds used the immutable local image ID of their
 restored bases to avoid registry quota failures. The Amplify freshness check
 used the published Smithy model for Branch after its Markdown URL returned 404.
+The signed runtime package check prefetched its pinned Alpine base with the
+shared registry retries before running the package installation controls.
 
 ## AWS console account controls
 
