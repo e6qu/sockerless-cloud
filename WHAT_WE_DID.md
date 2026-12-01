@@ -11,6 +11,9 @@ The AWS browser checks exercised the visible authenticated account panel and
 its real sign-out button. The CloudWatch Logs shape check followed the dated
 Essentials read contract. The ElastiCache migration checks passed an explicit
 60-second duration to Redis WAIT, which uses milliseconds on the wire.
+The sidecar and RDS plugin builds used the immutable local image ID of their
+restored bases to avoid registry quota failures. The Amplify freshness check
+used the published Smithy model for Branch after its Markdown URL returned 404.
 
 ## AWS console account controls
 

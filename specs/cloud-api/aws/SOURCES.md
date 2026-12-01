@@ -3,6 +3,9 @@
 Verbatim upstream snapshots (gzipped); never edited. Refresh with the
 matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 
+The Amplify `Branch` shape and `Stage` enum come from `amplify.smithy.json.gz`.
+The separate API Branch Markdown endpoint returned HTTP 404.
+
 | Local file | Upstream repo / host | Upstream path | License | Pinned at | Fetched (UTC) |
 |---|---|---|---|---|---|
 | `apigatewayv2.smithy.json.gz` | `aws/aws-sdk-go-v2` | `codegen/sdk-codegen/aws-models/apigatewayv2.json` | Apache-2.0 | `02c8323ee6c99be82dae3a3923616756cb164525` | 2026-07-26T18:38:18Z |
@@ -112,7 +115,6 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `api-gateway-endpoints.md.gz` | `docs.aws.amazon.com` | `general/latest/gr/apigateway.md` | CC-BY-SA-4.0 | `sha256e793b64fb603c055d6d898bf8d7786d9fff04258ec8eba915db4c1c24dc169df` | 2026-11-05T16:42:38Z |
 | `api-gateway-patch-operations.md.gz` | `docs.aws.amazon.com` | `apigateway/latest/api/patch-operations.md` | CC-BY-SA-4.0 | `sha25635f2258f85f0265aa46130a93d87ff9edbbaea716e243bf0f421037f425cae9f` | 2026-11-05T18:43:22Z |
 | `lambda-api-get-function-code-signing-config.md.gz` | `docs.aws.amazon.com` | `lambda/latest/api/API_GetFunctionCodeSigningConfig.md` | CC-BY-SA-4.0 | `sha256710eccf0fb0047dc1ff3bc42324716566d9ea054d114be6339d434c9bf415792` | 2026-11-05T23:33:03Z |
-| `amplify-api-branch.md.gz` | `docs.aws.amazon.com` | `amplify/latest/APIReference/API_Branch.md` | CC-BY-SA-4.0 | `sha256e642709d31811495bc6c16f361db4064b1252f0fbca1f7c5c73c4a5f5427924d` | 2026-11-05T23:36:16Z |
 | `batch-api-job-detail.md.gz` | `docs.aws.amazon.com` | `batch/latest/APIReference/API_JobDetail.md` | CC-BY-SA-4.0 | `sha2564f5324c4d4d5188a49b3287b0946d3ce8340decf025d78ae2abd718e96bdf57e` | 2026-11-05T23:47:49Z |
 | `api-gateway-rest-api-mappings.md.gz` | `docs.aws.amazon.com` | `apigateway/latest/developerguide/rest-api-mappings.md` | CC-BY-SA-4.0 | `sha2563cfc812082442f752a758aca14aeeb4e4d4f9b7ad9b59e61d4b446de2ba85c69` | 2026-11-06T00:19:37Z |
 | `alb-target-group-attributes.md.gz` | `docs.aws.amazon.com` | `elasticloadbalancing/latest/application/edit-target-group-attributes.md` | CC-BY-SA-4.0 | `sha25657157a077bbf4b9377f1c7d6add531a7f3ca84a822ac70df8bd9835a69a328be` | 2026-11-06T01:45:42Z |

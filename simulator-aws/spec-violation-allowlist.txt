@@ -13,7 +13,7 @@
 # validated against what AWS really returns.
 
 # BUG-3885: a branch created without a stage reads back NONE, which the
-# vendored Stage enum and amplify-api-branch page omit.
+# vendored Amplify Smithy Stage enum omits.
 Amplify.CreateBranch	enum-mismatch	$.branch.stage	# BUG-3885
 Amplify.DeleteBranch	enum-mismatch	$.branch.stage	# BUG-3885
 Amplify.GetBranch	enum-mismatch	$.branch.stage	# BUG-3885
