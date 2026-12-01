@@ -10,6 +10,8 @@ import Box from "@cloudscape-design/components/box";
 import Input, { type InputProps } from "@cloudscape-design/components/input";
 import Link from "@cloudscape-design/components/link";
 import Badge from "@cloudscape-design/components/badge";
+import Popover from "@cloudscape-design/components/popover";
+import SpaceBetween from "@cloudscape-design/components/space-between";
 import {
   colorBackgroundContainerContent,
   colorBorderDividerDefault,
@@ -99,7 +101,6 @@ function useOperatorSession() {
     queryFn: fetchCallerIdentity,
   });
   return {
-    signedIn: Boolean(identityEndpoint),
     logoutEndpoint: config.data?.logoutEndpoint,
     session: session.data,
     caller: caller.data,
@@ -381,16 +382,49 @@ export function ServicesMenu({ open, onClose }: { open: boolean; onClose: () => 
   );
 }
 
-function SignOutForm({ endpoint, formRef }: { endpoint: string; formRef: React.RefObject<HTMLFormElement | null> }) {
-  return <form ref={formRef} method="post" action={endpoint} hidden aria-hidden="true" />;
+function AwsAccountControl() {
+  const { logoutEndpoint, session, caller } = useOperatorSession();
+  const name = session?.name;
+  if (!name || !logoutEndpoint) return null;
+
+  const account = caller && formatAccountId(caller.account);
+  return (
+    <div className="aws-account-control">
+      <Popover
+        triggerType="custom"
+        position="bottom"
+        size="medium"
+        header={name}
+        dismissAriaLabel="Close account details"
+        content={
+          <SpaceBetween size="s">
+            {session.email && <div>{session.email}</div>}
+            {caller && (
+              <>
+                <div>{principalLabel(caller.arn)}</div>
+                <Button onClick={() => void navigator.clipboard?.writeText(caller.account)}>
+                  Copy account ID {account}
+                </Button>
+              </>
+            )}
+            <form method="post" action={logoutEndpoint}>
+              <Button formAction="submit" data-shauth-sign-out>Sign out</Button>
+            </form>
+          </SpaceBetween>
+        }
+      >
+        <button type="button" className="aws-account-trigger" data-shauth-user={name}>
+          {name}
+        </button>
+      </Popover>
+    </div>
+  );
 }
 
 export function AwsTopNavigation({ servicesOpen, onToggleServices }: { servicesOpen: boolean; onToggleServices: () => void }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { theme, setTheme, density, setDensity } = useDisplaySettings();
-  const { signedIn, logoutEndpoint, session, caller } = useOperatorSession();
-  const signOutRef = useRef<HTMLFormElement>(null);
   const [region, setRegion] = useState(currentRegion);
   const regions = useQuery({ queryKey: ["ec2-regions"], queryFn: fetchEC2Regions, staleTime: 5 * 60_000, retry: false });
 
@@ -448,57 +482,38 @@ export function AwsTopNavigation({ servicesOpen, onToggleServices }: { servicesO
       },
     },
   ];
-  if (signedIn && caller) {
-    const account = formatAccountId(caller.account);
-    const principal = principalLabel(caller.arn);
-    utilities.push({
-      type: "menu-dropdown",
-      text: `${principal} @ ${account}`,
-      description: session?.email || session?.name,
-      iconName: "user-profile",
-      ariaLabel: `Account menu: ${principal} @ ${account}`,
-      items: [
-        { id: "account-id", text: `Account ID: ${account}`, secondaryText: "Copy the account ID", iconName: "copy" },
-        { id: "principal", text: caller.arn, secondaryText: "Signed-in principal", disabled: true },
-        ...(logoutEndpoint ? [{ id: "signout", text: "Sign out" }] : []),
-      ],
-      onItemClick: (event) => {
-        if (event.detail.id === "account-id") void navigator.clipboard?.writeText(caller.account);
-        if (event.detail.id === "signout") signOutRef.current?.requestSubmit();
-      },
-    });
-  }
-
   return (
-    <>
-      <TopNavigation
-        identity={{
-          href: "/ui/",
-          logo: { src: AWS_LOGO, alt: "AWS Console Home" },
-          onFollow: (event) => {
-            event.preventDefault();
-            navigate("/ui/");
-          },
-        }}
-        search={
-          <div className="aws-topnav-search">
-            <ServicesMenuTrigger open={servicesOpen} onToggle={onToggleServices} />
-            <div className="aws-topnav-search-field">
-              <UnifiedSearch />
+    <div className="aws-navigation-row">
+      <div className="aws-navigation-main">
+        <TopNavigation
+          identity={{
+            href: "/ui/",
+            logo: { src: AWS_LOGO, alt: "AWS Console Home" },
+            onFollow: (event) => {
+              event.preventDefault();
+              navigate("/ui/");
+            },
+          }}
+          search={
+            <div className="aws-topnav-search">
+              <ServicesMenuTrigger open={servicesOpen} onToggle={onToggleServices} />
+              <div className="aws-topnav-search-field">
+                <UnifiedSearch />
+              </div>
             </div>
-          </div>
-        }
-        utilities={utilities}
-        i18nStrings={{
-          searchIconAriaLabel: "Search",
-          searchDismissIconAriaLabel: "Close search",
-          overflowMenuDismissIconAriaLabel: "Close menu",
-          overflowMenuBackIconAriaLabel: "Back",
-          overflowMenuTriggerText: "More",
-          overflowMenuTitleText: "All",
-        }}
-      />
-      {logoutEndpoint && <SignOutForm endpoint={logoutEndpoint} formRef={signOutRef} />}
-    </>
+          }
+          utilities={utilities}
+          i18nStrings={{
+            searchIconAriaLabel: "Search",
+            searchDismissIconAriaLabel: "Close search",
+            overflowMenuDismissIconAriaLabel: "Close menu",
+            overflowMenuBackIconAriaLabel: "Back",
+            overflowMenuTriggerText: "More",
+            overflowMenuTitleText: "All",
+          }}
+        />
+      </div>
+      <AwsAccountControl />
+    </div>
   );
 }

@@ -5,6 +5,12 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS console account controls
+
+The AWS console exposed the signed-in operator on a keyboard-operable account
+button and submitted sign-out through the real Shauth logout form. The account
+panel retained the AWS principal and account ID alongside the Shauth identity.
+
 ## Cloud Logging startup migration
 
 Google Cloud Logging migrated retained entries after Cloud Resource Manager
