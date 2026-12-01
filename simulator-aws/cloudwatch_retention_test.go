@@ -21,7 +21,7 @@ func useLogMemoryStores(t *testing.T) {
 	cwTransformers = sim.MakeStore[CWTransformer](nil, "cw_transformers")
 	cwSubscriptionFilters = sim.MakeStore[CWSubscriptionFilter](nil, "cw_subscription_filters")
 	cwMetricFilters = sim.MakeStore[CWMetricFilter](nil, "cw_metric_filters")
-	cwMetrics = sim.MakeStore[[]CWMetricDatum](nil, "cw_metrics")
+	cwMetrics = newCWMetricStore(nil)
 	t.Cleanup(func() {
 		cwLogGroups, cwLogStreams, cwLogEvents, cwAccountPolicies = groups, streams, events, policies
 		cwTransformers, cwSubscriptionFilters, cwMetricFilters, cwMetrics = transformers, subscriptions, metricFilters, metrics

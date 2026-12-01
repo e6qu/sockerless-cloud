@@ -2,9 +2,10 @@
 
 ## Next
 
-- Release v3.9.1 included the simulator runtime patch and dependency
-  quarantine repairs. Publish and qualify the Google Cloud Logging startup
-  fix against existing simulator state before updating the Scaleway image pin.
+- Scaleway deployed the Google Cloud Logging fix from v3.9.2 and verified its
+  existing rows. Qualify the indexed CloudWatch metric writes with retained
+  SQLite data under sustained NAT and signed API traffic before pinning the
+  next AWS simulator image.
 
 - **Elastic Load Balancing's recalled messages, the Gateway Load Balancer's
   unsourced details, and IPv6 in VPCs** (BUG-3554): source the refusals'

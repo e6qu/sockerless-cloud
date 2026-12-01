@@ -32,7 +32,7 @@ func resetCloudWatchLogStoresForTest() {
 	cwLogEvents = cwNewLogEvents(nil)
 	cwSequences = sim.MakeStore[int64](nil, "cw_sequences")
 	cwMetricFilters = sim.MakeStore[CWMetricFilter](nil, "cw_metric_filters")
-	cwMetrics = sim.MakeStore[[]CWMetricDatum](nil, "cw_metrics")
+	cwMetrics = newCWMetricStore(nil)
 	cwMetricStreams = sim.MakeStore[CWMetricStream](nil, "cw_metric_streams")
 }
 

@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## CloudWatch metric persistence
+
+Persisting NAT and API usage metrics read and rewrote every sample in each
+series under a single store lock. On the Scaleway guest, the writer was decoding
+a series while signed ECS calls and NAT reports queued behind it. The simulator
+appended one indexed SQLite row per new sample and continued reading the old
+series without rewriting them. The real SQLite regression exercised concurrent
+appends, reads and listings across both layouts.
+
 ## Simulator CI coverage
 
 The AWS browser checks exercised the visible authenticated account panel and

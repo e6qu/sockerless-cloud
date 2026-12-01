@@ -7,6 +7,8 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
 
 - Google Cloud Logging migrated legacy rows after loading the Cloud Resource
   Manager hierarchy, so retained entries reached the configured ancestor sinks.
+- Persistent CloudWatch metrics stored new samples in individually indexed rows.
+  Existing series remained readable alongside the new samples.
 
 ## Layout
 
