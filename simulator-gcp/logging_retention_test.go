@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/bg"
 )
 
 func loggingPayloads(t *testing.T, srv *sim.Server, resourceName string) []string {
@@ -268,9 +269,14 @@ func TestLoggingMigratesLegacyLogRowsAtStartup(t *testing.T) {
 		}
 	})
 	got := logEntries.Values(logName)
+	if len(got) != 1 || got[0].Entry.TextPayload != "recent" {
+		t.Fatalf("migrated log = %+v, want only the recent entry", got)
+	}
 	wantBuckets := []string{archive, loggingBucketName("projects/log-migration", loggingDefaultID)}
-	if len(got) != 1 || got[0].Entry.TextPayload != "recent" || !slices.Equal(got[0].Buckets, wantBuckets) {
-		t.Fatalf("migrated log = %+v, want the recent entry in %v", got, wantBuckets)
+	buckets := slices.Clone(got[0].Buckets)
+	slices.Sort(buckets)
+	if !slices.Equal(buckets, wantBuckets) {
+		t.Fatalf("migrated buckets = %v, want %v", buckets, wantBuckets)
 	}
 	if _, rows, err := sim.LegacyRows[[]LogEntry](srv.DB(), "logging_entries"); err != nil || len(rows) != 0 {
 		t.Fatalf("legacy log rows left: %d %v", len(rows), err)
