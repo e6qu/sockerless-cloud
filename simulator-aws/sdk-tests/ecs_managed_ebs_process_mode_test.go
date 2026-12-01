@@ -1,7 +1,6 @@
 package aws_sdk_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -63,11 +62,12 @@ func TestECS_ManagedEBSRunTaskProcessMode(t *testing.T) {
 			`"Principal":{"Service":"ecs.amazonaws.com"},"Action":"sts:AssumeRole"}]}`),
 	})
 	require.NoError(t, err)
-	allowed, err := json.Marshal(ecsVolumeInfrastructureActions)
+	const policyARN = "arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRolePolicyForVolumes"
+	policy, err := iamc.GetPolicy(ctx, &iam.GetPolicyInput{PolicyArn: aws.String(policyARN)})
 	require.NoError(t, err)
-	_, err = iamc.PutRolePolicy(ctx, &iam.PutRolePolicyInput{
-		RoleName: aws.String("managed-ebs-process"), PolicyName: aws.String("volumes"),
-		PolicyDocument: aws.String(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":` + string(allowed) + `,"Resource":"*"}]}`),
+	require.Equal(t, "v5", aws.ToString(policy.Policy.DefaultVersionId))
+	_, err = iamc.AttachRolePolicy(ctx, &iam.AttachRolePolicyInput{
+		RoleName: aws.String("managed-ebs-process"), PolicyArn: aws.String(policyARN),
 	})
 	require.NoError(t, err)
 

@@ -14,6 +14,13 @@ appended one indexed SQLite row per new sample and continued reading the old
 series without rewriting them. The real SQLite regression exercised concurrent
 appends, reads and listings across both layouts.
 
+## ECS-managed volume authorization
+
+An ECS workspace launch reached the infrastructure role and failed at
+`ec2:CreateVolume`. IAM exposed the published AWS-managed volume policy and
+evaluated its permissions. ECS supplied the service-managed tags on the
+volume it created, which let the same role clean up that task's volume.
+
 ## Simulator CI coverage
 
 The AWS browser checks exercised the visible authenticated account panel and

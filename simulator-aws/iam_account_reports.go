@@ -583,7 +583,7 @@ func iamPolicyDocsForArn(arn string) []iamPolicyDoc {
 	acct := iamArnAccount(arn)
 	var docs []iamPolicyDoc
 	addManaged := func(policyArn string) {
-		if p, ok := iamPolicies.Get(policyArn); ok {
+		if p, ok := iamReadPolicy(policyArn); ok {
 			if doc, err := parseIAMPolicy(p.PolicyDocument); err == nil {
 				docs = append(docs, doc)
 			}

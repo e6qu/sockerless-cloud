@@ -199,12 +199,19 @@ func ecsCreateManagedEBSVolume(ctx context.Context, actor awsActor, name string,
 	if managed.KmsKeyId != "" {
 		form.Set("KmsKeyId", managed.KmsKeyId)
 	}
-	if tags := ecsManagedEBSTags(managed.TagSpecifications); len(tags) > 0 {
-		form.Set("TagSpecification.1.ResourceType", "volume")
-		for i, tag := range tags {
-			form.Set(fmt.Sprintf("TagSpecification.1.Tag.%d.Key", i+1), tag.Key)
-			form.Set(fmt.Sprintf("TagSpecification.1.Tag.%d.Value", i+1), tag.Value)
+	tags := ecsManagedEBSTags(managed.TagSpecifications)
+	for _, tag := range tags {
+		if strings.EqualFold(tag.Key, "AmazonECSCreated") || strings.EqualFold(tag.Key, "AmazonECSManaged") {
+			return EC2Volume{}, &ecsRequestError{"InvalidParameterException", fmt.Sprintf("The tag key %q is reserved for Amazon ECS", tag.Key), http.StatusBadRequest}
 		}
+	}
+	// The AWS-managed infrastructure policy allows CreateVolume and DeleteVolume
+	// only for volumes carrying these service-applied tags.
+	tags = append(tags, EC2Tag{Key: "AmazonECSCreated", Value: actor.Source}, EC2Tag{Key: "AmazonECSManaged", Value: "true"})
+	form.Set("TagSpecification.1.ResourceType", "volume")
+	for i, tag := range tags {
+		form.Set(fmt.Sprintf("TagSpecification.1.Tag.%d.Key", i+1), tag.Key)
+		form.Set(fmt.Sprintf("TagSpecification.1.Tag.%d.Value", i+1), tag.Value)
 	}
 	status, body, err := awsCallQuery(ctx, actor, "ec2", "CreateVolume", "2016-11-15", form)
 	code, message := "", ""

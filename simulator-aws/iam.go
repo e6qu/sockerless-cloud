@@ -626,7 +626,7 @@ func handleIAMCreatePolicy(w http.ResponseWriter, r *http.Request) {
 
 func handleIAMGetPolicy(w http.ResponseWriter, r *http.Request) {
 	arn := r.FormValue("PolicyArn")
-	policy, ok := iamPolicies.Get(arn)
+	policy, ok := iamReadPolicy(arn)
 	if !ok {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Policy %s was not found.", arn), http.StatusNotFound)
 		return
@@ -672,13 +672,17 @@ func handleIAMListPolicies(w http.ResponseWriter, r *http.Request) {
 func handleIAMGetPolicyVersion(w http.ResponseWriter, r *http.Request) {
 	arn := r.FormValue("PolicyArn")
 	versionID := r.FormValue("VersionId")
-	policy, ok := iamPolicies.Get(arn)
+	policy, ok := iamReadPolicy(arn)
 	if !ok {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Policy %s was not found.", arn), http.StatusNotFound)
 		return
 	}
 	if versionID == "" {
 		versionID = policy.DefaultVersionId
+	}
+	if arn == iamECSVolumePolicyARN && versionID != policy.DefaultVersionId {
+		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Policy version %s was not found.", versionID), http.StatusNotFound)
+		return
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<GetPolicyVersionResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/">

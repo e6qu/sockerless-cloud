@@ -473,7 +473,7 @@ func iamPoliciesForPrincipal(principalArn string) []iamGrantingPolicy {
 	acct := iamArnAccount(principalArn)
 	var out []iamGrantingPolicy
 	addManaged := func(policyArn string) {
-		if mp, ok := iamPolicies.Get(policyArn); ok {
+		if mp, ok := iamReadPolicy(policyArn); ok {
 			if doc, err := parseIAMPolicy(mp.PolicyDocument); err == nil {
 				out = append(out, iamGrantingPolicy{doc: doc, name: mp.PolicyName, policyType: "MANAGED", arn: mp.Arn})
 			}
