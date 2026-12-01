@@ -14,8 +14,8 @@ panel retained the AWS principal and account ID alongside the Shauth identity.
 ## Cloud Logging startup migration
 
 Google Cloud Logging migrated retained entries after Cloud Resource Manager
-opened its project and folder stores. The migration routed each entry through
-the stored project hierarchy and finished before the simulator accepted
+opened its project and folder stores. It applied legacy sink exclusions before
+routing retained entries through the stored project hierarchy and finished before the simulator accepted
 requests. A startup test used persisted legacy rows and an organization sink
 to verify routing and retention across an upgrade.
 

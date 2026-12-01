@@ -233,12 +233,19 @@ func TestLoggingMigratesLegacyLogRowsAtStartup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const logName = "projects/log-migration/logs/app"
+	const scope = "projects/log-migration"
+	const logName = scope + "/logs/app"
 	now := time.Now().UTC()
 	legacy.Put(logName, []LogEntry{
 		{LogName: logName, InsertID: "1", Timestamp: now.Add(-time.Hour).Format(time.RFC3339), TextPayload: "recent"},
 		{LogName: logName, InsertID: "2", Timestamp: now.Add(-60 * 24 * time.Hour).Format(time.RFC3339), TextPayload: "expired"},
+		{LogName: logName, InsertID: "3", Timestamp: now.Add(-time.Hour).Format(time.RFC3339), TextPayload: "excluded"},
 	})
+	exclusions, err := sim.NewSQLiteStore[LoggingExclusion](db, "logging_exclusions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	exclusions.Put(scope+"/exclusions/filter-text", LoggingExclusion{Filter: `textPayload="excluded"`})
 	sim.MakeStore[CRMProject](db, "crm_projects").Put("log-migration", CRMProject{
 		Name: "projects/9876543210", ProjectId: "log-migration", Parent: "folders/42", State: "ACTIVE",
 	})
@@ -269,14 +276,21 @@ func TestLoggingMigratesLegacyLogRowsAtStartup(t *testing.T) {
 		}
 	})
 	got := logEntries.Values(logName)
-	if len(got) != 1 || got[0].Entry.TextPayload != "recent" {
-		t.Fatalf("migrated log = %+v, want only the recent entry", got)
+	wantBuckets := map[string][]string{
+		"recent":   {archive, loggingBucketName(scope, loggingDefaultID)},
+		"excluded": {archive},
 	}
-	wantBuckets := []string{archive, loggingBucketName("projects/log-migration", loggingDefaultID)}
-	buckets := slices.Clone(got[0].Buckets)
-	slices.Sort(buckets)
-	if !slices.Equal(buckets, wantBuckets) {
-		t.Fatalf("migrated buckets = %v, want %v", buckets, wantBuckets)
+	for _, entry := range got {
+		payload := entry.Entry.TextPayload
+		buckets := slices.Clone(entry.Buckets)
+		slices.Sort(buckets)
+		if want, ok := wantBuckets[payload]; !ok || !slices.Equal(buckets, want) {
+			t.Fatalf("migrated entry %q reached %v, want %v", payload, buckets, want)
+		}
+		delete(wantBuckets, payload)
+	}
+	if len(wantBuckets) != 0 {
+		t.Fatalf("missing migrated entries: %v", wantBuckets)
 	}
 	if _, rows, err := sim.LegacyRows[[]LogEntry](srv.DB(), "logging_entries"); err != nil || len(rows) != 0 {
 		t.Fatalf("legacy log rows left: %d %v", len(rows), err)

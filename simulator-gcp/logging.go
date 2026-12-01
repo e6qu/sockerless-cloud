@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -507,9 +506,6 @@ func registerCloudLogging(srv *sim.Server) {
 	srv.HandleFunc("DELETE /v2/projects/{project}/metrics/{metric}", handleDeleteLoggingMetric)
 
 	registerCloudLoggingAdmin(srv)
-	if err := loggingMigrateExclusions(srv.DB()); err != nil {
-		log.Fatalf("cloud logging: %v", err)
-	}
 	logStorageBatches = sim.MakeStore[loggingStorageBatch](srv.DB(), "logging_storage_batches")
 	kvstore.StartSweeper(srv, "cloud logging export to cloud storage", loggingStorageFlushInterval, func(now time.Time) { loggingFlushStorageExports(now) })
 	kvstore.StartSweeper(srv, "cloud logging retention sweep", loggingRetentionSweepInterval, func(now time.Time) { loggingSweepRetention(now) })

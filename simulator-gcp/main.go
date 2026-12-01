@@ -210,7 +210,10 @@ func buildSimulator(cfg sim.Config) (*sim.Server, error) {
 	registerCloudScheduler(srv)
 	registerCloudTasks(srv)
 	registerIAM(srv)
-	// Cloud Logging routes retained entries through the persisted CRM hierarchy.
+	// Cloud Logging resolves default sink settings and routes through the persisted CRM hierarchy.
+	if err := loggingMigrateExclusions(srv.DB()); err != nil {
+		return nil, fmt.Errorf("migrate cloud logging exclusions: %w", err)
+	}
 	if err := loggingMigrateEntries(srv.DB(), time.Now()); err != nil {
 		return nil, fmt.Errorf("migrate cloud logging entries: %w", err)
 	}
