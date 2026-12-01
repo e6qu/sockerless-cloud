@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.9.2](https://github.com/e6qu/sockerless-cloud/compare/v3.9.1...v3.9.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* restore GCP startup and AWS console sign-out ([#414](https://github.com/e6qu/sockerless-cloud/issues/414)) ([65328fe](https://github.com/e6qu/sockerless-cloud/commit/65328fe81f6407f7b912c06e1737ef660b10b939))
+
 ## [3.9.1](https://github.com/e6qu/sockerless-cloud/compare/v3.9.0...v3.9.1) (2026-11-29)
 
 
