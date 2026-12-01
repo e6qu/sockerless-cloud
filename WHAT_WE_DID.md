@@ -5,6 +5,13 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Simulator CI coverage
+
+The AWS browser checks exercised the visible authenticated account panel and
+its real sign-out button. The CloudWatch Logs shape check followed the dated
+Essentials read contract. The ElastiCache migration checks passed an explicit
+60-second duration to Redis WAIT, which uses milliseconds on the wire.
+
 ## AWS console account controls
 
 The AWS console exposed the signed-in operator on a keyboard-operable account

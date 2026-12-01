@@ -55,11 +55,20 @@ test.describe("Sign-in and federation", () => {
   test("signs the operator in and shows the federated principal and account in the account menu", async ({ page }) => {
     await page.goto("/ui/");
     await expect(page).toHaveURL(/\/ui\/$/);
-    const account = page.getByRole("button", { name: "Account menu: ConsoleOperator/console @ 1234-5678-9012" });
+    const session = await page.request.get("/auth/session");
+    expect(session.ok()).toBe(true);
+    const { name } = await session.json();
+    expect(name).toEqual(expect.any(String));
+    expect(name).not.toBe("");
+    const account = page.getByRole("button", { name: `Account details for ${name}` });
     await expect(account).toBeVisible();
+    await expect(account).toHaveAttribute("data-shauth-user", name);
     await account.click();
-    await expect(page.getByRole("menuitem", { name: /Account ID: 1234-5678-9012/ })).toBeVisible();
-    await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+    await expect(page.getByText("ConsoleOperator/console", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy account ID 1234-5678-9012" })).toBeVisible();
+    const signOut = page.getByRole("button", { name: "Sign out" });
+    await expect(signOut).toBeVisible();
+    await expect(signOut).toHaveAttribute("data-shauth-sign-out", "true");
   });
 
   test("lists the Regions DescribeRegions answers in the Region selector", async ({ page }) => {
@@ -94,7 +103,7 @@ test.describe("Console shell", () => {
   // breadcrumb bar paints over it and clicks land on the breadcrumbs.
   test("contains every header control within the header itself", async ({ page }) => {
     await page.goto("/ui/");
-    await expect(page.getByRole("button", { name: /^Account menu:/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Account details for / })).toBeVisible();
     const escaped = await page.evaluate(() => {
       const header = document.querySelector(".aws-header")!.getBoundingClientRect();
       return Array.from(document.querySelectorAll(".aws-header button, .aws-header a, .aws-header input"))
