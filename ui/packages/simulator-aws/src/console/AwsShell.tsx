@@ -384,9 +384,9 @@ export function ServicesMenu({ open, onClose }: { open: boolean; onClose: () => 
 
 function AwsAccountControl() {
   const { logoutEndpoint, session, caller } = useOperatorSession();
-  const name = session?.name;
-  if (!name || !logoutEndpoint) return null;
+  if (!session?.name || !logoutEndpoint) return null;
 
+  const name = session.name;
   const account = caller && formatAccountId(caller.account);
   return (
     <div className="aws-account-control">
@@ -402,7 +402,7 @@ function AwsAccountControl() {
             {caller && (
               <>
                 <div>{principalLabel(caller.arn)}</div>
-                <Button onClick={() => void navigator.clipboard?.writeText(caller.account)}>
+                <Button formAction="none" onClick={() => void navigator.clipboard?.writeText(caller.account)}>
                   Copy account ID {account}
                 </Button>
               </>
@@ -413,7 +413,7 @@ function AwsAccountControl() {
           </SpaceBetween>
         }
       >
-        <button type="button" className="aws-account-trigger" data-shauth-user={name}>
+        <button type="button" className="aws-account-trigger" data-shauth-user={name} aria-label={`Account details for ${name}`}>
           {name}
         </button>
       </Popover>
