@@ -470,7 +470,7 @@ func TestLogs_LogGroupShapeAndClass(t *testing.T) {
 	assert.Equal(t, int32(1), aws.ToInt32(g.MetricFilterCount))
 	assert.True(t, aws.ToBool(g.DeletionProtectionEnabled))
 	assert.Equal(t, cwlogtypes.DataProtectionStatusActivated, g.DataProtectionStatus)
-	assert.Equal(t, cwlogtypes.LogGroupClassInfrequentAccess, describe(essentials).LogGroupClass)
+	assert.Equal(t, essentialsReadClass(), describe(essentials).LogGroupClass)
 	classOnly, err := cw.DescribeLogGroups(ctx, &cloudwatchlogs.DescribeLogGroupsInput{
 		LogGroupNamePrefix: aws.String("/test/shape-"), LogGroupClass: cwlogtypes.LogGroupClassInfrequentAccess,
 	})

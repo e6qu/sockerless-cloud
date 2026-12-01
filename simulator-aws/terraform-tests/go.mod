@@ -7,19 +7,19 @@ require (
 	github.com/aws/aws-sdk-go-v2/credentials v1.21.5
 	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.14
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.92.4
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.69.2
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.0
 	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.2
 	github.com/aws/aws-sdk-go-v2/service/iam v1.68.2
 	github.com/aws/aws-sdk-go-v2/service/kinesis v1.58.2
 	github.com/aws/aws-sdk-go-v2/service/organizations v1.63.2
 	github.com/aws/aws-sdk-go-v2/service/rds v1.135.0
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.116.2
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.2
 	github.com/aws/aws-sdk-go-v2/service/sts v1.53.2
 	github.com/aws/smithy-go v1.28.11
-	github.com/go-sql-driver/mysql v1.10.1
-	github.com/jackc/pgx/v5 v5.12.0
-	github.com/redis/go-redis/v9 v9.23.0
+	github.com/go-sql-driver/mysql v1.11.0
+	github.com/jackc/pgx/v5 v5.13.0
+	github.com/redis/go-redis/v9 v9.24.1
 	github.com/stretchr/testify v1.12.1
 )
 

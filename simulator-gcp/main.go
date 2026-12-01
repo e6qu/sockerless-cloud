@@ -210,6 +210,13 @@ func buildSimulator(cfg sim.Config) (*sim.Server, error) {
 	registerCloudScheduler(srv)
 	registerCloudTasks(srv)
 	registerIAM(srv)
+	// Cloud Logging resolves default sink settings and routes through the persisted CRM hierarchy.
+	if err := loggingMigrateExclusions(srv.DB()); err != nil {
+		return nil, fmt.Errorf("migrate cloud logging exclusions: %w", err)
+	}
+	if err := loggingMigrateEntries(srv.DB(), time.Now()); err != nil {
+		return nil, fmt.Errorf("migrate cloud logging entries: %w", err)
+	}
 	if err := iamSeedBootstrapServiceAccount(); err != nil {
 		log.Fatalf("seed the bootstrap service account: %v", err)
 	}

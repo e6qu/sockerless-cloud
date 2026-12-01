@@ -5,6 +5,34 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Simulator CI coverage
+
+The AWS browser checks exercised the visible authenticated account panel and
+its real sign-out button. The CloudWatch Logs shape check followed the dated
+Essentials read contract. The ElastiCache migration checks passed an explicit
+60-second duration to Redis WAIT, which uses milliseconds on the wire.
+The sidecar and RDS plugin builds used the immutable local image ID of their
+restored bases to avoid registry quota failures. The Amplify freshness check
+used the published Smithy model for Branch after its Markdown URL returned 404.
+The signed runtime package check prefetched its pinned Alpine base with the
+shared registry retries before running the package installation controls.
+The browser jobs fetched the pinned passt packages from a dated Ubuntu
+snapshot after the live archive timed out. Both architecture hashes matched.
+
+## AWS console account controls
+
+The AWS console exposed the signed-in operator on a keyboard-operable account
+button and submitted sign-out through the real Shauth logout form. The account
+panel retained the AWS principal and account ID alongside the Shauth identity.
+
+## Cloud Logging startup migration
+
+Google Cloud Logging migrated retained entries after Cloud Resource Manager
+opened its project and folder stores. It applied legacy sink exclusions before
+routing retained entries through the stored project hierarchy and finished before the simulator accepted
+requests. A startup test used persisted legacy rows and an organization sink
+to verify routing and retention across an upgrade.
+
 ## Runtime security patches
 
 The simulator, sidecar and microVM-agent builders adopted Go 1.27.4. The

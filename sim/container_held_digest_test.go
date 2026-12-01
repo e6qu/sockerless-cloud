@@ -36,6 +36,21 @@ func TestADigestPinnedImageAnArchiveRestoredNeedsNoRegistry(t *testing.T) {
 	if err := pullImage(ctx, cli, pinned, "linux/"+runtime.GOARCH, ""); err != nil {
 		t.Fatalf("the restored image did not hold the pinned reference: %v", err)
 	}
+	built, _, err := EnsureEngineBuild(ctx, cli, EngineBuild{
+		Name:  "sockerless-sim-held-digest-test",
+		Bases: []string{pinned},
+		Context: func(string) (map[string][]byte, error) {
+			return map[string][]byte{
+				"Dockerfile": []byte("FROM " + pinned + " AS base\nLABEL sockerless.test.restored-digest=" + restored + "\n"),
+			}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("the builder did not use the locally restored digest: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = cli.ImageRemove(context.Background(), built, client.ImageRemoveOptions{})
+	})
 	id, _, err := createAndStartContainer(ctx, cli, ContainerConfig{
 		Name:         "sockerless-sim-held-digest-" + strings.ToLower(time.Now().Format("150405.000000000")[7:]),
 		Image:        pinned,

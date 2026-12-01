@@ -21,6 +21,34 @@
   z-index: 1002;
   background: var(--aws-header-bg);
 }
+.aws-navigation-row {
+  display: flex;
+  align-items: center;
+}
+.aws-navigation-main {
+  flex: 1;
+  min-inline-size: 0;
+}
+.aws-account-control {
+  padding-inline: 8px 16px;
+}
+.aws-account-trigger {
+  max-inline-size: min(12rem, 26vw);
+  padding: 6px 12px;
+  overflow: hidden;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--aws-header-fg);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.aws-account-trigger:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
 .aws-topnav-search {
   display: flex;
   align-items: center;

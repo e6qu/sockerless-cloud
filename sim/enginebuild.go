@@ -74,8 +74,28 @@ func EnsureEngineBuild(ctx context.Context, cli *client.Client, b EngineBuild) (
 	if _, err := cli.ImageInspect(ctx, image); err == nil {
 		return image, platform, nil
 	}
+	dockerfile := string(files["Dockerfile"])
 	for _, base := range b.Bases {
 		if err := PullImageOn(ctx, cli, base, platform); err != nil {
+			return "", "", fmt.Errorf("%s: %w", b.Name, err)
+		}
+		if digestTag(base) == "" {
+			continue
+		}
+		// A cache archive restores the pinned image by tag. Give the builder
+		// its local ID so it uses those bytes without resolving the digest again.
+		held, err := InspectHeldImage(ctx, cli, base)
+		if err != nil {
+			return "", "", fmt.Errorf("%s: inspect base %s: %w", b.Name, base, err)
+		}
+		from, local := "\nFROM "+base, "\nFROM "+held.ID
+		resolved := strings.NewReplacer(from+" ", local+" ", from+"\n", local+"\n").Replace("\n" + dockerfile + "\n")
+		dockerfile = resolved[1 : len(resolved)-1]
+	}
+	if dockerfile != string(files["Dockerfile"]) {
+		files["Dockerfile"] = []byte(dockerfile)
+		buildContext, _, err = packBuildContext(files)
+		if err != nil {
 			return "", "", fmt.Errorf("%s: %w", b.Name, err)
 		}
 	}

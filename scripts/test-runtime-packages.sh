@@ -3,10 +3,19 @@ set -euo pipefail
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 image=mirror.gcr.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 name="runtime-packages-$$"
-trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+work=$(mktemp -d)
+cleanup() {
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
 
-timeout --kill-after=5 240 docker run --rm --name "$name" --memory 512m --cpus 1 \
-  -v "$root/scripts:/qualification:ro" -i "$image" sh -eu <<'SH'
+# Warm the exact digest with the shared bounded registry retries. The local
+# tag follows the same digest naming convention as the CI image archive.
+timeout --kill-after=5 240 bash "$root/scripts/warm-base-images.sh" --load-only "$work/base.tar" "$image"
+local_image="${image%%:*}:sha256-${image##*@sha256:}"
+timeout --kill-after=5 240 docker run --pull never --rm --name "$name" --memory 512m --cpus 1 \
+  -v "$root/scripts:/qualification:ro" -i "$local_image" sh -eu <<'SH'
     installer=/qualification/install-runtime-packages.sh
     sh "$installer" /qualification/runtime-apks
     apk info -e wget libcrypto3 libssl3 zlib
