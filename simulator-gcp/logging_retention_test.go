@@ -220,34 +220,59 @@ func TestLogFilterLogIDAndSource(t *testing.T) {
 	}
 }
 
-// A log an earlier build stored whole loads after the upgrade with each entry
-// in the buckets its scope routes it to, and without the entries no bucket
-// would take.
-func TestLoggingMigratesLegacyLogRows(t *testing.T) {
-	db, err := sim.OpenDB(t.TempDir())
+func TestLoggingMigratesLegacyLogRowsAtStartup(t *testing.T) {
+	t.Setenv("SIM_RUNTIME", "process")
+	dir := t.TempDir()
+	db, err := sim.OpenDB(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = sim.CloseDB(db) })
-	useLoggingMemoryStores(t)
-	logEntries = loggingNewEntries(db)
+	t.Cleanup(func() { _ = db.Close() })
 	legacy, err := sim.NewSQLiteStore[[]LogEntry](db, "logging_entries")
 	if err != nil {
 		t.Fatal(err)
 	}
+	const logName = "projects/log-migration/logs/app"
 	now := time.Now().UTC()
-	legacy.Put("projects/m/logs/app", []LogEntry{
-		{LogName: "projects/m/logs/app", InsertID: "1", Timestamp: now.Add(-time.Hour).Format(time.RFC3339), TextPayload: "recent"},
-		{LogName: "projects/m/logs/app", InsertID: "2", Timestamp: now.Add(-60 * 24 * time.Hour).Format(time.RFC3339), TextPayload: "expired"},
+	legacy.Put(logName, []LogEntry{
+		{LogName: logName, InsertID: "1", Timestamp: now.Add(-time.Hour).Format(time.RFC3339), TextPayload: "recent"},
+		{LogName: logName, InsertID: "2", Timestamp: now.Add(-60 * 24 * time.Hour).Format(time.RFC3339), TextPayload: "expired"},
 	})
-	if err := loggingMigrateEntries(db, now); err != nil {
+	sim.MakeStore[CRMProject](db, "crm_projects").Put("log-migration", CRMProject{
+		Name: "projects/9876543210", ProjectId: "log-migration", Parent: "folders/42", State: "ACTIVE",
+	})
+	sim.MakeStore[CRMFolder](db, "crm_folders").Put("folders/42", CRMFolder{
+		Name: "folders/42", Parent: "organizations/43", State: "ACTIVE",
+	})
+	archive := loggingBucketName("organizations/43", "archive")
+	sim.MakeStore[LogBucket](db, "logging_buckets").Put(archive, LogBucket{
+		Name: archive, RetentionDays: 30, LifecycleState: "ACTIVE",
+	})
+	const sinkName = "organizations/43/sinks/aggregate"
+	sim.MakeStore[LoggingSink](db, "logging_sinks").Put(sinkName, LoggingSink{
+		Name: sinkName, Destination: "logging.googleapis.com/" + archive, IncludeChildren: true,
+	})
+	if err := sim.CloseDB(db); err != nil {
 		t.Fatal(err)
 	}
-	got := logEntries.Values("projects/m/logs/app")
-	if len(got) != 1 || got[0].Entry.TextPayload != "recent" || !slices.Equal(got[0].Buckets, []string{loggingBucketName("projects/m", loggingDefaultID)}) {
-		t.Fatalf("migrated log = %+v", got)
+
+	srv, err := buildSimulator(sim.Config{Provider: "gcp", ListenAddr: ":0", LogLevel: "error", Persist: true, DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, rows, err := sim.LegacyRows[[]LogEntry](db, "logging_entries"); err != nil || len(rows) != 0 {
+	t.Cleanup(func() {
+		srv.StopBackground()
+		bg.Await()
+		if err := sim.CloseDB(srv.DB()); err != nil {
+			t.Error(err)
+		}
+	})
+	got := logEntries.Values(logName)
+	wantBuckets := []string{archive, loggingBucketName("projects/log-migration", loggingDefaultID)}
+	if len(got) != 1 || got[0].Entry.TextPayload != "recent" || !slices.Equal(got[0].Buckets, wantBuckets) {
+		t.Fatalf("migrated log = %+v, want the recent entry in %v", got, wantBuckets)
+	}
+	if _, rows, err := sim.LegacyRows[[]LogEntry](srv.DB(), "logging_entries"); err != nil || len(rows) != 0 {
 		t.Fatalf("legacy log rows left: %d %v", len(rows), err)
 	}
 }

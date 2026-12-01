@@ -2,25 +2,9 @@
 
 ## Next
 
-- Finish CI for the simulator runtime patch in PR #412. The AWS Glue
-  handlers and conformance tests now use the released SDK and CLI fields for
-  assets, attachments, search, and the export configuration. The documented
-  custom asset type operations still have a signed HTTP test while the CLI
-  exercises the published DataSet type. The two AWS test modules now pin the
-  64 versions that cleared quarantine. The simulator matrices passed. Check
-  the Terraform registry retry in the dependency freshness rerun.
-  The Google Storage cache test covers disable and resume. The Azure CLI
-  test passes the discovered runtime identifier to app creation. The
-  ElastiCache cutover guide is pinned at its current published location.
-  The refreshed Glue model excluded two documented custom asset actions, which
-  the simulator continued to serve and exercise over signed HTTP. The new
-  evaluation-configuration and job-upgrade-analysis operations were recorded
-  in BUG-3996 pending their job and scheduling implementations.
-  The released Go SDK's CodeBuild, Cloud Map and ACM Private CA clients moved
-  to Smithy CBOR. Their signed routes used the same authorization, audit and
-  operations as JSON, including the IAM denial message. Each cloud's
-  specification check received its own bounded CI job after the serial check
-  timed out in the Google Cloud scan.
+- Release v3.9.1 included the simulator runtime patch and dependency
+  quarantine repairs. Publish and qualify the Google Cloud Logging startup
+  fix against existing simulator state before updating the Scaleway image pin.
 
 - **Elastic Load Balancing's recalled messages, the Gateway Load Balancer's
   unsourced details, and IPv6 in VPCs** (BUG-3554): source the refusals'

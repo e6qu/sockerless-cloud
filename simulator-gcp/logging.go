@@ -510,9 +510,6 @@ func registerCloudLogging(srv *sim.Server) {
 	if err := loggingMigrateExclusions(srv.DB()); err != nil {
 		log.Fatalf("cloud logging: %v", err)
 	}
-	if err := loggingMigrateEntries(srv.DB(), time.Now()); err != nil {
-		log.Fatalf("cloud logging: %v", err)
-	}
 	logStorageBatches = sim.MakeStore[loggingStorageBatch](srv.DB(), "logging_storage_batches")
 	kvstore.StartSweeper(srv, "cloud logging export to cloud storage", loggingStorageFlushInterval, func(now time.Time) { loggingFlushStorageExports(now) })
 	kvstore.StartSweeper(srv, "cloud logging retention sweep", loggingRetentionSweepInterval, func(now time.Time) { loggingSweepRetention(now) })

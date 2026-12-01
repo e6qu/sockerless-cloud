@@ -5,6 +5,14 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Cloud Logging startup migration
+
+Google Cloud Logging migrated retained entries after Cloud Resource Manager
+opened its project and folder stores. The migration routed each entry through
+the stored project hierarchy and finished before the simulator accepted
+requests. A startup test used persisted legacy rows and an organization sink
+to verify routing and retention across an upgrade.
+
 ## Runtime security patches
 
 The simulator, sidecar and microVM-agent builders adopted Go 1.27.4. The

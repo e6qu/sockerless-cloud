@@ -3,6 +3,11 @@
 The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
 `BUGS.md` the open bugs and `WHAT_WE_DID.md` the decisions behind the code.
 
+## Persistence
+
+- Google Cloud Logging migrated legacy rows after loading the Cloud Resource
+  Manager hierarchy, so retained entries reached the configured ancestor sinks.
+
 ## Layout
 
 - **Three installable simulators.** `simulator-aws/`, `simulator-gcp/` and
