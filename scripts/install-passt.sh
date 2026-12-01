@@ -2,23 +2,21 @@
 # install-passt.sh — install a pinned passt package, which provides pasta(1).
 #
 # The browser suites run Chromium in a network namespace of its own through
-# pasta (ui/packages/core/e2e/isolated-chromium.sh). The package comes straight
-# from the Ubuntu 24.04 archive pool and is checked against the SHA-256 the
-# archive's signed package index lists for it, so the install consults no
-# package index and no mirror's freshness.
+# pasta (ui/packages/core/e2e/isolated-chromium.sh). The dated Ubuntu archive
+# snapshot serves both architectures. Verify the SHA-256 from the signed
+# package index before installation.
 
 set -euo pipefail
 
 version=0.0~git20240220.1e6f92b-1
+pool=https://snapshot.ubuntu.com/ubuntu/20241201T000000Z/pool/universe/p/passt
 case "$(uname -m)" in
 	x86_64)
 		arch=amd64
-		pool=http://archive.ubuntu.com/ubuntu/pool/universe/p/passt
 		sha256=de07c44dcae84b58107cdf47e58f7d6ca2fdd466b193a10aea8a7115cf97bead
 		;;
 	aarch64)
 		arch=arm64
-		pool=http://ports.ubuntu.com/ubuntu-ports/pool/universe/p/passt
 		sha256=5aadbb0812a14865eaf5c76e4babc058d9650f0258706b1d8f20560c43b9943c
 		;;
 	*)
