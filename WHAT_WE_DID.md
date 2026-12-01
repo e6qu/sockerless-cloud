@@ -20,6 +20,8 @@ An ECS workspace launch reached the infrastructure role and failed at
 `ec2:CreateVolume`. IAM exposed the published AWS-managed volume policy and
 evaluated its permissions. ECS supplied the service-managed tags on the
 volume it created, which let the same role clean up that task's volume.
+The deferred snapshot restore fixture also exercised CreateTags and verified
+both ECS-managed tags after hydration.
 
 ## Simulator CI coverage
 

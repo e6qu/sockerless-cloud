@@ -88,7 +88,7 @@ func (s *cwMetricStore) read(query string, accept func(string, CWMetricDatum), a
 	if err != nil {
 		log.Fatalf("query CloudWatch metric datapoints: %v", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var key string
 		var value []byte
