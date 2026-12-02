@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.9.3](https://github.com/e6qu/sockerless-cloud/compare/v3.9.2...v3.9.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* append CloudWatch samples without rewriting history ([#416](https://github.com/e6qu/sockerless-cloud/issues/416)) ([fd731c3](https://github.com/e6qu/sockerless-cloud/commit/fd731c3be788a8f1d31ae0c557028f5c16506dfc))
+
 ## [3.9.2](https://github.com/e6qu/sockerless-cloud/compare/v3.9.1...v3.9.2) (2026-12-01)
 
 
