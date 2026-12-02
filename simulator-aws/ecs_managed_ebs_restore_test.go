@@ -26,7 +26,7 @@ func TestPrepareManagedEBSVolumesDefersSnapshotRestore(t *testing.T) {
 	server, _, _, err := buildSimulator(sim.Config{Provider: "aws", ListenAddr: ":0", LogLevel: "error"})
 	require.NoError(t, err)
 	t.Cleanup(server.StopBackground)
-	roleArn := putServiceRole(t, "volume-infrastructure", "ecs.amazonaws.com", "ec2:CreateVolume")
+	roleArn := putServiceRole(t, "volume-infrastructure", "ecs.amazonaws.com", "ec2:CreateVolume", "ec2:CreateTags")
 
 	snapshotPayload := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(snapshotPayload, "workspace.txt"), []byte("restored"), 0o644))
@@ -78,4 +78,6 @@ func TestPrepareManagedEBSVolumesDefersSnapshotRestore(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "in-use", volume.State, "the task holds the volume once it is hydrated")
 	require.Equal(t, "snap-defer", volume.SnapshotId)
+	require.Contains(t, volume.Tags, EC2Tag{Key: "AmazonECSCreated", Value: taskArn})
+	require.Contains(t, volume.Tags, EC2Tag{Key: "AmazonECSManaged", Value: "true"})
 }

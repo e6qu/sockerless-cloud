@@ -686,7 +686,7 @@ func handleIAMSimulatePrincipalPolicy(w http.ResponseWriter, r *http.Request) {
 		if ap.RoleName != roleName {
 			continue
 		}
-		if mp, ok := iamPolicies.Get(ap.PolicyArn); ok {
+		if mp, ok := iamReadPolicy(ap.PolicyArn); ok {
 			if doc, err := parseIAMPolicy(mp.PolicyDocument); err == nil {
 				docs = append(docs, doc)
 			}

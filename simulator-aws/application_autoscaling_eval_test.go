@@ -19,7 +19,7 @@ func appScalingTestStores(t *testing.T) {
 	appScalingPolicies = sim.MakeStore[AppScalingPolicy](nil, "app_scaling_policies")
 	appScalingActivities = sim.MakeStore[AppScalingActivity](nil, "app_scaling_activities")
 	cwAlarms = sim.MakeStore[CWAlarm](nil, "cw_alarms")
-	cwMetrics = sim.MakeStore[[]CWMetricDatum](nil, "cw_metrics")
+	cwMetrics = newCWMetricStore(nil)
 	cwMetricStreams = sim.MakeStore[CWMetricStream](nil, "cw_metric_streams")
 	ecsServices = sim.MakeStore[ECSService](nil, "ecs_services")
 	ecsGatewayRoutes = sim.MakeStore[ECSGatewayRoute](nil, "ecs_gateway_routes")
@@ -56,14 +56,12 @@ func appScalingTrackedService(t *testing.T, service string, desired int, configu
 func appScalingPutCPU(service string, value float64, minutes int, now time.Time) {
 	dims := []CWDimension{{Name: "ClusterName", Value: "tracking"}, {Name: "ServiceName", Value: service}}
 	key := metricsKey("AWS/ECS", "CPUUtilization", dims)
-	data, _ := cwMetrics.Get(key)
 	for minute := minutes - 1; minute >= 0; minute-- {
-		data = append(data, CWMetricDatum{
+		cwMetrics.Append(key, CWMetricDatum{
 			Namespace: "AWS/ECS", MetricName: "CPUUtilization", Dimensions: dims, Value: value,
 			Timestamp: float64(now.Add(-time.Duration(minute) * time.Minute).Unix()),
 		})
 	}
-	cwMetrics.Put(key, data)
 }
 
 func appScalingDesired(t *testing.T, service string) int {

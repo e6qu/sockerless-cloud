@@ -435,7 +435,7 @@ func iamPolicyDocsForUser(acct string, userName string) []iamPolicyDoc {
 		if ap.UserName != userName {
 			continue
 		}
-		if mp, ok := iamPolicies.Get(ap.PolicyArn); ok {
+		if mp, ok := iamReadPolicy(ap.PolicyArn); ok {
 			if doc, err := parseIAMPolicy(mp.PolicyDocument); err == nil {
 				docs = append(docs, doc)
 			}

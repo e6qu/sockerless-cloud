@@ -54,13 +54,13 @@ type CWDimension struct {
 }
 
 var (
-	cwMetrics    sim.Store[[]CWMetricDatum]
+	cwMetrics    *cwMetricStore
 	cwEvalLogger zerolog.Logger
 )
 
 func registerCloudWatchMetrics(srv *sim.Server, startBackgroundEvaluator bool) {
 	cwEvalLogger = srv.Logger()
-	cwMetrics = sim.MakeStore[[]CWMetricDatum](srv.DB(), "cw_metrics")
+	cwMetrics = newCWMetricStore(srv.DB())
 	cwAlarms = sim.MakeStore[CWAlarm](srv.DB(), "cw_alarms")
 	cwCompositeAlarms = sim.MakeStore[CWCompositeAlarm](srv.DB(), "cw_composite_alarms")
 	cwAlarmHistory = sim.MakeStore[[]CWAlarmHistoryItem](srv.DB(), "cw_alarm_history")

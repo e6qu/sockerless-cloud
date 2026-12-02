@@ -91,7 +91,7 @@ func iamPolicyDocsForRole(acct string, roleName string) []iamPolicyDoc {
 		if ap.RoleName != roleName {
 			continue
 		}
-		if mp, ok := iamPolicies.Get(ap.PolicyArn); ok {
+		if mp, ok := iamReadPolicy(ap.PolicyArn); ok {
 			if doc, err := parseIAMPolicy(mp.PolicyDocument); err == nil {
 				docs = append(docs, doc)
 			}
@@ -125,7 +125,7 @@ func iamRolePermissionBoundaryDocs(acct string, roleName string) []iamPolicyDoc 
 }
 
 func iamBoundaryPolicyDocs(policyArn string) []iamPolicyDoc {
-	mp, ok := iamPolicies.Get(policyArn)
+	mp, ok := iamReadPolicy(policyArn)
 	if !ok {
 		return nil
 	}
@@ -195,7 +195,7 @@ func iamPolicyDocsForGroup(acct string, groupName string) []iamPolicyDoc {
 		if ga.GroupName != groupName {
 			continue
 		}
-		if mp, ok := iamPolicies.Get(ga.PolicyArn); ok {
+		if mp, ok := iamReadPolicy(ga.PolicyArn); ok {
 			if doc, err := parseIAMPolicy(mp.PolicyDocument); err == nil {
 				docs = append(docs, doc)
 			}

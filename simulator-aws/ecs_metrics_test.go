@@ -46,7 +46,7 @@ func TestECSContainerCPUUnitsFromTwoReadings(t *testing.T) {
 // A minute's samples reach CloudWatch together once the minute has closed,
 // with the service's ClusterName and ServiceName.
 func TestECSServiceMetricsReportClosedMinutes(t *testing.T) {
-	cwMetrics = sim.MakeStore[[]CWMetricDatum](nil, "cw_metrics")
+	cwMetrics = newCWMetricStore(nil)
 	cwMetricStreams = sim.MakeStore[CWMetricStream](nil, "cw_metric_streams")
 	ecsServiceMetrics.samples = map[ecsServiceMetricKey][]float64{
 		{"prod", "web", "CPUUtilization", 100}: {40, 60},

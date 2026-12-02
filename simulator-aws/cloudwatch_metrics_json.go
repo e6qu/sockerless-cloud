@@ -33,7 +33,7 @@ func registerCloudWatchMetricsJSON(r *AWSRouter) {
 
 func cwStoreDatum(datum CWMetricDatum) {
 	key := metricsKey(datum.Namespace, datum.MetricName, datum.Dimensions)
-	cwMetrics.Upsert(key, func(existing *[]CWMetricDatum) { *existing = append(*existing, datum) })
+	cwMetrics.Append(key, datum)
 	cwDeliverMetricDatum(datum)
 }
 
