@@ -3,20 +3,20 @@ module github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests
 go 1.26.0
 
 require (
-	github.com/aws/aws-sdk-go-v2 v1.48.2
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.5
-	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.14
-	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.92.4
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.0
-	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.2
-	github.com/aws/aws-sdk-go-v2/service/iam v1.68.2
-	github.com/aws/aws-sdk-go-v2/service/kinesis v1.58.2
-	github.com/aws/aws-sdk-go-v2/service/organizations v1.63.2
-	github.com/aws/aws-sdk-go-v2/service/rds v1.135.0
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
-	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.2
-	github.com/aws/aws-sdk-go-v2/service/sts v1.53.2
-	github.com/aws/smithy-go v1.28.11
+	github.com/aws/aws-sdk-go-v2 v1.49.0
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.7
+	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.15
+	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.92.5
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.1
+	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.3
+	github.com/aws/aws-sdk-go-v2/service/iam v1.69.0
+	github.com/aws/aws-sdk-go-v2/service/kinesis v1.58.3
+	github.com/aws/aws-sdk-go-v2/service/organizations v1.63.3
+	github.com/aws/aws-sdk-go-v2/service/rds v1.136.0
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
+	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.3
+	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0
+	github.com/aws/smithy-go v1.28.13
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/redis/go-redis/v9 v9.24.1
@@ -26,13 +26,13 @@ require (
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.29 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.14 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.14 // indirect
-	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.14 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.15 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.15 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.15 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.15 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.14 // indirect
-	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.14 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.16 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.15 // indirect
+	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.15 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
