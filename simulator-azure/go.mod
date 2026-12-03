@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/Azure/go-amqp v1.7.0
 	github.com/containerd/errdefs v1.0.0
-	github.com/e6qu/sockerless-cloud/sim v0.0.0-20261201140446-a79ee304dbc3
+	github.com/e6qu/sockerless-cloud/sim v0.0.0-20261203053203-ad63dd032c01
 	github.com/e6qu/sockerless-cloud/ui-auth v0.0.0-20261110140248-04006bc8b098
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/google/uuid v1.6.0
@@ -75,13 +75,13 @@ require (
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2 // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/grpc v1.85.0 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 	modernc.org/libc v1.82.14 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.1 // indirect
-	modernc.org/sqlite v1.63.0 // indirect
+	modernc.org/sqlite v1.64.0 // indirect
 )
