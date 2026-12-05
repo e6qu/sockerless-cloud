@@ -107,8 +107,10 @@ check_repo_pinned() {
     # an archived AWS user guide's default branch deletes its pages.
     branch=""
     case "$repo" in *@*) branch="&sha=${repo#*@}" repo="${repo%@*}" ;; esac
-    latest="$(gh api "repos/$repo/commits?path=$srcpath$branch&per_page=1" --jq '.[0].sha' 2>/dev/null || echo "")"
-    if [ -z "$latest" ]; then
+    # gh prints a refusal's JSON body on stdout, so only a commit ID counts as
+    # an answer; anything else is an upstream the check could not read.
+    latest="$(gh api "repos/$repo/commits?path=$srcpath$branch&per_page=1" --jq '.[0].sha' 2>/dev/null)" || latest=""
+    if ! [[ "$latest" =~ ^[0-9a-f]{40}$ ]]; then
       echo "?     $file: cannot query upstream ($repo $srcpath)"
       fail=1
     elif [ "$latest" = "$pin" ]; then

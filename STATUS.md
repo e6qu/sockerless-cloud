@@ -58,7 +58,13 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   schemas and Amazon Security Lake mappings CloudWatch Logs' `parseToOCSF`
   writes, and the CLDR 39 data and JDK 17 sources its `dateTimeConverter`
   formats with; `specs/SIM_SURFACE_TABLES/` holds the per-operation tables.
-  The CI workflow checks and captures specification drift per provider.
+  The CI workflow checks and captures specification drift per provider, and
+  the daily refresh re-vendors each drifted row through the fetcher its
+  origin names (`scripts/refresh-drifted-specs.sh`): AWS SDK models, the
+  Service Reference, user-guide pages on GitHub and on docs.aws.amazon.com,
+  the CloudWatch captures, the transformer sources, Kudu sources, and single
+  source files through `scripts/fetch-github-source.sh`. A refused GitHub
+  answer is an upstream the check could not read, never drift.
 - **No built artifacts in git.** The console `dist/` directories are
   ignored; the network sidecar, the node agent and Amazon RDS's
   `AWSAuthenticationPlugin` are built on the container engine from embedded
@@ -247,8 +253,9 @@ Shared mechanisms, one package each:
   console's URLs under `/ui/` with `?project=`, filter-bar tables, full-page
   creates with Equivalent code, and operations waited on through each API's
   own wait.
-- **Azure** keeps its earlier portal shell; its rebuild on the Azure portal's
-  patterns follows (`DO_NEXT.md`).
+- **Azure** follows the Azure portal: its top bar with Notifications,
+  Settings, Help + support and the account card, browse and resource blades,
+  and create wizards.
 - **Browser suites** (Playwright, one per console) sign their operator in the
   way a deployment does: simulator-azure's Microsoft Entra ID is the OpenID
   Connect issuer, federated into AWS through `AssumeRoleWithWebIdentity` and
@@ -352,6 +359,6 @@ with consoles embedded (linux and darwin, amd64 and arm64), the console
 bundles and the per-architecture images composed into an unsuffixed OCI index,
 then reconciles them (`scripts/verify-release-complete.sh`). Release images
 are immortal; the per-commit image stream is pruned. Go consumers pin the
-release commit. Release v3.9.0 passed reconciliation with all 30 assets and all three
-multi-architecture image indexes; release-please runs with the Actions token
+release commit. Every release from v3.9.0 to v3.9.3 passed reconciliation with
+all 30 assets and all three multi-architecture image indexes; release-please runs with the Actions token
 until the owner installs a GitHub App for it (BUG-3465).

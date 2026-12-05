@@ -19,8 +19,9 @@
   by service, each with its SDK, CLI and Terraform tests.
 
 - **M1 of `PLAN.md`: the App token**
-  (BUG-3465). Release v3.9.0 passed `scripts/verify-release-complete.sh` with
-  all 30 assets and three multi-architecture indexes. The owner creates a
+  (BUG-3465). Releases v3.9.0 to v3.9.3 passed
+  `scripts/verify-release-complete.sh` with all 30 assets and three
+  multi-architecture indexes. The owner creates a
   GitHub App with contents, pull-requests and workflows permissions, stores
   its ID and private key as Actions secrets, and release-please runs with its
   installation token.

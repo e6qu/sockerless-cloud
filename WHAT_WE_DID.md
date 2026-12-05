@@ -5,6 +5,25 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Specification refresh by origin
+
+The daily specification refresh failed on every run from late November. It
+sent every row of the AWS `SOURCES.md` table to `fetch-aws-spec.sh` as an SDK
+model, and stopped at the first user-guide page, while the vendored AWS corpus
+had grown to user-guide pages, docs.aws.amazon.com pages, CloudWatch captures,
+OCSF dossiers and single source files of AWS's own clients. Azure's Kudu
+sources would have reached `fetch-azure-spec.sh` the same way. The refresh
+chose each row's fetcher by the origin the row names, re-ran a fetcher that
+vendors a family of rows once, and refreshed the hand-vendored source files
+through `scripts/fetch-github-source.sh`; an origin with no fetcher failed the
+run by name. A fetcher that failed recorded the failure and the other drifted
+rows still refreshed, where `set -e` had ended the run at the first.
+
+The freshness check took whatever `gh api` printed as the upstream commit, and
+gh prints a refusal's JSON body on stdout, so a 403 or a rate limit read as
+drift on every row. Only a 40-hex commit ID counts as an answer; anything else
+is an upstream the check could not read.
+
 ## CloudWatch metric persistence
 
 Persisting NAT and API usage metrics read and rewrote every sample in each
