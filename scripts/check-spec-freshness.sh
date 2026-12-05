@@ -35,6 +35,9 @@ fetch() {
 }
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/learn-commit.sh
+source "$ROOT/scripts/lib/learn-commit.sh"
 BASELINE=""
 if [ "${1:-}" = "--baseline" ]; then
   BASELINE="${2:?--baseline needs a git ref}"
@@ -227,7 +230,7 @@ check_azure_learn_pages() {
       rm -f "$page"
       continue
     fi
-    live="commit$(sed -n 's/^git_commit_id: *\([0-9a-f]\{40\}\) *$/\1/p' "$page" | head -1)"
+    live="commit$(learn_commit_id "$page" "https://$host/$srcpath")"
     if [ "$live" = "commit" ]; then
       echo "?     $file: https://$host/$srcpath names no git_commit_id"
       fail=1

@@ -24,6 +24,15 @@ gh prints a refusal's JSON body on stdout, so a 403 or a rate limit read as
 drift on every row. Only a 40-hex commit ID counts as an answer; anything else
 is an upstream the check could not read.
 
+Microsoft Learn serves a page's Markdown in two shapes, one whose front
+matter names `git_commit_id` and a short one without it, and the check read
+"names no git_commit_id" for whichever pages got the short one that day. The
+HTML rendering names the commit in `<meta name="git_commit_id">` every time;
+`scripts/lib/learn-commit.sh` reads it there when the Markdown does not. The
+public MicrosoftDocs/azure-management-docs repository went away, and the
+Azure Container Registry pages vendored from it moved to their Learn pages at
+the same commits.
+
 ## CloudWatch metric persistence
 
 Persisting NAT and API usage metrics read and rewrote every sample in each
@@ -78,7 +87,11 @@ for AMD64 and ARM64, including OpenSSL 3.5.9-r1 and zlib 1.4-r0. Installation
 rejected changed hashes or publication dates and versions younger than
 24 hours. Both native architectures passed the package installation check.
 The manifests included wget's complete dependency closure, so APK resolved
-no floating package versions during an image build. Linux build constraints
+no floating package versions during an image build. The installer once sent
+wget's errors into the headers file it parses and tried each package once, so
+a dropped CDN request failed CI's runtime package check with a bare exit 1; it
+retries a download in four bounded attempts and prints wget's error when the
+last one fails, and every refusal names its reason. Linux build constraints
 kept the guest-init and network sidecar executables and their kernel tests
 out of Darwin package loads;
 the Linux suites continued to build and exercise them.

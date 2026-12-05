@@ -28,7 +28,11 @@ timeout --kill-after=5 240 docker run --pull never --rm --name "$name" --memory 
         echo "Invalid package manifest was accepted: $1" >&2
         exit 1
       fi
-      grep -F "$2" /tmp/rejection.log >/dev/null
+      grep -F "$2" /tmp/rejection.log >/dev/null || {
+        echo "The $1 control refused the manifest without saying '$2':" >&2
+        cat /tmp/rejection.log >&2
+        exit 1
+      }
     }
     head -n 1 "$original" | awk -v now="$(date +%s)" "{\$2=now; print}" > "$target"
     reject quarantine "inside the 24-hour quarantine"
