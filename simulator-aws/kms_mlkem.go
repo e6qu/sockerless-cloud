@@ -89,8 +89,8 @@ func kmsMLKEMKey(w http.ResponseWriter, r *http.Request, keyIdRef, algorithm str
 		return KMSKey{}, false
 	}
 	key, _ := kmsKeys.Get(keyId)
-	if !kmsIsUsable(key) {
-		kmsCryptoDisabledError(w, kmsKeyArn(keyId))
+	if reqErr := kmsKeyStateError(keyId, key); reqErr != nil {
+		reqErr.write(w)
 		return KMSKey{}, false
 	}
 	if key.KeyUsage != "ENCAPSULATE_DECAPSULATE" || !kmsIsMLKEMSpec(key.Spec) {

@@ -2,6 +2,7 @@ package azure_sdk_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azsecrets"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
@@ -194,4 +195,33 @@ func TestKeyVault_State_SoftDeleteRoundTrip(t *testing.T) {
 	// GET via /deletedsecrets/{name} now 404s — purged.
 	_, err = c.GetDeletedSecret(ctx, "doomed", nil)
 	require.Error(t, err, "GetDeletedSecret after Purge must 404")
+}
+
+// A deleted secret's ScheduledPurgeDate falls the vault's
+// softDeleteRetentionInDays after its DeletedDate.
+func TestKeyVault_State_ScheduledPurgeDateHonoursVaultRetention(t *testing.T) {
+	t.Parallel()
+	rg := "kv-state-retention-rg"
+	vault := uniquename.Alnum("kvretention")
+	createKVViaARMWith(t, rg, vault, map[string]any{"softDeleteRetentionInDays": 7})
+
+	c, err := azsecrets.NewClient(kvVaultURL(vault), &clientCredential{},
+		&azsecrets.ClientOptions{
+			ClientOptions:                        kvClientOptions(),
+			DisableChallengeResourceVerification: true,
+		})
+	require.NoError(t, err)
+	_, err = c.SetSecret(ctx, "short-lived", azsecrets.SetSecretParameters{Value: stringPtr("v")}, nil)
+	require.NoError(t, err)
+
+	del, err := c.DeleteSecret(ctx, "short-lived", nil)
+	require.NoError(t, err)
+	require.NotNil(t, del.DeletedDate)
+	require.NotNil(t, del.ScheduledPurgeDate)
+	assert.Equal(t, del.DeletedDate.AddDate(0, 0, 7), *del.ScheduledPurgeDate)
+
+	got, err := c.GetDeletedSecret(ctx, "short-lived", nil)
+	require.NoError(t, err)
+	require.NotNil(t, got.ScheduledPurgeDate)
+	assert.WithinDuration(t, time.Now().AddDate(0, 0, 7), *got.ScheduledPurgeDate, time.Minute)
 }

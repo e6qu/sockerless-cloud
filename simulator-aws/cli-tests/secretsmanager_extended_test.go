@@ -88,6 +88,10 @@ func TestSecretsManagerCLI_DeleteRestore(t *testing.T) {
 	name := smCLIName("cli-restore")
 	smCLICreate(t, name, "v1")
 
+	out := runCLIExpectError(t, awsCLI("secretsmanager", "delete-secret",
+		"--secret-id", name, "--recovery-window-in-days", "31"))
+	assert.Contains(t, out, "InvalidParameterException", "the recovery window runs 7 to 30 days")
+
 	delOut := runCLI(t, awsCLI("secretsmanager", "delete-secret",
 		"--secret-id", name,
 		"--recovery-window-in-days", "7",

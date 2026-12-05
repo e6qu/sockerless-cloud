@@ -277,6 +277,7 @@ func registerCloudKMS(srv *sim.Server) {
 	kmsHsmInstances = sim.MakeStore[kmsSingleTenantHsmInstance](srv.DB(), "kms_hsm_instances")
 	kmsHsmProposals = sim.MakeStore[kmsHsmProposal](srv.DB(), "kms_hsm_proposals")
 	kmsRetiredResources = sim.MakeStore[kmsRetiredResource](srv.DB(), "kms_retired_resources")
+	registerKMSDestructions(srv)
 
 	srv.HandleFunc("POST /v1/projects/{project}/locations/{location}/keyRings", func(w http.ResponseWriter, r *http.Request) {
 		project := sim.PathParam(r, "project")
@@ -553,10 +554,8 @@ func registerCloudKMS(srv *sim.Server) {
 		}
 		prefix := keyName + "/cryptoKeyVersions/"
 		var all []kmsCryptoKeyVersion
-		for _, v := range kmsCryptoKeyVersions.List() {
-			if strings.HasPrefix(v.Name, prefix) {
-				all = append(all, kmsVersionSettled(v))
-			}
+		for _, keyed := range kmsCryptoKeyVersions.ListPrefix(prefix) {
+			all = append(all, keyed.Item)
 		}
 		sort.Slice(all, func(i, j int) bool { return kmsVersionLess(all[i].Name, all[j].Name) })
 		page, next, ok := paginateList(w, r, all, gcpAscNumber(func(v kmsCryptoKeyVersion) string { return v.Name[strings.LastIndex(v.Name, "/")+1:] }))
@@ -705,17 +704,14 @@ func registerCloudKMS(srv *sim.Server) {
 				GCPErrorf(w, http.StatusBadRequest, "FAILED_PRECONDITION", "CryptoKeyVersion %s is already %s", name, v.State)
 				return
 			}
-			v.State = "DESTROY_SCHEDULED"
-			v.DestroyTime = time.Now().UTC().Add(kmsDestroyDelayFor(kmsCryptoKeyName(r))).Format(time.RFC3339Nano)
+			kmsScheduleDestroy(&v, kmsCryptoKeyName(r))
 		case "restore":
 			if v.State != "DESTROY_SCHEDULED" {
 				GCPErrorf(w, http.StatusBadRequest, "FAILED_PRECONDITION", "CryptoKeyVersion %s is not DESTROY_SCHEDULED (state %s)", name, v.State)
 				return
 			}
-			v.State = "DISABLED"
-			v.DestroyTime = ""
+			kmsRestoreScheduled(&v)
 		}
-		kmsCryptoKeyVersions.Put(name, v)
 		sim.WriteJSON(w, http.StatusOK, v)
 	})
 
@@ -1430,39 +1426,15 @@ func kmsDestroyDelayFor(keyName string) time.Duration {
 	return time.Duration(seconds * float64(time.Second))
 }
 
-// kmsVersionSettled moves a DESTROY_SCHEDULED version whose DestroyTime has
-// passed to DESTROYED and drops its material. Deriving the transition from
-// DestroyTime instead of a timer keeps it correct across restarts.
-func kmsVersionSettled(v kmsCryptoKeyVersion) kmsCryptoKeyVersion {
-	if v.State != "DESTROY_SCHEDULED" || v.DestroyTime == "" {
-		return v
-	}
-	due, err := time.Parse(time.RFC3339, v.DestroyTime)
-	if err != nil || time.Now().UTC().Before(due) {
-		return v
-	}
-	v.State = "DESTROYED"
-	v.DestroyEventTime = v.DestroyTime
-	return v
-}
-
-// kmsGetCryptoKeyVersion reads a version with its scheduled destroy settled;
-// every read goes through it.
 func kmsGetCryptoKeyVersion(name string) (kmsCryptoKeyVersion, bool) {
-	v, ok := kmsCryptoKeyVersions.Get(name)
-	if !ok {
-		return v, false
-	}
-	return kmsVersionSettled(v), true
+	return kmsCryptoKeyVersions.Get(name)
 }
 
 func kmsCryptoKeyVersionsOf(keyName string) []kmsCryptoKeyVersion {
 	prefix := keyName + "/cryptoKeyVersions/"
 	var out []kmsCryptoKeyVersion
-	for _, v := range kmsCryptoKeyVersions.List() {
-		if strings.HasPrefix(v.Name, prefix) {
-			out = append(out, kmsVersionSettled(v))
-		}
+	for _, keyed := range kmsCryptoKeyVersions.ListPrefix(prefix) {
+		out = append(out, keyed.Item)
 	}
 	return out
 }

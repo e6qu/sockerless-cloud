@@ -50,6 +50,9 @@ func handleKMSCreateGrant(w http.ResponseWriter, r *http.Request) {
 		AWSErrorf(w, "NotFoundException", http.StatusBadRequest, "Key %q does not exist", req.KeyId)
 		return
 	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
+		return
+	}
 	if req.GranteePrincipal == "" {
 		AWSError(w, "ValidationException", "GranteePrincipal is required", http.StatusBadRequest)
 		return

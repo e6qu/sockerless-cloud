@@ -5,6 +5,39 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Time-bounded deletions in sim/deadline
+
+Azure Key Vault recorded a `scheduledPurgeDate` and never purged, an AWS KMS
+key stayed `PendingDeletion` past its `DeletionDate`, an AWS Secrets Manager
+secret outlived its recovery window, and Cloud Storage soft delete and Cloud
+KMS version destruction settled lazily when a read happened to look.
+`sim/deadline` now holds every such deadline.
+
+- **One queue, one timer.** A queue persists each key's due time in a
+  `sim.Store` under a key that sorts by time, and arms one `sim/bg` timer
+  for the earliest. `Start` re-arms from the store, so a deadline that passed
+  while the simulator was down settles at start.
+- **The record decides.** The settle callback receives the key and the due
+  time it was scheduled for and acts only if the record still awaits that
+  deadline, so a restore, a cancelled deletion or a rescheduled date that
+  raced the timer leaves the record alone.
+- **Records from before the queue.** A `sim.Migrate` step per service
+  enqueues the soft-deleted records already in a persisted database; an AWS
+  KMS key or Secrets Manager secret deleted without a recorded date waits
+  the default period from the upgrade.
+- **Due times are whole seconds.** The services report the date in seconds,
+  so the queue holds the same truncated instant the response carried and the
+  callback's comparison matches.
+- **Key states from the documentation.** A key pending deletion refuses
+  management operations with `KMSInvalidStateException` and cryptographic
+  ones with `DisabledException`, both "is pending deletion."
+  (`kms-key-state.md.gz`); a multi-Region primary with replicas waits in
+  `PendingReplicaDeletion` with no `DeletionDate` (`kms-deleting-keys.md.gz`).
+- **Coordinates in the environment.** Python reads `no_proxy` before
+  `NO_PROXY`, so a gcloud command routed to a regional host through
+  `HTTP_PROXY` clears both, or an inherited `no_proxy` naming loopback sends
+  it to a name nothing resolves.
+
 ## Asymmetric cryptography in sim/simkms
 
 AWS KMS, Cloud KMS and Azure Key Vault each carried their own key

@@ -67,7 +67,8 @@ func mhsmSoftDelete(sub, rg, name string, hsm ManagedHSM) {
 	if retention <= 0 {
 		retention = mhsmDefaultSoftDeleteDays
 	}
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Second)
+	kvPurges.Schedule(kvPurgeManagedHSM+deletedManagedHSMID(sub, hsm.Location, name), now.AddDate(0, 0, retention))
 	deletedManagedHSMs.Put(deletedManagedHSMID(sub, hsm.Location, name), DeletedManagedHSM{
 		ID:   deletedManagedHSMID(sub, hsm.Location, name),
 		Name: name,
@@ -85,6 +86,7 @@ func mhsmSoftDelete(sub, rg, name string, hsm ManagedHSM) {
 
 func registerManagedHSMTail(srv *sim.Server, armBase string) {
 	deletedManagedHSMs = sim.MakeStore[DeletedManagedHSM](srv.DB(), "keyvault_deleted_managed_hsms")
+	startKVPurges(srv)
 	mhsmPrivateLinks = sim.MakeStore[MHSMPrivateEndpointConnection](srv.DB(), "keyvault_mhsm_private_links")
 
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.KeyVault/deletedManagedHSMs",
@@ -128,6 +130,7 @@ func registerManagedHSMTail(srv *sim.Server, armBase string) {
 				return
 			}
 			deletedManagedHSMs.Delete(id)
+			kvCancelPurge(kvPurgeManagedHSM, id)
 			// 202 with a Location the client polls, the same documented LRO
 			// form the deleted-vault purge uses.
 			operationPath := armSubscriptionResourceID(sim.PathParam(r, "subscriptionId"), "Microsoft.KeyVault", "locations", sim.PathParam(r, "location"), "deletedManagedHSMs", sim.PathParam(r, "name"), "purge", "operation")

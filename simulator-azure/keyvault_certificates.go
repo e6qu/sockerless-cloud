@@ -607,9 +607,10 @@ func handleKVDeleteCertificate(w http.ResponseWriter, r *http.Request, vault, na
 	}
 	now := time.Now().Unix()
 	rec.DeletedAt = now
-	rec.ScheduledPurgeAt = now + 90*24*60*60
+	rec.ScheduledPurgeAt = kvScheduledPurgeAt(vault, now)
 	rec.RecoveryID = buildKVURL(r, vault, "deletedcertificates", name, "")
 	keyVaultCertificates.Put(keyVaultCertKey(vault, name), rec)
+	kvSchedulePurge(kvPurgeCertificate, keyVaultCertKey(vault, name), rec.ScheduledPurgeAt)
 	sim.WriteJSON(w, http.StatusOK, deletedCertificateBundle(rec))
 }
 
@@ -636,6 +637,7 @@ func handleKVPurgeDeletedCertificate(w http.ResponseWriter, r *http.Request, vau
 		return
 	}
 	keyVaultCertificates.Delete(keyVaultCertKey(vault, name))
+	kvCancelPurge(kvPurgeCertificate, keyVaultCertKey(vault, name))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -715,6 +717,7 @@ func handleKVRecoverDeletedCertificate(w http.ResponseWriter, r *http.Request, v
 	rec.ScheduledPurgeAt = 0
 	rec.RecoveryID = ""
 	keyVaultCertificates.Put(key, rec)
+	kvCancelPurge(kvPurgeCertificate, key)
 	latest, ok := rec.latest()
 	if !ok {
 		AzureErrorf(w, "CertificateNotFound", http.StatusNotFound,

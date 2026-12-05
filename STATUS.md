@@ -91,7 +91,7 @@ Shared mechanisms, one package each:
 | Runs and functions | `jobrun` (executions of N tasks with parallelism, retries, timeouts, cancellation and restart recovery), `funcrt` (execution-environment pools, concurrency limits, provisioned environments and event-source pollers) |
 | Storage and data | `blobstore`, `sparse`, `kvstore`, `listq` (offset, key and multi-column pages, filters, ordering), `logstore`, `dbengine` with `pgwire` and `mysqlwire` |
 | Identity and keys | `simjwt`, `oidcfed`, `simkms`, registry authentication (`ociauth.go`) |
-| Plumbing | `bg` (counted background work), `archive`, `Server.Call` (in-process calls through the whole request chain), `Wildcard` (the one `*` pattern matcher) |
+| Plumbing | `bg` (counted background work), `deadline` (persisted due times settled on one re-armed timer), `archive`, `Server.Call` (in-process calls through the whole request chain), `Wildcard` (the one `*` pattern matcher) |
 
 ## Services on the shared libraries
 
@@ -148,6 +148,14 @@ Shared mechanisms, one package each:
   RSAES-OAEP and SM2PKE encryption; Cloud KMS signs low-S on secp256k1;
   Key Vault keys on every JsonWebKeyCurveName sign with ES256, ES384, ES512
   and ES256K.
+- **`deadline`**: Azure Key Vault purges a deleted vault, Managed HSM, key,
+  secret or certificate at its `scheduledPurgeDate`, which follows the
+  vault's `softDeleteRetentionInDays`; AWS KMS deletes a key at its
+  `DeletionDate` with its aliases, grants and material, and refuses the
+  operations `kms-key-state.md.gz` lists for a key pending deletion; AWS
+  Secrets Manager deletes a secret when its recovery window ends; Cloud
+  Storage removes a soft-deleted object at its `hardDeleteTime`; Cloud KMS
+  destroys a version at its `destroyTime`.
 
 ## What the simulators serve
 

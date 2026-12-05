@@ -52,6 +52,10 @@ type KMSKey struct {
 	// The last successful cryptographic operation, for GetKeyLastUsage; empty until first use.
 	LastUsedOperation string  `json:"LastUsedOperation,omitempty"`
 	LastUsedDate      float64 `json:"LastUsedDate,omitempty"`
+	// DeletionDate is set while the key is PendingDeletion;
+	// PendingDeletionWindowInDays while a primary is PendingReplicaDeletion.
+	DeletionDate                float64 `json:"DeletionDate,omitempty"`
+	PendingDeletionWindowInDays int32   `json:"PendingDeletionWindowInDays,omitempty"`
 }
 
 func kmsRecordUsage(keyId, operation string) {
@@ -131,6 +135,7 @@ func registerKMS(r *AWSRouter, srv *sim.Server) {
 	registerKMSCrypto(r, srv)
 	registerKMSCustomKeyStores(r, srv)
 	registerKMSMultiRegion(r, srv)
+	registerKMSDeletion(srv)
 }
 
 // kmsKeyMetadata builds KeyMetadata for CreateKey, DescribeKey and ReplicateKey,
@@ -167,6 +172,12 @@ func kmsKeyMetadata(key KMSKey) map[string]any {
 	}
 	if key.MultiRegion {
 		md["MultiRegionConfiguration"] = kmsMultiRegionConfig(key)
+	}
+	switch key.KeyState {
+	case "PendingDeletion":
+		md["DeletionDate"] = key.DeletionDate
+	case "PendingReplicaDeletion":
+		md["PendingDeletionWindowInDays"] = key.PendingDeletionWindowInDays
 	}
 	return md
 }
@@ -287,6 +298,9 @@ func handleKMSTagResource(w http.ResponseWriter, r *http.Request) {
 			"Key %q does not exist", req.KeyId)
 		return
 	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
+		return
+	}
 	kmsKeys.Update(keyId, func(k *KMSKey) {
 		k.Tags = mergeKMSTags(k.Tags, req.Tags)
 	})
@@ -306,6 +320,9 @@ func handleKMSUntagResource(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusBadRequest,
 			"Key %q does not exist", req.KeyId)
+		return
+	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
 	remove := make(map[string]bool, len(req.TagKeys))
@@ -391,6 +408,9 @@ func handleKMSEnableKeyRotation(w http.ResponseWriter, r *http.Request) {
 			"Key %q does not exist", req.KeyId)
 		return
 	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
+		return
+	}
 	period := kmsDefaultRotationPeriodDays
 	if req.RotationPeriodInDays != nil {
 		period = *req.RotationPeriodInDays
@@ -419,6 +439,9 @@ func handleKMSDisableKeyRotation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusBadRequest,
 			"Key %q does not exist", req.KeyId)
+		return
+	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
 	kmsKeys.Update(keyId, func(k *KMSKey) {
@@ -578,32 +601,6 @@ func handleKMSListKeys(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusOK, resp)
 }
 
-func handleKMSScheduleKeyDeletion(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		KeyId               string `json:"KeyId"`
-		PendingWindowInDays int32  `json:"PendingWindowInDays"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	keyId, ok := resolveKMSKey(req.KeyId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusBadRequest,
-			"Key %q does not exist", req.KeyId)
-		return
-	}
-	deletionDate := float64(time.Now().AddDate(0, 0, int(req.PendingWindowInDays)).Unix())
-	kmsKeys.Update(keyId, func(k *KMSKey) {
-		k.KeyState = "PendingDeletion"
-	})
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"KeyId":        keyId,
-		"DeletionDate": deletionDate,
-		"KeyState":     "PendingDeletion",
-	})
-}
-
 func handleKMSCreateAlias(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		AliasName   string `json:"AliasName"`
@@ -627,6 +624,9 @@ func handleKMSCreateAlias(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusBadRequest,
 			"TargetKeyId %q does not exist", req.TargetKeyId)
+		return
+	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
 	if _, exists := kmsAliases.Get(req.AliasName); exists {
@@ -738,6 +738,9 @@ func handleKMSEnableKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
+		return
+	}
 	kmsKeys.Update(keyId, func(k *KMSKey) { k.KeyState = "Enabled" })
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
@@ -754,33 +757,11 @@ func handleKMSDisableKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
+		return
+	}
 	kmsKeys.Update(keyId, func(k *KMSKey) { k.KeyState = "Disabled" })
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-// AWS KMS returns a key whose deletion is cancelled to Disabled.
-func handleKMSCancelKeyDeletion(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		KeyId string `json:"KeyId"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	keyId, ok := kmsResolveOr404(w, r, req.KeyId)
-	if !ok {
-		return
-	}
-	key, _ := kmsKeys.Get(keyId)
-	if key.KeyState != "PendingDeletion" {
-		AWSErrorf(w, "KMSInvalidStateException", http.StatusBadRequest,
-			"%s is not pending deletion.", kmsKeyArn(keyId))
-		return
-	}
-	kmsKeys.Update(keyId, func(k *KMSKey) { k.KeyState = "Disabled" })
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"KeyId": keyId,
-	})
 }
 
 func handleKMSUpdateKeyDescription(w http.ResponseWriter, r *http.Request) {
@@ -794,6 +775,9 @@ func handleKMSUpdateKeyDescription(w http.ResponseWriter, r *http.Request) {
 	}
 	keyId, ok := kmsResolveOr404(w, r, req.KeyId)
 	if !ok {
+		return
+	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
 	kmsKeys.Update(keyId, func(k *KMSKey) { k.Description = req.Description })
@@ -819,6 +803,9 @@ func handleKMSUpdateAlias(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusBadRequest,
 			"TargetKeyId %q does not exist", req.TargetKeyId)
+		return
+	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
 	kmsAliases.Put(req.AliasName, keyId)
@@ -917,6 +904,9 @@ func handleKMSRotateKeyOnDemand(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
+		return
+	}
 	kmsKeys.Update(keyId, func(k *KMSKey) {
 		k.Rotations = append(k.Rotations, KMSRotation{
 			KeyId:        keyId,
@@ -944,6 +934,9 @@ func handleKMSGetParametersForImport(w http.ResponseWriter, r *http.Request) {
 	}
 	keyId, ok := kmsResolveOr404(w, r, req.KeyId)
 	if !ok {
+		return
+	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)
@@ -1005,6 +998,9 @@ func handleKMSImportKeyMaterial(w http.ResponseWriter, r *http.Request) {
 	}
 	keyId, ok := kmsResolveOr404(w, r, req.KeyId)
 	if !ok {
+		return
+	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
 	if len(req.EncryptedKeyMaterial) == 0 {

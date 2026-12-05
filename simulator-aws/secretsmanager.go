@@ -6,11 +6,13 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/deadline"
 )
 
 // randIntn returns a uniform integer in [0, n) from crypto/rand.
@@ -152,6 +154,31 @@ type SMTag struct {
 
 var smSecrets sim.Store[SMSecret]
 
+// smDeletions holds the end of each scheduled deletion's recovery window, when
+// Secrets Manager deletes the secret and all of its versions (DeleteSecret in
+// secrets-manager.smithy.json.gz).
+var smDeletions *deadline.Queue
+
+const (
+	smDefaultRecoveryWindowInDays = 30
+	smMinRecoveryWindowInDays     = 7
+	smMaxRecoveryWindowInDays     = 30
+)
+
+func smSettleDeletion(name string, _ time.Time) {
+	if secret, ok := smSecrets.Get(name); ok && secret.DeletedDate != 0 {
+		smPurgeSecret(name)
+	}
+}
+
+func smPurgeSecret(name string) {
+	if secret, ok := smSecrets.Get(name); ok {
+		iamDeleteResourcePolicy(secret.ARN)
+	}
+	smSecrets.Delete(name)
+	smDeletions.Cancel(name)
+}
+
 func smArnForRegion(name, region string) string {
 	// Secrets Manager appends a random 6-character suffix to the secret name in its
 	// ARN; the simulator derives the suffix deterministically.
@@ -162,6 +189,21 @@ func smArnForRegion(name, region string) string {
 func registerSecretsManager(r *AWSRouter, srv *sim.Server) {
 	smSecrets = sim.MakeStore[SMSecret](srv.DB(), "sm_secrets")
 	smRecoverReplicas()
+	smDeletions = deadline.New(sim.MakeStore[deadline.Entry](srv.DB(), "sm_secret_deletions"), smSettleDeletion)
+	// An earlier build kept no recovery window; such a secret keeps the
+	// default window from its DeletedDate.
+	err := sim.Migrate(srv.DB(), "sm_secrets/deletion-deadlines", func() error {
+		for _, row := range smSecrets.ListPrefix("") {
+			if row.Item.DeletedDate != 0 {
+				smDeletions.Schedule(row.ID, time.Unix(int64(row.Item.DeletedDate), 0).AddDate(0, 0, smDefaultRecoveryWindowInDays))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		log.Fatalf("secrets manager: %v", err)
+	}
+	smDeletions.Start()
 
 	r.Register("secretsmanager.CreateSecret", handleSMCreateSecret)
 	r.Register("secretsmanager.GetSecretValue", handleSMGetSecretValue)
@@ -658,6 +700,17 @@ func handleSMDeleteSecret(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidRequestException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
+	if req.ForceDeleteWithoutRecovery && req.RecoveryWindowInDays != 0 {
+		AWSError(w, "InvalidParameterException",
+			"You can't use ForceDeleteWithoutRecovery in conjunction with RecoveryWindowInDays.", http.StatusBadRequest)
+		return
+	}
+	if req.RecoveryWindowInDays != 0 &&
+		(req.RecoveryWindowInDays < smMinRecoveryWindowInDays || req.RecoveryWindowInDays > smMaxRecoveryWindowInDays) {
+		AWSErrorf(w, "InvalidParameterException", http.StatusBadRequest,
+			"The RecoveryWindowInDays value must be between %d and %d (inclusive).", smMinRecoveryWindowInDays, smMaxRecoveryWindowInDays)
+		return
+	}
 	name, ok := resolveSecretKeyForRequest(r, req.SecretId)
 	if !ok {
 		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
@@ -679,9 +732,7 @@ func handleSMDeleteSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	if req.ForceDeleteWithoutRecovery {
-		// A forced delete removes the secret at once; DeletionDate is now.
-		iamDeleteResourcePolicy(secret.ARN)
-		smSecrets.Delete(name)
+		smPurgeSecret(name)
 		sim.WriteJSON(w, http.StatusOK, map[string]any{
 			"ARN":          secret.ARN,
 			"Name":         secret.Name,
@@ -689,17 +740,18 @@ func handleSMDeleteSecret(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// A scheduled delete keeps the secret, marked with DeletedDate, for a recovery
-	// window (default 30 days, 7 to 30) until RestoreSecret clears it or the window
-	// elapses; GetSecretValue refuses it meanwhile.
+	// A scheduled delete keeps the secret, marked with DeletedDate, until
+	// RestoreSecret clears it or the recovery window ends and smSettleDeletion
+	// deletes it; GetSecretValue refuses it meanwhile.
 	window := req.RecoveryWindowInDays
 	if window == 0 {
-		window = 30
+		window = smDefaultRecoveryWindowInDays
 	}
-	deletionDate := now.Add(time.Duration(window) * 24 * time.Hour)
+	deletionDate := now.Add(time.Duration(window) * 24 * time.Hour).Truncate(time.Second)
 	smUpdate(name, func(s *SMSecret) {
 		s.DeletedDate = float64(now.Unix())
 	})
+	smDeletions.Schedule(name, deletionDate)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"ARN":          secret.ARN,
 		"Name":         secret.Name,
@@ -1112,6 +1164,7 @@ func handleSMRestoreSecret(w http.ResponseWriter, r *http.Request) {
 	smUpdate(name, func(s *SMSecret) {
 		s.DeletedDate = 0
 	})
+	smDeletions.Cancel(name)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"ARN":  secret.ARN,
 		"Name": secret.Name,

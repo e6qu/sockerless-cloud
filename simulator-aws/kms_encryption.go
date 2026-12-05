@@ -94,9 +94,8 @@ func kmsEncryptionKey(keyIdRef, algorithm string) (string, KMSKey, *kmsRequestEr
 			"Key '" + keyIdRef + "' does not exist"}
 	}
 	key, _ := kmsKeys.Get(keyId)
-	if !kmsIsUsable(key) {
-		return "", KMSKey{}, &kmsRequestError{"DisabledException", http.StatusConflict,
-			kmsKeyArn(keyId) + " is disabled."}
+	if reqErr := kmsKeyStateError(keyId, key); reqErr != nil {
+		return "", KMSKey{}, reqErr
 	}
 	if key.KeyUsage != "ENCRYPT_DECRYPT" {
 		return "", KMSKey{}, &kmsRequestError{"InvalidKeyUsageException", http.StatusBadRequest,

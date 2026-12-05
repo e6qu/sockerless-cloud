@@ -100,7 +100,7 @@ change:
    whose event triggers are Eventarc on `sim/eventbus`. Closed BUG-3602;
    narrowed BUG-3603 to the sources whose services do not exist.
 
-The same pull request landed M3 items 1, 3, 4 and 13 and most of M4 (marked
+The same pull request landed M3 items 1, 3, 4, 5 and 13 and most of M4 (marked
 below), and rebuilt the AWS, Google Cloud and Azure consoles on their real
 consoles' patterns.
 
@@ -176,11 +176,14 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    Container Apps replicas and Cloud Run worker pools. BUG-3311 and BUG-3539
    stay open on their own causes: no source confirms the back-off for Cloud
    Run, and a replica's containers share one network-namespace owner.
-5. **Time-bounded soft delete** (medium–high, medium). One settle-at-deadline
-   mechanism for Azure Key Vault, AWS KMS pending deletion, AWS Secrets
-   Manager recovery windows, Cloud Storage soft delete, Cloud KMS version
-   destruction, Blob and Files soft delete and the EC2 Recycle Bin.
-   *Closes:* BUG-3606.
+5. **Time-bounded soft delete** — *landed* as `sim/deadline` for Azure Key
+   Vault, AWS KMS pending deletion, AWS Secrets Manager recovery windows,
+   Cloud Storage soft delete and Cloud KMS version destruction, closing
+   BUG-3606 (medium–high, medium). A persisted queue of due times, one
+   `sim/bg` timer armed for the earliest, settles each record when its window
+   ends and re-arms from the store after a restart. *Remaining:* Blob,
+   container and Files soft delete, the EC2 Recycle Bin and CloudTrail Lake
+   retention move onto it (BUG-4000).
 6. **Build runner** (medium–high, high). The step pipeline, workspace,
    registry credentials, push and cleanup shared by AWS CodeBuild, Cloud
    Build and Azure Container Registry Tasks (`codebuild.go`, `cloudbuild.go`,

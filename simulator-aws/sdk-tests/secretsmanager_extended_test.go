@@ -2,6 +2,7 @@ package aws_sdk_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -95,13 +96,25 @@ func TestSecretsManager_DeleteRestore(t *testing.T) {
 	name := uniquename.New("restore")
 	smCreate(t, c, name, "v1")
 
+	for _, input := range []*secretsmanager.DeleteSecretInput{
+		{SecretId: aws.String(name), RecoveryWindowInDays: aws.Int64(6)},
+		{SecretId: aws.String(name), RecoveryWindowInDays: aws.Int64(31)},
+		{SecretId: aws.String(name), RecoveryWindowInDays: aws.Int64(7), ForceDeleteWithoutRecovery: aws.Bool(true)},
+	} {
+		_, err := c.DeleteSecret(ctx, input)
+		var invalid *types.InvalidParameterException
+		require.ErrorAs(t, err, &invalid, "the recovery window runs 7 to 30 days and excludes a forced delete")
+	}
+
 	// Deleting with a recovery window makes the value unreadable.
+	requested := time.Now()
 	del, err := c.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
 		SecretId:             aws.String(name),
 		RecoveryWindowInDays: aws.Int64(7),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, del.DeletionDate)
+	assert.WithinDuration(t, requested.AddDate(0, 0, 7), *del.DeletionDate, 5*time.Second)
 
 	_, err = c.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 		SecretId: aws.String(name),

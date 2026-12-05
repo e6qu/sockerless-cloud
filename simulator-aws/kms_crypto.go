@@ -248,16 +248,9 @@ func kmsDecryptBytes(blob []byte) (keyId string, plaintext []byte, ok bool) {
 	return keyId, plaintext, ok
 }
 
-// Disabled and PendingDeletion keys reject cryptographic operations.
+// Only an Enabled key serves cryptographic operations.
 func kmsIsUsable(key KMSKey) bool {
 	return key.KeyState == "Enabled"
-}
-
-// kmsCryptoDisabledError returns the service-specific error real KMS emits
-// when a key is not in a valid state for the requested operation.
-func kmsCryptoDisabledError(w http.ResponseWriter, op string) {
-	AWSErrorf(w, "DisabledException", http.StatusConflict,
-		"%s is disabled.", op)
 }
 
 func kmsKeyPolicyArn(keyId string) string {
@@ -387,8 +380,8 @@ func handleKMSSign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)
-	if !kmsIsUsable(key) {
-		kmsCryptoDisabledError(w, kmsKeyArn(keyId))
+	if reqErr := kmsKeyStateError(keyId, key); reqErr != nil {
+		reqErr.write(w)
 		return
 	}
 	if !kmsIsAsymmetricSpec(key.Spec) || key.KeyUsage != "SIGN_VERIFY" {
@@ -440,6 +433,10 @@ func handleKMSVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)
+	if reqErr := kmsKeyStateError(keyId, key); reqErr != nil {
+		reqErr.write(w)
+		return
+	}
 	if !kmsIsAsymmetricSpec(key.Spec) || key.KeyUsage != "SIGN_VERIFY" {
 		AWSErrorf(w, "InvalidKeyUsageException", http.StatusBadRequest,
 			"%s key usage is %s, not SIGN_VERIFY.", kmsKeyArn(keyId), key.KeyUsage)
@@ -490,6 +487,9 @@ func handleKMSGetPublicKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)
+	if kmsRefusePendingDeletion(w, keyId, key) {
+		return
+	}
 	if !kmsIsAsymmetricSpec(key.Spec) && !kmsIsMLKEMSpec(key.Spec) {
 		AWSErrorf(w, "InvalidKeyUsageException", http.StatusBadRequest,
 			"%s is not an asymmetric key.", kmsKeyArn(keyId))
@@ -584,8 +584,8 @@ func handleKMSGenerateMac(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)
-	if !kmsIsUsable(key) {
-		kmsCryptoDisabledError(w, kmsKeyArn(keyId))
+	if reqErr := kmsKeyStateError(keyId, key); reqErr != nil {
+		reqErr.write(w)
 		return
 	}
 	if !kmsIsHMACSpec(key.Spec) || key.KeyUsage != "GENERATE_VERIFY_MAC" {
@@ -631,6 +631,10 @@ func handleKMSVerifyMac(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)
+	if reqErr := kmsKeyStateError(keyId, key); reqErr != nil {
+		reqErr.write(w)
+		return
+	}
 	if !kmsIsHMACSpec(key.Spec) || key.KeyUsage != "GENERATE_VERIFY_MAC" {
 		AWSErrorf(w, "InvalidKeyUsageException", http.StatusBadRequest,
 			"%s is not an HMAC key.", kmsKeyArn(keyId))
@@ -788,8 +792,8 @@ func handleKMSDeriveSharedSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)
-	if !kmsIsUsable(key) {
-		kmsCryptoDisabledError(w, kmsKeyArn(keyId))
+	if reqErr := kmsKeyStateError(keyId, key); reqErr != nil {
+		reqErr.write(w)
 		return
 	}
 	if _, isEC := kmsCurveFor(key.Spec); !isEC || key.KeyUsage != "KEY_AGREEMENT" {

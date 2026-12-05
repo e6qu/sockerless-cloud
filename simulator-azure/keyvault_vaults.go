@@ -151,8 +151,13 @@ func registerKeyVaultVaults(srv *sim.Server, armBase string) {
 		name := sim.PathParam(r, "name")
 		resourceID := armResourceID(sub, rg, "Microsoft.KeyVault", "vaults", name)
 		if v, ok := keyVaults.Get(resourceID); ok {
-			now := time.Now().UTC()
-			purgeAt := now.Add(90 * 24 * time.Hour)
+			now := time.Now().UTC().Truncate(time.Second)
+			retention := v.Properties.SoftDeleteRetentionInDays
+			if retention <= 0 {
+				retention = kvDefaultSoftDeleteRetentionInDays
+			}
+			purgeAt := now.AddDate(0, 0, retention)
+			kvPurges.Schedule(kvPurgeVault+deletedVaultID(sub, v.Location, name), purgeAt)
 			deletedVaults.Put(deletedVaultID(sub, v.Location, name), DeletedKeyVault{
 				ID:   deletedVaultID(sub, v.Location, name),
 				Name: name,
@@ -290,7 +295,9 @@ func registerKeyVaultVaults(srv *sim.Server, armBase string) {
 		sub := sim.PathParam(r, "subscriptionId")
 		location := sim.PathParam(r, "location")
 		name := sim.PathParam(r, "name")
-		deletedVaults.Delete(deletedVaultID(sub, location, name))
+		if v, ok := deletedVaults.Get(deletedVaultID(sub, location, name)); ok {
+			kvPurgeDeletedVault(v)
+		}
 		operationPath := armSubscriptionResourceID(sub, "Microsoft.KeyVault", "locations", location, "deletedVaults", name, "purge", "operation")
 		w.Header().Set("Location", azureRequestScheme(r)+"://"+r.Host+operationPath+"?api-version="+r.URL.Query().Get("api-version"))
 		w.WriteHeader(http.StatusAccepted)

@@ -415,9 +415,10 @@ func handleKVDeleteKey(w http.ResponseWriter, r *http.Request, vault, name strin
 	}
 	now := time.Now().Unix()
 	rec.DeletedAt = now
-	rec.ScheduledPurgeAt = now + 90*24*60*60
+	rec.ScheduledPurgeAt = kvScheduledPurgeAt(vault, now)
 	rec.RecoveryID = buildKVURL(r, vault, "deletedkeys", name, "")
 	keyVaultKeys.Put(keyVaultKeyKey(vault, name), rec)
+	kvSchedulePurge(kvPurgeKey, keyVaultKeyKey(vault, name), rec.ScheduledPurgeAt)
 	sim.WriteJSON(w, http.StatusOK, deletedKeyBundle(rec))
 }
 
@@ -444,6 +445,7 @@ func handleKVPurgeDeletedKey(w http.ResponseWriter, r *http.Request, vault, name
 		return
 	}
 	keyVaultKeys.Delete(keyVaultKeyKey(vault, name))
+	kvCancelPurge(kvPurgeKey, keyVaultKeyKey(vault, name))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -593,6 +595,7 @@ func handleKVRecoverDeletedKey(w http.ResponseWriter, r *http.Request, vault, na
 	rec.ScheduledPurgeAt = 0
 	rec.RecoveryID = ""
 	keyVaultKeys.Put(key, rec)
+	kvCancelPurge(kvPurgeKey, key)
 	latest, ok := rec.latest()
 	if !ok {
 		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
