@@ -301,6 +301,27 @@ func TestBlobSnapshotSoftDeleteAndUndeleteCLI(t *testing.T) {
 			"--file", filepath.Join(t.TempDir(), "gone.txt")))
 	assert.Contains(t, failure, "BlobNotFound")
 
+	// The deleted blob lists with the days left of the period set at its deletion.
+	out = runCLI(t, azStorageBlob("list", "--container-name", container, "--include", "d"))
+	var listed []struct {
+		Name       string `json:"name"`
+		Deleted    bool   `json:"deleted"`
+		Properties struct {
+			DeletedTime            string `json:"deletedTime"`
+			RemainingRetentionDays int    `json:"remainingRetentionDays"`
+		} `json:"properties"`
+	}
+	parseJSON(t, out, &listed)
+	var found bool
+	for _, b := range listed {
+		if b.Name == blobName && b.Deleted {
+			found = true
+			assert.NotEmpty(t, b.Properties.DeletedTime)
+			assert.Equal(t, 3, b.Properties.RemainingRetentionDays)
+		}
+	}
+	require.True(t, found, "list --include d must show the deleted blob: %s", out)
+
 	runCLI(t, azStorageBlob("undelete", "--container-name", container, "--name", blobName))
 	assert.Equal(t, "v2", downloadCLIBlob(t, container, blobName),
 		"undelete must restore the retained bytes")

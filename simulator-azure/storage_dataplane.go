@@ -158,6 +158,7 @@ func registerStorageDataPlane(srv *sim.Server) {
 	tableEntities = sim.MakeStore[TableEntity](srv.DB(), "table_entities")
 	registerFilesDataPlaneStores(srv)
 	registerQueuesDataPlaneStores(srv)
+	startStorageDeletions(srv)
 
 	srv.WrapHandler(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -388,18 +389,7 @@ func handleFilesDeleteShare(w http.ResponseWriter, r *http.Request, account, sha
 	if !filesRequireLease(w, r, account, share, "", "share") {
 		return
 	}
-	fileShareData.Delete(key)
-	deleteFileObjectProperties(account, share)
-	if err := filesDeleteShareContents(account, share); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if filesSoftDeleteRetentionDays(account) > 0 {
-		if err := filesSoftDeleteShare(account, share, data); err != nil {
-			writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-			return
-		}
-	} else if err := removeFileShareHostDir(account, share); err != nil {
+	if err := filesDeleteShare(account, share, data); err != nil {
 		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -455,10 +445,12 @@ func handleFilesGetShareProperties(w http.ResponseWriter, r *http.Request, accou
 // page.
 func handleFilesListShares(w http.ResponseWriter, r *http.Request, account string) {
 	type shareProperties struct {
-		LastModified string `xml:"Last-Modified"`
-		ETag         string `xml:"Etag"`
-		Quota        int    `xml:"Quota"`
-		AccessTier   string `xml:"AccessTier,omitempty"`
+		LastModified           string `xml:"Last-Modified"`
+		ETag                   string `xml:"Etag"`
+		Quota                  int    `xml:"Quota"`
+		DeletedTime            string `xml:"DeletedTime,omitempty"`
+		RemainingRetentionDays *int32 `xml:"RemainingRetentionDays,omitempty"`
+		AccessTier             string `xml:"AccessTier,omitempty"`
 	}
 	type shareEntry struct {
 		Name       string          `xml:"Name"`
@@ -533,14 +525,18 @@ func handleFilesListShares(w http.ResponseWriter, r *http.Request, account strin
 		}
 	}
 	if includeDeleted {
+		now := time.Now()
 		for _, deleted := range fileDeletedSharesUnder(account + "/") {
+			remaining := storageRemainingRetentionDays(deleted.Deleted, int32(deleted.RetentionDays), now)
 			candidates = append(candidates, shareEntry{
 				Name:    deleted.Share,
 				Deleted: true,
 				Version: deleted.Version,
 				Properties: shareProperties{
-					LastModified: deleted.Deleted,
-					Quota:        deleted.Quota,
+					LastModified:           deleted.Deleted,
+					Quota:                  deleted.Quota,
+					DeletedTime:            deleted.Deleted,
+					RemainingRetentionDays: &remaining,
 				},
 			})
 		}

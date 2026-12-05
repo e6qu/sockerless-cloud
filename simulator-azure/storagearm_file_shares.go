@@ -194,15 +194,18 @@ func upsertFileShareDataPlaneProjection(account, share string, quota int, metada
 	return nil
 }
 
-// deleteFileShareDataPlaneProjection removes the data-plane share an ARM delete
-// destroyed, along with its files.
+// deleteFileShareDataPlaneProjection deletes the data-plane share of a share
+// an ARM delete removed, under the account's share delete-retention policy as
+// Delete Share would.
 func deleteFileShareDataPlaneProjection(account, share string) error {
 	if !isStoragePathSegment(account) || !isStoragePathSegment(share) {
 		return fmt.Errorf("invalid storage account or share name")
 	}
-	fileShareData.Delete(fileShareKey(account, share))
-	deleteFileObjectProperties(account, share)
-	return removeFileShareHostDir(account, share)
+	data, ok := fileShareData.Get(fileShareKey(account, share))
+	if !ok {
+		return removeFileShareHostDir(account, share)
+	}
+	return filesDeleteShare(account, share, data)
 }
 
 // fileShareResourceIDForAccount builds the ARM resource ID of a share on an

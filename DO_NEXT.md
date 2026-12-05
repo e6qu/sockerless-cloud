@@ -47,9 +47,9 @@
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
 - **M3: the next shared libraries in ranked order** — the long-running
-  operation tracker, then the build runner; move Blob, container and Files
-  soft delete, the EC2 Recycle Bin and CloudTrail Lake retention onto
-  `sim/deadline` (BUG-4000).
+  operation tracker, then the build runner. Serve the Recycle Bin on
+  `sim/deadline` (BUG-4005) and the soft-delete details BUG-4006 to BUG-4008
+  list.
 - **Key services.** Serve Managed HSM symmetric key operations (BUG-3999),
   the `aws-cn` partition for SM2 (BUG-3997), real multi-Region KMS replicas
   (BUG-4001), and Key Vault's soft-delete rules: `createMode: recover`

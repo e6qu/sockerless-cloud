@@ -327,6 +327,11 @@ func storageRestoreBlob(blob BlobObject, restoreTo time.Time, ranges []struct {
 	if !storageRangeCovers(ranges, path) {
 		return false
 	}
+	// A soft-deleted container's blobs wait for Restore Container, which a
+	// restore to a point in time does not perform.
+	if _, live := blobContainersData.Get(blobContainerKey(blob.Account, blob.Container)); !live {
+		return false
+	}
 	if !blob.Deleted {
 		// A blob written after the instant being restored to did not exist
 		// then, so restoring to it removes the blob. Reporting a restore
@@ -356,8 +361,9 @@ func storageRestoreBlob(blob BlobObject, restoreTo time.Time, ranges []struct {
 	}
 	blob.Deleted = false
 	blob.DeletedTime = ""
-	blob.RemainingRetentionDays = 0
+	blob.RetentionDays = 0
 	putBlobObject(blob)
+	storageDeletions.Cancel(storageExpireBlob + blobObjectKeyOf(blob))
 	return true
 }
 

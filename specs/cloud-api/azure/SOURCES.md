@@ -188,3 +188,6 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `container-registry-webhook.md.gz` | `learn.microsoft.com` | `en-us/azure/container-registry/container-registry-webhook` | CC-BY-4.0 | `commit1b5de59f7ec6f2a027830e1656245823bc08aa4a` | 2026-12-05T14:20:28Z |
 | `container-registry-webhook-reference.md.gz` | `learn.microsoft.com` | `en-us/azure/container-registry/container-registry-webhook-reference` | CC-BY-4.0 | `commit22613c54b8eb12f0f869346a396070d8adc7b5ee` | 2026-12-05T14:20:28Z |
 | `container-registry-import-images.md.gz` | `learn.microsoft.com` | `en-us/azure/container-registry/container-registry-import-images` | CC-BY-4.0 | `commit53ef391f8b7fffa6df7fe0072dbb9062fb35a2c5` | 2026-12-05T14:20:29Z |
+| `storage-blob-soft-delete.md.gz` | `learn.microsoft.com` | `en-us/azure/storage/blobs/soft-delete-blob-overview` | CC-BY-4.0 | `commit0e760437c26f5e8693a40ed4344554540070850a` | 2026-12-05T20:39:32Z |
+| `storage-container-soft-delete.md.gz` | `learn.microsoft.com` | `en-us/azure/storage/blobs/soft-delete-container-overview` | CC-BY-4.0 | `commit0e760437c26f5e8693a40ed4344554540070850a` | 2026-12-05T20:39:32Z |
+| `storage-files-soft-delete.md.gz` | `learn.microsoft.com` | `en-us/azure/storage/files/storage-files-prevent-file-share-deletion` | CC-BY-4.0 | `commita8cb63811efc91b0376718adcc72740c70cfc558` | 2026-12-05T20:39:32Z |

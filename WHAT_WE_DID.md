@@ -33,6 +33,13 @@ KMS version destruction settled lazily when a read happened to look.
   ones with `DisabledException`, both "is pending deletion."
   (`kms-key-state.md.gz`); a multi-Region primary with replicas waits in
   `PendingReplicaDeletion` with no `DeletionDate` (`kms-deleting-keys.md.gz`).
+- **Azure Storage fixes the expiry at the deletion.** A soft-deleted blob,
+  container or share keeps the retention period in force when it was deleted
+  (`storage-blob-soft-delete.md.gz`, `storage-files-soft-delete.md.gz`), and
+  `RemainingRetentionDays` counts down from it, a part day as a whole one. A
+  soft-deleted container files its blobs under its own version, apart from a
+  new container of its name, and Restore Container moves them back; deletes
+  through Azure Resource Manager honour the same policies as the data plane.
 - **Coordinates in the environment.** Python reads `no_proxy` before
   `NO_PROXY`, so a gcloud command routed to a regional host through
   `HTTP_PROXY` clears both, or an inherited `no_proxy` naming loopback sends

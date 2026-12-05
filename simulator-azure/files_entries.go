@@ -1319,9 +1319,7 @@ func filesSoftDeleteRetentionDays(account string) int {
 		}
 		days, _ := policy["days"].(float64)
 		if days <= 0 {
-			// Azure's default retention when a policy is enabled without a
-			// day count.
-			return 7
+			return filesDefaultShareRetentionDays
 		}
 		return int(days)
 	}
@@ -1330,7 +1328,25 @@ func filesSoftDeleteRetentionDays(account string) int {
 
 // filesSoftDeleteShare moves a deleted share's contents into the account's
 // deleted-share root and records it so Restore Share can put it back.
-func filesSoftDeleteShare(account, share string, data FileShareData) error {
+// filesDeleteShare deletes a share, keeping it for the account's share
+// delete-retention period when one is in force.
+func filesDeleteShare(account, share string, data FileShareData) error {
+	fileShareData.Delete(fileShareKey(account, share))
+	deleteFileObjectProperties(account, share)
+	if err := filesDeleteShareContents(account, share); err != nil {
+		return err
+	}
+	if days := filesSoftDeleteRetentionDays(account); days > 0 {
+		return filesSoftDeleteShare(account, share, data, days)
+	}
+	return removeFileShareHostDir(account, share)
+}
+
+// filesDefaultShareRetentionDays is the retention period of a policy enabled
+// without a day count (storage-files-soft-delete.md.gz).
+const filesDefaultShareRetentionDays = 7
+
+func filesSoftDeleteShare(account, share string, data FileShareData, days int) error {
 	version := strconv.FormatInt(time.Now().UTC().UnixNano(), 10)
 	target := fileDeletedShareHostDir(account, share, version)
 	if err := os.MkdirAll(filepath.Dir(target), 0o777); err != nil {
@@ -1339,12 +1355,16 @@ func filesSoftDeleteShare(account, share string, data FileShareData) error {
 	if err := os.Rename(FileShareHostDir(account, share), target); err != nil {
 		return err
 	}
-	fileDeletedShares.Put(fileDeletedShareKey(account, share, version), FileDeletedShareData{
+	deleted := FileDeletedShareData{
 		Account: account, Share: share, Version: version,
-		Deleted:  time.Now().UTC().Format(http.TimeFormat),
-		Quota:    data.Quota,
-		Metadata: data.Metadata,
-		ACLs:     data.ACLs,
-	})
+		Deleted:       time.Now().UTC().Format(http.TimeFormat),
+		Quota:         data.Quota,
+		Metadata:      data.Metadata,
+		ACLs:          data.ACLs,
+		RetentionDays: days,
+	}
+	key := fileDeletedShareKey(account, share, version)
+	fileDeletedShares.Put(key, deleted)
+	filesScheduleShareExpiry(key, deleted)
 	return nil
 }

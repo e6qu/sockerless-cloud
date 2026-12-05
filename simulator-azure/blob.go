@@ -118,10 +118,11 @@ type BlobObject struct {
 	LegalHold                bool
 
 	// Deleted marks a soft-deleted blob, retained because the account's blob
-	// service properties declare a delete-retention policy.
-	Deleted                bool
-	DeletedTime            string
-	RemainingRetentionDays int32
+	// service properties declare a delete-retention policy. RetentionDays is the
+	// policy's period when the blob was deleted, which fixes its expiry.
+	Deleted       bool
+	DeletedTime   string
+	RetentionDays int32 `json:"RemainingRetentionDays"`
 
 	CopyID                  string
 	CopyStatus              string
@@ -146,9 +147,9 @@ type BlobContainerData struct {
 	Lease             BlobLease
 	SignedIdentifiers []BlobSignedIdentifier
 
-	Deleted                bool
-	DeletedTime            string
-	RemainingRetentionDays int32
+	Deleted       bool
+	DeletedTime   string
+	RetentionDays int32 `json:"RemainingRetentionDays"`
 }
 
 type BlobBlockData struct {
@@ -617,7 +618,13 @@ func blobContainerKey(account, container string) string {
 // every retained deleted row have to coexist; Azure distinguishes them by the
 // version Restore Container takes.
 func blobDeletedContainerKey(account, container, version string) string {
-	return account + "/" + container + "#deleted#" + version
+	return blobContainerKey(account, blobDeletedContainerLabel(container, version))
+}
+
+// blobDeletedContainerLabel is the container label a soft-deleted container's
+// blobs are filed under, apart from a live container of the same name.
+func blobDeletedContainerLabel(container, version string) string {
+	return container + "#deleted#" + version
 }
 func blobBlockKey(account, container, blob, blockID string) string {
 	return account + "/" + container + "/" + blob + "/" + blockID
@@ -928,15 +935,12 @@ func mirrorARMContainerToBlobPlane(account, container, publicAccess string, meta
 }
 
 // removeARMContainerFromBlobPlane deletes the data-plane side of a container
-// the Azure Resource Manager plane removed, with the blobs it held — deleting
-// a container deletes its contents.
+// the Azure Resource Manager plane removed, under the account's container
+// delete-retention policy as Delete Container would.
 func removeARMContainerFromBlobPlane(account, container string) {
-	for _, key := range blobKeysInContainer(account, container) {
-		if obj, ok := blobObjects.Get(key); ok {
-			deleteBlobSnapshot(obj.Account, obj.Container, obj.Name, obj.Snapshot)
-		}
+	if c, ok := blobContainersData.Get(blobContainerKey(account, container)); ok {
+		blobDeleteContainer(account, container, c)
 	}
-	blobContainersData.Delete(blobContainerKey(account, container))
 }
 
 func handleCreateContainer(w http.ResponseWriter, r *http.Request, account, container string) {
@@ -972,18 +976,25 @@ func handleDeleteContainer(w http.ResponseWriter, r *http.Request, account, cont
 	if !blobContainerWriteAllowed(w, r, c) {
 		return
 	}
-	blobContainersData.Delete(key)
+	blobDeleteContainer(account, container, c)
+	w.WriteHeader(http.StatusAccepted)
+}
 
-	// With a container delete-retention policy in force the container and its
-	// contents are retained for the policy's window and Restore Container brings
-	// them back; without one the delete is permanent.
+// blobDeleteContainer deletes a container. With a container delete-retention
+// policy in force the container and its contents are kept for the policy's
+// period and Restore Container brings them back; without one the delete is
+// permanent.
+func blobDeleteContainer(account, container string, c BlobContainerData) {
+	blobContainersData.Delete(blobContainerKey(account, container))
 	if days, soft := blobContainerSoftDeleteDays(account); soft {
 		c.Deleted = true
 		c.DeletedTime = blobNowHTTP()
-		c.RemainingRetentionDays = days
+		c.RetentionDays = days
 		c.Lease = BlobLease{}
-		blobContainersData.Put(blobDeletedContainerKey(account, container, c.Version), c)
-		w.WriteHeader(http.StatusAccepted)
+		deletedKey := blobDeletedContainerKey(account, container, c.Version)
+		blobContainersData.Put(deletedKey, c)
+		blobMoveContainerContents(account, container, blobDeletedContainerLabel(container, c.Version))
+		blobScheduleContainerExpiry(deletedKey, c)
 		return
 	}
 
@@ -999,7 +1010,6 @@ func handleDeleteContainer(w http.ResponseWriter, r *http.Request, account, cont
 			deleteBlobBlock(bl.Account, bl.Container, bl.Blob, bl.BlockID)
 		}
 	}
-	w.WriteHeader(http.StatusAccepted)
 }
 
 func handleGetContainer(w http.ResponseWriter, r *http.Request, account, container string) {
@@ -1118,7 +1128,7 @@ func handleListContainers(w http.ResponseWriter, r *http.Request, account string
 		}
 		if c.Deleted {
 			deleted := true
-			retention := c.RemainingRetentionDays
+			retention := storageRemainingRetentionDays(c.DeletedTime, c.RetentionDays, time.Now())
 			entry.Deleted = &deleted
 			entry.Version = c.Version
 			entry.Properties.DeletedTime = c.DeletedTime
@@ -1907,9 +1917,10 @@ func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container
 		if soft {
 			b.Deleted = true
 			b.DeletedTime = blobNowHTTP()
-			b.RemainingRetentionDays = days
+			b.RetentionDays = days
 			b.Lease = BlobLease{}
 			putBlobObject(b)
+			blobScheduleExpiry(b)
 			return
 		}
 		deleteBlobSnapshot(b.Account, b.Container, b.Name, b.Snapshot)

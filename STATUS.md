@@ -155,7 +155,9 @@ Shared mechanisms, one package each:
   operations `kms-key-state.md.gz` lists for a key pending deletion; AWS
   Secrets Manager deletes a secret when its recovery window ends; Cloud
   Storage removes a soft-deleted object at its `hardDeleteTime`; Cloud KMS
-  destroys a version at its `destroyTime`.
+  destroys a version at its `destroyTime`; Azure Storage deletes a
+  soft-deleted blob, snapshot, container or file share when the retention
+  period in force at its deletion ends, and reports the days left.
 
 ## What the simulators serve
 
