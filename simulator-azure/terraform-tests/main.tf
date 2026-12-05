@@ -1291,6 +1291,16 @@ resource "azurerm_key_vault_key" "az_kv_key" {
   depends_on = [azurerm_key_vault_access_policy.az_kv_policy]
 }
 
+resource "azurerm_key_vault_key" "az_kv_ec_key" {
+  name         = "tf-azrm-ec-key"
+  key_vault_id = azurerm_key_vault.az_kv.id
+  key_type     = "EC"
+  curve        = "P-256K"
+  key_opts     = ["sign", "verify"]
+
+  depends_on = [azurerm_key_vault_access_policy.az_kv_policy]
+}
+
 resource "azurerm_key_vault_certificate" "az_kv_cert" {
   name         = "tf-azrm-cert"
   key_vault_id = azurerm_key_vault.az_kv.id
@@ -1563,6 +1573,14 @@ output "azrm_key_vault_access_policy_id" {
 
 output "azrm_key_vault_key_id" {
   value = azurerm_key_vault_key.az_kv_key.id
+}
+
+output "azrm_key_vault_ec_key_curve" {
+  value = azurerm_key_vault_key.az_kv_ec_key.curve
+}
+
+output "azrm_key_vault_ec_key_x" {
+  value = azurerm_key_vault_key.az_kv_ec_key.x
 }
 
 output "azrm_key_vault_certificate_id" {

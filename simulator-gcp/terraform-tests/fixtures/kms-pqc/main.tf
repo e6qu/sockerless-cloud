@@ -58,6 +58,44 @@ data "google_kms_crypto_key_version" "ed25519" {
   crypto_key = google_kms_crypto_key.ed25519.id
 }
 
+resource "google_kms_crypto_key" "secp256k1" {
+  name     = "tf-secp256k1"
+  key_ring = google_kms_key_ring.pqc.id
+  purpose  = "ASYMMETRIC_SIGN"
+
+  version_template {
+    algorithm = "EC_SIGN_SECP256K1_SHA256"
+  }
+}
+
+data "google_kms_crypto_key_version" "secp256k1" {
+  crypto_key = google_kms_crypto_key.secp256k1.id
+}
+
+resource "google_kms_crypto_key" "ml_dsa" {
+  name     = "tf-ml-dsa-65"
+  key_ring = google_kms_key_ring.pqc.id
+  purpose  = "ASYMMETRIC_SIGN"
+
+  version_template {
+    algorithm = "PQ_SIGN_ML_DSA_65"
+  }
+}
+
+data "google_kms_crypto_key_version" "ml_dsa" {
+  crypto_key = google_kms_crypto_key.ml_dsa.id
+}
+
+resource "google_kms_crypto_key" "slh_dsa" {
+  name     = "tf-slh-dsa"
+  key_ring = google_kms_key_ring.pqc.id
+  purpose  = "ASYMMETRIC_SIGN"
+
+  version_template {
+    algorithm = "PQ_SIGN_SLH_DSA_SHA2_128S"
+  }
+}
+
 # Autokey provisions the key the handle names; the test enables Autokey on the
 # project before the apply.
 resource "google_kms_key_handle" "bucket" {
@@ -84,4 +122,20 @@ output "ed25519_public_key_algorithm" {
 
 output "key_handle_kms_key" {
   value = google_kms_key_handle.bucket.kms_key
+}
+
+output "secp256k1_public_key_pem" {
+  value = data.google_kms_crypto_key_version.secp256k1.public_key[0].pem
+}
+
+output "ml_dsa_public_key_pem" {
+  value = data.google_kms_crypto_key_version.ml_dsa.public_key[0].pem
+}
+
+output "ml_dsa_public_key_algorithm" {
+  value = data.google_kms_crypto_key_version.ml_dsa.public_key[0].algorithm
+}
+
+output "slh_dsa_algorithm" {
+  value = google_kms_crypto_key.slh_dsa.version_template[0].algorithm
 }

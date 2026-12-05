@@ -141,6 +141,13 @@ Shared mechanisms, one package each:
   keeps provisioned environments warm, and polls Amazon SQS and Amazon Kinesis
   Data Streams event sources. Azure Functions keeps its App Service site
   instance and Cloud Run functions stay Cloud Run services on `replicas`.
+- **`simkms`**: AWS KMS, Cloud KMS and Azure Key Vault generate, encode,
+  sign with, verify, encrypt under and agree keys through it: RSA, EC on
+  P-256, P-384, P-521, secp256k1 and SM2, Ed25519, ML-DSA and SLH-DSA. AWS
+  KMS binds an encryption context into symmetric ciphertext and serves
+  RSAES-OAEP and SM2PKE encryption; Cloud KMS signs low-S on secp256k1;
+  Key Vault keys on every JsonWebKeyCurveName sign with ES256, ES384, ES512
+  and ES256K.
 
 ## What the simulators serve
 

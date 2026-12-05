@@ -2,11 +2,9 @@ package main
 
 import (
 	"crypto"
-	"crypto/elliptic"
+	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -16,20 +14,61 @@ import (
 	"net/http"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simkms"
 )
 
-// ecCurveByJWKName maps JWK curve names (P-256, P-384, P-521) to
-// crypto/elliptic.Curve. Returns (nil, false) for unknown values.
-func ecCurveByJWKName(name string) (elliptic.Curve, bool) {
+// ecCurveByJWKName maps a JsonWebKeyCurveName to its curve.
+func ecCurveByJWKName(name string) (simkms.Curve, bool) {
 	switch name {
 	case "P-256":
-		return elliptic.P256(), true
+		return simkms.P256, true
 	case "P-384":
-		return elliptic.P384(), true
+		return simkms.P384, true
 	case "P-521":
-		return elliptic.P521(), true
+		return simkms.P521, true
+	case "P-256K":
+		return simkms.Secp256k1, true
 	}
-	return nil, false
+	return "", false
+}
+
+// kvECSignatureCurve is the curve and hash an ES* algorithm signs with (RFC
+// 7518 section 3.4; ES256K from the JsonWebKeySignatureAlgorithm enum).
+func kvECSignatureCurve(alg string) (simkms.Curve, crypto.Hash, bool) {
+	switch alg {
+	case "ES256":
+		return simkms.P256, crypto.SHA256, true
+	case "ES384":
+		return simkms.P384, crypto.SHA384, true
+	case "ES512":
+		return simkms.P521, crypto.SHA512, true
+	case "ES256K":
+		return simkms.Secp256k1, crypto.SHA256, true
+	}
+	return "", 0, false
+}
+
+// kvECPrivatePEM encodes an EC key version's private half as PKCS #8.
+func kvECPrivatePEM(key *ecdsa.PrivateKey) (string, error) {
+	der, err := simkms.MarshalPrivateKey(key)
+	if err != nil {
+		return "", err
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), nil
+}
+
+// kvECPublicJWK writes the JWK members of an EC public key, each coordinate
+// the full length of its curve's field (RFC 7518 section 6.2.1.2).
+func kvECPublicJWK(jwk map[string]any, curveName string, pub *ecdsa.PublicKey) error {
+	point, err := simkms.UncompressedPoint(pub)
+	if err != nil {
+		return err
+	}
+	size := (len(point) - 1) / 2
+	jwk["crv"] = curveName
+	jwk["x"] = base64.RawURLEncoding.EncodeToString(point[1 : 1+size])
+	jwk["y"] = base64.RawURLEncoding.EncodeToString(point[1+size:])
+	return nil
 }
 
 // handleKVGetRandomBytes answers GetRandomBytes (POST /rng): `count` bytes
@@ -85,6 +124,18 @@ func handleKVCryptoKey(w http.ResponseWriter, r *http.Request, vault, name, vers
 			"Version %q of key %q was not found.", version, name)
 		return
 	}
+	if ecKey, err := kvECPrivateKeyFromPEM(keyVersion.PrivateKeyPEM); err == nil {
+		switch operation {
+		case "sign":
+			handleKVECKeySign(w, r, keyVersion, ecKey)
+		case "verify":
+			handleKVECKeyVerify(w, r, &ecKey.PublicKey)
+		default:
+			AzureErrorf(w, "BadParameter", http.StatusBadRequest,
+				"Operation %s is not supported by an EC key.", operation)
+		}
+		return
+	}
 	privateKey, err := rsaPrivateKeyFromPEM(keyVersion.PrivateKeyPEM)
 	if err != nil {
 		AzureError(w, "NotImplemented",
@@ -109,6 +160,78 @@ func handleKVCryptoKey(w http.ResponseWriter, r *http.Request, vault, name, vers
 	}
 }
 
+// kvECDigest checks that alg is an ES* algorithm for key's curve and that
+// digest is as long as its hash.
+func kvECDigest(alg string, pub *ecdsa.PublicKey, digest []byte) error {
+	want, hash, ok := kvECSignatureCurve(alg)
+	if !ok {
+		return fmt.Errorf("unsupported signature algorithm %q", alg)
+	}
+	if got, _ := simkms.CurveOf(pub); got != want {
+		return fmt.Errorf("algorithm %s does not match the key's curve", alg)
+	}
+	if len(digest) != hash.Size() {
+		return fmt.Errorf("digest is %d bytes; %s takes a %d-byte digest", len(digest), alg, hash.Size())
+	}
+	return nil
+}
+
+// handleKVECKeySign signs a digest and returns the JWS signature r || s.
+func handleKVECKeySign(w http.ResponseWriter, r *http.Request, version kvKeyVersion, key *ecdsa.PrivateKey) {
+	var body struct {
+		Algorithm string `json:"alg"`
+		Value     string `json:"value"`
+	}
+	if err := azureReadRequiredJSON(r, &body); err != nil {
+		AzureError(w, "InvalidRequest", err.Error(), http.StatusBadRequest)
+		return
+	}
+	digest, err := decodeKVURLBytes(body.Value)
+	if err != nil {
+		AzureError(w, "BadParameter", "invalid value: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := kvECDigest(body.Algorithm, &key.PublicKey, digest); err != nil {
+		AzureError(w, "BadParameter", err.Error(), http.StatusBadRequest)
+		return
+	}
+	sig, err := simkms.SignECDSA(key, digest, simkms.ECDSASignature{Raw: true})
+	if err != nil {
+		AzureError(w, "InternalServerError", "signing failed: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeKVOperationResult(w, version.ID, sig)
+}
+
+func handleKVECKeyVerify(w http.ResponseWriter, r *http.Request, pub *ecdsa.PublicKey) {
+	var body struct {
+		Algorithm string `json:"alg"`
+		Digest    string `json:"digest"`
+		Signature string `json:"value"`
+	}
+	if err := azureReadRequiredJSON(r, &body); err != nil {
+		AzureError(w, "InvalidRequest", err.Error(), http.StatusBadRequest)
+		return
+	}
+	digest, err := decodeKVURLBytes(body.Digest)
+	if err != nil {
+		AzureError(w, "BadParameter", "invalid digest: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	signature, err := decodeKVURLBytes(body.Signature)
+	if err != nil {
+		AzureError(w, "BadParameter", "invalid signature: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if err := kvECDigest(body.Algorithm, pub, digest); err != nil {
+		AzureError(w, "BadParameter", err.Error(), http.StatusBadRequest)
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, map[string]any{
+		"value": simkms.VerifyECDSA(pub, digest, signature, simkms.ECDSASignature{Raw: true}),
+	})
+}
+
 func handleKVRSAKeySign(w http.ResponseWriter, r *http.Request, version kvKeyVersion, privateKey *rsa.PrivateKey) {
 	var body struct {
 		Algorithm string `json:"alg"`
@@ -128,12 +251,7 @@ func handleKVRSAKeySign(w http.ResponseWriter, r *http.Request, version kvKeyVer
 		AzureError(w, "BadParameter", err.Error(), http.StatusBadRequest)
 		return
 	}
-	var sig []byte
-	if pss {
-		sig, err = rsa.SignPSS(rand.Reader, privateKey, hashAlg, digest, nil)
-	} else {
-		sig, err = rsa.SignPKCS1v15(rand.Reader, privateKey, hashAlg, digest)
-	}
+	sig, err := simkms.SignRSA(privateKey, kvRSAPadding(pss), hashAlg, digest)
 	if err != nil {
 		AzureError(w, "BadParameter", err.Error(), http.StatusBadRequest)
 		return
@@ -166,12 +284,9 @@ func handleKVRSAKeyVerify(w http.ResponseWriter, r *http.Request, privateKey *rs
 		AzureError(w, "BadParameter", err.Error(), http.StatusBadRequest)
 		return
 	}
-	if pss {
-		err = rsa.VerifyPSS(&privateKey.PublicKey, hashAlg, digest, signature, nil)
-	} else {
-		err = rsa.VerifyPKCS1v15(&privateKey.PublicKey, hashAlg, digest, signature)
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": err == nil})
+	sim.WriteJSON(w, http.StatusOK, map[string]any{
+		"value": simkms.VerifyRSA(&privateKey.PublicKey, kvRSAPadding(pss), hashAlg, digest, signature),
+	})
 }
 
 // handleKVRSAKeyTransform answers encrypt and decrypt: transform turns the
@@ -196,6 +311,15 @@ func handleKVRSAKeyTransform(w http.ResponseWriter, r *http.Request, version kvK
 		return
 	}
 	writeKVOperationResult(w, version.ID, result)
+}
+
+// kvRSAPadding picks RSASSA-PSS with a salt as long as the hash, as RFC 7518
+// section 3.5 requires of PS256, PS384 and PS512.
+func kvRSAPadding(pss bool) simkms.RSAPadding {
+	if pss {
+		return simkms.PSS
+	}
+	return simkms.PKCS1v15
 }
 
 func publicJWK(in map[string]any) map[string]any {
@@ -237,6 +361,50 @@ func rsaPrivatePEMFromJWK(jwk map[string]any) string {
 	}
 	key.Precompute()
 	return string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+}
+
+// kvECPrivatePEMFromJWK rebuilds an imported EC key's private half from its
+// crv and d, refusing a d whose public point is not the JWK's x and y.
+func kvECPrivatePEMFromJWK(jwk map[string]any) (string, error) {
+	curveName, _ := jwk["crv"].(string)
+	curve, ok := ecCurveByJWKName(curveName)
+	if !ok {
+		return "", fmt.Errorf("unsupported curve %q", curveName)
+	}
+	d, dOK := jwkBytes(jwk, "d")
+	x, xOK := jwkBytes(jwk, "x")
+	y, yOK := jwkBytes(jwk, "y")
+	if !dOK || !xOK || !yOK {
+		return "", errors.New("an EC key needs d, x and y")
+	}
+	key, err := simkms.ECPrivateKeyFromScalar(curve, d)
+	if err != nil {
+		return "", err
+	}
+	pub, err := simkms.ECPublicKeyFromCoordinates(curve, x, y)
+	if err != nil {
+		return "", err
+	}
+	if !key.PublicKey.Equal(pub) {
+		return "", errors.New("the private key d does not match the public key x, y")
+	}
+	return kvECPrivatePEM(key)
+}
+
+func kvECPrivateKeyFromPEM(privateKeyPEM string) (*ecdsa.PrivateKey, error) {
+	block, _ := pem.Decode([]byte(privateKeyPEM))
+	if block == nil || block.Type != "PRIVATE KEY" {
+		return nil, errors.New("missing EC private key")
+	}
+	key, err := simkms.ParsePrivateKey(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	ecKey, ok := key.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, errors.New("not an EC private key")
+	}
+	return ecKey, nil
 }
 
 func jwkBytes(jwk map[string]any, name string) ([]byte, bool) {
@@ -286,28 +454,32 @@ func signatureHash(alg string) (crypto.Hash, bool, error) {
 	}
 }
 
-func rsaEncrypt(alg string, publicKey *rsa.PublicKey, value []byte) ([]byte, error) {
+// kvRSAEncryption maps a JsonWebKeyEncryptionAlgorithm for RSA keys to its
+// scheme: RSA-OAEP uses SHA-1 (RFC 7518 section 4.3).
+func kvRSAEncryption(alg string) (simkms.RSAEncryption, error) {
 	switch alg {
 	case "RSA-OAEP":
-		return rsa.EncryptOAEP(sha1.New(), rand.Reader, publicKey, value, nil)
+		return simkms.OAEPSHA1, nil
 	case "RSA-OAEP-256":
-		return rsa.EncryptOAEP(sha256.New(), rand.Reader, publicKey, value, nil)
+		return simkms.OAEPSHA256, nil
 	case "RSA1_5":
-		return rsa.EncryptPKCS1v15(rand.Reader, publicKey, value)
-	default:
-		return nil, fmt.Errorf("unsupported encryption algorithm %q", alg)
+		return simkms.RSAESPKCS1v15, nil
 	}
+	return 0, fmt.Errorf("unsupported encryption algorithm %q", alg)
+}
+
+func rsaEncrypt(alg string, publicKey *rsa.PublicKey, value []byte) ([]byte, error) {
+	scheme, err := kvRSAEncryption(alg)
+	if err != nil {
+		return nil, err
+	}
+	return simkms.EncryptRSA(publicKey, scheme, value)
 }
 
 func rsaDecrypt(alg string, privateKey *rsa.PrivateKey, value []byte) ([]byte, error) {
-	switch alg {
-	case "RSA-OAEP":
-		return rsa.DecryptOAEP(sha1.New(), rand.Reader, privateKey, value, nil)
-	case "RSA-OAEP-256":
-		return rsa.DecryptOAEP(sha256.New(), rand.Reader, privateKey, value, nil)
-	case "RSA1_5":
-		return rsa.DecryptPKCS1v15(rand.Reader, privateKey, value)
-	default:
-		return nil, fmt.Errorf("unsupported encryption algorithm %q", alg)
+	scheme, err := kvRSAEncryption(alg)
+	if err != nil {
+		return nil, err
 	}
+	return simkms.DecryptRSA(privateKey, scheme, value)
 }

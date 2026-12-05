@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/hmac"
@@ -9,7 +10,6 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -2113,7 +2113,7 @@ func kmsHandleAsymmetricDecrypt(w http.ResponseWriter, r *http.Request, versionN
 		GCPErrorf(w, http.StatusBadRequest, "FAILED_PRECONDITION", "asymmetric-decrypt requires an RSA key")
 		return
 	}
-	plaintext, err := rsa.DecryptOAEP(cryptoHashForAlg(version.Algorithm).New(), rand.Reader, rsaKey, ciphertext, nil)
+	plaintext, err := simkms.DecryptRSA(rsaKey, kmsOAEPScheme(version.Algorithm), ciphertext)
 	if err != nil {
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Decryption failed: verify the ciphertext")
 		return
@@ -2425,7 +2425,7 @@ func kmsLoadTrustedWrappingKey(w http.ResponseWriter, name string) (kmsCryptoKey
 func kmsImportedMaterialRecord(algorithm string, raw []byte) (kmsKeyMaterialRecord, error) {
 	switch {
 	case strings.HasPrefix(algorithm, "RSA_"), strings.HasPrefix(algorithm, "EC_SIGN_"):
-		privateKey, err := x509.ParsePKCS8PrivateKey(raw)
+		privateKey, err := simkms.ParsePrivateKey(raw)
 		if err != nil {
 			return kmsKeyMaterialRecord{}, fmt.Errorf("wrapped key material must contain a PKCS#8 private key: %w", err)
 		}
@@ -2456,12 +2456,9 @@ func kmsImportedMaterialRecord(algorithm string, raw []byte) (kmsKeyMaterialReco
 			if !ok {
 				return kmsKeyMaterialRecord{}, fmt.Errorf("algorithm %s requires an EC private key", algorithm)
 			}
-			wantBits := 256
-			if strings.Contains(algorithm, "P384") {
-				wantBits = 384
-			}
-			if ecKey.Curve.Params().BitSize != wantBits {
-				return kmsKeyMaterialRecord{}, fmt.Errorf("algorithm %s requires a P-%d EC private key", algorithm, wantBits)
+			want, _ := kmsCurveFor(algorithm)
+			if got, _ := simkms.CurveOf(&ecKey.PublicKey); got != want {
+				return kmsKeyMaterialRecord{}, fmt.Errorf("algorithm %s requires a %s EC private key", algorithm, want)
 			}
 		}
 		pemBytes, err := kmsPrivateKeyPEM(privateKey)
@@ -2614,7 +2611,7 @@ func kmsHashForAlg(algorithm string) func() hash.Hash {
 }
 
 func kmsPrivateKeyPEM(priv any) ([]byte, error) {
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	der, err := simkms.MarshalPrivateKey(priv)
 	if err != nil {
 		return nil, err
 	}
@@ -2623,7 +2620,7 @@ func kmsPrivateKeyPEM(priv any) ([]byte, error) {
 
 // kmsPublicKeyPEM marshals a public key to the PKIX PEM Cloud KMS returns.
 func kmsPublicKeyPEM(pub any) (string, error) {
-	der, err := x509.MarshalPKIXPublicKey(pub)
+	der, err := simkms.MarshalPublicKey(pub)
 	if err != nil {
 		return "", err
 	}
@@ -2635,7 +2632,7 @@ func kmsPrivateFromPEM(pemBytes []byte) (any, error) {
 	if block == nil {
 		return nil, fmt.Errorf("invalid private key PEM")
 	}
-	return x509.ParsePKCS8PrivateKey(block.Bytes)
+	return simkms.ParsePrivateKey(block.Bytes)
 }
 
 func kmsPublicFromPEM(pemBytes []byte) (any, error) {
@@ -2643,16 +2640,11 @@ func kmsPublicFromPEM(pemBytes []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch k := priv.(type) {
-	case *rsa.PrivateKey:
-		return &k.PublicKey, nil
-	case *ecdsa.PrivateKey:
-		return &k.PublicKey, nil
-	case ed25519.PrivateKey:
-		return k.Public(), nil
-	default:
+	signer, ok := priv.(crypto.Signer)
+	if !ok {
 		return nil, fmt.Errorf("unsupported private key type %T", priv)
 	}
+	return signer.Public(), nil
 }
 
 // kmsAssembleCryptoKey builds the wire CryptoKey with its live primary version.

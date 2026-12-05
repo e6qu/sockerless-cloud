@@ -100,7 +100,7 @@ change:
    whose event triggers are Eventarc on `sim/eventbus`. Closed BUG-3602;
    narrowed BUG-3603 to the sources whose services do not exist.
 
-The same pull request landed M3 items 1, 4 and 13 and most of M4 (marked
+The same pull request landed M3 items 1, 3, 4 and 13 and most of M4 (marked
 below), and rebuilt the AWS, Google Cloud and Azure consoles on their real
 consoles' patterns.
 
@@ -160,11 +160,14 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    caller, and restart recovery as a hook (Azure fails, Google Cloud
    re-adopts). Unifies Google Cloud's `operations*.go` and Compute Engine's
    zone operations with Azure's `arm_lro.go` and `compute_vm_lro.go`.
-3. **Asymmetric cryptography in `sim/simkms`** (high, low–medium). RSA and EC
-   key generation, PSS, PKCS #1 v1.5 and ECDSA signing, OAEP and HMAC, written
-   separately in `simulator-aws/kms_crypto.go`, `simulator-gcp/cloudkms.go`
-   and `cloudkms_grpc.go`, and `simulator-azure/keyvault.go`, which does not
-   use `simkms` at all.
+3. **Asymmetric cryptography in `sim/simkms`** — *landed* (high, low–medium).
+   EC keys on P-256, P-384, P-521, secp256k1 and SM2 with their PKCS #8 and
+   SubjectPublicKeyInfo forms; ECDSA in DER or JWS r || s with optional low-S;
+   SM2DSA with its distinguishing ID and SM2PKE; RSA PSS, PKCS #1 v1.5 and
+   OAEP; Ed25519 and Ed25519ph; ECDH on every curve; ML-DSA and SLH-DSA.
+   AWS KMS, Cloud KMS and Azure Key Vault sign, verify, encrypt and agree
+   keys through it. Narrowed BUG-3793 and BUG-3810 to the external-μ and
+   HashSLH-DSA signers and the KEMs no library backs.
 4. **Probe runner and crash-loop back-off in `sim/replicas`** — *landed*
    with M2's front end (medium–high, low). Cloud Run's TCP, HTTP and gRPC
    probes and startup loop (`cloudrun_probes.go`) and Container Apps' await

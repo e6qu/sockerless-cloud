@@ -47,8 +47,11 @@
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
 - **M3: the next shared libraries in ranked order** — the long-running
-  operation tracker, asymmetric cryptography in `sim/simkms`, time-bounded
-  soft delete (BUG-3606), then the build runner.
+  operation tracker, time-bounded soft delete (BUG-3606), then the build
+  runner.
+- **Key services.** Serve Managed HSM symmetric key operations (BUG-3999),
+  the `aws-cn` partition for SM2 (BUG-3997), and capture the refusals
+  BUG-3998 lists.
 - **Azure.** Close the Azure service gaps the M2 work left in view: Event
   Grid's Azure Functions, Event Hubs and Hybrid Connections destinations
   (BUG-3535), the Functions host's other stacks (BUG-3237), Azure Compute

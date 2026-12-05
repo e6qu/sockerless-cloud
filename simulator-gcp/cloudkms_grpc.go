@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
@@ -815,8 +814,7 @@ func (s *cloudKmsGRPC) AsymmetricDecrypt(ctx context.Context, req *kmspb.Asymmet
 	if !ok {
 		return nil, status.Error(codes.FailedPrecondition, "asymmetric-decrypt requires an RSA key")
 	}
-	ch := cryptoHashForAlg(version.Algorithm)
-	plaintext, err := rsa.DecryptOAEP(ch.New(), rand.Reader, rsaKey, ciphertext, nil)
+	plaintext, err := simkms.DecryptRSA(rsaKey, kmsOAEPScheme(version.Algorithm), ciphertext)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "Decryption failed: verify the ciphertext")
 	}
@@ -1333,21 +1331,6 @@ func kmsLoadEnabledVersionGRPC(versionName string) (kmsCryptoKeyVersion, kmsKeyM
 		return version, kmsKeyMaterialRecord{}, status.Errorf(codes.Internal, "missing key material for %s", versionName)
 	}
 	return version, material, nil
-}
-
-// cryptoHashForAlg maps an asymmetric algorithm to the digest Cloud KMS hashes
-// the message with.
-func cryptoHashForAlg(algorithm string) crypto.Hash {
-	switch {
-	case strings.HasSuffix(algorithm, "_SHA512"):
-		return crypto.SHA512
-	case strings.HasSuffix(algorithm, "_SHA384"):
-		return crypto.SHA384
-	case strings.HasSuffix(algorithm, "_SHA1"):
-		return crypto.SHA1
-	default:
-		return crypto.SHA256
-	}
 }
 
 func formatTimestamp(ts *timestamppb.Timestamp) string {

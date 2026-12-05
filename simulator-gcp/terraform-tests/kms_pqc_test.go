@@ -3,6 +3,7 @@ package gcp_tf_test
 import (
 	"crypto/ed25519"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/pem"
 	"io"
 	"net/http"
@@ -10,12 +11,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/emmansun/gmsm/mldsa"
+	"github.com/emmansun/gmsm/smx509"
 	"github.com/stretchr/testify/require"
 )
 
-// TestTerraformKMSPostQuantumKeysAndKeyHandle applies an ML-KEM-768 key, an
-// Ed25519 key whose public key the data source reads, and an Autokey
-// KeyHandle, and holds the second plan empty.
+// TestTerraformKMSPostQuantumKeysAndKeyHandle applies an ML-KEM-768 key,
+// Ed25519, secp256k1 and ML-DSA-65 keys whose public keys the data source
+// reads, an SLH-DSA key, and an Autokey KeyHandle, and holds the second plan
+// empty.
 func TestTerraformKMSPostQuantumKeysAndKeyHandle(t *testing.T) {
 	fixtureDir := filepath.Join("fixtures", "kms-pqc")
 	cleanTerraformFixture(t, fixtureDir)
@@ -54,6 +58,24 @@ func TestTerraformKMSPostQuantumKeysAndKeyHandle(t *testing.T) {
 	require.NoError(t, err)
 	_, isEd25519 := pub.(ed25519.PublicKey)
 	require.True(t, isEd25519, "an EC_SIGN_ED25519 key's public key is Ed25519, got %T", pub)
+	k1Block, _ := pem.Decode([]byte(outputs.must(t, "secp256k1_public_key_pem")))
+	require.NotNil(t, k1Block)
+	var k1SPKI struct {
+		Algorithm struct{ Algorithm, Curve asn1.ObjectIdentifier }
+		PublicKey asn1.BitString
+	}
+	_, err = asn1.Unmarshal(k1Block.Bytes, &k1SPKI)
+	require.NoError(t, err)
+	require.True(t, k1SPKI.Algorithm.Curve.Equal(asn1.ObjectIdentifier{1, 3, 132, 0, 10}),
+		"an EC_SIGN_SECP256K1_SHA256 key lies on secp256k1, got curve %v", k1SPKI.Algorithm.Curve)
+	require.Equal(t, "PQ_SIGN_ML_DSA_65", outputs.must(t, "ml_dsa_public_key_algorithm"))
+	mlBlock, _ := pem.Decode([]byte(outputs.must(t, "ml_dsa_public_key_pem")))
+	require.NotNil(t, mlBlock)
+	mlPub, err := smx509.ParsePKIXPublicKey(mlBlock.Bytes)
+	require.NoError(t, err)
+	_, isMLDSA65 := mlPub.(*mldsa.PublicKey65)
+	require.True(t, isMLDSA65, "a PQ_SIGN_ML_DSA_65 key's PEM public key is ML-DSA-65, got %T", mlPub)
+	require.Equal(t, "PQ_SIGN_SLH_DSA_SHA2_128S", outputs.must(t, "slh_dsa_algorithm"))
 	require.Regexp(t, `^projects/test-project/locations/us-central1/keyRings/autokey/cryptoKeys/[0-9]+-storage-Bucket-[0-9a-f]+$`,
 		outputs.must(t, "key_handle_kms_key"))
 

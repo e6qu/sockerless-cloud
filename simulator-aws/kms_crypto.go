@@ -4,14 +4,12 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"hash"
@@ -22,10 +20,11 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim/simkms"
 )
 
-// Symmetric operations use AES-256-GCM, and asymmetric and MAC operations Go's
-// standard library, all over persisted key material. A symmetric ciphertext blob
-// (v1) is: magic "SK1" (3 bytes), version 0x01 (1), key id length (2,
-// big-endian), key id, AES-GCM nonce (12), then ciphertext and tag.
+// Symmetric operations use AES-256-GCM, and asymmetric and MAC operations
+// simkms, all over persisted key material. A symmetric ciphertext blob (v1) is:
+// magic "SK1" (3 bytes), version 0x01 (1), key id length (2, big-endian), key
+// id, then the simkms.Seal output, whose additional authenticated data is the
+// request's encryption context (kmsContextAAD).
 
 const kmsBlobMagic = "SK1"
 const kmsBlobVersion = byte(0x01)
@@ -80,6 +79,8 @@ func kmsSigningAlgorithmsFor(spec string) []string {
 		}
 	case "ECC_NIST_P256", "ECC_SECG_P256K1":
 		return []string{"ECDSA_SHA_256"}
+	case "SM2":
+		return []string{"SM2DSA"}
 	case "ECC_NIST_P384":
 		return []string{"ECDSA_SHA_384"}
 	case "ECC_NIST_P521":
@@ -99,8 +100,12 @@ func kmsEncryptionAlgorithmsFor(spec, usage string) []string {
 		return nil
 	}
 	switch spec {
+	case "SYMMETRIC_DEFAULT":
+		return []string{"SYMMETRIC_DEFAULT"}
 	case "RSA_2048", "RSA_3072", "RSA_4096":
 		return []string{"RSAES_OAEP_SHA_1", "RSAES_OAEP_SHA_256"}
+	case "SM2":
+		return []string{"SM2PKE"}
 	}
 	return nil
 }
@@ -112,7 +117,7 @@ func kmsKeyAgreementAlgorithmsFor(spec, usage string) []string {
 		return nil
 	}
 	switch spec {
-	case "ECC_NIST_P256", "ECC_NIST_P384", "ECC_NIST_P521", "ECC_SECG_P256K1":
+	case "ECC_NIST_P256", "ECC_NIST_P384", "ECC_NIST_P521", "ECC_SECG_P256K1", "SM2":
 		return []string{"ECDH"}
 	}
 	return nil
@@ -137,7 +142,7 @@ func kmsMacAlgorithmsFor(spec string) []string {
 func kmsIsAsymmetricSpec(spec string) bool {
 	switch spec {
 	case "RSA_2048", "RSA_3072", "RSA_4096",
-		"ECC_NIST_P256", "ECC_NIST_P384", "ECC_NIST_P521", "ECC_SECG_P256K1",
+		"ECC_NIST_P256", "ECC_NIST_P384", "ECC_NIST_P521", "ECC_SECG_P256K1", "SM2",
 		"ECC_NIST_EDWARDS25519", "ML_DSA_44", "ML_DSA_65", "ML_DSA_87":
 		return true
 	}
@@ -164,16 +169,38 @@ func kmsIsHMACSpec(spec string) bool {
 	return false
 }
 
-func kmsEllipticCurveFor(spec string) elliptic.Curve {
+func kmsCurveFor(spec string) (simkms.Curve, bool) {
 	switch spec {
-	case "ECC_NIST_P256", "ECC_SECG_P256K1":
-		return elliptic.P256()
+	case "ECC_NIST_P256":
+		return simkms.P256, true
 	case "ECC_NIST_P384":
-		return elliptic.P384()
+		return simkms.P384, true
 	case "ECC_NIST_P521":
-		return elliptic.P521()
+		return simkms.P521, true
+	case "ECC_SECG_P256K1":
+		return simkms.Secp256k1, true
+	case "SM2":
+		return simkms.SM2, true
 	}
-	return nil
+	return "", false
+}
+
+// kmsGenerateECKeyPair makes a key pair on spec's curve and returns its
+// SubjectPublicKeyInfo and PKCS#8 DER.
+func kmsGenerateECKeyPair(spec string) (pubDER, privDER []byte, err error) {
+	curve, ok := kmsCurveFor(spec)
+	if !ok {
+		return nil, nil, errKMSUnsupportedSpec
+	}
+	priv, err := simkms.GenerateECKey(curve)
+	if err != nil {
+		return nil, nil, err
+	}
+	if pubDER, err = simkms.MarshalPublicKey(&priv.PublicKey); err != nil {
+		return nil, nil, err
+	}
+	privDER, err = simkms.MarshalPrivateKey(priv)
+	return pubDER, privDER, err
 }
 
 // kmsGenerateKeyMaterial creates and persists 32 random bytes for a new CMK.
@@ -204,61 +231,21 @@ func kmsDeleteKeyMaterial(keyId string) {
 	kmsKeyMaterial.Delete(keyId)
 }
 
-// kmsEncryptBytes encrypts plaintext under the named CMK and returns the
-// opaque ciphertext blob. Returns ok=false when the key has no material.
+// kmsEncryptBytes seals plaintext under the named key with no encryption
+// context, for services that keep their own secrets under an AWS owned key.
 func kmsEncryptBytes(keyId string, plaintext []byte) ([]byte, bool) {
-	material, ok := kmsGetKeyMaterial(keyId)
-	if !ok {
-		return nil, false
-	}
-	sealed, err := simkms.Seal(material, plaintext, nil)
-	if err != nil {
-		return nil, false
-	}
-
-	keyIdBytes := []byte(keyId)
-	if len(keyIdBytes) > 65535 {
-		return nil, false
-	}
-	out := make([]byte, 0, 3+1+2+len(keyIdBytes)+len(sealed))
-	out = append(out, []byte(kmsBlobMagic)...)
-	out = append(out, kmsBlobVersion)
-	out = binary.BigEndian.AppendUint16(out, uint16(len(keyIdBytes)))
-	out = append(out, keyIdBytes...)
-	out = append(out, sealed...)
-	return out, true
+	return kmsSealBlob(keyId, plaintext, nil)
 }
 
-// kmsDecryptBytes decrypts a blob produced by kmsEncryptBytes. It returns the
-// source key id, plaintext, and ok. Authentication tag verification happens
-// inside GCM.Open; a tampered blob returns ok=false.
+// kmsDecryptBytes opens a blob kmsEncryptBytes sealed and returns the key id
+// it names with the plaintext.
 func kmsDecryptBytes(blob []byte) (keyId string, plaintext []byte, ok bool) {
-	if len(blob) < 3+1+2 {
+	keyId, ok = kmsCiphertextKeyID(blob)
+	if !ok {
 		return "", nil, false
 	}
-	if string(blob[0:3]) != kmsBlobMagic {
-		return "", nil, false
-	}
-	if blob[3] != kmsBlobVersion {
-		return "", nil, false
-	}
-	keyIdLen := binary.BigEndian.Uint16(blob[4:6])
-	off := 6
-	if len(blob) < off+int(keyIdLen)+12 {
-		return "", nil, false
-	}
-	keyId = string(blob[off : off+int(keyIdLen)])
-	off += int(keyIdLen)
-
-	material, exists := kmsGetKeyMaterial(keyId)
-	if !exists {
-		return "", nil, false
-	}
-	plaintext, err := simkms.Open(material, blob[off:], nil)
-	if err != nil {
-		return "", nil, false
-	}
-	return keyId, plaintext, true
+	plaintext, ok = kmsOpenBlob(keyId, blob, nil)
+	return keyId, plaintext, ok
 }
 
 // Disabled and PendingDeletion keys reject cryptographic operations.
@@ -319,8 +306,8 @@ func kmsEnsureAsymmetricMaterial(keyId, spec string) (KMSKeyMaterial, error) {
 		}
 		m.MLKEMSeed = seed
 	case kmsIsMLDSASpec(spec):
-		seed := make([]byte, kmsMLDSASchemeFor(spec).SeedSize())
-		if _, err := rand.Read(seed); err != nil {
+		seed, err := simkms.NewPQKey(kmsPQSignerFor(spec))
+		if err != nil {
 			return m, err
 		}
 		m.MLDSASeed = seed
@@ -352,15 +339,7 @@ func kmsEnsureAsymmetricMaterial(keyId, spec string) (KMSKeyMaterial, error) {
 		}
 		m.PrivateKeyDER = der
 	default:
-		curve := kmsEllipticCurveFor(spec)
-		if curve == nil {
-			return m, errKMSUnsupportedSpec
-		}
-		priv, err := ecdsa.GenerateKey(curve, rand.Reader)
-		if err != nil {
-			return m, err
-		}
-		der, err := x509.MarshalPKCS8PrivateKey(priv)
+		_, der, err := kmsGenerateECKeyPair(spec)
 		if err != nil {
 			return m, err
 		}
@@ -391,8 +370,6 @@ func kmsHashForSigningAlg(alg string, message []byte) ([]byte, crypto.Hash) {
 		return s[:], crypto.SHA256
 	}
 }
-
-func isPSS(alg string) bool { return strings.HasPrefix(alg, "RSASSA_PSS") }
 
 func handleKMSSign(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -492,6 +469,7 @@ func handleKMSVerify(w http.ResponseWriter, r *http.Request) {
 			"The signature is not valid for the message and key.")
 		return
 	}
+	kmsRecordUsage(keyId, "Verify")
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"KeyId":            kmsKeyArn(keyId),
 		"SignatureValid":   true,
@@ -563,21 +541,17 @@ func kmsPublicKeyDER(keyId, spec string) ([]byte, error) {
 		return nil, err
 	}
 	if kmsIsMLDSASpec(spec) {
-		return kmsMLDSAPublicKeyDER(mat, spec)
+		return simkms.PQPublicKeyDER(kmsPQSignerFor(spec), mat.MLDSASeed)
 	}
-	priv, err := x509.ParsePKCS8PrivateKey(mat.PrivateKeyDER)
+	priv, err := simkms.ParsePrivateKey(mat.PrivateKeyDER)
 	if err != nil {
 		return nil, err
 	}
-	switch k := priv.(type) {
-	case ed25519.PrivateKey:
-		return x509.MarshalPKIXPublicKey(k.Public())
-	case *rsa.PrivateKey:
-		return x509.MarshalPKIXPublicKey(&k.PublicKey)
-	case *ecdsa.PrivateKey:
-		return x509.MarshalPKIXPublicKey(&k.PublicKey)
+	signer, ok := priv.(crypto.Signer)
+	if !ok {
+		return nil, errKMSUnsupportedSpec
 	}
-	return nil, errKMSUnsupportedSpec
+	return simkms.MarshalPublicKey(signer.Public())
 }
 
 // kmsHMACHash maps a MAC algorithm to its hash constructor.
@@ -681,6 +655,7 @@ func handleKMSVerifyMac(w http.ResponseWriter, r *http.Request) {
 			"The HMAC is not valid for the message and key.")
 		return
 	}
+	kmsRecordUsage(keyId, "VerifyMac")
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"KeyId":        kmsKeyArn(keyId),
 		"MacValid":     true,
@@ -714,20 +689,7 @@ func kmsGenerateDataKeyPairMaterial(spec string) (pubDER, privDER []byte, err er
 		privDER, err = x509.MarshalPKCS8PrivateKey(priv)
 		return pubDER, privDER, err
 	default:
-		curve := kmsEllipticCurveFor(spec)
-		if curve == nil {
-			return nil, nil, errKMSUnsupportedSpec
-		}
-		priv, gerr := ecdsa.GenerateKey(curve, rand.Reader)
-		if gerr != nil {
-			return nil, nil, gerr
-		}
-		pubDER, err = x509.MarshalPKIXPublicKey(&priv.PublicKey)
-		if err != nil {
-			return nil, nil, err
-		}
-		privDER, err = x509.MarshalPKCS8PrivateKey(priv)
-		return pubDER, privDER, err
+		return kmsGenerateECKeyPair(spec)
 	}
 }
 
@@ -740,78 +702,69 @@ func kmsKeyMaterialID(keyID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func handleKMSGenerateDataKeyPair(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		KeyId       string `json:"KeyId"`
-		KeyPairSpec string `json:"KeyPairSpec"`
-	}
+type kmsGenerateDataKeyPairRequest struct {
+	KeyId             string            `json:"KeyId"`
+	KeyPairSpec       string            `json:"KeyPairSpec"`
+	EncryptionContext map[string]string `json:"EncryptionContext"`
+	DryRun            bool              `json:"DryRun"`
+}
+
+// kmsGenerateDataKeyPair makes a data key pair and seals its private key under
+// the request's symmetric encryption key, writing the error it answers on
+// failure.
+func kmsGenerateDataKeyPair(w http.ResponseWriter, r *http.Request, operation string) (req kmsGenerateDataKeyPairRequest, keyId string, pubDER, privDER, wrapped []byte, ok bool) {
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
-		return
+		return req, "", nil, nil, nil, false
 	}
-	keyId, ok := kmsResolveOr404(w, r, req.KeyId)
-	if !ok {
-		return
-	}
-	key, _ := kmsKeys.Get(keyId)
-	if !kmsIsUsable(key) {
-		kmsCryptoDisabledError(w, kmsKeyArn(keyId))
-		return
+	keyId, key, reqErr := kmsEncryptionKey(req.KeyId, kmsSymmetricAlgorithm)
+	if reqErr != nil {
+		reqErr.write(w)
+		return req, "", nil, nil, nil, false
 	}
 	pubDER, privDER, err := kmsGenerateDataKeyPairMaterial(req.KeyPairSpec)
 	if err != nil {
 		AWSErrorf(w, "ValidationException", http.StatusBadRequest,
 			"Unsupported KeyPairSpec: %s", req.KeyPairSpec)
-		return
+		return req, "", nil, nil, nil, false
 	}
-	wrapped, ok := kmsEncryptBytes(keyId, privDER)
+	if req.DryRun {
+		kmsDryRunError(w)
+		return req, "", nil, nil, nil, false
+	}
+	wrapped, reqErr = kmsEncryptUnder(keyId, key, kmsSymmetricAlgorithm, privDER, req.EncryptionContext)
+	if reqErr != nil {
+		reqErr.write(w)
+		return req, "", nil, nil, nil, false
+	}
+	kmsRecordUsage(keyId, operation)
+	return req, keyId, pubDER, privDER, wrapped, true
+}
+
+func handleKMSGenerateDataKeyPair(w http.ResponseWriter, r *http.Request) {
+	req, keyId, pubDER, privDER, wrapped, ok := kmsGenerateDataKeyPair(w, r, "GenerateDataKeyPair")
 	if !ok {
-		AWSError(w, "DependencyTimeoutException", "failed to wrap private key", http.StatusInternalServerError)
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"KeyId":                    kmsKeyArn(keyId),
 		"KeyPairSpec":              req.KeyPairSpec,
-		"PublicKey":                pubDER,  // SDK base64-encodes on the wire
-		"PrivateKeyPlaintext":      privDER, // SDK base64-encodes on the wire
+		"PublicKey":                pubDER,
+		"PrivateKeyPlaintext":      privDER,
 		"PrivateKeyCiphertextBlob": wrapped,
 		"KeyMaterialId":            kmsKeyMaterialID(keyId),
 	})
 }
 
 func handleKMSGenerateDataKeyPairWithoutPlaintext(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		KeyId       string `json:"KeyId"`
-		KeyPairSpec string `json:"KeyPairSpec"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	keyId, ok := kmsResolveOr404(w, r, req.KeyId)
+	req, keyId, pubDER, _, wrapped, ok := kmsGenerateDataKeyPair(w, r, "GenerateDataKeyPairWithoutPlaintext")
 	if !ok {
-		return
-	}
-	key, _ := kmsKeys.Get(keyId)
-	if !kmsIsUsable(key) {
-		kmsCryptoDisabledError(w, kmsKeyArn(keyId))
-		return
-	}
-	pubDER, privDER, err := kmsGenerateDataKeyPairMaterial(req.KeyPairSpec)
-	if err != nil {
-		AWSErrorf(w, "ValidationException", http.StatusBadRequest,
-			"Unsupported KeyPairSpec: %s", req.KeyPairSpec)
-		return
-	}
-	wrapped, ok := kmsEncryptBytes(keyId, privDER)
-	if !ok {
-		AWSError(w, "DependencyTimeoutException", "failed to wrap private key", http.StatusInternalServerError)
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"KeyId":                    kmsKeyArn(keyId),
 		"KeyPairSpec":              req.KeyPairSpec,
-		"PublicKey":                pubDER, // SDK base64-encodes on the wire
+		"PublicKey":                pubDER,
 		"PrivateKeyCiphertextBlob": wrapped,
 		"KeyMaterialId":            kmsKeyMaterialID(keyId),
 	})
@@ -839,8 +792,7 @@ func handleKMSDeriveSharedSecret(w http.ResponseWriter, r *http.Request) {
 		kmsCryptoDisabledError(w, kmsKeyArn(keyId))
 		return
 	}
-	curve := kmsEllipticCurveFor(key.Spec)
-	if curve == nil || key.KeyUsage != "KEY_AGREEMENT" {
+	if _, isEC := kmsCurveFor(key.Spec); !isEC || key.KeyUsage != "KEY_AGREEMENT" {
 		AWSErrorf(w, "InvalidKeyUsageException", http.StatusBadRequest,
 			"%s is not a KEY_AGREEMENT EC key.", kmsKeyArn(keyId))
 		return
@@ -853,39 +805,28 @@ func handleKMSDeriveSharedSecret(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "KMSInternalException", "failed to materialize key", http.StatusInternalServerError)
 		return
 	}
-	priv, err := x509.ParsePKCS8PrivateKey(mat.PrivateKeyDER)
+	priv, err := simkms.ParsePrivateKey(mat.PrivateKeyDER)
 	if err != nil {
 		AWSError(w, "KMSInternalException", "failed to load key material", http.StatusInternalServerError)
 		return
 	}
-	ecdsaPriv, ok := priv.(*ecdsa.PrivateKey)
+	ecPriv, ok := priv.(*ecdsa.PrivateKey)
 	if !ok {
-		AWSError(w, "InvalidKeyUsageException", "key material is not an EC key", http.StatusBadRequest)
+		AWSError(w, "KMSInternalException", "key material is not an EC key", http.StatusInternalServerError)
 		return
 	}
-	ecdhPriv, err := ecdsaPriv.ECDH()
-	if err != nil {
-		AWSError(w, "KMSInternalException", "failed to convert EC key for ECDH", http.StatusInternalServerError)
-		return
-	}
-	peerPubAny, err := x509.ParsePKIXPublicKey(req.PublicKey)
+	peerAny, err := simkms.ParsePublicKey(req.PublicKey)
 	if err != nil {
 		AWSErrorf(w, "ValidationException", http.StatusBadRequest,
 			"PublicKey is not a valid DER-encoded SubjectPublicKeyInfo: %v", err)
 		return
 	}
-	peerEcdsa, ok := peerPubAny.(*ecdsa.PublicKey)
+	peer, ok := peerAny.(*ecdsa.PublicKey)
 	if !ok {
 		AWSError(w, "ValidationException", "PublicKey is not an EC public key", http.StatusBadRequest)
 		return
 	}
-	peerEcdh, err := peerEcdsa.ECDH()
-	if err != nil {
-		AWSErrorf(w, "ValidationException", http.StatusBadRequest,
-			"PublicKey is not on the expected curve: %v", err)
-		return
-	}
-	shared, err := ecdhPriv.ECDH(peerEcdh)
+	shared, err := simkms.ECDH(ecPriv, peer)
 	if err != nil {
 		AWSErrorf(w, "ValidationException", http.StatusBadRequest,
 			"Failed to derive shared secret: %v", err)

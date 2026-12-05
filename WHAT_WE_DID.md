@@ -5,6 +5,45 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Asymmetric cryptography in sim/simkms
+
+AWS KMS, Cloud KMS and Azure Key Vault each carried their own key
+generation, encodings and signing, and each lacked what the others had: AWS
+KMS generated `ECC_SECG_P256K1` keys on NIST P-256 and held no SM2 material,
+Cloud KMS refused secp256k1 and every post-quantum signer, and Key Vault kept
+no private half for an EC key, so it could not sign with one. `sim/simkms`
+now holds the asymmetric primitives once, and the three services call it.
+
+- **Libraries.** `github.com/decred/dcrd/dcrec/secp256k1/v4` backs secp256k1,
+  `github.com/emmansun/gmsm` SM2, SM3 and the SM2PKE ASN.1 form, and circl
+  ML-DSA and SLH-DSA. Go's `crypto/x509` encodes neither secp256k1 nor SM2, so
+  `simkms` writes their PKCS #8 and SubjectPublicKeyInfo itself; OpenSSL reads
+  both back as `secp256k1` and `SM2`.
+- **Tests verify with a second implementation where one exists.** The SDK,
+  CLI and Terraform tests check signatures offline: gmsm verifies the ML-DSA
+  and SLH-DSA signatures circl made, and decred the secp256k1 signatures
+  `crypto/ecdsa` made, so a bug in the signer cannot pass its own check. SM2
+  has gmsm alone.
+- **SM2DSA.** A RAW message is hashed as SM3(Z_A || M) under the default
+  distinguishing ID `1234567812345678`; a DIGEST is signed as given, so a
+  caller may use its own ID (`kms-offline-operations.md.gz`).
+- **Encryption context.** AWS KMS binds the context into the symmetric
+  ciphertext as additional authenticated data, a length-prefixed encoding of
+  the pairs in key order, and an empty context binds nothing, so blobs sealed
+  before the change still open. Decrypt, ReEncrypt and the data key
+  operations need the same context, and the data key operations refuse an
+  asymmetric key.
+- **Persisted keys.** An `ECC_SECG_P256K1` key created before the change keeps
+  its P-256 material; only keys created after it lie on secp256k1.
+- **JWK coordinates** span the curve's whole field (RFC 7518 section
+  6.2.1.2), and Key Vault's `PS256`, `PS384` and `PS512` salt is the hash
+  length (section 3.5) where Go's default salt was the maximum.
+- **Test environments.** The gcloud suite installs its alpha and beta
+  components from `dl.google.com`, the Terraform suites their providers from
+  `registry.terraform.io`, and the Azure Terraform suite's gateway names
+  resolve under `*.localhost`, which CI's resolver answers with loopback and a
+  plain resolver does not.
+
 ## Specification refresh by origin
 
 The daily specification refresh failed on every run from late November. It
