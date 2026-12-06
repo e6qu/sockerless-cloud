@@ -9,6 +9,8 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   Manager hierarchy, so retained entries reached the configured ancestor sinks.
 - Persistent CloudWatch metrics stored new samples in individually indexed rows.
   Existing series remained readable alongside the new samples.
+- Each simulator leased its stored public addresses again before it served,
+  so an allocation after a restart never handed out a held address.
 
 ## Layout
 

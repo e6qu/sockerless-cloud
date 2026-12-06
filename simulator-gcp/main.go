@@ -81,6 +81,7 @@ func main() {
 // that run only in the serving process: building the route table in-process
 // (route conformance, coverage probing) must not start one.
 func startGCPListeners(srv *sim.Server, cfg sim.Config) (func(context.Context) error, error) {
+	gcpRestorePublicAddressLeases()
 	grpcPort := grpcPortFromConfig(cfg.ListenAddr)
 	if p := os.Getenv("SIM_GCP_GRPC_PORT"); p != "" {
 		grpcPort = p

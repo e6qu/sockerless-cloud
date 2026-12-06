@@ -56,6 +56,7 @@ func main() {
 // the raw Service Bus AMQP listener an operator configured, and adopts the
 // virtual machines a previous process of a persistent simulator left running.
 func startAzureListeners(_ *sim.Server, cfg sim.Config) (func(context.Context) error, error) {
+	azureRestorePublicAddressLeases()
 	ctx, cancel := context.WithCancel(context.Background())
 	var dnsServers []*dnsserver.Server
 	stop := func(ctx context.Context) error {

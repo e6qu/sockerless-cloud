@@ -28,6 +28,24 @@ func ReserveAzurePublicIPv4(owner string, requested net.IP) (net.IP, error) {
 	return reservePublicIPv4("azure", owner, requested)
 }
 
+// The pools live in memory, so a simulator that reloads its resources leases
+// their addresses again before it allocates: otherwise it hands one out twice.
+// An address outside the pool, or one a resource sharing it leased already,
+// is left as it is.
+func RestoreAWSPublicIPv4(owner, address string)   { restorePublicIPv4("aws", owner, address) }
+func RestoreGCPPublicIPv4(owner, address string)   { restorePublicIPv4("gcp", owner, address) }
+func RestoreAzurePublicIPv4(owner, address string) { restorePublicIPv4("azure", owner, address) }
+
+func restorePublicIPv4(pool, owner, address string) {
+	ip := net.ParseIP(address).To4()
+	if ip == nil {
+		return
+	}
+	publicIPv4Pool.Lock()
+	defer publicIPv4Pool.Unlock()
+	publicIPv4Pool.ipams[pool].restore(owner, ip)
+}
+
 func reservePublicIPv4(pool, owner string, requested net.IP) (net.IP, error) {
 	publicIPv4Pool.Lock()
 	defer publicIPv4Pool.Unlock()

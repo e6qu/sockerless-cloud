@@ -49,6 +49,7 @@ func main() {
 			return srv, err
 		},
 		Start: func(_ *sim.Server, cfg sim.Config) (func(context.Context) error, error) {
+			ec2RestorePublicAddressLeases()
 			stopAgent, err := awsStartPlacement(context.Background(), cfg.Persist)
 			if err != nil {
 				return nil, err

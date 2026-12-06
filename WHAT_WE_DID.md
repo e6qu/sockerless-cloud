@@ -5,6 +5,25 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Public addresses keep their leases across a restart
+
+The public IPv4 pools in `sim/ipam` live in memory, and nothing leased the
+stored resources' addresses again when a persistent simulator restarted, so
+its next allocation handed out an address a stored resource still held: a
+Google Cloud address reserved after a restart took `8.34.210.2` from one
+reserved before it. `ipam.Restore<Cloud>PublicIPv4` now leases a stored
+address to its owner, leaving one outside the pool or already leased alone,
+and each simulator calls it from its serving-start hook before anything
+allocates: Google Cloud for reserved addresses, instance access configs and
+global forwarding rules; AWS for Elastic IP addresses and NAT gateway
+addresses; Azure for public IP addresses and App Service Environment
+outbound addresses. Each cloud's restart test allocates once on each side of
+the restart and asserts the two differ.
+
+Deleting a global forwarding rule released its address even when the rule
+only used a reserved address; it now releases only an address it leased
+itself, as deleting an instance already did.
+
 ## Private Azure subnets withhold default outbound access
 
 A subnet's `defaultOutboundAccess` was neither stored nor honoured, so every

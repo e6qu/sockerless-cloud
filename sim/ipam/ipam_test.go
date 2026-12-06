@@ -133,3 +133,28 @@ func TestIPAMWithReservedRefusesToForgetNetworkOrBroadcast(t *testing.T) {
 		t.Fatal("a reservation without the network address was accepted")
 	}
 }
+
+func TestRestoredAddressIsNotHandedOutAgain(t *testing.T) {
+	ipam, err := NewIPAM("10.43.0.0/29", net.ParseIP("10.43.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipam.restore("stored", net.ParseIP("10.43.0.2").To4())
+	ipam.restore("outside", net.ParseIP("10.44.0.2").To4())
+	ipam.restore("gateway", net.ParseIP("10.43.0.1").To4())
+	next, err := ipam.Reserve("new", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.String() != "10.43.0.3" {
+		t.Fatalf("a reservation after the restore leased %s, want 10.43.0.3", next)
+	}
+	if _, err := ipam.Reserve("other", net.ParseIP("10.43.0.2")); !errors.Is(err, ErrAddressInUse) {
+		t.Fatalf("requesting the restored address = %v, want ErrAddressInUse", err)
+	}
+	ipam.restore("borrower", net.ParseIP("10.43.0.2").To4())
+	ipam.Release(net.ParseIP("10.43.0.2"))
+	if again, err := ipam.Reserve("after", net.ParseIP("10.43.0.2")); err != nil || again.String() != "10.43.0.2" {
+		t.Fatalf("the released address = %v, %v", again, err)
+	}
+}

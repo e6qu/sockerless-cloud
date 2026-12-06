@@ -465,6 +465,8 @@ func TestAWSServiceStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 	require.NoError(t, err)
 	persistentVpc, err := ec2API.CreateVpc(testCtx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.88.0.0/16")})
 	require.NoError(t, err)
+	heldAddress, err := ec2API.AllocateAddress(testCtx, &ec2.AllocateAddressInput{Domain: ec2types.DomainTypeVpc})
+	require.NoError(t, err)
 	persistentVpcID := aws.ToString(persistentVpc.Vpc.VpcId)
 	persistentService, err := ec2API.CreateVpcEndpointServiceConfiguration(testCtx, &ec2.CreateVpcEndpointServiceConfigurationInput{
 		AcceptanceRequired:      aws.Bool(false),
@@ -616,6 +618,10 @@ func TestAWSServiceStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 	value, ok := persistedItem.Item["value"].(*ddbtypes.AttributeValueMemberS)
 	require.True(t, ok)
 	assert.Equal(t, "survived", value.Value)
+	nextAddress, err := ec2API.AllocateAddress(testCtx, &ec2.AllocateAddressInput{Domain: ec2types.DomainTypeVpc})
+	require.NoError(t, err)
+	assert.NotEqual(t, aws.ToString(heldAddress.PublicIp), aws.ToString(nextAddress.PublicIp),
+		"an Elastic IP address allocated after the restart took one a stored allocation holds")
 	persistedAccountEncryption, err := ec2API.DescribeAccountVpcEncryptionControl(testCtx, &ec2.DescribeAccountVpcEncryptionControlInput{})
 	require.NoError(t, err)
 	require.NotNil(t, persistedAccountEncryption.AccountVpcEncryptionControl)

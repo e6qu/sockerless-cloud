@@ -117,6 +117,17 @@ func (i *IPAM) reserveFree(owner string, usable func(net.IP) bool) (net.IP, erro
 	return nil, ErrNoAvailableIP
 }
 
+func (i *IPAM) restore(owner string, ip net.IP) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if !i.network.Contains(ip) || i.hostReserved(ipToBig(ip)) {
+		return
+	}
+	if _, held := i.reserved[ip.String()]; !held {
+		i.reserved[ip.String()] = owner
+	}
+}
+
 func (i *IPAM) Release(ip net.IP) {
 	if ip == nil {
 		return
