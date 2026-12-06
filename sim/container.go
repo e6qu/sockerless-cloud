@@ -708,6 +708,17 @@ func StopContainer(containerID string, grace time.Duration) {
 	_, _ = dockerClient.ContainerStop(ctx, containerID, client.ContainerStopOptions{Timeout: &timeout})
 }
 
+// KillContainer sends the container SIGKILL, as the engine's kill does,
+// without the stop signal or a grace before it.
+func KillContainer(containerID string) {
+	if dockerClient == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, _ = dockerClient.ContainerKill(ctx, containerID, client.ContainerKillOptions{Signal: "KILL"})
+}
+
 // WaitContainerRemoved waits until the runtime no longer owns containerID.
 // Lifecycle callers use this after requesting a stop when the cloud resource
 // must not report its terminal state while its network endpoint or mounts are

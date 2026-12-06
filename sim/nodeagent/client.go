@@ -180,6 +180,12 @@ func (c *Client) StopMember(ctx context.Context, id, name string) error {
 	return c.doJSON(ctx, http.MethodPost, "/v1/guests/"+id+"/members/"+name+"/stop", nil, nil)
 }
 
+// KillMember ends a member with SIGKILL, without its grace, and waits for it
+// to exit.
+func (c *Client) KillMember(ctx context.Context, id, name string) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/guests/"+id+"/members/"+name+"/kill", nil, nil)
+}
+
 // LogOptions select what Logs reads.
 type LogOptions struct {
 	// Follow keeps reading new lines until the boot in progress has ended,
@@ -255,6 +261,12 @@ func (c *Client) ExecIn(ctx context.Context, id, process string, command []strin
 // off once its members have ended too.
 func (c *Client) Stop(ctx context.Context, id string) error {
 	return c.doJSON(ctx, http.MethodPost, "/v1/guests/"+id+"/stop", nil, nil)
+}
+
+// Kill ends the guest's first process with SIGKILL, without its grace, and
+// waits for it to exit.
+func (c *Client) Kill(ctx context.Context, id string) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/guests/"+id+"/kill", nil, nil)
 }
 
 // LeaveNetwork has the agent dissolve the bridge it built for the network

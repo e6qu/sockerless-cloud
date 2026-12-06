@@ -780,6 +780,19 @@ func (g *guest) exec(ctx context.Context, body []byte) ([]byte, error) {
 // its first process, so a stop of that process alone waits for the process
 // and not the machine.
 func (g *guest) stop(ctx context.Context, all bool) {
+	target := "http://guest/stop"
+	if all {
+		target += "?all=1"
+	}
+	g.end(ctx, target, all, g.spec.StopGrace)
+}
+
+// kill has guestinit end the first process with SIGKILL, without its grace.
+func (g *guest) kill(ctx context.Context) {
+	g.end(ctx, "http://guest/kill", false, 0)
+}
+
+func (g *guest) end(ctx context.Context, target string, all bool, grace time.Duration) {
 	g.mu.Lock()
 	cmd := g.cmd
 	running := g.status == statusRunning
@@ -787,11 +800,7 @@ func (g *guest) stop(ctx context.Context, all bool) {
 	if !running || cmd == nil {
 		return
 	}
-	log.Printf("nodeagent: guest %s: stop requested (all=%t, members running=%t)", g.spec.ID, all, g.membersRunning())
-	target := "http://guest/stop"
-	if all {
-		target += "?all=1"
-	}
+	log.Printf("nodeagent: guest %s: %s requested (members running=%t)", g.spec.ID, target, g.membersRunning())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, target, nil)
 	if resp, err := g.vsockClient().Do(req); err == nil {
 		_ = resp.Body.Close()
@@ -808,7 +817,7 @@ func (g *guest) stop(ctx context.Context, all bool) {
 				return
 			case <-time.After(15 * time.Second):
 			}
-		case <-time.After(g.spec.StopGrace + 15*time.Second):
+		case <-time.After(grace + 15*time.Second):
 			if g.membersRunning() {
 				return
 			}

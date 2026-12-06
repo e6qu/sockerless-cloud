@@ -217,6 +217,15 @@ func slotDevice(slot int) string {
 // stopMember asks guestinit to end the member within its grace and waits for
 // the exit, or for the grace and a margin to pass.
 func (g *guest) stopMember(ctx context.Context, name string) (*member, error) {
+	return g.endMember(ctx, name, "stop", func(m *member) time.Duration { return m.spec.StopGrace })
+}
+
+// killMember has guestinit end the member with SIGKILL, without its grace.
+func (g *guest) killMember(ctx context.Context, name string) (*member, error) {
+	return g.endMember(ctx, name, "kill", func(*member) time.Duration { return 0 })
+}
+
+func (g *guest) endMember(ctx context.Context, name, verb string, grace func(*member) time.Duration) (*member, error) {
 	m, ok := g.member(name)
 	if !ok {
 		return nil, errMemberNotFound
@@ -227,15 +236,15 @@ func (g *guest) stopMember(ctx context.Context, name string) (*member, error) {
 	if !running {
 		return m, nil
 	}
-	log.Printf("nodeagent: guest %s: member %s: stop requested", g.spec.ID, name)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://guest/members/"+name+"/stop", nil)
+	log.Printf("nodeagent: guest %s: member %s: %s requested", g.spec.ID, name, verb)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://guest/members/"+name+"/"+verb, nil)
 	if resp, err := g.vsockClient().Do(req); err == nil {
 		_ = resp.Body.Close()
 	}
 	select {
 	case <-m.exited:
 	case <-g.exited:
-	case <-time.After(m.spec.StopGrace + 15*time.Second):
+	case <-time.After(grace(m) + 15*time.Second):
 	case <-ctx.Done():
 	}
 	return m, nil

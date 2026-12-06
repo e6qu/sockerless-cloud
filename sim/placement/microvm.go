@@ -589,6 +589,12 @@ func (h *microVMHandle) Stop() {
 	_ = h.agent.Stop(ctx, h.id)
 }
 
+func (h *microVMHandle) Kill() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = h.agent.Kill(ctx, h.id)
+}
+
 func (h *microVMHandle) Exec(ctx context.Context, command []string) (ExecResult, error) {
 	out, err := h.agent.Exec(ctx, h.id, command)
 	if err != nil {
@@ -666,6 +672,12 @@ func (h *memberHandle) Stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), h.grace+30*time.Second)
 	defer cancel()
 	_ = h.agent.StopMember(ctx, h.owner, h.name)
+}
+
+func (h *memberHandle) Kill() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = h.agent.KillMember(ctx, h.owner, h.name)
 }
 
 func (h *memberHandle) Exec(ctx context.Context, command []string) (ExecResult, error) {

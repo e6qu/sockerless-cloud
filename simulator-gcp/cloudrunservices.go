@@ -317,6 +317,9 @@ type cloudRunServiceInstance struct {
 	unready          map[int]bool
 	servingChanged   chan struct{}
 	readinessChanged func()
+	// killed says a container failed its liveness probe, which ends the
+	// instance: it takes no request after.
+	killed bool
 }
 
 // awaitReady waits for the instance's startup probes and returns the address
@@ -536,7 +539,7 @@ func startCloudRunServiceInstance(ctx context.Context, name, serviceID, instance
 		return nil
 	}
 	for i, c := range containers {
-		if c.ReadinessProbe == nil {
+		if c.ReadinessProbe == nil && c.LivenessProbe == nil {
 			continue
 		}
 		startup := members[i].Startup
@@ -546,7 +549,12 @@ func startCloudRunServiceInstance(ctx context.Context, name, serviceID, instance
 					return err
 				}
 			}
-			inst.watchReadiness(i, c, member, owner)
+			if c.LivenessProbe != nil {
+				inst.watchLiveness(i, c, member, owner)
+			}
+			if c.ReadinessProbe != nil {
+				inst.watchReadiness(i, c, member, owner)
+			}
 			return nil
 		}
 	}

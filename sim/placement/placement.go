@@ -75,6 +75,9 @@ type Handle interface {
 	// workload itself exited, as a cloud that stops an instance reads the
 	// exit of its process.
 	Stop()
+	// Kill sends the workload SIGKILL at once, without its grace; Wait then
+	// reports the exit the signal caused.
+	Kill()
 	// Exec runs a command inside the workload and returns its output and exit
 	// code.
 	Exec(ctx context.Context, command []string) (ExecResult, error)

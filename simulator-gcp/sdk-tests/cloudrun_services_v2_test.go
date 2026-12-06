@@ -496,6 +496,43 @@ func TestSDK_CloudRunV2Services_ReadinessProbeHoldsTrafficUntilItPasses(t *testi
 	assert.Equal(t, int32(1), probe.FailureThreshold)
 }
 
+// A liveness probe that fails shuts the container down with SIGKILL: the
+// request it was serving ends with 503 rather than the answer the container
+// gives on SIGTERM, and the next request reaches a new instance.
+func TestSDK_CloudRunV2Services_LivenessProbeReplacesTheInstance(t *testing.T) {
+	t.Parallel()
+	client := newServicesClient(t)
+	svc := createInvokableService(t, client, "v2-svc-liveness", &runpb.Service{
+		Template: &runpb.RevisionTemplate{Containers: []*runpb.Container{{
+			Image: httpProbeImageName,
+			Args:  []string{"liveness"},
+			LivenessProbe: &runpb.Probe{
+				PeriodSeconds:    1,
+				TimeoutSeconds:   1,
+				FailureThreshold: 1,
+				ProbeType:        &runpb.Probe_HttpGet{HttpGet: &runpb.HTTPGetAction{Path: "/healthz"}},
+			},
+		}}},
+	})
+	token := invokerIDToken(t, svc.Uri)
+
+	status, _, first := invokeService(t, token, svc.Uri, http.MethodGet, "/id", "")
+	require.Equal(t, http.StatusOK, status, "body=%q", first)
+	status, _, body := invokeService(t, token, svc.Uri, http.MethodGet, "/wedge", "")
+	assert.Equal(t, http.StatusServiceUnavailable, status, "body=%q", body)
+	assert.NotContains(t, body, "terminated", "a failed liveness probe sends SIGKILL, not SIGTERM")
+	status, _, second := invokeService(t, token, svc.Uri, http.MethodGet, "/id", "")
+	require.Equal(t, http.StatusOK, status, "body=%q", second)
+	assert.NotEqual(t, first, second, "the next request reaches a new instance")
+
+	got, err := client.GetService(ctx, &runpb.GetServiceRequest{Name: svc.Name})
+	require.NoError(t, err)
+	probe := got.Template.Containers[0].LivenessProbe
+	require.NotNil(t, probe)
+	assert.Equal(t, "/healthz", probe.GetHttpGet().GetPath())
+	assert.Equal(t, int32(1), probe.FailureThreshold)
+}
+
 // A private service refuses a request without a credential; one whose invoker
 // IAM check is disabled admits it.
 func TestSDK_CloudRunV2Services_InvokerAuthentication(t *testing.T) {

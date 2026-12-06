@@ -404,6 +404,9 @@ func adoptCloudRunInstanceContainers(name, specSig string, containers []Containe
 		if c.ReadinessProbe != nil {
 			inst.watchReadiness(i, c, byIndex[i], owner)
 		}
+		if c.LivenessProbe != nil {
+			inst.watchLiveness(i, c, byIndex[i], owner)
+		}
 	}
 	return inst, nil
 }

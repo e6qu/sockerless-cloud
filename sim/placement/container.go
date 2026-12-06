@@ -440,6 +440,8 @@ func networkGateway(ctx context.Context, containerID, network string) (string, e
 }
 func (c containerHandle) Stop() { sim.StopContainer(c.ContainerID, c.grace) }
 
+func (c containerHandle) Kill() { sim.KillContainer(c.ContainerID) }
+
 func (c containerHandle) PublishedPort(ctx context.Context, port int) (int, error) {
 	return c.ContainerHandle.PublishedPort(ctx, port)
 }

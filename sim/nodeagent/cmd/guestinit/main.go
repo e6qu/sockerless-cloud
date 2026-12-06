@@ -542,6 +542,18 @@ func (p *process) stop() {
 	}
 }
 
+// kill ends the process's group with SIGKILL at once, giving it no grace.
+func (p *process) kill() {
+	if p.pid == 0 {
+		return
+	}
+	select {
+	case <-p.done:
+	default:
+		killGroup(p.pid)
+	}
+}
+
 // catchesSignal reports whether pid has a handler installed for sig, read from
 // the SigCgt mask in /proc/<pid>/status.
 func catchesSignal(pid int, sig syscall.Signal) bool {
@@ -848,6 +860,10 @@ func serveControl(group *members) {
 		}
 		rw.WriteHeader(http.StatusAccepted)
 	})
+	mux.HandleFunc("POST /kill", func(rw http.ResponseWriter, r *http.Request) {
+		go group.first.kill()
+		rw.WriteHeader(http.StatusAccepted)
+	})
 	mux.HandleFunc("POST /members", func(rw http.ResponseWriter, r *http.Request) {
 		var req memberRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -867,6 +883,15 @@ func serveControl(group *members) {
 			return
 		}
 		go p.stop()
+		rw.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("POST /members/{name}/kill", func(rw http.ResponseWriter, r *http.Request) {
+		p, ok := group.process(r.PathValue("name"))
+		if !ok || p == group.first {
+			http.Error(rw, fmt.Sprintf("no member %q", r.PathValue("name")), http.StatusNotFound)
+			return
+		}
+		go p.kill()
 		rw.WriteHeader(http.StatusAccepted)
 	})
 	mux.HandleFunc("POST /route", func(rw http.ResponseWriter, r *http.Request) {

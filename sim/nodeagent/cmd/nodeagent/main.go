@@ -100,6 +100,7 @@ func (a *agent) handler() http.Handler {
 	mux.HandleFunc("GET /v1/guests/{id}/rootfs", a.handleExport)
 	mux.HandleFunc("POST /v1/guests/{id}/exec", a.handleExec)
 	mux.HandleFunc("POST /v1/guests/{id}/stop", a.handleStop)
+	mux.HandleFunc("POST /v1/guests/{id}/kill", a.handleKill)
 	mux.HandleFunc("PUT /v1/guests/{id}/ingress", a.handleIngress)
 	mux.HandleFunc("PUT /v1/guests/{id}/route", a.handleRoute)
 	mux.HandleFunc("PUT /v1/guests/{id}/disks/{slot}", a.handleDisk)
@@ -108,6 +109,7 @@ func (a *agent) handler() http.Handler {
 	mux.HandleFunc("POST /v1/guests/{id}/members/{name}/start", a.handleStartMember)
 	mux.HandleFunc("GET /v1/guests/{id}/members/{name}/wait", a.handleWaitMember)
 	mux.HandleFunc("POST /v1/guests/{id}/members/{name}/stop", a.handleStopMember)
+	mux.HandleFunc("POST /v1/guests/{id}/members/{name}/kill", a.handleKillMember)
 	mux.HandleFunc("DELETE /v1/guests/{id}", a.handleDelete)
 	mux.HandleFunc("DELETE /v1/networks/{address}", a.handleLeaveNetwork)
 	return a.authenticate(mux)
@@ -291,6 +293,16 @@ func (a *agent) handleStop(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, g.state())
 }
 
+func (a *agent) handleKill(w http.ResponseWriter, r *http.Request) {
+	g, ok := a.get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, errGuestNotFound)
+		return
+	}
+	g.kill(r.Context())
+	writeJSON(w, http.StatusOK, g.state())
+}
+
 func (a *agent) handleLeaveNetwork(w http.ResponseWriter, r *http.Request) {
 	if err := a.net.release(r.Context(), r.PathValue("address")); err != nil {
 		writeError(w, statusFor(err), err)
@@ -374,6 +386,20 @@ func (a *agent) handleStopMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, err := g.stopMember(r.Context(), r.PathValue("name"))
+	if err != nil {
+		writeError(w, statusFor(err), err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m.state())
+}
+
+func (a *agent) handleKillMember(w http.ResponseWriter, r *http.Request) {
+	g, ok := a.get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, errGuestNotFound)
+		return
+	}
+	m, err := g.killMember(r.Context(), r.PathValue("name"))
 	if err != nil {
 		writeError(w, statusFor(err), err)
 		return

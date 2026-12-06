@@ -152,6 +152,35 @@ serving. It follows `ecs-services.md.gz` and
   room, the scheduler stops unhealthy tasks oldest first, so the first
   unhealthy task leaves and the service returns to its desired count.
 
+## Cloud Run liveness probes shut a wedged container down
+
+A container's `livenessProbe` read back on the wire and never ran. Each
+service instance runs it once the container's startup probe passes, on
+`replicas.Probe.Watch`, and `cloudrun-healthchecks.md.gz` sets what a
+failure does.
+
+- **`placement.Handle` gained `Kill`.** A failed liveness probe shuts the
+  container down with SIGKILL, which neither `Stop` (SIGTERM, then the grace)
+  nor `Cancel` sends. The container backend calls the engine's kill with
+  `KILL`; the node agent serves `POST /v1/guests/{id}/kill` and
+  `/members/{name}/kill`, which guestinit answers by killing the process
+  group at once.
+- **A killed instance takes no request.** It leaves service the moment its
+  probe fails, before the container's exit reaches the revision's replica
+  set, so the next request starts or picks another instance. The request
+  it was serving ends with 503, as the page states, through the front
+  end's answer to a dropped upstream connection.
+- **The instance is replaced, not the container restarted.** The page says
+  Cloud Run starts a new instance after the shutdown, so a sidecar's failed
+  probe also stops the ingress container, which ends the instance.
+- **Defaults come from the v2 `Probe`.** Period 10 seconds, timeout 1
+  second, failure threshold 3; readiness probes share them.
+- **Only services run it.** The health-check page covers services, and no
+  source says what a job does with the field (BUG-4027).
+- **A test tells SIGKILL from SIGTERM.** The test image's `/wedge` fails the
+  probe and answers only on SIGTERM, so a 503 without its answer proves the
+  kill, and a later request reports a different process ID.
+
 ## Cloud Run readiness probes gate traffic
 
 A container's `readinessProbe` read back on the wire and never ran. Each
