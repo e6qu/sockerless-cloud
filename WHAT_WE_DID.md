@@ -162,7 +162,7 @@ to verify routing and retention across an upgrade.
 
 The simulator, sidecar and microVM-agent builders adopted Go 1.27.4. The
 runtime images installed exact signed Alpine packages from SHA-256 manifests
-for AMD64 and ARM64, including OpenSSL 3.5.9-r1 and zlib 1.4-r0. Installation
+for AMD64 and ARM64, including OpenSSL 3.5.10-r0 and zlib 1.4-r0. Installation
 rejected changed hashes or publication dates and versions younger than
 24 hours. Both native architectures passed the package installation check.
 The manifests included wget's complete dependency closure, so APK resolved
@@ -174,6 +174,10 @@ last one fails, and every refusal names its reason. Linux build constraints
 kept the guest-init and network sidecar executables and their kernel tests
 out of Darwin package loads;
 the Linux suites continued to build and exercise them.
+Alpine removes a superseded package from its CDN, so a manifest that names one
+fails every image build. `scripts/refresh-runtime-apks.sh` rewrote both
+manifests to the versions APKINDEX lists, recording each file's SHA-256 and
+Last-Modified time and refusing a version inside the 24-hour quarantine.
 
 ## Origin
 
@@ -3021,6 +3025,10 @@ unprivileged user namespaces, which the runner image leaves in force.
 A job that only restores the base-image cache loads it with `--load-only`:
 the race job had spent three of its fifteen minutes writing a tarball it
 never saves, after a changed image set left it the nearest earlier archive.
+A Terraform job compiles its simulator and its stacks' test binary in a step
+of its own while the base images load, so the timed test step holds only the
+tests: the Amazon RDS parameter group stack, whose provider waits first poll a
+minute after each modification, had run out the job's 15 minutes compiling.
 Caddy, Terraform and Bun come from their release archives through the
 `install-caddy`, `install-terraform` and `install-bun` composite actions, which keep the
 verified archive in the Actions cache keyed on the pin. GitHub release
