@@ -102,7 +102,7 @@ func secretBundle(r *http.Request, vault, name string, v kvSecretVersion) kvSecr
 	return kvSecretBundle{
 		ID:          buildKVURL(r, vault, "secrets", name, v.Version),
 		Value:       v.Value,
-		Attributes:  v.Attributes,
+		Attributes:  v.Attributes.inVault(vault),
 		Tags:        v.Tags,
 		ContentType: v.ContentType,
 	}
@@ -316,7 +316,7 @@ func handleKVListSecrets(w http.ResponseWriter, r *http.Request, vault string) {
 		latest := s.latest()
 		page = append(page, kvSecretItem{
 			ID:          buildKVURL(r, s.Vault, "secrets", s.Name, ""),
-			Attributes:  latest.Attributes,
+			Attributes:  latest.Attributes.inVault(s.Vault),
 			Tags:        latest.Tags,
 			ContentType: latest.ContentType,
 		})
@@ -354,7 +354,7 @@ func handleKVListSecretVersions(w http.ResponseWriter, r *http.Request, vault, n
 	for _, o := range got {
 		page = append(page, kvSecretItem{
 			ID:          buildKVURL(r, vault, "secrets", name, o.version.Version),
-			Attributes:  o.version.Attributes,
+			Attributes:  o.version.Attributes.inVault(vault),
 			Tags:        o.version.Tags,
 			ContentType: o.version.ContentType,
 		})
@@ -400,7 +400,7 @@ func handleKVListDeletedSecrets(w http.ResponseWriter, r *http.Request, vault st
 		page = append(page, deletedItem{
 			kvSecretItem: kvSecretItem{
 				ID:          buildKVURL(r, s.Vault, "secrets", s.Name, ""),
-				Attributes:  latest.Attributes,
+				Attributes:  latest.Attributes.inVault(s.Vault),
 				Tags:        latest.Tags,
 				ContentType: latest.ContentType,
 			},

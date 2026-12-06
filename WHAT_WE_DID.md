@@ -1439,6 +1439,12 @@ order: token, network rules, then access policies or RBAC data actions, with
 App Service's reference resolution reusing the same decision. Managed
 identities get their own `IDENTITY_HEADER` per app, slot, container app or
 job.
+Every secret, key and certificate reports the recovery level and recoverable
+days its vault holds when the response is written: the vault's
+`softDeleteRetentionInDays`, `Recoverable` at the 90-day default and
+`CustomizedRecoverable` below it, with `+Purgeable` only while purge protection
+is off, as the data plane's `DeletionRecoveryLevel` defines them. A certificate
+policy's attributes carry neither.
 
 Google Cloud IAM once decided a call in four places only, so a service
 account holding `roles/storage.objectViewer` deleted objects. One gate

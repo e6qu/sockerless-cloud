@@ -31,10 +31,10 @@ type KeyVaultKey struct {
 
 // keyBundle is the KeyBundle wire shape: key + attributes + tags, with
 // no top-level kid member.
-func keyBundle(k KeyVaultKey) map[string]any {
+func keyBundle(vault string, k KeyVaultKey) map[string]any {
 	out := map[string]any{
 		"key":        k.JsonWebKey,
-		"attributes": k.Attributes,
+		"attributes": k.Attributes.inVault(vault),
 	}
 	if len(k.Tags) > 0 {
 		out["tags"] = k.Tags
@@ -228,7 +228,7 @@ func handleKVCreateKey(w http.ResponseWriter, r *http.Request, vault, name strin
 		PrivateKeyPEM: privateKeyPEM,
 		KeyVaultKey:   key,
 	})
-	sim.WriteJSON(w, http.StatusOK, keyBundle(key))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, key))
 }
 
 func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name string) {
@@ -279,7 +279,7 @@ func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name strin
 		PrivateKeyPEM: privateKeyPEM,
 		KeyVaultKey:   key,
 	})
-	sim.WriteJSON(w, http.StatusOK, keyBundle(key))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, key))
 }
 
 func handleKVGetKey(w http.ResponseWriter, r *http.Request, vault, name, version string) {
@@ -295,7 +295,7 @@ func handleKVGetKey(w http.ResponseWriter, r *http.Request, vault, name, version
 			"Version %q of key %q was not found.", version, name)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, keyBundle(v.KeyVaultKey))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, v.KeyVaultKey))
 }
 
 func handleKVListKeys(w http.ResponseWriter, r *http.Request, vault string) {
@@ -313,7 +313,7 @@ func handleKVListKeys(w http.ResponseWriter, r *http.Request, vault string) {
 			if !ok {
 				continue
 			}
-			items = append(items, keyItem{ID: buildKVURL(r, vault, "keys", k.Name, ""), Attributes: v.Attributes, Tags: v.Tags, name: k.Name})
+			items = append(items, keyItem{ID: buildKVURL(r, vault, "keys", k.Name, ""), Attributes: v.Attributes.inVault(vault), Tags: v.Tags, name: k.Name})
 		}
 	}
 	page, next, pageOK := kvPage(w, r, items, func(k keyItem) string { return k.name })
@@ -348,7 +348,7 @@ func handleKVListKeyVersions(w http.ResponseWriter, r *http.Request, vault, name
 	}
 	items := make([]keyItem, 0, len(versions))
 	for i, v := range versions {
-		items = append(items, keyItem{ID: v.ID, Attributes: v.Attributes, Tags: v.Tags, order: kvVersionOrder(v.Attributes.Created, i)})
+		items = append(items, keyItem{ID: v.ID, Attributes: v.Attributes.inVault(vault), Tags: v.Tags, order: kvVersionOrder(v.Attributes.Created, i)})
 	}
 	page, next, pageOK := kvPage(w, r, items, func(k keyItem) string { return k.order })
 	if !pageOK {
@@ -403,7 +403,7 @@ func handleKVUpdateKey(w http.ResponseWriter, r *http.Request, vault, name, vers
 	}
 	keyVaultKeys.Put(keyVaultKeyKey(vault, name), rec)
 	latest, _ := rec.findVersion(version)
-	sim.WriteJSON(w, http.StatusOK, keyBundle(latest.KeyVaultKey))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, latest.KeyVaultKey))
 }
 
 func handleKVDeleteKey(w http.ResponseWriter, r *http.Request, vault, name string) {
@@ -452,7 +452,7 @@ func handleKVPurgeDeletedKey(w http.ResponseWriter, r *http.Request, vault, name
 func deletedKeyBundle(rec kvKeyStored) map[string]any {
 	return map[string]any{
 		"key":                rec.JsonWebKey,
-		"attributes":         rec.Attributes,
+		"attributes":         rec.Attributes.inVault(rec.Vault),
 		"tags":               rec.Tags,
 		"recoveryId":         rec.RecoveryID,
 		"deletedDate":        rec.DeletedAt,
@@ -498,7 +498,7 @@ func handleKVRestoreKey(w http.ResponseWriter, r *http.Request, vault string) {
 	rec.Vault = vault
 	keyVaultKeys.Put(keyVaultKeyKey(vault, rec.Name), rec)
 	if latest, ok := rec.latest(); ok {
-		sim.WriteJSON(w, http.StatusOK, keyBundle(latest.KeyVaultKey))
+		sim.WriteJSON(w, http.StatusOK, keyBundle(vault, latest.KeyVaultKey))
 		return
 	}
 	AzureError(w, "BadParameter", "key backup blob does not contain any key versions", http.StatusBadRequest)
@@ -602,7 +602,7 @@ func handleKVRecoverDeletedKey(w http.ResponseWriter, r *http.Request, vault, na
 			"A key with (name/id) %q was not found in this key vault.", name)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, keyBundle(latest.KeyVaultKey))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, latest.KeyVaultKey))
 }
 
 // handleKVRotateKey mints a new version of the key (RotateKey, POST
@@ -657,7 +657,7 @@ func handleKVRotateKey(w http.ResponseWriter, r *http.Request, vault, name strin
 	rec.KeyVaultKey = newKey
 	rec.PrivateKeyPEM = privateKeyPEM
 	keyVaultKeys.Put(keyVaultKeyKey(vault, name), rec)
-	sim.WriteJSON(w, http.StatusOK, keyBundle(newKey))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, newKey))
 }
 
 // kvStoredKeyBits reads the strength of a stored key version: the RSA modulus

@@ -34,6 +34,11 @@ type KeyVaultCertificate struct {
 	Tags              map[string]string `json:"tags,omitempty"`
 }
 
+func (c KeyVaultCertificate) inVault(vault string) KeyVaultCertificate {
+	c.Attributes = c.Attributes.inVault(vault)
+	return c
+}
+
 // kvCertPolicy is the CertificatePolicy wire shape from the Key Vault
 // certificates data plane: member names are the snake_case wire names
 // (issuer, x509_props, ...), not the SDK client names the swagger maps
@@ -397,7 +402,7 @@ func handleKVImportCertificate(w http.ResponseWriter, r *http.Request, vault, na
 	}
 	c := newKVCertificate(r, vault, name, certDER, body.Policy, body.Attributes, body.Tags, body.PreserveCertOrder)
 	putKVCertificate(vault, name, c, nil)
-	sim.WriteJSON(w, http.StatusOK, c)
+	sim.WriteJSON(w, http.StatusOK, c.inVault(vault))
 }
 
 func handleKVMergeCertificate(w http.ResponseWriter, r *http.Request, vault, name string) {
@@ -430,7 +435,7 @@ func handleKVMergeCertificate(w http.ResponseWriter, r *http.Request, vault, nam
 	}
 	c := newKVCertificate(r, vault, name, certDER, policy, body.Attributes, body.Tags, nil)
 	putKVCertificate(vault, name, c, nil)
-	sim.WriteJSON(w, http.StatusCreated, c)
+	sim.WriteJSON(w, http.StatusCreated, c.inVault(vault))
 }
 
 func handleKVGetCertificate(w http.ResponseWriter, r *http.Request, vault, name, version string) {
@@ -446,7 +451,7 @@ func handleKVGetCertificate(w http.ResponseWriter, r *http.Request, vault, name,
 			"Version %q of certificate %q was not found.", version, name)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, v.KeyVaultCertificate)
+	sim.WriteJSON(w, http.StatusOK, v.inVault(vault))
 }
 
 func handleKVListCertificates(w http.ResponseWriter, r *http.Request, vault string) {
@@ -465,7 +470,7 @@ func handleKVListCertificates(w http.ResponseWriter, r *http.Request, vault stri
 			if !ok {
 				continue
 			}
-			items = append(items, certItem{ID: buildKVURL(r, vault, "certificates", c.Name, ""), Attributes: v.Attributes, Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, name: c.Name})
+			items = append(items, certItem{ID: buildKVURL(r, vault, "certificates", c.Name, ""), Attributes: v.Attributes.inVault(vault), Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, name: c.Name})
 		}
 	}
 	page, next, pageOK := kvPage(w, r, items, func(c certItem) string { return c.name })
@@ -501,7 +506,7 @@ func handleKVListCertificateVersions(w http.ResponseWriter, r *http.Request, vau
 	}
 	items := make([]certItem, 0, len(versions))
 	for i, v := range versions {
-		items = append(items, certItem{ID: v.ID, Attributes: v.Attributes, Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, order: kvVersionOrder(v.Attributes.Created, i)})
+		items = append(items, certItem{ID: v.ID, Attributes: v.Attributes.inVault(vault), Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, order: kvVersionOrder(v.Attributes.Created, i)})
 	}
 	page, next, pageOK := kvPage(w, r, items, func(c certItem) string { return c.order })
 	if !pageOK {
@@ -537,13 +542,13 @@ func handleKVUpdateCertificate(w http.ResponseWriter, r *http.Request, vault, na
 		rec.Versions[i] = v
 		rec.KeyVaultCertificate = v.KeyVaultCertificate
 		keyVaultCertificates.Put(keyVaultCertKey(vault, name), rec)
-		sim.WriteJSON(w, http.StatusOK, v.KeyVaultCertificate)
+		sim.WriteJSON(w, http.StatusOK, v.inVault(vault))
 		return
 	}
 	if len(rec.Versions) == 0 && (version == "" || kvVersionFromID(rec.ID) == version) {
 		updateCertificateFields(&rec.KeyVaultCertificate, body.Attributes, body.Tags)
 		keyVaultCertificates.Put(keyVaultCertKey(vault, name), rec)
-		sim.WriteJSON(w, http.StatusOK, rec.KeyVaultCertificate)
+		sim.WriteJSON(w, http.StatusOK, rec.inVault(vault))
 		return
 	}
 	AzureErrorf(w, "CertificateNotFound", http.StatusNotFound,
@@ -649,7 +654,7 @@ func deletedCertificateBundle(rec kvCertStored) map[string]any {
 		"cer":                rec.CER,
 		"x5t":                rec.X509Thumbprint,
 		"policy":             rec.Policy,
-		"attributes":         rec.Attributes,
+		"attributes":         rec.Attributes.inVault(rec.Vault),
 		"tags":               rec.Tags,
 		"recoveryId":         rec.RecoveryID,
 		"deletedDate":        rec.DeletedAt,
@@ -695,7 +700,7 @@ func handleKVRestoreCertificate(w http.ResponseWriter, r *http.Request, vault st
 	rec.Vault = vault
 	keyVaultCertificates.Put(keyVaultCertKey(vault, rec.Name), rec)
 	if latest, ok := rec.latest(); ok {
-		sim.WriteJSON(w, http.StatusOK, latest.KeyVaultCertificate)
+		sim.WriteJSON(w, http.StatusOK, latest.inVault(vault))
 		return
 	}
 	AzureError(w, "BadParameter", "certificate backup blob does not contain any certificate versions", http.StatusBadRequest)
@@ -724,7 +729,7 @@ func handleKVRecoverDeletedCertificate(w http.ResponseWriter, r *http.Request, v
 			"A certificate with (name/id) %q was not found in this key vault.", name)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, latest.KeyVaultCertificate)
+	sim.WriteJSON(w, http.StatusOK, latest.inVault(vault))
 }
 
 // kvContactsWire renders a vault's contacts collection in the Contacts wire

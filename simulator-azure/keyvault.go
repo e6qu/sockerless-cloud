@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -120,34 +119,28 @@ type KeyVaultAttrs struct {
 	RecoverableDays *int   `json:"recoverableDays,omitempty"`
 }
 
-func (a KeyVaultAttrs) MarshalJSON() ([]byte, error) {
-	type keyVaultAttrsWire struct {
-		Enabled         bool   `json:"enabled"`
-		Created         int64  `json:"created,omitempty"`
-		Updated         int64  `json:"updated,omitempty"`
-		NotBefore       int64  `json:"nbf,omitempty"`
-		Expires         int64  `json:"exp,omitempty"`
-		RecoveryLevel   string `json:"recoveryLevel,omitempty"`
-		RecoverableDays *int   `json:"recoverableDays,omitempty"`
+// inVault sets the recovery level and recoverable days in force in vault
+// now: its softDeleteRetentionInDays, Recoverable at the 90-day default and
+// CustomizedRecoverable below it, and Purgeable while purge protection is off
+// (DeletionRecoveryLevel, keyvault-dataplane-secrets-2025-07-01).
+func (a KeyVaultAttrs) inVault(vault string) KeyVaultAttrs {
+	days := kvDefaultSoftDeleteRetentionInDays
+	purgeProtected := false
+	if v, ok := keyVaultByName(vault); ok {
+		if v.Properties.SoftDeleteRetentionInDays > 0 {
+			days = v.Properties.SoftDeleteRetentionInDays
+		}
+		purgeProtected = v.Properties.EnablePurgeProtection
 	}
-	recoveryLevel := a.RecoveryLevel
-	if recoveryLevel == "" {
-		recoveryLevel = "Recoverable+Purgeable"
+	a.RecoveryLevel = "Recoverable"
+	if days < kvDefaultSoftDeleteRetentionInDays {
+		a.RecoveryLevel = "CustomizedRecoverable"
 	}
-	recoverableDays := a.RecoverableDays
-	if recoverableDays == nil {
-		days := 90
-		recoverableDays = &days
+	if !purgeProtected {
+		a.RecoveryLevel += "+Purgeable"
 	}
-	return json.Marshal(keyVaultAttrsWire{
-		Enabled:         a.Enabled,
-		Created:         a.Created,
-		Updated:         a.Updated,
-		NotBefore:       a.NotBefore,
-		Expires:         a.Expires,
-		RecoveryLevel:   recoveryLevel,
-		RecoverableDays: recoverableDays,
-	})
+	a.RecoverableDays = &days
+	return a
 }
 
 var (

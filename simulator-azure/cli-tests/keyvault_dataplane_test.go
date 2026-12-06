@@ -221,3 +221,30 @@ func TestKVDataPlane_Certificates_CLI(t *testing.T) {
 	// DeleteCertificate
 	runCLI(t, kvDataRest("DELETE", vault, "/certificates/cli-cert", ""))
 }
+
+// TestKVDataPlane_RecoveryAttributesFollowTheVault_CLI reads a secret's
+// recovery level and recoverable days from a vault that keeps deleted objects
+// 14 days under purge protection.
+func TestKVDataPlane_RecoveryAttributesFollowTheVault_CLI(t *testing.T) {
+	t.Parallel()
+	vault := "cli-dp-recovery"
+	url := armURL("Microsoft.KeyVault", "vaults/"+vault, "2024-11-01")
+	runCLI(t, azRest("PUT", url, fmt.Sprintf(`{"location":"eastus","properties":{"tenantId":%q,"sku":{"family":"A","name":"standard"},
+		"softDeleteRetentionInDays":14,"enablePurgeProtection":true,
+		"accessPolicies":[{"tenantId":%q,"objectId":%q,"permissions":{"secrets":["all"]}}]}}`,
+		simTenantID, simTenantID, callerObjectID)))
+	t.Cleanup(func() {
+		_ = azRest("DELETE", url, "").Run()
+	})
+
+	out := runCLI(t, kvDataRest("PUT", vault, "/secrets/retained", `{"value":"kept"}`))
+	var secret struct {
+		Attributes struct {
+			RecoveryLevel   string `json:"recoveryLevel"`
+			RecoverableDays int    `json:"recoverableDays"`
+		} `json:"attributes"`
+	}
+	parseJSON(t, out, &secret)
+	assert.Equal(t, "CustomizedRecoverable", secret.Attributes.RecoveryLevel)
+	assert.Equal(t, 14, secret.Attributes.RecoverableDays)
+}
