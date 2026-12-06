@@ -8,6 +8,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/deadline"
 )
 
 // Each case starts from an empty registry.
@@ -19,6 +20,10 @@ func ecrOCITestStores() {
 	ecrRepoPolicies = sim.MakeStore[string](nil, "ecr_repo_policies")
 	ecrLifecyclePolicies = sim.MakeStore[ECRLifecyclePolicy](nil, "ecr_lifecycle_policies")
 	ecrPullThroughCacheRules = sim.MakeStore[ECRPullThroughCacheRule](nil, "ecr_pull_through_cache_rules")
+	ecrImages = sim.MakeStore[ECRImageDetail](nil, "ecr_images")
+	ecrLifecyclePreviews = sim.MakeStore[ECRLifecyclePreview](nil, "ecr_lifecycle_previews")
+	ecrLifecycleRuns = deadline.New(sim.MakeStore[deadline.Entry](nil, "ecr_lifecycle_runs"), ecrRunLifecyclePolicy)
+	ecrRegistry = ecrNewRegistry(nil)
 }
 
 // Reports whether admission let the repository through, and the refusal.

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"slices"
@@ -16,15 +16,21 @@ import (
 var (
 	ecrOCIManifests sim.Store[sim.OCIManifest]
 	ecrOCIBlobs     sim.Store[sim.OCIBlob]
+	ecrRegistry     *sim.OCIRegistry
 )
 
 func registerECROCI(srv *sim.Server) {
-	ecrOCIManifests = sim.MakeStore[sim.OCIManifest](srv.DB(), "ecr_oci_manifests")
-	ecrOCIBlobs = sim.MakeStore[sim.OCIBlob](srv.DB(), "ecr_oci_blobs")
-	reg := &sim.OCIRegistry{
+	ecrRegistry = ecrNewRegistry(srv.DB())
+	ecrRegistry.Register(srv)
+}
+
+func ecrNewRegistry(db *sql.DB) *sim.OCIRegistry {
+	ecrOCIManifests = sim.MakeStore[sim.OCIManifest](db, "ecr_oci_manifests")
+	ecrOCIBlobs = sim.MakeStore[sim.OCIBlob](db, "ecr_oci_blobs")
+	return &sim.OCIRegistry{
 		Manifests: ecrOCIManifests,
 		Blobs:     ecrOCIBlobs,
-		Uploads:   sim.MakeStore[sim.OCIUpload](srv.DB(), "ecr_oci_uploads"),
+		Uploads:   sim.MakeStore[sim.OCIUpload](db, "ecr_oci_uploads"),
 		// Every registry request carries a GetAuthorizationToken token
 		// (ecr_dataplane_auth.go).
 		Authorize: ecrAuthorizeV2,
@@ -33,20 +39,15 @@ func registerECROCI(srv *sim.Server) {
 		// A pull a cache rule covers fetches and caches the upstream image.
 		HydrateManifest: ecrHydrateFromPullThroughCache,
 		OnManifestPut: func(_ *http.Request, _, repo, ref, contentType string, data []byte) {
-			digest := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
-			detail := ECRImageDetail{
-				RegistryId:     ecrRegistryId(),
-				RepositoryName: repo,
-				ImageDigest:    digest,
-				ImageTags:      []string{ref},
-				ImageManifest:  string(data),
-				PushedAt:       time.Now().Unix(),
-			}
-			ecrImages.Put(repo+":"+ref, detail)
-			ecrImages.Put(repo+":"+digest, detail)
+			ecrRecordManifest(repo, ref, contentType, data)
 		},
+		OnManifestDelete: func(_ *http.Request, _, repo, digest, _ string) {
+			ecrImagesMu.Lock()
+			defer ecrImagesMu.Unlock()
+			ecrImages.Delete(ecrImageKey(repo, digest))
+		},
+		ServeManifest: ecrServeManifest,
 	}
-	reg.Register(srv)
 }
 
 // "With Amazon ECR, new repositories must be explicitly created before they
@@ -167,10 +168,6 @@ func ecrCreateRepositoryFromTemplate(repo string, template ECRRepositoryCreation
 		ecrRepoPolicies.Put(repo, template.RepositoryPolicy)
 	}
 	if template.LifecyclePolicy != "" {
-		ecrLifecyclePolicies.Put(repo, ECRLifecyclePolicy{
-			RegistryId:          ecrRegistryId(),
-			RepositoryName:      repo,
-			LifecyclePolicyText: template.LifecyclePolicy,
-		})
+		ecrPutLifecyclePolicyRecord(repo, template.LifecyclePolicy, time.Now())
 	}
 }

@@ -766,11 +766,10 @@ func handleECRUpdateImageStorageClass(w http.ResponseWriter, r *http.Request) {
 			http.StatusBadRequest)
 		return
 	}
-	// ARCHIVE completes at once (ARCHIVED); STANDARD begins activation
-	// (ACTIVATING).
-	imageStatus := "ARCHIVED"
+	ecrSetStorageClass(req.RepositoryName, img.ImageDigest, target, time.Now())
+	imageStatus := ecrImageArchived
 	if target == "STANDARD" {
-		imageStatus = "ACTIVATING"
+		imageStatus = ecrImageActivating
 	}
 	imageId := map[string]string{"imageDigest": img.ImageDigest}
 	if req.ImageId.ImageTag != "" {

@@ -49,7 +49,8 @@
 - **M3: the next shared library** — registry ingest and the token service.
   Back Cloud Build's `/workspace` with an engine volume and give the steps
   the engine's socket (BUG-3343), and capture the Cloud Build facts
-  BUG-4040 lists. Capture the immutable storage
+  BUG-4040 lists. Enforce Amazon ECR tag immutability (BUG-4042) and capture
+  the lifecycle and archive details BUG-4041 lists. Capture the immutable storage
   refusals BUG-4016, the lifecycle management facts BUG-4018 and the archive
   tier facts BUG-4020 list.
 - **Key services.** Serve `CKM_AES_KEY_WRAP_PAD` and capture the symmetric key refusals (BUG-3999),

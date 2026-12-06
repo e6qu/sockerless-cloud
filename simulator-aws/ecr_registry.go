@@ -66,21 +66,6 @@ func registerECRRegistry(r *AWSRouter, srv *sim.Server) {
 	r.Register("AmazonEC2ContainerRegistry_V20150921.DescribeImageReplicationStatus", handleECRDescribeImageReplicationStatus)
 }
 
-// PutImage stores repo:tag and repo:digest aliases.
-func ecrResolveImage(repo, tag, digest string) (ECRImageDetail, bool) {
-	if digest != "" {
-		if img, ok := ecrImages.Get(repo + ":" + digest); ok {
-			return img, true
-		}
-	}
-	if tag != "" {
-		if img, ok := ecrImages.Get(repo + ":" + tag); ok {
-			return img, true
-		}
-	}
-	return ECRImageDetail{}, false
-}
-
 func handleECRPutImageTagMutability(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		RepositoryName                     string                                 `json:"repositoryName"`
@@ -228,74 +213,6 @@ func handleECRDescribeImageScanFindings(w http.ResponseWriter, r *http.Request) 
 			"vulnerabilitySourceUpdatedAt": now,
 			"findingSeverityCounts":        map[string]int{},
 			"findings":                     []any{},
-		},
-	})
-}
-
-func handleECRStartLifecyclePolicyPreview(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		RepositoryName      string `json:"repositoryName"`
-		LifecyclePolicyText string `json:"lifecyclePolicyText"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if _, ok := ecrRepositories.Get(req.RepositoryName); !ok {
-		AWSErrorf(w, "RepositoryNotFoundException", http.StatusBadRequest,
-			"The repository with name '%s' does not exist", req.RepositoryName)
-		return
-	}
-	// Without policy text, preview the repository's stored lifecycle policy.
-	policyText := req.LifecyclePolicyText
-	if policyText == "" {
-		if pol, ok := ecrLifecyclePolicies.Get(req.RepositoryName); ok {
-			policyText = pol.LifecyclePolicyText
-		} else {
-			AWSError(w, "LifecyclePolicyNotFoundException",
-				"Lifecycle policy does not exist for the repository",
-				http.StatusBadRequest)
-			return
-		}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"registryId":          ecrRegistryId(),
-		"repositoryName":      req.RepositoryName,
-		"lifecyclePolicyText": policyText,
-		"status":              "COMPLETE",
-	})
-}
-
-func handleECRGetLifecyclePolicyPreview(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		RepositoryName      string `json:"repositoryName"`
-		LifecyclePolicyText string `json:"lifecyclePolicyText"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if _, ok := ecrRepositories.Get(req.RepositoryName); !ok {
-		AWSErrorf(w, "RepositoryNotFoundException", http.StatusBadRequest,
-			"The repository with name '%s' does not exist", req.RepositoryName)
-		return
-	}
-	pol, ok := ecrLifecyclePolicies.Get(req.RepositoryName)
-	if !ok {
-		AWSError(w, "LifecyclePolicyPreviewNotFoundException",
-			"There is no lifecycle policy preview for the repository",
-			http.StatusBadRequest)
-		return
-	}
-	// The simulator applies no lifecycle rules, so the preview expires nothing.
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"registryId":          ecrRegistryId(),
-		"repositoryName":      req.RepositoryName,
-		"lifecyclePolicyText": pol.LifecyclePolicyText,
-		"status":              "COMPLETE",
-		"previewResults":      []any{},
-		"summary": map[string]any{
-			"expiringImageTotalCount": 0,
 		},
 	})
 }

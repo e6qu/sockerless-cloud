@@ -1538,7 +1538,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon ECR force delete
             cloud: aws
-            tf_packages: "./ecr-force-delete ./ecr-image-size"
+            tf_packages: "./ecr-force-delete ./ecr-image-size ./ecr-lifecycle-policy"
             timeout_minutes: 12
           - suite: aws AWS STS session tags
             cloud: aws

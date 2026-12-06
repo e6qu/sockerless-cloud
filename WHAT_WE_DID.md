@@ -2478,6 +2478,22 @@ fails once the row closes or the operation is served.
 
 ## Smaller lessons by service
 
+- **Amazon ECR images.** The control plane keeps one record per digest
+  carrying every tag that names it, so a push under a tag another image held
+  moves the tag, `BatchDeleteImage` by tag removes only that tag until it is
+  the image's last, and by digest removes the image with every tag. `PutImage`
+  stores the manifest in the registry, so its images pull like pushed ones. A
+  migration folded the earlier per-tag copies into the digest records.
+  Lifecycle policies are validated against the properties page and the
+  evaluation rules, and the evaluator reproduces each worked example of
+  `ecr-lifecycle-policy-examples.md.gz`, which the unit test reads from the
+  vendored page: rules mark at once and apply in priority order, an image a
+  rule's tags match is out of reach of lower rules, and an image a manifest
+  list references stays while the list does. A `sim/deadline` queue runs each
+  policy daily from a day after it is written. Archived images leave the
+  default listings, as the filter's documentation states, and the registry's
+  `ServeManifest` hook refuses their pulls with 404. Image timestamps carry
+  milliseconds, so count rules order images pushed in the same second.
 - **Amazon ECS and AWS Cloud Map.** A Cloud Map DNS namespace owns a real
   Route 53 hosted zone and tasks resolve through the VPC resolver; the
   simulator writes no `/etc/hosts` block. Tests resolve the fully-qualified

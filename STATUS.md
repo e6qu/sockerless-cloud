@@ -170,7 +170,11 @@ Shared mechanisms, one package each:
   and deleting blobs, previous versions and snapshots whose conditions have
   passed, with last access time tracked on reads and writes; an archived blob
   refuses reads and modification and comes back online when its rehydration,
-  by Set Blob Tier or by a copy, reaches its priority's bound.
+  by Set Blob Tier or by a copy, reaches its priority's bound. Amazon ECR
+  runs each repository's lifecycle policy daily, expiring and archiving the
+  images its rules mark in priority order, and its preview evaluates the
+  same rules; an archived image refuses pulls until a restore or a push
+  brings it back, and a pull records `lastRecordedPullTime`.
 - **`lro`**: Google Cloud's long-running, Compute Engine and Cloud SQL
   operations and Azure Resource Manager's asynchronous operations end once, wake their
   waiters, and settle after a restart as each cloud does: Azure fails an

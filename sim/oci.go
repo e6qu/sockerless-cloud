@@ -80,6 +80,11 @@ type OCIRegistry struct {
 	// control-plane rows that describe that digest. It must not re-enter the
 	// manifest store.
 	OnManifestDelete func(r *http.Request, scope, repo, digest, contentType string)
+	// ServeManifest, if set, runs before a manifest GET or HEAD is answered,
+	// with the manifest the reference resolved to. It may record the pull, and
+	// returns false to answer as if the manifest were absent: Amazon ECR
+	// refuses to serve an archived image.
+	ServeManifest func(r *http.Request, scope, repo, ref string, m OCIManifest) bool
 	// HydrateManifest, if set, runs on a manifest GET/HEAD miss so the cloud's
 	// pull-through cache can populate the manifest and its blobs through
 	// PutBlob, in the scope of the registry the request addressed. It returns
@@ -454,6 +459,9 @@ func (reg *OCIRegistry) handleManifest(w http.ResponseWriter, r *http.Request, s
 		m, ok := reg.Manifests.Get(ociManifestKey(scope, repo, ref))
 		if !ok && reg.HydrateManifest != nil && reg.HydrateManifest(reg, scope, repo, ref) {
 			m, ok = reg.Manifests.Get(ociManifestKey(scope, repo, ref))
+		}
+		if ok && reg.ServeManifest != nil {
+			ok = reg.ServeManifest(r, scope, repo, ref, m)
 		}
 		if !ok {
 			if r.Method == http.MethodHead {
