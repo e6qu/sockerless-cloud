@@ -138,11 +138,13 @@ Shared mechanisms, one package each:
   Apps jobs run their replicas under parallelism, `replicaCompletionCount`,
   `replicaRetryLimit` and `replicaTimeout`. Both resume after a restart.
   Amazon ECS `RunTask` and AWS Batch keep their own schedulers.
-- **`funcrt`**: AWS Lambda reuses execution environments, scales out, is
-  throttled by reserved concurrency and the account's unreserved concurrency,
-  keeps provisioned environments warm, and polls Amazon SQS and Amazon Kinesis
-  Data Streams event sources, enhanced fan-out consumers included. Azure Functions keeps its App Service site
-  instance and Cloud Run functions stay Cloud Run services on `replicas`.
+- **`funcrt`**: AWS Lambda reuses execution environments, resets one in
+  place after a crash or a timeout, scales out, is throttled by reserved
+  concurrency and the account's unreserved concurrency, keeps provisioned
+  environments warm, and polls Amazon SQS and Amazon Kinesis Data Streams
+  event sources, enhanced fan-out consumers included. Azure Functions keeps
+  its App Service site instance and Cloud Run functions stay Cloud Run
+  services on `replicas`.
 - **`simkms`**: AWS KMS, Cloud KMS and Azure Key Vault generate, encode,
   sign with, verify, encrypt under and agree keys through it: RSA, EC on
   P-256, P-384, P-521, secp256k1 and SM2, Ed25519, ML-DSA and SLH-DSA. AWS

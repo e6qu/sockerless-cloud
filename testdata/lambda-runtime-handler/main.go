@@ -2,7 +2,9 @@
 // Runtime API. It polls /next in a loop, as every runtime's bootstrap does,
 // echoes each payload back via /response, or emits /error when the payload
 // contains `"cause":"error"`. A count it keeps in a global variable lasts as
-// long as its execution environment, which `"action":"count"` reports.
+// long as its runtime process, which `"action":"count"` reports;
+// `"action":"crash"` leaves a note in /tmp and exits, and `"action":"recall"`
+// reads the note back.
 //
 // Implements the real AWS Lambda Runtime API contract
 // (docs.aws.amazon.com/lambda/latest/dg/runtimes-api.html), so it
@@ -88,6 +90,29 @@ func serve(client *http.Client, base string) {
 			break
 		}
 		postResponse(base, requestID, body)
+	case strings.Contains(payloadStr, `"action":"crash"`):
+		// Leave a note in /tmp, then die without answering.
+		var request struct {
+			Note string `json:"note"`
+		}
+		err := json.Unmarshal(payload, &request)
+		if err == nil {
+			err = os.WriteFile("/tmp/note", []byte(request.Note), 0o644)
+		}
+		if err != nil {
+			errorPayload, _ := json.Marshal(map[string]string{"errorMessage": err.Error(), "errorType": "HandlerError"})
+			postError(base, requestID, errorPayload)
+			break
+		}
+		os.Exit(2)
+	case strings.Contains(payloadStr, `"action":"recall"`):
+		note, err := os.ReadFile("/tmp/note")
+		if err != nil {
+			errorPayload, _ := json.Marshal(map[string]string{"errorMessage": err.Error(), "errorType": "HandlerError"})
+			postError(base, requestID, errorPayload)
+			break
+		}
+		postResponse(base, requestID, []byte(fmt.Sprintf(`{"note":%q,"invocations":%d}`, note, invocations)))
 	case strings.Contains(payloadStr, `"action":"count"`):
 		postResponse(base, requestID, []byte(fmt.Sprintf(`{"invocations":%d,"initializationType":%q}`,
 			invocations, os.Getenv("AWS_LAMBDA_INITIALIZATION_TYPE"))))

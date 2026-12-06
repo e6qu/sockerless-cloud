@@ -5,6 +5,28 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A crashed AWS Lambda runtime resets its execution environment
+
+A function that crashed or timed out during the Invoke phase lost its
+execution environment: the next invocation started a new container with an
+empty /tmp, a new log stream and a cold start's `Init Duration`, where AWS
+Lambda resets the environment and re-runs Init inside the next Invoke phase.
+
+- **The reset shuts down the runtime and keeps the environment.** Lambda
+  ends the runtime container, gives the Runtime API sidecar a fresh runtime
+  state, and returns the environment to the pool. The next invocation starts
+  a new runtime in it and counts that suppressed init inside `Duration`, with
+  no `Init Duration` line, as `lambda-runtime-environment.md.gz` describes.
+- **/tmp outlives the runtime.** Each environment binds a directory of its
+  own at /tmp, because "the Lambda reset does not clear the /tmp directory
+  content"; the sandbox profile's tmpfs died with the container. The size
+  limit the tmpfs carried went with it (BUG-4033), and `sim.SandboxProfile`
+  lost its `TmpfsSize` field, which nothing else used.
+- **A reset environment reports no exit.** The pool retires an idle
+  environment whose workload exits, so `Exited` answers for the environment,
+  not for the runtime it shut down. BUG-4034 holds the extension and
+  telemetry events a reset sends.
+
 ## Amazon SNS reaches its AWS managed endpoints through their APIs
 
 Amazon SNS delivered to Amazon SQS, AWS Lambda and Amazon Data Firehose by

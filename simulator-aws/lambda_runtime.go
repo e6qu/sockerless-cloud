@@ -116,6 +116,16 @@ type runtimeAPISidecar struct {
 	server   *http.Server
 	addr     string // host:port address the container sees
 
+	closed chan struct{}
+
+	mu      sync.Mutex
+	runtime *runtimeAPIRuntime
+	current *lambdaInvocation
+}
+
+// runtimeAPIRuntime is what the Runtime API tracks of one runtime process;
+// a reset starts a new one in the same environment.
+type runtimeAPIRuntime struct {
 	// ready closes on the runtime's first Next request, which ends the Init
 	// phase: "The Init phase ends when the runtime and all extensions signal
 	// that they are ready by sending a Next API request."
@@ -128,10 +138,21 @@ type runtimeAPISidecar struct {
 	initError      []byte
 	// pending hands the next invocation to the runtime's Next request.
 	pending chan *lambdaInvocation
-	closed  chan struct{}
+}
 
-	mu      sync.Mutex
-	current *lambdaInvocation
+func newRuntimeAPIRuntime() *runtimeAPIRuntime {
+	return &runtimeAPIRuntime{
+		ready:      make(chan struct{}),
+		initFailed: make(chan struct{}),
+		pending:    make(chan *lambdaInvocation, 1),
+	}
+}
+
+// process is the runtime the Runtime API serves now.
+func (s *runtimeAPISidecar) process() *runtimeAPIRuntime {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.runtime
 }
 
 // startRuntimeAPISidecar binds a free port on all interfaces and serves the
@@ -155,12 +176,10 @@ func startRuntimeAPISidecar() (*runtimeAPISidecar, error) {
 
 	mux := http.NewServeMux()
 	s := &runtimeAPISidecar{
-		listener:   ln,
-		addr:       net.JoinHostPort(host, fmt.Sprintf("%d", addr.Port)),
-		ready:      make(chan struct{}),
-		initFailed: make(chan struct{}),
-		pending:    make(chan *lambdaInvocation, 1),
-		closed:     make(chan struct{}),
+		listener: ln,
+		addr:     net.JoinHostPort(host, fmt.Sprintf("%d", addr.Port)),
+		runtime:  newRuntimeAPIRuntime(),
+		closed:   make(chan struct{}),
 	}
 	mux.HandleFunc("GET /2018-06-01/runtime/invocation/next", s.handleNext)
 	mux.HandleFunc("POST /2018-06-01/runtime/invocation/{id}/response", s.handleResponse)
@@ -178,6 +197,15 @@ func startRuntimeAPISidecar() (*runtimeAPISidecar, error) {
 	return s, nil
 }
 
+// reset readies the Runtime API for a new runtime in the same environment,
+// whose first Next request ends a new Init phase.
+func (s *runtimeAPISidecar) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runtime = newRuntimeAPIRuntime()
+	s.current = nil
+}
+
 func (s *runtimeAPISidecar) Shutdown() {
 	close(s.closed)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -190,7 +218,7 @@ func (s *runtimeAPISidecar) ContainerAddr() string {
 }
 
 func (s *runtimeAPISidecar) dispatch(inv *lambdaInvocation) {
-	s.pending <- inv
+	s.process().pending <- inv
 }
 
 // handleNext serves GET /2018-06-01/runtime/invocation/next: it ends the
@@ -200,18 +228,19 @@ func (s *runtimeAPISidecar) handleNext(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	previous := s.current
 	s.current = nil
+	runtime := s.runtime
 	s.mu.Unlock()
 	if previous != nil {
 		previous.endedOnce.Do(func() { close(previous.ended) })
 	}
-	s.readyOnce.Do(func() {
-		s.readyAt = time.Now()
-		close(s.ready)
+	runtime.readyOnce.Do(func() {
+		runtime.readyAt = time.Now()
+		close(runtime.ready)
 	})
 
 	var inv *lambdaInvocation
 	select {
-	case inv = <-s.pending:
+	case inv = <-runtime.pending:
 	case <-r.Context().Done():
 		return
 	case <-s.closed:
@@ -302,9 +331,10 @@ func (s *runtimeAPISidecar) handleInitError(w http.ResponseWriter, r *http.Reque
 		lambdaRuntimeAPIError(w, http.StatusBadRequest, "TruncatedHTTPRequest", "HTTP request detected as truncated")
 		return
 	}
-	s.initFailedOnce.Do(func() {
-		s.initError = body
-		close(s.initFailed)
+	runtime := s.process()
+	runtime.initFailedOnce.Do(func() {
+		runtime.initError = body
+		close(runtime.initFailed)
 	})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)

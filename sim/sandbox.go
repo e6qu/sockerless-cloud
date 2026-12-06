@@ -41,10 +41,6 @@ type SandboxProfile struct {
 	// setuid binaries from escalating; every cloud enforces it.
 	NoNewPrivileges bool
 
-	// TmpfsSize, when set, mounts /tmp as tmpfs with this size option
-	// ("size=512m"), as AWS Lambda does.
-	TmpfsSize string
-
 	// VolatileRun mounts /run as tmpfs, so each boot of a machine starts with
 	// an empty /run as a booted Linux system does.
 	VolatileRun bool
@@ -81,14 +77,6 @@ func (p SandboxProfile) Apply(hostCfg *container.HostConfig, containerCfg *conta
 	hostCfg.CapAdd = append(hostCfg.CapAdd, p.CapAdd...)
 	if p.NoNewPrivileges {
 		hostCfg.SecurityOpt = append(hostCfg.SecurityOpt, "no-new-privileges")
-	}
-	if p.TmpfsSize != "" {
-		if hostCfg.Tmpfs == nil {
-			hostCfg.Tmpfs = map[string]string{}
-		}
-		if _, exists := hostCfg.Tmpfs["/tmp"]; !exists {
-			hostCfg.Tmpfs["/tmp"] = p.TmpfsSize
-		}
 	}
 	if p.VolatileRun {
 		if hostCfg.Tmpfs == nil {

@@ -144,6 +144,47 @@ func TestLambda_ExecutionEnvironmentIsReused(t *testing.T) {
 	assert.NotContains(t, reports[2], "Init Duration:")
 }
 
+// A function that crashes during the Invoke phase resets its execution
+// environment rather than losing it: the next invocation runs a new runtime
+// in the same environment, finds what the crashed one left in /tmp, writes to
+// the same log stream, and reports its re-run Init phase inside Duration with
+// no Init Duration (lambda-runtime-environment.md.gz).
+func TestLambda_CrashResetsTheEnvironmentInPlace(t *testing.T) {
+	t.Parallel()
+	lc := lambdaClient()
+	name := uniquename.New("env-reset-fn")
+	createCountingFunction(t, lc, name, false)
+
+	crashed, err := lc.Invoke(ctx, &lambda.InvokeInput{FunctionName: aws.String(name), Payload: []byte(`{"action":"crash","note":"kept"}`)})
+	require.NoError(t, err)
+	assert.Equal(t, "Unhandled", aws.ToString(crashed.FunctionError))
+	assert.Contains(t, string(crashed.Payload), `"errorType":"Runtime.ExitError"`)
+
+	recalled, err := lc.Invoke(ctx, &lambda.InvokeInput{FunctionName: aws.String(name), Payload: []byte(`{"action":"recall"}`)})
+	require.NoError(t, err)
+	require.Empty(t, aws.ToString(recalled.FunctionError), "%s", recalled.Payload)
+	assert.JSONEq(t, `{"note":"kept","invocations":1}`, string(recalled.Payload),
+		"a new runtime reads the /tmp the crashed one wrote")
+
+	cw := cwLogsClient()
+	streams, err := cw.DescribeLogStreams(ctx, &cloudwatchlogs.DescribeLogStreamsInput{LogGroupName: aws.String("/aws/lambda/" + name)})
+	require.NoError(t, err)
+	require.Len(t, streams.LogStreams, 1, "the reset environment keeps its log stream")
+	events, err := cw.GetLogEvents(ctx, &cloudwatchlogs.GetLogEventsInput{
+		LogGroupName: aws.String("/aws/lambda/" + name), LogStreamName: streams.LogStreams[0].LogStreamName, StartFromHead: aws.Bool(true),
+	})
+	require.NoError(t, err)
+	var reports []string
+	for _, event := range events.Events {
+		if strings.HasPrefix(aws.ToString(event.Message), "REPORT RequestId:") {
+			reports = append(reports, aws.ToString(event.Message))
+		}
+	}
+	require.Len(t, reports, 2)
+	assert.Contains(t, reports[0], "Init Duration:")
+	assert.NotContains(t, reports[1], "Init Duration:", "a suppressed init is not reported on its own")
+}
+
 func TestLambda_ConfigurationUpdateStartsNewEnvironments(t *testing.T) {
 	t.Parallel()
 	lc := lambdaClient()
