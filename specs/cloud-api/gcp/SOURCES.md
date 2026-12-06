@@ -225,3 +225,4 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `firestore-pipeline-stage-upsert.md.gz` | `docs.cloud.google.com` | `firestore/native/docs/pipeline/stages/output/upsert` | CC-BY-4.0 | `modified2026-11-07` | 2026-11-08T11:55:20Z |
 | `resource-manager-creating-managing-projects.md.gz` | `docs.cloud.google.com` | `resource-manager/docs/creating-managing-projects` | CC-BY-4.0 | `modified2026-11-02` | 2026-11-08T11:55:25Z |
 | `firestore-data-types.md.gz` | `docs.cloud.google.com` | `firestore/native/docs/concepts/data-types` | CC-BY-4.0 | `modified2026-11-07` | 2026-11-08T11:55:57Z |
+| `cloudrun-healthchecks.md.gz` | `docs.cloud.google.com` | `run/docs/configuring/healthchecks` | CC-BY-4.0 | `modified2026-12-05` | 2026-12-06T10:05:52Z |

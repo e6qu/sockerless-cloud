@@ -127,8 +127,8 @@ Shared mechanisms, one package each:
   Balancing, Application Gateway, Azure Load Balancer and the Google Cloud
   load balancers forward through `Serve`. Route 53 health checks probe
   through `ProbeHTTP` and `ProbeTCP`.
-- **`replicas`**: Cloud Run startup probes and Container Apps startup,
-  readiness and liveness probes run on `Probes`; Container Apps revisions and
+- **`replicas`**: Cloud Run startup and readiness probes and Container Apps
+  startup, readiness and liveness probes run on `Probes`; Container Apps revisions and
   Cloud Run services and worker pools restart under `CrashLoopBackoff`.
 - **`jobrun`**: Cloud Run jobs run one container group per task attempt with
   `CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_COUNT` and `CLOUD_RUN_TASK_ATTEMPT`,

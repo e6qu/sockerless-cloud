@@ -62,8 +62,8 @@
   environment in place (BUG-3700), keep an event source mapping's qualifier
   (BUG-3701), and serve DynamoDB Streams as a `funcrt` source (BUG-3603);
   deliver Amazon SNS to SQS and Lambda through `sim.Server.Call` (BUG-3641);
-  run Cloud Run liveness probes (BUG-3630); serve Cloud Tasks over gRPC
-  (BUG-3710).
+  add a kill to `placement.Handle` and run Cloud Run liveness probes on it
+  (BUG-3630); serve Cloud Tasks over gRPC (BUG-3710).
 - **CI cost**: fold the simulator shards back from the parallel suites'
   measured durations (BUG-3437) and stop repeating builds and image loads
   per job (BUG-3151, BUG-3575, BUG-3515); watch the browser jobs, which

@@ -222,10 +222,16 @@ func serveCloudRunInstance(w http.ResponseWriter, r *http.Request, inst Instance
 		cloudRunFrontEndError(w, http.StatusServiceUnavailable, "The instance is not running.")
 		return
 	}
-	sim.DeclareWait(r.Context(), cloudRunDefaultRequestTimeout)
+	sim.DeclareWait(r.Context(), cloudRunMinPendingQueue+cloudRunDefaultRequestTimeout)
 	address, err := running.awaitReady(r.Context())
 	if err != nil {
 		cloudRunFrontEndError(w, http.StatusServiceUnavailable, html.EscapeString(fmt.Sprintf("The instance failed to start: %v", err)))
+		return
+	}
+	if err := running.awaitServing(r.Context()); err != nil {
+		if errors.Is(err, errCloudRunNoInstance) {
+			cloudRunFrontEndError(w, http.StatusTooManyRequests, cloudRunNoInstanceMessage)
+		}
 		return
 	}
 	forwardToCloudRunContainer(w, r, address, cloudRunDefaultRequestTimeout)

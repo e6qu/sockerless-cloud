@@ -5,6 +5,31 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Cloud Run readiness probes gate traffic
+
+A container's `readinessProbe` read back on the wire and never ran. Each
+instance runs it once the container's startup probe passes, as
+`cloudrun-healthchecks.md.gz` lays out, on `replicas.Probe.Watch`.
+
+- **A failing probe takes the instance out of service without stopping it.**
+  After `failureThreshold` failures in a row the revision's request routing
+  passes the instance over, and a request waits in the pending queue, or
+  starts another instance below the maximum; two passes in a row return the
+  instance to service. A Cloud Run instance resource holds its request for
+  the pending queue's minimum and answers 429 after.
+- **Defaults come from the page.** Period 10 seconds, timeout 1 second,
+  failure threshold 3, success threshold 2; the v2 `Probe` carries no
+  `successThreshold`, so two passes always return an instance to service.
+- **The probe's port is published** with the ingress and startup probe
+  ports, since a host that routes no container address reaches it only
+  there.
+- **The Knative surface carries `livenessProbe` and `readinessProbe`**, so
+  `gcloud beta run deploy --readiness-probe` reaches the revision.
+- **A test proves the gate without timing it.** The test image answers
+  `/unready` only after its second failing probe, which `Probe.Watch` sends
+  only after it has acted on the first, and a later request reports how many
+  probes passed before it arrived.
+
 ## Archived blobs are offline until they rehydrate
 
 Set Blob Tier to `Archive` changed a label: the blob still read, copied and

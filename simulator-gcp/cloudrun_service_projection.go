@@ -73,7 +73,8 @@ func cloudRunV2ContainerToV1(container Container) CRContainer {
 	converted := CRContainer{
 		Name: container.Name, Image: container.Image, Command: container.Command,
 		Args: container.Args, Env: env, Ports: ports, WorkingDir: container.WorkingDir,
-		StartupProbe: container.StartupProbe,
+		StartupProbe: container.StartupProbe, LivenessProbe: container.LivenessProbe,
+		ReadinessProbe: container.ReadinessProbe,
 	}
 	if len(mounts) > 0 {
 		converted.VolumeMounts = mounts
@@ -91,7 +92,8 @@ func cloudRunV1ContainerToV2(container CRContainer) Container {
 	converted := Container{
 		Name: container.Name, Image: container.Image, Command: container.Command,
 		Args: container.Args, Env: env, Ports: ports, WorkingDir: container.WorkingDir,
-		StartupProbe: container.StartupProbe,
+		StartupProbe: container.StartupProbe, LivenessProbe: container.LivenessProbe,
+		ReadinessProbe: container.ReadinessProbe,
 	}
 	if len(mounts) > 0 {
 		converted.VolumeMounts = mounts

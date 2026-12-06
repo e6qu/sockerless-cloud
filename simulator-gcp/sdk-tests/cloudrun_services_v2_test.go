@@ -2,6 +2,7 @@ package gcp_sdk_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -451,6 +452,48 @@ func TestSDK_CloudRunV2Services_FailingStartupProbeAnswers503(t *testing.T) {
 			assert.NotContains(t, body, "short and stout", "the request must not reach a container whose startup probe failed")
 		})
 	}
+}
+
+// A readiness probe that fails takes the instance out of service without
+// stopping it: Cloud Run holds the next request until the probe passes twice
+// in a row and sends it to the same container then. The container answers
+// /unready only after its second failing probe, which Cloud Run sends once it
+// has acted on the first, and counts the probes it passed since.
+func TestSDK_CloudRunV2Services_ReadinessProbeHoldsTrafficUntilItPasses(t *testing.T) {
+	t.Parallel()
+	client := newServicesClient(t)
+	svc := createInvokableService(t, client, "v2-svc-readiness", &runpb.Service{
+		Template: &runpb.RevisionTemplate{
+			Scaling: &runpb.RevisionScaling{MaxInstanceCount: 1},
+			Containers: []*runpb.Container{{
+				Image: httpProbeImageName,
+				Args:  []string{"readiness"},
+				ReadinessProbe: &runpb.Probe{
+					PeriodSeconds:    1,
+					TimeoutSeconds:   1,
+					FailureThreshold: 1,
+					ProbeType:        &runpb.Probe_HttpGet{HttpGet: &runpb.HTTPGetAction{Path: "/ready"}},
+				},
+			}},
+		},
+	})
+	token := invokerIDToken(t, svc.Uri)
+
+	status, _, body := invokeService(t, token, svc.Uri, http.MethodGet, "/unready", "")
+	require.Equal(t, http.StatusOK, status, "body=%q", body)
+	status, _, body = invokeService(t, token, svc.Uri, http.MethodGet, "/after", "")
+	require.Equal(t, http.StatusOK, status, "body=%q", body)
+	var passes int
+	_, err := fmt.Sscanf(body, "passes=%d", &passes)
+	require.NoError(t, err, "body=%q", body)
+	assert.GreaterOrEqual(t, passes, 2, "the request waits for two passing probes in a row")
+
+	got, err := client.GetService(ctx, &runpb.GetServiceRequest{Name: svc.Name})
+	require.NoError(t, err)
+	probe := got.Template.Containers[0].ReadinessProbe
+	require.NotNil(t, probe)
+	assert.Equal(t, "/ready", probe.GetHttpGet().GetPath())
+	assert.Equal(t, int32(1), probe.FailureThreshold)
 }
 
 // A private service refuses a request without a credential; one whose invoker
