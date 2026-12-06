@@ -15,7 +15,8 @@ import (
 // concurrency, an alias's provisioned concurrency and a Kinesis event source
 // mapping with two pollers per shard and a tumbling window, and a second
 // mapping on an enhanced fan-out consumer of the stream, and a third mapping
-// on an Amazon DynamoDB table's stream. The provider waits for the
+// on an Amazon DynamoDB table's stream, which also replicates to the Kinesis
+// data stream. The provider waits for the
 // provisioned concurrency configuration to read READY, after which the
 // alias's first invocation runs on an environment it initialised.
 func TestLambdaConcurrencyTerraform(t *testing.T) {
@@ -48,6 +49,7 @@ func TestLambdaConcurrencyTerraform(t *testing.T) {
 	assert.Contains(t, outputs["table_stream_arn"].Value, ":table/tf-lambda-concurrency/stream/"+outputs["table_stream_label"].Value)
 	assert.Equal(t, outputs["table_stream_arn"].Value, outputs["changes_mapping_source"].Value)
 	assert.Equal(t, "Enabled", outputs["changes_mapping_state"].Value)
+	assert.Equal(t, "MICROSECOND", outputs["kinesis_destination_precision"].Value)
 
 	env.Terraform(t, "destroy", "-auto-approve", "-var", "lambda_architecture="+architecture)
 }

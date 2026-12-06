@@ -171,13 +171,13 @@ func ddbCloseStream(arn string, now time.Time) {
 	ddbStreamSignals.Announce(arn)
 }
 
-// ddbStreamCapture writes the stream record of one item write, unless the
-// write changed nothing: "If you perform a PutItem or UpdateItem operation
-// that does not change any data in an item, DynamoDB Streams does not write a
-// stream record for that operation." expired marks a delete Time to Live
-// made.
+// ddbStreamCapture records one item write on the table's stream and its
+// Kinesis data stream destinations, unless the write changed nothing: "If
+// you perform a PutItem or UpdateItem operation that does not change any data
+// in an item, DynamoDB Streams does not write a stream record for that
+// operation." expired marks a delete Time to Live made.
 func ddbStreamCapture(t DDBTable, key string, old map[string]any, hadOld bool, updated map[string]any, hasUpdated bool, expired bool) {
-	if !ddbStreamEnabled(t) || !hadOld && !hasUpdated {
+	if !hadOld && !hasUpdated {
 		return
 	}
 	if hadOld && hasUpdated && reflect.DeepEqual(old, updated) {
@@ -197,6 +197,10 @@ func ddbStreamCapture(t DDBTable, key string, old map[string]any, hadOld bool, u
 	}
 	if hadOld {
 		change.Previous = &old
+	}
+	ddbKinesisReplicate(t, change)
+	if !ddbStreamEnabled(t) {
+		return
 	}
 	ddbStreamMu.Lock()
 	defer ddbStreamMu.Unlock()
@@ -505,46 +509,56 @@ func handleDDBStreamsGetRecords(w http.ResponseWriter, r *http.Request) {
 // ddbStreamRecord renders a change as a Record of GetRecords and gives its
 // SizeBytes.
 func ddbStreamRecord(stream DDBStream, change ddbStreamChange) (map[string]any, int) {
+	body, size := ddbChangeBody(stream.KeySchema, stream.StreamViewType, change)
+	// "rounded down to the closest second"
+	body["ApproximateCreationDateTime"] = float64(change.At.Unix())
+	body["SequenceNumber"] = ddbStreamSequence(change.Seq)
+	body["StreamViewType"] = stream.StreamViewType
+	id := md5.Sum([]byte(stream.StreamArn + "/" + ddbStreamSequence(change.Seq)))
+	record := ddbChangeRecord(change, body)
+	record["eventID"] = hex.EncodeToString(id[:])
+	record["eventVersion"] = "1.0"
+	return record, size
+}
+
+// ddbChangeBody is the dynamodb member of a change's record: the item's keys
+// and the images viewType names, and its SizeBytes.
+func ddbChangeBody(keySchema []DDBKeySchemaEntry, viewType string, change ddbStreamChange) (map[string]any, int) {
 	image := change.Previous
 	if change.Current != nil {
 		image = change.Current
 	}
 	keys := map[string]any{}
-	for _, k := range stream.KeySchema {
+	for _, k := range keySchema {
 		if v, ok := (*image)[k.AttributeName]; ok {
 			keys[k.AttributeName] = v
 		}
 	}
 	size := ddbItemSizeBytes(keys)
-	body := map[string]any{
-		// "rounded down to the closest second"
-		"ApproximateCreationDateTime": float64(change.At.Unix()),
-		"Keys":                        keys,
-		"SequenceNumber":              ddbStreamSequence(change.Seq),
-		"StreamViewType":              stream.StreamViewType,
-	}
-	view := stream.StreamViewType
-	if change.Current != nil && (view == "NEW_IMAGE" || view == "NEW_AND_OLD_IMAGES") {
+	body := map[string]any{"Keys": keys}
+	if change.Current != nil && (viewType == "NEW_IMAGE" || viewType == "NEW_AND_OLD_IMAGES") {
 		body["NewImage"] = *change.Current
 		size += ddbItemSizeBytes(*change.Current)
 	}
-	if change.Previous != nil && (view == "OLD_IMAGE" || view == "NEW_AND_OLD_IMAGES") {
+	if change.Previous != nil && (viewType == "OLD_IMAGE" || viewType == "NEW_AND_OLD_IMAGES") {
 		body["OldImage"] = *change.Previous
 		size += ddbItemSizeBytes(*change.Previous)
 	}
 	body["SizeBytes"] = size
+	return body, size
+}
+
+// ddbChangeRecord wraps a change's dynamodb member in the record's envelope.
+func ddbChangeRecord(change ddbStreamChange, body map[string]any) map[string]any {
 	eventName := map[kvstore.ChangeOp]string{kvstore.OpCreate: "INSERT", kvstore.OpReplace: "MODIFY", kvstore.OpDelete: "REMOVE"}[change.Op]
-	id := md5.Sum([]byte(stream.StreamArn + "/" + ddbStreamSequence(change.Seq)))
 	record := map[string]any{
-		"awsRegion":    awsRegion(),
-		"dynamodb":     body,
-		"eventID":      hex.EncodeToString(id[:]),
-		"eventName":    eventName,
-		"eventSource":  "aws:dynamodb",
-		"eventVersion": "1.0",
+		"awsRegion":   awsRegion(),
+		"dynamodb":    body,
+		"eventName":   eventName,
+		"eventSource": "aws:dynamodb",
 	}
 	if change.Expired {
 		record["userIdentity"] = map[string]any{"PrincipalId": "dynamodb.amazonaws.com", "Type": "Service"}
 	}
-	return record, size
+	return record
 }

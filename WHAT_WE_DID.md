@@ -50,8 +50,17 @@ mapping over a table's stream was stored and never polled.
   `dynamodb:*` on the stream ARN, which the authorizer reads from the
   iterator for `GetRecords`; CloudTrail records the calls from
   `dynamodbstreams.amazonaws.com`, `GetRecords` and `GetShardIterator` as
-  data events. BUG-4035 holds what no vendored page fixes, BUG-4036 and
-  BUG-4037 the DynamoDB features that still move no data.
+  data events. BUG-4035 holds what no vendored page fixes, BUG-4036 the
+  DynamoDB export and import that still move no data.
+- **Kinesis Data Streams for DynamoDB reads the same capture.** Every item
+  change that reaches the stream log also goes to the table's ACTIVE
+  Kinesis destination, with both images and `ApproximateCreationDateTime`
+  in the destination's precision, milliseconds unless the enable or an
+  update asks for microseconds. Enabling requires the stream to exist,
+  refuses a second destination, and creates the service-linked role
+  `AWSServiceRoleForDynamoDBKinesisDataStreamsReplication` the record
+  writes go through (`ddb-kds-iam.md.gz`); disabling leaves the destination
+  listed as `DISABLED`. BUG-4038 holds what no vendored page fixes.
 
 ## A crashed AWS Lambda runtime resets its execution environment
 

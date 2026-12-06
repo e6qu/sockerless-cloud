@@ -68,16 +68,17 @@ func iamSLRName(servicePrincipal, customSuffix string) string {
 	// leading label in PascalCase. AWS uses a service-specific suffix for every
 	// service.
 	known := map[string]string{
-		"cloudfront.amazonaws.com":        "CloudFrontLogger",
-		"amplify.amazonaws.com":           "Amplify",
-		"elasticbeanstalk.amazonaws.com":  "ElasticBeanstalk",
-		"ecs.amazonaws.com":               "ECS",
-		"eks.amazonaws.com":               "EKS",
-		"rds.amazonaws.com":               "RDS",
-		"replication.ecr.amazonaws.com":   "ECRReplication",
-		"globalaccelerator.amazonaws.com": "GlobalAccelerator",
-		"appsync.amazonaws.com":           "AppSync",
-		"ssm.amazonaws.com":               "AmazonSSM",
+		"cloudfront.amazonaws.com":                  "CloudFrontLogger",
+		"amplify.amazonaws.com":                     "Amplify",
+		"elasticbeanstalk.amazonaws.com":            "ElasticBeanstalk",
+		"ecs.amazonaws.com":                         "ECS",
+		"eks.amazonaws.com":                         "EKS",
+		"rds.amazonaws.com":                         "RDS",
+		"replication.ecr.amazonaws.com":             "ECRReplication",
+		"globalaccelerator.amazonaws.com":           "GlobalAccelerator",
+		"appsync.amazonaws.com":                     "AppSync",
+		"ssm.amazonaws.com":                         "AmazonSSM",
+		"kinesisreplication.dynamodb.amazonaws.com": "DynamoDBKinesisDataStreamsReplication",
 	}
 	suffix := known[servicePrincipal]
 	if suffix == "" {

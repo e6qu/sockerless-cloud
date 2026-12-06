@@ -155,6 +155,17 @@ resource "aws_lambda_event_source_mapping" "changes" {
   depends_on = [aws_iam_role_policy.stream_reader]
 }
 
+# The table also replicates its item modifications to the Kinesis data stream.
+resource "aws_dynamodb_kinesis_streaming_destination" "changes" {
+  table_name                               = aws_dynamodb_table.changes.name
+  stream_arn                               = aws_kinesis_stream.records.arn
+  approximate_creation_date_time_precision = "MICROSECOND"
+}
+
+output "kinesis_destination_precision" {
+  value = aws_dynamodb_kinesis_streaming_destination.changes.approximate_creation_date_time_precision
+}
+
 output "table_stream_arn" {
   value = aws_dynamodb_table.changes.stream_arn
 }

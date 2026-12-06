@@ -58,9 +58,8 @@
   (BUG-3535), the Functions host's other stacks (BUG-3237), Azure Compute
   Gallery applications and sharing (BUG-3932) and Azure Container Registry
   cache rules (BUG-3612).
-- **Follow-ups of the M2 libraries.** Feed Kinesis Data Streams for
-  DynamoDB from the table's change capture (BUG-4037), and move DynamoDB
-  export and import onto real Amazon S3 objects (BUG-4036).
+- **Follow-ups of the M2 libraries.** Move DynamoDB export and import onto
+  real Amazon S3 objects (BUG-4036).
 - **CI cost**: fold the simulator shards back from the parallel suites'
   measured durations (BUG-3437) and stop repeating builds and image loads
   per job (BUG-3151, BUG-3575, BUG-3515); watch the browser jobs, which

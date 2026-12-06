@@ -84,12 +84,17 @@ func TestLambda_KinesisEventSourceMappingConsumer_CLI(t *testing.T) {
 // execution role allows actions; the function forwards each event it gets.
 func cliKinesisMappingFixture(t *testing.T, name string, actions ...string) (events chan []byte, streamARN string) {
 	t.Helper()
+	return cliForwardingFunction(t, name, actions...), cliKinesisStream(t, name)
+}
+
+// cliKinesisStream creates a one-shard stream and gives its ARN.
+func cliKinesisStream(t *testing.T, name string) string {
+	t.Helper()
 	runCLI(t, awsCLI("kinesis", "create-stream", "--stream-name", name, "--shard-count", "1"))
 	t.Cleanup(func() { runCLI(t, awsCLI("kinesis", "delete-stream", "--stream-name", name)) })
 	runCLI(t, awsCLI("kinesis", "wait", "stream-exists", "--stream-name", name))
-	streamARN = strings.TrimSpace(runCLI(t, awsCLI("kinesis", "describe-stream-summary", "--stream-name", name,
+	return strings.TrimSpace(runCLI(t, awsCLI("kinesis", "describe-stream-summary", "--stream-name", name,
 		"--query", "StreamDescriptionSummary.StreamARN", "--output", "text")))
-	return cliForwardingFunction(t, name, actions...), streamARN
 }
 
 // cliForwardingFunction creates a function whose execution role allows

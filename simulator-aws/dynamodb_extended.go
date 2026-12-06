@@ -179,13 +179,6 @@ func ddbImportArn(tableArn, id string) string {
 	return fmt.Sprintf("%s/import/%s", tableArn, id)
 }
 
-func ddbStreamArn(stream string) string {
-	if stream == "" {
-		return fmt.Sprintf("arn:aws:kinesis:%s:%s:stream/ddb-default", awsRegion(), awsAccountID())
-	}
-	return stream
-}
-
 // Collect under the table's stripe and copy after releasing it: a published
 // item never changes, so the deep copy, which scales with the table, needs no
 // lock.
@@ -905,13 +898,34 @@ func handleDDBEnableKinesisStreaming(w http.ResponseWriter, r *http.Request) {
 			"Requested resource not found: Table: %s not found", req.TableName)
 		return
 	}
-	precision := "MICROSECOND"
-	if req.EnableKinesisStreamingConfiguration != nil && req.EnableKinesisStreamingConfiguration.ApproximateCreationDateTimePrecision != "" {
-		precision = req.EnableKinesisStreamingConfiguration.ApproximateCreationDateTimePrecision
+	// "By default, ApproximateCreationDateTime indicates the time of the
+	// change in milliseconds."
+	precision := "MILLISECOND"
+	if c := req.EnableKinesisStreamingConfiguration; c != nil && c.ApproximateCreationDateTimePrecision != "" {
+		precision = c.ApproximateCreationDateTimePrecision
 	}
+	if !ddbValidPrecision(w, precision) {
+		return
+	}
+	if _, ok := kinesisStreamByNameOrARN("", req.StreamArn); !ok {
+		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
+			"Requested resource not found: Stream: %s not found", req.StreamArn)
+		return
+	}
+	// "You can only stream data from a DynamoDB table to one Kinesis data
+	// stream."
+	for _, row := range ddbStreamDests.ListPrefix(ddbStreamDestKey(req.TableName, "")) {
+		if row.Item.DestinationStatus == "ACTIVE" {
+			AWSErrorf(w, "ValidationException", http.StatusBadRequest,
+				"Table %s already streams to the Kinesis data stream %s", req.TableName, row.Item.StreamArn)
+			return
+		}
+	}
+	iamEnsureServiceLinkedRole(awsAccountID(), ddbKinesisReplicationPrincipal,
+		"Allows DynamoDB to replicate item-level changes to Kinesis Data Streams")
 	dest := DDBStreamDestination{
 		TableName:                            req.TableName,
-		StreamArn:                            ddbStreamArn(req.StreamArn),
+		StreamArn:                            req.StreamArn,
 		DestinationStatus:                    "ACTIVE",
 		ApproximateCreationDateTimePrecision: precision,
 		CreatedAt:                            float64(time.Now().Unix()),
@@ -925,6 +939,15 @@ func handleDDBEnableKinesisStreaming(w http.ResponseWriter, r *http.Request) {
 			"ApproximateCreationDateTimePrecision": precision,
 		},
 	})
+}
+
+func ddbValidPrecision(w http.ResponseWriter, precision string) bool {
+	if precision != "MILLISECOND" && precision != "MICROSECOND" {
+		AWSErrorf(w, "ValidationException", http.StatusBadRequest,
+			"1 validation error detected: Value '%s' at 'approximateCreationDateTimePrecision' failed to satisfy constraint: Member must satisfy enum value set: [MILLISECOND, MICROSECOND]", precision)
+		return false
+	}
+	return true
 }
 
 func handleDDBDisableKinesisStreaming(w http.ResponseWriter, r *http.Request) {
@@ -941,16 +964,15 @@ func handleDDBDisableKinesisStreaming(w http.ResponseWriter, r *http.Request) {
 			"Requested resource not found: Table: %s not found", req.TableName)
 		return
 	}
-	key := ddbStreamDestKey(req.TableName, ddbStreamArn(req.StreamArn))
-	if _, ok := ddbStreamDests.Get(key); !ok {
+	key := ddbStreamDestKey(req.TableName, req.StreamArn)
+	if !ddbStreamDests.Update(key, func(d *DDBStreamDestination) { d.DestinationStatus = "DISABLED" }) {
 		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
 			"Kinesis streaming destination not found for table %s", req.TableName)
 		return
 	}
-	ddbStreamDests.Delete(key)
 	writeDDBJSON(w, http.StatusOK, map[string]any{
 		"TableName":         req.TableName,
-		"StreamArn":         ddbStreamArn(req.StreamArn),
+		"StreamArn":         req.StreamArn,
 		"DestinationStatus": "DISABLING",
 	})
 }
@@ -969,8 +991,8 @@ func handleDDBDescribeKinesisStreaming(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dests := make([]map[string]any, 0)
-	for _, d := range ddbStreamDests.List() {
-		if d.TableName == req.TableName {
+	for _, row := range ddbStreamDests.ListPrefix(ddbStreamDestKey(req.TableName, "")) {
+		if d := row.Item; d.TableName == req.TableName {
 			dests = append(dests, map[string]any{
 				"StreamArn":                            d.StreamArn,
 				"DestinationStatus":                    d.DestinationStatus,
@@ -1004,7 +1026,7 @@ func handleDDBUpdateKinesisStreaming(w http.ResponseWriter, r *http.Request) {
 			"Requested resource not found: Table: %s not found", req.TableName)
 		return
 	}
-	key := ddbStreamDestKey(req.TableName, ddbStreamArn(req.StreamArn))
+	key := ddbStreamDestKey(req.TableName, req.StreamArn)
 	dest, ok := ddbStreamDests.Get(key)
 	if !ok {
 		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
@@ -1014,6 +1036,9 @@ func handleDDBUpdateKinesisStreaming(w http.ResponseWriter, r *http.Request) {
 	precision := dest.ApproximateCreationDateTimePrecision
 	if req.UpdateKinesisStreamingConfiguration != nil && req.UpdateKinesisStreamingConfiguration.ApproximateCreationDateTimePrecision != "" {
 		precision = req.UpdateKinesisStreamingConfiguration.ApproximateCreationDateTimePrecision
+		if !ddbValidPrecision(w, precision) {
+			return
+		}
 		dest.ApproximateCreationDateTimePrecision = precision
 		ddbStreamDests.Put(key, dest)
 	}

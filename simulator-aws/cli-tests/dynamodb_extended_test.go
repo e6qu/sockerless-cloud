@@ -1,6 +1,8 @@
 package aws_cli_test
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -194,11 +196,15 @@ func TestDynamoDBCLI_ResourcePolicy(t *testing.T) {
 	runCLIExpectError(t, awsCLI("dynamodb", "get-resource-policy", "--resource-arn", arn, "--output", "json"))
 }
 
+// TestDynamoDBCLI_KinesisStreaming replicates the table's item modifications
+// to a Kinesis data stream, where `aws kinesis get-records` reads them
+// (ddb-kds.md.gz).
 func TestDynamoDBCLI_KinesisStreaming(t *testing.T) {
 	t.Parallel()
 	table := "cli-ddb-kinesis"
 	ddbCLICreateTableArn(t, table)
-	streamArn := "arn:aws:kinesis:us-east-1:000000000000:stream/cli-ddb-changes"
+	const stream = "cli-ddb-changes"
+	streamArn := cliKinesisStream(t, stream)
 
 	runCLI(t, awsCLI("dynamodb", "enable-kinesis-streaming-destination",
 		"--table-name", table, "--stream-arn", streamArn, "--output", "json"))
@@ -206,20 +212,50 @@ func TestDynamoDBCLI_KinesisStreaming(t *testing.T) {
 	dkOut := runCLI(t, awsCLI("dynamodb", "describe-kinesis-streaming-destination", "--table-name", table, "--output", "json"))
 	var dk struct {
 		KinesisDataStreamDestinations []struct {
-			StreamArn string `json:"StreamArn"`
+			StreamArn         string `json:"StreamArn"`
+			DestinationStatus string `json:"DestinationStatus"`
 		} `json:"KinesisDataStreamDestinations"`
 	}
 	parseJSON(t, dkOut, &dk)
 	require.Len(t, dk.KinesisDataStreamDestinations, 1)
 	assert.Equal(t, streamArn, dk.KinesisDataStreamDestinations[0].StreamArn)
+	assert.Equal(t, "ACTIVE", dk.KinesisDataStreamDestinations[0].DestinationStatus)
 
 	runCLI(t, awsCLI("dynamodb", "update-kinesis-streaming-destination",
 		"--table-name", table, "--stream-arn", streamArn,
-		"--update-kinesis-streaming-configuration", "ApproximateCreationDateTimePrecision=MILLISECOND",
+		"--update-kinesis-streaming-configuration", "ApproximateCreationDateTimePrecision=MICROSECOND",
 		"--output", "json"))
+	cliPutStreamItem(t, table, "a", "1")
+
+	shard := strings.TrimSpace(runCLI(t, awsCLI("kinesis", "list-shards", "--stream-name", stream,
+		"--query", "Shards[0].ShardId", "--output", "text")))
+	iterator := strings.TrimSpace(runCLI(t, awsCLI("kinesis", "get-shard-iterator", "--stream-name", stream,
+		"--shard-id", shard, "--shard-iterator-type", "TRIM_HORIZON", "--query", "ShardIterator", "--output", "text")))
+	var page struct {
+		Records []struct {
+			Data []byte `json:"Data"`
+		} `json:"Records"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("kinesis", "get-records", "--shard-iterator", iterator, "--output", "json")), &page)
+	require.Len(t, page.Records, 1)
+	var record struct {
+		EventName string `json:"eventName"`
+		TableName string `json:"tableName"`
+		DynamoDB  struct {
+			ApproximateCreationDateTimePrecision string                       `json:"ApproximateCreationDateTimePrecision"`
+			NewImage                             map[string]map[string]string `json:"NewImage"`
+		} `json:"dynamodb"`
+	}
+	require.NoError(t, json.Unmarshal(page.Records[0].Data, &record))
+	assert.Equal(t, "INSERT", record.EventName)
+	assert.Equal(t, table, record.TableName)
+	assert.Equal(t, "MICROSECOND", record.DynamoDB.ApproximateCreationDateTimePrecision)
+	assert.Equal(t, "1", record.DynamoDB.NewImage["v"]["S"])
 
 	runCLI(t, awsCLI("dynamodb", "disable-kinesis-streaming-destination",
 		"--table-name", table, "--stream-arn", streamArn, "--output", "json"))
+	assert.Equal(t, "DISABLED", strings.TrimSpace(runCLI(t, awsCLI("dynamodb", "describe-kinesis-streaming-destination",
+		"--table-name", table, "--query", "KinesisDataStreamDestinations[0].DestinationStatus", "--output", "text"))))
 }
 
 func TestDynamoDBCLI_ExportImport(t *testing.T) {
