@@ -10,6 +10,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/cron"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"google.golang.org/grpc/status"
 )
 
@@ -681,8 +682,8 @@ func handleSpannerUpdateInstance(w http.ResponseWriter, r *http.Request) {
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	for _, field := range strings.Split(req.FieldMask, ",") {
-		switch strings.TrimSpace(field) {
+	for _, field := range fieldmask.Parse(req.FieldMask) {
+		switch field {
 		case "nodeCount":
 			inst.NodeCount = req.Instance.NodeCount
 		case "displayName":
@@ -1031,8 +1032,8 @@ func handleSpannerUpdateInstanceConfig(w http.ResponseWriter, r *http.Request) {
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	for _, field := range strings.Split(req.UpdateMask, ",") {
-		switch strings.TrimSpace(field) {
+	for _, field := range fieldmask.Parse(req.UpdateMask) {
+		switch field {
 		case "displayName":
 			cfg.DisplayName = req.InstanceConfig.DisplayName
 		case "labels":

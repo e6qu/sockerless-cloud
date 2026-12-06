@@ -11,6 +11,7 @@ import (
 	pspb "cloud.google.com/go/pubsub/apiv1/pubsubpb"
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -349,12 +350,6 @@ func (s *pubsubPublisherGRPC) CreateTopic(_ context.Context, req *pspb.Topic) (*
 	return psTopicToProto(t), nil
 }
 
-// psMaskField spells a FieldMask path the way the REST door does. A protobuf
-// FieldMask names fields in snake_case, as the client libraries send it.
-func psMaskField(path string) string {
-	return kebabToCamel(strings.ReplaceAll(path, "_", "-"))
-}
-
 func (s *pubsubPublisherGRPC) UpdateTopic(_ context.Context, req *pspb.UpdateTopicRequest) (*pspb.Topic, error) {
 	topic := req.GetTopic()
 	name := topic.GetName()
@@ -366,7 +361,7 @@ func (s *pubsubPublisherGRPC) UpdateTopic(_ context.Context, req *pspb.UpdateTop
 	mask := req.GetUpdateMask()
 	if mask != nil && len(mask.GetPaths()) > 0 {
 		for _, p := range mask.GetPaths() {
-			switch psMaskField(p) {
+			switch fieldmask.Camel(p) {
 			case "labels":
 				existing.Labels = updated.Labels
 			case "kmsKeyName":
@@ -506,7 +501,7 @@ func (s *pubsubSubscriberGRPC) UpdateSubscription(_ context.Context, req *pspb.U
 	mask := req.GetUpdateMask()
 	if mask != nil && len(mask.GetPaths()) > 0 {
 		for _, p := range mask.GetPaths() {
-			switch psMaskField(p) {
+			switch fieldmask.Camel(p) {
 			case "ackDeadlineSeconds":
 				existing.AckDeadlineSeconds = updated.AckDeadlineSeconds
 			case "labels":
@@ -813,7 +808,7 @@ func (s *pubsubSubscriberGRPC) UpdateSnapshot(_ context.Context, req *pspb.Updat
 	mask := req.GetUpdateMask()
 	if mask != nil {
 		for _, p := range mask.GetPaths() {
-			switch psMaskField(p) {
+			switch fieldmask.Camel(p) {
 			case "labels":
 				existing.Labels = updated.Labels
 			case "expireTime":

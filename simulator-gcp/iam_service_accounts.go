@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // registerIAMServiceAccounts mounts the service account resource and its
@@ -106,8 +107,8 @@ func registerIAMServiceAccounts(srv *sim.Server, serviceAccounts sim.Store[GCPSe
 		if mask == "" {
 			mask = r.URL.Query().Get("updateMask")
 		}
-		for _, field := range strings.Split(mask, ",") {
-			switch strings.TrimSpace(field) {
+		for _, field := range fieldmask.Parse(mask) {
+			switch field {
 			case "displayName":
 				sa.DisplayName = req.ServiceAccount.DisplayName
 			case "description":

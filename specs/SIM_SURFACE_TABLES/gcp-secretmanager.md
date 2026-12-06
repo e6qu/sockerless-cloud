@@ -17,24 +17,24 @@ The extractor reads the route out of a single string literal, so a registration 
 
 | Op (verb + path) | sim handler | sdk-test | tf-test | paged-shape verified | notes |
 |---|---|---|---|---|---|
-| `POST /v1/projects/{project}/locations/{location}/secrets` | ✓ `simulator-gcp/secretmanager.go:107::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v1/projects/{project}/secrets` | ✓ `simulator-gcp/secretmanager.go:107::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1/projects/{project}/locations/{location}/secrets` | ✓ `simulator-gcp/secretmanager.go:111::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1/projects/{project}/secrets` | ✓ `simulator-gcp/secretmanager.go:111::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1/projects/{project}/locations/{location}/secrets/{secretAction}` | ✓ `simulator-gcp/secretmanager.go:117::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1/projects/{project}/secrets/{secretAction}` | ✓ `simulator-gcp/secretmanager.go:117::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `PATCH /v1/projects/{project}/locations/{location}/secrets/{secret}` | ✓ `simulator-gcp/secretmanager.go:121::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `PATCH /v1/projects/{project}/secrets/{secret}` | ✓ `simulator-gcp/secretmanager.go:121::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /v1/projects/{project}/locations/{location}/secrets/{secret}` | ✓ `simulator-gcp/secretmanager.go:125::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /v1/projects/{project}/secrets/{secret}` | ✓ `simulator-gcp/secretmanager.go:125::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v1/projects/{project}/locations/{location}/secrets/{secretAction}` | ✓ `simulator-gcp/secretmanager.go:130::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v1/projects/{project}/secrets/{secretAction}` | ✓ `simulator-gcp/secretmanager.go:130::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1/projects/{project}/locations/{location}/secrets/{secret}/versions` | ✓ `simulator-gcp/secretmanager.go:134::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1/projects/{project}/secrets/{secret}/versions` | ✓ `simulator-gcp/secretmanager.go:134::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1/projects/{project}/locations/{location}/secrets/{secret}/versions/{versionAction}` | ✓ `simulator-gcp/secretmanager.go:139::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1/projects/{project}/secrets/{secret}/versions/{versionAction}` | ✓ `simulator-gcp/secretmanager.go:139::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v1/projects/{project}/locations/{location}/secrets/{secret}/versions/{versionAction}` | ✓ `simulator-gcp/secretmanager.go:144::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v1/projects/{project}/secrets/{secret}/versions/{versionAction}` | ✓ `simulator-gcp/secretmanager.go:144::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1/projects/{project}/locations/{location}/secrets` | ✓ `simulator-gcp/secretmanager.go:108::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1/projects/{project}/secrets` | ✓ `simulator-gcp/secretmanager.go:108::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1/projects/{project}/locations/{location}/secrets` | ✓ `simulator-gcp/secretmanager.go:112::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1/projects/{project}/secrets` | ✓ `simulator-gcp/secretmanager.go:112::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1/projects/{project}/locations/{location}/secrets/{secretAction}` | ✓ `simulator-gcp/secretmanager.go:118::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1/projects/{project}/secrets/{secretAction}` | ✓ `simulator-gcp/secretmanager.go:118::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `PATCH /v1/projects/{project}/locations/{location}/secrets/{secret}` | ✓ `simulator-gcp/secretmanager.go:122::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `PATCH /v1/projects/{project}/secrets/{secret}` | ✓ `simulator-gcp/secretmanager.go:122::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /v1/projects/{project}/locations/{location}/secrets/{secret}` | ✓ `simulator-gcp/secretmanager.go:126::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /v1/projects/{project}/secrets/{secret}` | ✓ `simulator-gcp/secretmanager.go:126::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1/projects/{project}/locations/{location}/secrets/{secretAction}` | ✓ `simulator-gcp/secretmanager.go:131::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1/projects/{project}/secrets/{secretAction}` | ✓ `simulator-gcp/secretmanager.go:131::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1/projects/{project}/locations/{location}/secrets/{secret}/versions` | ✓ `simulator-gcp/secretmanager.go:135::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1/projects/{project}/secrets/{secret}/versions` | ✓ `simulator-gcp/secretmanager.go:135::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1/projects/{project}/locations/{location}/secrets/{secret}/versions/{versionAction}` | ✓ `simulator-gcp/secretmanager.go:140::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1/projects/{project}/secrets/{secret}/versions/{versionAction}` | ✓ `simulator-gcp/secretmanager.go:140::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1/projects/{project}/locations/{location}/secrets/{secret}/versions/{versionAction}` | ✓ `simulator-gcp/secretmanager.go:145::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1/projects/{project}/secrets/{secret}/versions/{versionAction}` | ✓ `simulator-gcp/secretmanager.go:145::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

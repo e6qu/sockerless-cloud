@@ -100,7 +100,7 @@ change:
    whose event triggers are Eventarc on `sim/eventbus`. Closed BUG-3602;
    narrowed BUG-3603 to the sources whose services do not exist.
 
-The same pull request landed M3 items 1, 2, 3, 4, 5, 7 and 13 and most of M4 (marked
+The same pull request landed M3 items 1, 2, 3, 4, 5, 7, 9 and 13 and most of M4 (marked
 below), and rebuilt the AWS, Google Cloud and Azure consoles on their real
 consoles' patterns.
 
@@ -203,8 +203,15 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    Registry remote repositories, extended to Azure Container Registry cache
    rules; one Docker token flow for Artifact Registry and Azure Container
    Registry over `sim/ociauth.go`. *Closes:* BUG-3612.
-9. **Field masks and merge patch** (medium, low). The dozen Google Cloud
-   `updateMask` implementations and Azure's RFC 7396 merge patch.
+9. **Field masks and merge patch** — *landed* as `sim/fieldmask` and
+   `sim/mergepatch` (medium, low). Every Google Cloud `updateMask` reader —
+   Cloud Run, Cloud Functions, Cloud Build, Cloud Tasks, Cloud KMS, Cloud
+   Quotas, Bigtable, Spanner, Secret Manager, Pub/Sub over REST and gRPC,
+   Memorystore for Redis, IAM roles, service accounts and workload identity
+   pools, and Resource Manager projects, folders and capabilities — parses
+   its mask through one `Parse`, which splits, trims and camel-cases each
+   path, and `Has` matches a field or a path beneath it. Azure Container
+   Apps applies its PATCH bodies through RFC 7396 `mergepatch.Into`.
 10. **Metric time series, aggregation and alarms** (medium). Amazon
     CloudWatch's aggregation and percentiles beside Azure Monitor metrics; a
     base for Cloud Monitoring (BUG-3522) and Azure metric alerts, and the

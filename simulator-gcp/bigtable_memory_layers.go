@@ -11,6 +11,7 @@ import (
 	btadmin "cloud.google.com/go/bigtable/admin/apiv2/adminpb"
 	longrunningpb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -55,14 +56,14 @@ var bigtableMemoryLayerWrites sync.Mutex
 
 // bigtableUpdateMemoryLayer enables the memory layer when enable is set and
 // disables it otherwise. A non-empty etag must be the layer's current one.
-func bigtableUpdateMemoryLayer(name, etag string, maskPaths []string, enable bool) (bigtableMemoryLayer, error) {
+func bigtableUpdateMemoryLayer(name, etag string, mask fieldmask.Mask, enable bool) (bigtableMemoryLayer, error) {
 	clusterName, err := bigtableMemoryLayerCluster(name)
 	if err != nil {
 		return bigtableMemoryLayer{}, err
 	}
-	for _, path := range maskPaths {
-		switch strings.TrimSpace(path) {
-		case "memoryConfig", "memory_config":
+	for _, path := range mask {
+		switch path {
+		case "memoryConfig":
 		default:
 			return bigtableMemoryLayer{}, status.Errorf(codes.InvalidArgument, "field %q cannot be updated", path)
 		}
@@ -137,11 +138,7 @@ func handleBigtableUpdateMemoryLayer(w http.ResponseWriter, r *http.Request) {
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "memory layer name %q does not match request path %q", req.Name, name)
 		return
 	}
-	var mask []string
-	if raw := strings.TrimSpace(r.URL.Query().Get("updateMask")); raw != "" {
-		mask = strings.Split(raw, ",")
-	}
-	layer, err := bigtableUpdateMemoryLayer(name, req.Etag, mask, req.MemoryConfig != nil)
+	layer, err := bigtableUpdateMemoryLayer(name, req.Etag, fieldmask.Parse(r.URL.Query().Get("updateMask")), req.MemoryConfig != nil)
 	if err != nil {
 		GCPStatusError(w, err)
 		return
@@ -202,7 +199,7 @@ func (s *bigtableInstanceAdminGRPC) UpdateMemoryLayer(_ context.Context, req *bt
 	if update.GetName() == "" {
 		return nil, status.Error(codes.InvalidArgument, "memory_layer.name is required")
 	}
-	layer, err := bigtableUpdateMemoryLayer(update.GetName(), update.GetEtag(), req.GetUpdateMask().GetPaths(), update.GetMemoryConfig() != nil)
+	layer, err := bigtableUpdateMemoryLayer(update.GetName(), update.GetEtag(), fieldmask.FromPaths(req.GetUpdateMask().GetPaths()), update.GetMemoryConfig() != nil)
 	if err != nil {
 		return nil, err
 	}

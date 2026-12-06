@@ -166,6 +166,10 @@ Shared mechanisms, one package each:
   Amazon RDS, Amazon SNS, API Gateway client certificates, Cloud SQL, IAM
   service account keys, Azure Key Vault, the Azure attested document and the
   cache and database engines issue every certificate through it.
+- **`fieldmask` and `mergepatch`**: every Google Cloud update method reads its
+  `updateMask` through `fieldmask`, in snake_case or lowerCamelCase and with
+  nested paths; Azure Container Apps applies PATCH bodies as RFC 7396 merge
+  patches.
 
 ## What the simulators serve
 

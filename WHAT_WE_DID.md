@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Field masks in sim/fieldmask and merge patch in sim/mergepatch
+
+Twenty-seven files of Google Cloud update handlers each split an
+`updateMask`, and each settled differently which spellings it accepted: some
+only camelCase, some only snake_case, some both through a hand-written case
+per field, and the Resource Manager project and tag updates through a
+substring test that took any path containing `description` for the
+description. `sim/fieldmask` reads every mask once.
+
+- **One spelling inside the simulator.** `Parse` and `FromPaths` turn each
+  path into lowerCamelCase, as protojson's FieldMask parsing does, so a
+  handler switches on the JSON field names alone and a gRPC request's
+  snake_case paths land in the same cases as a REST request's.
+- **A path names a field and what lies below it.** `Has("labels")` holds
+  for `labels.env`; a handler that replaces whole top-level fields reads
+  `Fields`, and one that writes nested paths uses `Apply`.
+- **Azure's merge patch lives beside it.** Container Apps applied PATCH
+  bodies through its own RFC 7396 merge; `sim/mergepatch` holds it with the
+  RFC's appendix A as its test.
+
 ## Certificates in sim/simca
 
 Sixteen sites across the three simulators and two engines each drew a

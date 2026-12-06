@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 type bigtableInstance struct {
@@ -353,9 +354,9 @@ func handleBigtablePartialUpdateInstance(w http.ResponseWriter, r *http.Request)
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-		switch strings.TrimSpace(field) {
-		case "displayName", "display_name":
+	for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+		switch field {
+		case "displayName":
 			inst.DisplayName = req.DisplayName
 		case "labels":
 			inst.Labels = req.Labels
@@ -503,11 +504,11 @@ func handleBigtablePartialUpdateCluster(w http.ResponseWriter, r *http.Request) 
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-		switch strings.TrimSpace(field) {
-		case "serveNodes", "serve_nodes":
+	for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+		switch field {
+		case "serveNodes":
 			cluster.ServeNodes = req.ServeNodes
-		case "defaultStorageType", "default_storage_type":
+		case "defaultStorageType":
 			cluster.DefaultStorageType = req.DefaultStorageType
 		}
 	}
@@ -986,9 +987,9 @@ func handleBigtablePatchTable(w http.ResponseWriter, r *http.Request) {
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-		switch strings.TrimSpace(field) {
-		case "deletionProtection", "deletion_protection":
+	for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+		switch field {
+		case "deletionProtection":
 			table.DeletionProtection = req.DeletionProtection
 		}
 	}
@@ -1309,17 +1310,9 @@ func bigtableApplyUpdateMask(body, patch bigtableResource, mask string) {
 		}
 		return
 	}
-	for _, field := range strings.Split(mask, ",") {
-		field = strings.TrimSpace(field)
-		if field == "" {
-			continue
-		}
-		// The store holds each top-level field whole, so a nested path (a.b) masks
-		// its root field.
-		root := field
-		if i := strings.IndexByte(field, '.'); i >= 0 {
-			root = field[:i]
-		}
+	// The store holds each top-level field whole, so a nested path (a.b) masks
+	// its root field.
+	for _, root := range fieldmask.Parse(mask).Fields() {
 		if v, ok := patch[root]; ok {
 			body[root] = v
 		}

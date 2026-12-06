@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"github.com/e6qu/sockerless-cloud/sim/simkms"
 )
 
@@ -508,8 +509,8 @@ func registerCloudKMS(srv *sim.Server) {
 			return
 		}
 		mask := r.URL.Query().Get("updateMask")
-		for _, field := range strings.Split(mask, ",") {
-			switch strings.TrimSpace(field) {
+		for _, field := range fieldmask.Parse(mask) {
+			switch field {
 			case "rotationPeriod":
 				k.RotationPeriod = req.RotationPeriod
 			case "nextRotationTime":
@@ -644,8 +645,8 @@ func registerCloudKMS(srv *sim.Server) {
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 			return
 		}
-		for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-			if strings.TrimSpace(field) != "state" {
+		for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+			if field != "state" {
 				continue
 			}
 			if req.State != "ENABLED" && req.State != "DISABLED" {
@@ -992,8 +993,8 @@ func kmsRegisterEkm(srv *sim.Server) {
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 			return
 		}
-		for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-			switch strings.TrimSpace(field) {
+		for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+			switch field {
 			case "serviceResolvers":
 				conn.ServiceResolvers = req.ServiceResolvers
 			case "keyManagementMode":
@@ -1027,8 +1028,8 @@ func kmsRegisterEkm(srv *sim.Server) {
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 			return
 		}
-		for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-			if strings.TrimSpace(field) == "defaultEkmConnection" {
+		for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+			if field == "defaultEkmConnection" {
 				cfg.DefaultEkmConnection = req.DefaultEkmConnection
 			}
 		}
@@ -1118,8 +1119,8 @@ func kmsRegisterConfigSingletons(srv *sim.Server) {
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 			return
 		}
-		for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-			switch strings.TrimSpace(field) {
+		for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+			switch field {
 			case "keyProject":
 				cfg.KeyProject = req.KeyProject
 			case "keyProjectResolutionMode":

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"github.com/e6qu/sockerless-cloud/sim/lbplane"
 	"github.com/e6qu/sockerless-cloud/sim/revisions"
 )
@@ -592,19 +593,8 @@ func cloudFunctionRuntimes() []map[string]any {
 // stored function. A mask path into buildConfig or serviceConfig replaces the
 // whole sub-object, which is how the provider sends grouped updates.
 func applyFunctionPatch(fn, patch *storedFunction, mask string) (serviceConfigChanged bool) {
-	fields := strings.Split(mask, ",")
-	if mask == "" {
-		fields = nil
-	}
-	has := func(prefix string) bool {
-		for _, f := range fields {
-			f = strings.TrimSpace(f)
-			if f == prefix || strings.HasPrefix(f, prefix+".") {
-				return true
-			}
-		}
-		return false
-	}
+	fields := fieldmask.Parse(mask)
+	has := fields.Has
 	if len(fields) == 0 || has("description") {
 		fn.Description = patch.Description
 	}

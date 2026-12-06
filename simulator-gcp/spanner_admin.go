@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // Cloud Spanner administration beyond spanner.go's instance and database CRUD:
@@ -346,8 +347,8 @@ func handleSpannerUpdateDatabase(w http.ResponseWriter, r *http.Request, instanc
 		return
 	}
 	for _, field := range strings.Split(mask, ",") {
-		switch strings.TrimSpace(field) {
-		case "enableDropProtection", "enable_drop_protection":
+		switch fieldmask.Camel(strings.TrimSpace(field)) {
+		case "enableDropProtection":
 			db.EnableDropProtection = req.EnableDropProtection
 		default:
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT",
@@ -538,12 +539,12 @@ func handleSpannerUpdateInstancePartition(w http.ResponseWriter, r *http.Request
 		return
 	}
 	for _, field := range strings.Split(req.FieldMask, ",") {
-		switch strings.TrimSpace(field) {
-		case "nodeCount", "node_count":
+		switch fieldmask.Camel(strings.TrimSpace(field)) {
+		case "nodeCount":
 			stored.NodeCount = req.InstancePartition.NodeCount
-		case "processingUnits", "processing_units":
+		case "processingUnits":
 			stored.ProcessingUnits = req.InstancePartition.ProcessingUnits
-		case "displayName", "display_name":
+		case "displayName":
 			stored.DisplayName = req.InstancePartition.DisplayName
 		default:
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT",

@@ -21,6 +21,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/archive"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"github.com/e6qu/sockerless-cloud/sim/workload"
 )
 
@@ -572,7 +573,7 @@ func handlePatchWorkerPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mask := r.URL.Query().Get("updateMask")
-	has := func(p string) bool { return updateMaskHas(mask, p) }
+	has := func(p string) bool { return fieldmask.Parse(mask).Has(p) }
 	if mask == "" || has("displayName") {
 		prior.DisplayName = update.DisplayName
 	}
@@ -650,22 +651,22 @@ func handlePatchGHEConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mask := r.URL.Query().Get("updateMask")
-	if mask == "" || updateMaskHas(mask, "hostUrl") {
+	if mask == "" || fieldmask.Parse(mask).Has("hostUrl") {
 		prior.HostURL = update.HostURL
 	}
-	if mask == "" || updateMaskHas(mask, "appId") {
+	if mask == "" || fieldmask.Parse(mask).Has("appId") {
 		prior.AppID = update.AppID
 	}
-	if mask == "" || updateMaskHas(mask, "displayName") {
+	if mask == "" || fieldmask.Parse(mask).Has("displayName") {
 		prior.DisplayName = update.DisplayName
 	}
-	if mask == "" || updateMaskHas(mask, "peeredNetwork") {
+	if mask == "" || fieldmask.Parse(mask).Has("peeredNetwork") {
 		prior.PeeredNetwork = update.PeeredNetwork
 	}
-	if mask == "" || updateMaskHas(mask, "secrets") {
+	if mask == "" || fieldmask.Parse(mask).Has("secrets") {
 		prior.Secrets = update.Secrets
 	}
-	if mask == "" || updateMaskHas(mask, "sslCa") {
+	if mask == "" || fieldmask.Parse(mask).Has("sslCa") {
 		prior.SslCa = update.SslCa
 	}
 	cbGHEConfigs.Put(key, prior)
@@ -741,22 +742,22 @@ func handlePatchBitbucketConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mask := r.URL.Query().Get("updateMask")
-	if mask == "" || updateMaskHas(mask, "hostUri") {
+	if mask == "" || fieldmask.Parse(mask).Has("hostUri") {
 		prior.HostURI = update.HostURI
 	}
-	if mask == "" || updateMaskHas(mask, "username") {
+	if mask == "" || fieldmask.Parse(mask).Has("username") {
 		prior.Username = update.Username
 	}
-	if mask == "" || updateMaskHas(mask, "apiKey") {
+	if mask == "" || fieldmask.Parse(mask).Has("apiKey") {
 		prior.APIKey = update.APIKey
 	}
-	if mask == "" || updateMaskHas(mask, "secrets") {
+	if mask == "" || fieldmask.Parse(mask).Has("secrets") {
 		prior.Secrets = update.Secrets
 	}
-	if mask == "" || updateMaskHas(mask, "peeredNetwork") {
+	if mask == "" || fieldmask.Parse(mask).Has("peeredNetwork") {
 		prior.PeeredNetwork = update.PeeredNetwork
 	}
-	if mask == "" || updateMaskHas(mask, "sslCa") {
+	if mask == "" || fieldmask.Parse(mask).Has("sslCa") {
 		prior.SslCa = update.SslCa
 	}
 	cbBitbucketConfigs.Put(key, prior)
@@ -782,18 +783,6 @@ func handleListBitbucketRepos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"bitbucketServerRepositories": []any{}})
-}
-
-// updateMaskHas reports whether a comma-separated FieldMask names a field
-// (or one of its sub-paths).
-func updateMaskHas(mask, field string) bool {
-	for _, f := range strings.Split(mask, ",") {
-		f = strings.TrimSpace(f)
-		if f == field || strings.HasPrefix(f, field+".") {
-			return true
-		}
-	}
-	return false
 }
 
 func buildTriggerLocation(r *http.Request) string {

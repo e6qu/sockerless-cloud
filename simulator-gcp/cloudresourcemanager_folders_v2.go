@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // crmV2FolderMsg mirrors the cloudresourcemanager#Folder (v2) resource.
@@ -141,8 +142,8 @@ func registerCloudResourceManagerV2(srv *sim.Server, resourcePolicies sim.Store[
 		}
 		// displayName is the only field v2 documents as updatable.
 		for _, path := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-			switch strings.TrimSpace(path) {
-			case "", "displayName", "display_name":
+			switch fieldmask.Camel(strings.TrimSpace(path)) {
+			case "", "displayName":
 			default:
 				GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT",
 					"Field %q is not updatable; only display_name can be updated.", strings.TrimSpace(path))

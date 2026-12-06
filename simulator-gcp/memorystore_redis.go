@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // Memorystore for Redis v1. Each instance and cluster runs a real Redis engine;
@@ -609,41 +610,10 @@ func handleMSRedisClusterPatch(w http.ResponseWriter, r *http.Request) {
 }
 
 // msRedisUpdateMask reads a patch's updateMask; an empty mask names every
-// field the body carries. A path may name its fields in the proto's
-// snake_case, as gcloud sends them, or in their JSON lowerCamelCase.
+// field the body carries.
 func msRedisUpdateMask(r *http.Request) func(string) bool {
-	fields := map[string]bool{}
-	for _, f := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-		if f = strings.TrimSpace(f); f != "" {
-			fields[msRedisMaskPath(f)] = true
-		}
-	}
-	return func(name string) bool {
-		if len(fields) == 0 || fields[name] {
-			return true
-		}
-		for f := range fields {
-			if strings.HasPrefix(f, name+".") {
-				return true
-			}
-		}
-		return false
-	}
-}
-
-// msRedisMaskPath spells an update mask path in lowerCamelCase.
-func msRedisMaskPath(path string) string {
-	segments := strings.Split(path, ".")
-	for i, seg := range segments {
-		words := strings.Split(seg, "_")
-		for j := 1; j < len(words); j++ {
-			if words[j] != "" {
-				words[j] = strings.ToUpper(words[j][:1]) + words[j][1:]
-			}
-		}
-		segments[i] = strings.Join(words, "")
-	}
-	return strings.Join(segments, ".")
+	mask := fieldmask.Parse(r.URL.Query().Get("updateMask"))
+	return func(name string) bool { return mask.Empty() || mask.Has(name) }
 }
 
 func handleMSRedisClusterDelete(w http.ResponseWriter, r *http.Request) {

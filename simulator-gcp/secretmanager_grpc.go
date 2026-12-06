@@ -23,6 +23,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	exprpb "google.golang.org/genproto/googleapis/type/expr"
+
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // google.cloud.secretmanager.v1.SecretManagerService on the shared gRPC
@@ -419,7 +421,7 @@ func (s *secretManagerGRPC) UpdateSecret(ctx context.Context, req *smpb.UpdateSe
 	if mask == nil || len(mask.GetPaths()) == 0 {
 		return smSecretToProto(sc), nil
 	}
-	for _, field := range mask.GetPaths() {
+	for _, field := range fieldmask.FromPaths(mask.GetPaths()) {
 		switch field {
 		case "labels":
 			sc.Labels = protoSecret.GetLabels()
@@ -433,7 +435,7 @@ func (s *secretManagerGRPC) UpdateSecret(ctx context.Context, req *smpb.UpdateSe
 			sc.Topics = smTopicsFromProto(protoSecret.GetTopics())
 		case "rotation":
 			sc.Rotation = smRotationFromProto(protoSecret.GetRotation())
-		case "expire_time":
+		case "expireTime":
 			if et := protoSecret.GetExpireTime(); et != nil {
 				sc.ExpireTime = et.AsTime().UTC().Format(time.RFC3339)
 			}
@@ -441,7 +443,7 @@ func (s *secretManagerGRPC) UpdateSecret(ctx context.Context, req *smpb.UpdateSe
 			if ttl := protoSecret.GetTtl(); ttl != nil {
 				sc.Ttl = strconv.FormatInt(int64(ttl.AsDuration().Seconds()), 10) + "s"
 			}
-		case "version_aliases":
+		case "versionAliases":
 			sc.VersionAliases = smVersionAliasesFromProto(protoSecret.GetVersionAliases())
 		default:
 			return nil, status.Errorf(codes.InvalidArgument, "unsupported update_mask path %q", field)

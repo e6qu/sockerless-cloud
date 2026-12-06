@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // Cloud Pub/Sub v1 over REST: topics, subscriptions, snapshots and schemas,
@@ -313,7 +314,7 @@ func handlePSPatchSnapshot(w http.ResponseWriter, r *http.Request) {
 		gcpError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 		return
 	}
-	for _, path := range splitMask(req.UpdateMask) {
+	for _, path := range fieldmask.Parse(req.UpdateMask) {
 		switch path {
 		case "labels":
 			existing.Labels = req.Snapshot.Labels
@@ -553,7 +554,7 @@ func handlePSPatchSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Pub/Sub answers an unknown mask path with 400 INVALID_ARGUMENT.
-	for _, path := range splitMask(req.UpdateMask) {
+	for _, path := range fieldmask.Parse(req.UpdateMask) {
 		switch path {
 		case "ackDeadlineSeconds":
 			existing.AckDeadlineSeconds = req.Subscription.AckDeadlineSeconds
@@ -610,7 +611,7 @@ func handlePSPatchTopic(w http.ResponseWriter, r *http.Request) {
 		gcpError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 		return
 	}
-	for _, path := range splitMask(req.UpdateMask) {
+	for _, path := range fieldmask.Parse(req.UpdateMask) {
 		switch path {
 		case "labels":
 			existing.Labels = req.Topic.Labels
@@ -628,21 +629,6 @@ func handlePSPatchTopic(w http.ResponseWriter, r *http.Request) {
 	}
 	psTopics.Put(name, existing)
 	sim.WriteJSON(w, http.StatusOK, existing)
-}
-
-func splitMask(mask string) []string {
-	if mask == "" {
-		return nil
-	}
-	parts := strings.Split(mask, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
 
 func handlePSListSubscriptions(w http.ResponseWriter, r *http.Request) {

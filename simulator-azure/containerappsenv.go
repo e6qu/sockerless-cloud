@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/mergepatch"
 )
 
 // envStaticIP derives a distinct, stable static IP per environment from its
@@ -323,7 +324,7 @@ func registerContainerAppEnvironment(srv *sim.Server) {
 		// Merge over the wire shape so the backing engine network is neither patchable
 		// nor exposed.
 		merged := env.wire()
-		if err := applyARMMergePatch(&merged, patch); err != nil {
+		if err := mergepatch.Into(&merged, patch); err != nil {
 			AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}

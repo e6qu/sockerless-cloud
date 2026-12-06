@@ -3,40 +3,13 @@ package main
 import (
 	"fmt"
 	"strings"
+
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // Cloud Run v2 merges only the masked fields into the existing resource and
 // answers 400 INVALID_ARGUMENT for a mask naming an unknown or output-only
-// field. Mask paths arrive in proto (snake_case) or JSON (camelCase) form, as
-// protojson field-mask parsing accepts.
-
-// canonicalMaskPath converts each dot-separated segment of a field-mask
-// path from snake_case to the camelCase JSON name.
-func canonicalMaskPath(path string) string {
-	segments := strings.Split(path, ".")
-	for i, seg := range segments {
-		parts := strings.Split(seg, "_")
-		for j := 1; j < len(parts); j++ {
-			if parts[j] != "" {
-				parts[j] = strings.ToUpper(parts[j][:1]) + parts[j][1:]
-			}
-		}
-		segments[i] = strings.Join(parts, "")
-	}
-	return strings.Join(segments, ".")
-}
-
-// maskPaths splits an updateMask into its canonical non-empty paths.
-func maskPaths(mask string) []string {
-	var out []string
-	for _, raw := range strings.Split(mask, ",") {
-		p := strings.TrimSpace(raw)
-		if p != "" {
-			out = append(out, canonicalMaskPath(p))
-		}
-	}
-	return out
-}
+// field.
 
 func invalidMaskPathError(path string) error {
 	return fmt.Errorf("invalid updateMask: field %q cannot be updated", path)
@@ -45,7 +18,7 @@ func invalidMaskPathError(path string) error {
 // applyServiceUpdateMask merges the masked fields of update into existing.
 func applyServiceUpdateMask(existing, update ServiceV2, mask string) (ServiceV2, error) {
 	merged := existing
-	for _, path := range maskPaths(mask) {
+	for _, path := range fieldmask.Parse(mask) {
 		top := path
 		if i := strings.IndexByte(path, '.'); i >= 0 {
 			top = path[:i]
@@ -168,7 +141,7 @@ func mergedRevisionTemplate(existing, update *RevisionTemplate, sub string) (*Re
 // applyWorkerPoolUpdateMask merges the masked fields of update into existing.
 func applyWorkerPoolUpdateMask(existing, update WorkerPoolV2, mask string) (WorkerPoolV2, error) {
 	merged := existing
-	for _, path := range maskPaths(mask) {
+	for _, path := range fieldmask.Parse(mask) {
 		top := path
 		if i := strings.IndexByte(path, '.'); i >= 0 {
 			top = path[:i]
@@ -265,7 +238,7 @@ func mergedWorkerPoolTemplate(existing, update *WorkerPoolRevisionTemplate, sub 
 // applyInstanceUpdateMask merges the masked fields of update into existing.
 func applyInstanceUpdateMask(existing, update InstanceV2, mask string) (InstanceV2, error) {
 	merged := existing
-	for _, path := range maskPaths(mask) {
+	for _, path := range fieldmask.Parse(mask) {
 		top := path
 		if i := strings.IndexByte(path, '.'); i >= 0 {
 			top = path[:i]

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // iamLROs holds the long-running operations the IAM admin surface returns for
@@ -74,7 +75,8 @@ func iamOperationMetadata(r *http.Request, target, typeName string) map[string]a
 // every field present in src (real GCP treats a missing updateMask on these
 // resources as a full update of the provided fields).
 func iamApplyMask(dst, src map[string]any, mask string) {
-	if strings.TrimSpace(mask) == "" {
+	paths := fieldmask.Parse(mask)
+	if paths.Empty() {
 		for k, v := range src {
 			if k == "name" || k == "state" {
 				continue
@@ -83,17 +85,13 @@ func iamApplyMask(dst, src map[string]any, mask string) {
 		}
 		return
 	}
-	for _, f := range strings.Split(mask, ",") {
-		f = strings.TrimSpace(f)
-		if f == "" || f == "name" || f == "state" {
-			continue
-		}
-		if v, ok := src[f]; ok {
-			dst[f] = v
-		} else {
-			delete(dst, f)
+	var writable fieldmask.Mask
+	for _, p := range paths {
+		if top, _, _ := strings.Cut(p, "."); top != "name" && top != "state" {
+			writable = append(writable, p)
 		}
 	}
+	writable.Apply(dst, src)
 }
 
 // iamGenericCRUD wires the standard list/get/create/patch/delete/undelete +

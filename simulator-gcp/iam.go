@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 type GCPServiceAccount struct {
@@ -419,7 +420,7 @@ func handleResourceIAM(w http.ResponseWriter, r *http.Request, store sim.Store[I
 		}
 		// The default mask is "bindings,etag": a policy's auditConfigs change
 		// only when the mask names them.
-		if !slices.Contains(strings.Split(strings.ReplaceAll(req.UpdateMask, " ", ""), ","), "auditConfigs") {
+		if !fieldmask.Parse(req.UpdateMask).Has("auditConfigs") {
 			req.Policy.AuditConfigs = current.AuditConfigs
 		}
 		req.Policy.Etag = gcpPolicyETag()

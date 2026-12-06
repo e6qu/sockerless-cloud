@@ -7,9 +7,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"github.com/e6qu/sockerless-cloud/sim/listq"
 	"github.com/e6qu/sockerless-cloud/sim/msgq"
 
@@ -456,25 +456,6 @@ func handleCTListQueues(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusOK, resp)
 }
 
-// ctCamelPath reads an update mask path, in either the snake_case of the
-// proto or the lowerCamelCase of its JSON mapping, as lowerCamelCase.
-func ctCamelPath(path string) string {
-	var b strings.Builder
-	upper := false
-	for _, c := range strings.TrimSpace(path) {
-		if c == '_' {
-			upper = true
-			continue
-		}
-		if upper {
-			c = unicode.ToUpper(c)
-			upper = false
-		}
-		b.WriteRune(c)
-	}
-	return b.String()
-}
-
 // ctQueueMaskable names the update mask paths UpdateQueue honours and the
 // change each makes.
 var ctQueueMaskable = map[string]func(dst, src *CTQueue){
@@ -556,7 +537,7 @@ func handleCTPatchQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	if mask := r.URL.Query().Get("updateMask"); mask != "" {
 		for _, path := range strings.Split(mask, ",") {
-			apply, known := ctQueueMaskable[ctCamelPath(path)]
+			apply, known := ctQueueMaskable[fieldmask.Camel(strings.TrimSpace(path))]
 			if !known {
 				ctInvalid(w, "updateMask path %q names no field UpdateQueue changes", path)
 				return

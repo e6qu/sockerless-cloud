@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // errSecretVersionNotEnabled is an access to a DISABLED or DESTROYED version,
@@ -257,7 +258,7 @@ func secretManagerPatchSecret(w http.ResponseWriter, r *http.Request, parent str
 	}
 
 	for _, field := range strings.Split(updateMask, ",") {
-		switch strings.TrimSpace(field) {
+		switch fieldmask.Camel(strings.TrimSpace(field)) {
 		case "labels":
 			secret.Labels = copyLabels(req.Labels)
 		case "annotations":

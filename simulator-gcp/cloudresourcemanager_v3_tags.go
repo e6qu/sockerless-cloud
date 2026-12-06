@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // registerCRMTags mounts tag keys, tag values, tag holds, tag bindings and
@@ -375,8 +376,8 @@ func crmPatchTagResource[T any](w http.ResponseWriter, r *http.Request, store si
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	mask := r.URL.Query().Get("updateMask")
-	apply(&stored, req, mask == "" || strings.Contains(mask, "description"), nowTimestamp(), crmEtag())
+	mask := fieldmask.Parse(r.URL.Query().Get("updateMask"))
+	apply(&stored, req, mask.Empty() || mask.Has("description"), nowTimestamp(), crmEtag())
 	store.Put(name, stored)
 	sim.WriteJSON(w, http.StatusOK, crmLRO(stored, typeURL, metadata))
 }

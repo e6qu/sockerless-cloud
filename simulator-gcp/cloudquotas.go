@@ -10,6 +10,7 @@ import (
 	"unicode"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"github.com/e6qu/sockerless-cloud/sim/listq"
 )
 
@@ -478,13 +479,10 @@ func handleGetQuotaPreference(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusOK, pref)
 }
 
-// cloudQuotaMaskFields are the members an updateMask path names, in the
-// camelCase or snake_case spelling, keyed by the top-level member.
-var cloudQuotaMaskFields = map[string]string{
-	"name": "name", "service": "service", "quotaId": "quotaId", "quota_id": "quotaId",
-	"quotaConfig": "quotaConfig", "quota_config": "quotaConfig",
-	"dimensions": "dimensions", "justification": "justification",
-	"contactEmail": "contactEmail", "contact_email": "contactEmail", "etag": "etag",
+// cloudQuotaMaskFields are the top-level members an updateMask path names.
+var cloudQuotaMaskFields = map[string]bool{
+	"name": true, "service": true, "quotaId": true, "quotaConfig": true,
+	"dimensions": true, "justification": true, "contactEmail": true, "etag": true,
 }
 
 func handlePatchQuotaPreference(w http.ResponseWriter, r *http.Request) {
@@ -519,16 +517,15 @@ func handlePatchQuotaPreference(w http.ResponseWriter, r *http.Request) {
 	fields := map[string]bool{}
 	if mask := r.URL.Query().Get("updateMask"); mask != "" {
 		for _, path := range strings.Split(mask, ",") {
-			top, _, _ := strings.Cut(strings.TrimSpace(path), ".")
-			field, known := cloudQuotaMaskFields[top]
-			if !known {
+			field, _, _ := strings.Cut(fieldmask.Camel(strings.TrimSpace(path)), ".")
+			if !cloudQuotaMaskFields[field] {
 				GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid updateMask path %q", path)
 				return
 			}
 			fields[field] = true
 		}
 	} else {
-		for _, field := range cloudQuotaMaskFields {
+		for field := range cloudQuotaMaskFields {
 			fields[field] = true
 		}
 	}

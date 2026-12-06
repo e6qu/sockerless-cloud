@@ -16,6 +16,7 @@ import (
 	kmspb "cloud.google.com/go/kms/apiv1/kmspb"
 	longrunningpb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"github.com/e6qu/sockerless-cloud/sim/simkms"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -469,15 +470,15 @@ func (s *cloudKmsGRPC) UpdateCryptoKey(ctx context.Context, req *kmspb.UpdateCry
 	if mask == nil || len(mask.GetPaths()) == 0 {
 		return kmsCryptoKeyToProto(k), nil
 	}
-	for _, field := range mask.GetPaths() {
+	for _, field := range fieldmask.FromPaths(mask.GetPaths()) {
 		switch field {
 		case "labels":
 			k.Labels = ck.GetLabels()
-		case "next_rotation_time":
+		case "nextRotationTime":
 			if ck.GetNextRotationTime() != nil {
 				k.NextRotationTime = formatTimestamp(ck.GetNextRotationTime())
 			}
-		case "rotation_period":
+		case "rotationPeriod":
 			if ck.GetRotationPeriod() != nil {
 				k.RotationPeriod = kmsDurationString(ck.GetRotationPeriod())
 			}
@@ -572,18 +573,12 @@ func (s *cloudKmsGRPC) UpdateCryptoKeyVersion(ctx context.Context, req *kmspb.Up
 	if !ok {
 		return nil, status.Errorf(codes.NotFound, "CryptoKeyVersion %s not found", name)
 	}
-	mask := req.GetUpdateMask()
-	if mask != nil {
-		for _, field := range mask.GetPaths() {
-			if field != "state" {
-				continue
-			}
-			newState := ckv.GetState()
-			if newState != kmspb.CryptoKeyVersion_ENABLED && newState != kmspb.CryptoKeyVersion_DISABLED {
-				return nil, status.Errorf(codes.InvalidArgument, "state may only be set to ENABLED or DISABLED, got %s", newState.String())
-			}
-			v.State = kmsStateString(newState)
+	if fieldmask.FromPaths(req.GetUpdateMask().GetPaths()).Has("state") {
+		newState := ckv.GetState()
+		if newState != kmspb.CryptoKeyVersion_ENABLED && newState != kmspb.CryptoKeyVersion_DISABLED {
+			return nil, status.Errorf(codes.InvalidArgument, "state may only be set to ENABLED or DISABLED, got %s", newState.String())
 		}
+		v.State = kmsStateString(newState)
 	}
 	kmsCryptoKeyVersions.Put(name, v)
 	return kmsCryptoKeyVersionToProto(v), nil
