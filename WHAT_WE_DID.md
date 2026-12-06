@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon SNS reaches its AWS managed endpoints through their APIs
+
+Amazon SNS delivered to Amazon SQS, AWS Lambda and Amazon Data Firehose by
+calling the services' functions directly and checking their resource
+policies itself, so no delivery could meet a throttle or a server error, and
+the delivery policy for AWS managed endpoints never retried anything.
+
+- **Each delivery is an API call.** SNS calls SQS `SendMessage` and Lambda
+  `Invoke` (`Event`) as `sns.amazonaws.com` on behalf of the topic, and
+  Firehose `PutRecord` as the subscription's `SubscriptionRoleArn`, through
+  `sim.Server.Call`. The receiving service authorizes the call and answers
+  in its own shapes.
+- **What the endpoint answers decides the retry.** A 429 or 5xx answer is
+  retried under the delivery policy, and any other refusal is final, as
+  `sns-message-delivery-retries.md.gz` states. A throttled Firehose record
+  moves onto the policy for customer managed endpoints.
+- **Firehose answers `ServiceUnavailableException` with 503**, the status
+  `firehose.smithy.json.gz` gives it, instead of 400. BUG-4031 and BUG-4032
+  list what remains.
+
 ## A throttled function leaves S3 Batch Operations and S3 Object Lambda no answer
 
 Amazon S3 Batch Operations and S3 Object Lambda dropped the error AWS Lambda

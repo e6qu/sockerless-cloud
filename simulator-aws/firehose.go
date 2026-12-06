@@ -201,8 +201,15 @@ func firehoseBucketName(arn string) string {
 	return strings.TrimPrefix(arn, "arn:aws:s3:::")
 }
 
+// firehoseError answers code with the status firehose.smithy.json.gz gives
+// it: 503 for the one server error, ServiceUnavailableException, and 400 for
+// the client errors.
 func firehoseError(w http.ResponseWriter, code, message string) {
-	AWSError(w, code, message, http.StatusBadRequest)
+	status := http.StatusBadRequest
+	if code == "ServiceUnavailableException" {
+		status = http.StatusServiceUnavailable
+	}
+	AWSError(w, code, message, status)
 }
 
 func firehoseGet(w http.ResponseWriter, name string) (FirehoseDeliveryStream, bool) {

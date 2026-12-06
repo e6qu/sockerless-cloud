@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -204,20 +205,15 @@ func snsAttemptDelivery(ctx context.Context, item *delivery.Item[snsSubscriberDe
 	}
 	switch d.Protocol {
 	case "sqs":
-		return snsAttemptSQS(d)
+		return snsAttemptSQS(ctx, d)
 	case "lambda":
-		return snsAttemptLambda(d)
+		return snsAttemptLambda(ctx, d)
 	case "firehose":
-		return snsAttemptFirehose(d)
+		return snsAttemptFirehose(ctx, item)
 	case "email", "email-json":
 		return snsAttemptEmail(d)
 	}
 	return snsAttemptHTTP(ctx, d)
-}
-
-// snsServiceSource is who Amazon SNS delivers as for the topic.
-func snsServiceSource(topicARN string) iamServiceSource {
-	return iamServiceSource{Service: "sns.amazonaws.com", SourceArn: topicARN, SourceAccount: snsARNAccount(topicARN)}
 }
 
 // snsRefused is a client-side error Amazon SNS does not retry, with the
@@ -234,53 +230,118 @@ func snsAccepted(status int, response map[string]string) delivery.Outcome {
 	return outcome
 }
 
-// snsAttemptSQS enqueues the notification into the subscriber queue when the
-// queue's resource policy admits sns:SendMessage from the topic.
-func snsAttemptSQS(d snsSubscriberDelivery) delivery.Outcome {
-	queueARN := d.Endpoint
-	if !iamAuthorizeServiceDelivery(queueARN, "sqs:SendMessage", snsServiceSource(d.TopicARN)) {
-		return snsRefused(http.StatusForbidden, "sqsRequestId", "AccessDenied", "Access to the resource "+queueARN+" is denied.")
+// snsAttemptSQS sends the notification to the subscriber queue through
+// Amazon SQS's SendMessage, as sns.amazonaws.com on behalf of the topic, which
+// the queue's resource policy must admit.
+func snsAttemptSQS(ctx context.Context, d snsSubscriberDelivery) delivery.Outcome {
+	input := map[string]any{"QueueUrl": sqsQueueURL(snsTopicNameFromARN(d.Endpoint)), "MessageBody": string(d.Body)}
+	if len(d.Attributes) > 0 {
+		input["MessageAttributes"] = d.Attributes
 	}
-	queueName := snsTopicNameFromARN(queueARN)
-	if _, ok := sqsQueues.Get(queueName); !ok {
-		return snsRefused(http.StatusBadRequest, "sqsRequestId", "AWS.SimpleQueueService.NonExistentQueue", "The specified queue does not exist.")
+	body, err := json.Marshal(input)
+	if err != nil {
+		return delivery.Permanent(err)
 	}
-	sent := sqsEnqueue(queueName, sqsSendEntry{MessageBody: string(d.Body), MessageAttributes: d.Attributes})
-	return snsAccepted(http.StatusOK, map[string]string{"sqsRequestId": sim.NewUUID(), "sqsMessageId": sent.MessageID})
+	header := http.Header{"Content-Type": {"application/x-amz-json-1.0"}, "X-Amz-Target": {"AmazonSQS.SendMessage"}}
+	return snsManagedEndpointResult(ctx, d.TopicARN, "sqs", "/", header, body, "sqsRequestId", func(answer []byte) map[string]string {
+		var sent struct {
+			MessageID string `json:"MessageId"`
+		}
+		if err := json.Unmarshal(answer, &sent); err != nil {
+			return nil
+		}
+		return map[string]string{"sqsMessageId": sent.MessageID}
+	})
 }
 
 // snsAttemptLambda invokes the function asynchronously with the SNS event
-// when the function's resource policy admits lambda:InvokeFunction from the
-// topic.
-func snsAttemptLambda(d snsSubscriberDelivery) delivery.Outcome {
-	functionARN := d.Endpoint
-	if !iamAuthorizeServiceDelivery(functionARN, "lambda:InvokeFunction", snsServiceSource(d.TopicARN)) {
-		return snsRefused(http.StatusForbidden, "lambdaRequestId", "AccessDeniedException",
-			"User: sns.amazonaws.com is not authorized to perform: lambda:InvokeFunction on resource: "+functionARN+
-				" because no resource-based policy allows the lambda:InvokeFunction action")
-	}
-	fn, _, ok := lambdaResolveInvocationTarget(functionARN, "")
-	if !ok {
-		return snsRefused(http.StatusNotFound, "lambdaRequestId", "ResourceNotFoundException", "Function not found: "+functionARN)
-	}
-	requestID := lambdaInvokeAsynchronously(fn, d.Body, lambdaAsyncQualifier(functionARN, ""))
-	return snsAccepted(http.StatusAccepted, map[string]string{"lambdaRequestId": requestID})
+// through AWS Lambda's Invoke, as sns.amazonaws.com on behalf of the topic,
+// which the function's resource policy must admit.
+func snsAttemptLambda(ctx context.Context, d snsSubscriberDelivery) delivery.Outcome {
+	header := http.Header{"X-Amz-Invocation-Type": {"Event"}, "Content-Type": {"application/json"}}
+	return snsManagedEndpointResult(ctx, d.TopicARN, "lambda", "/2015-03-31/functions/"+url.PathEscape(d.Endpoint)+"/invocations",
+		header, d.Body, "lambdaRequestId", func([]byte) map[string]string { return map[string]string{} })
 }
 
-// snsAttemptFirehose puts the notification on the delivery stream as the
-// subscription's SubscriptionRoleArn.
-func snsAttemptFirehose(d snsSubscriberDelivery) delivery.Outcome {
-	sub, _ := snsSubscriptions.Get(d.SubscriptionARN)
-	if err := iamValidateServiceRole(sub.Attributes["SubscriptionRoleArn"], "sns.amazonaws.com", map[string]string{
-		"firehose:PutRecord": d.Endpoint,
-	}); err != nil {
-		return snsRefused(http.StatusForbidden, "firehoseRequestId", "AccessDeniedException", err.Error())
+// snsManagedEndpointResult calls an AWS managed endpoint and reads what it
+// answered: a refusal Amazon SNS does not retry, or throttling and server
+// errors, which the managed-endpoint delivery policy retries
+// (sns-message-delivery-retries.md.gz).
+func snsManagedEndpointResult(ctx context.Context, topicARN, service, path string, header http.Header, body []byte,
+	requestIDField string, accepted func(answer []byte) map[string]string) delivery.Outcome {
+	return snsManagedEndpointCall(ctx, awsActor{Service: "sns.amazonaws.com", Source: topicARN}, service, path, header, body, requestIDField, accepted)
+}
+
+// snsManagedEndpointCall makes the call as actor; a role the service cannot
+// assume refuses it before anything is sent.
+func snsManagedEndpointCall(ctx context.Context, actor awsActor, service, path string, header http.Header, body []byte,
+	requestIDField string, accepted func(answer []byte) map[string]string) delivery.Outcome {
+	response, err := awsCallResponse(ctx, actor, service, http.MethodPost, path, header, body)
+	var refused *awsCallError
+	if errors.As(err, &refused) {
+		return snsRefused(refused.Status, requestIDField, refused.Code, refused.Message)
 	}
-	recordID, err := firehosePutServiceRecord(d.Endpoint, d.Body)
 	if err != nil {
-		return snsRefused(http.StatusBadRequest, "firehoseRequestId", "ResourceNotFoundException", err.Error())
+		return delivery.Retryable(err)
 	}
-	return snsAccepted(http.StatusOK, map[string]string{"firehoseRequestId": sim.NewUUID(), "recordId": recordID})
+	answer := response.Body.Bytes()
+	if response.StatusCode < http.StatusBadRequest {
+		fields := accepted(answer)
+		if fields == nil {
+			return delivery.Permanent(fmt.Errorf("the %s answer does not decode: %s", service, answer)).WithStatus(response.StatusCode)
+		}
+		fields[requestIDField] = response.Header().Get("X-Amzn-Requestid")
+		return snsAccepted(response.StatusCode, fields)
+	}
+	code, message := awsJSONError(answer)
+	if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError {
+		outcome := delivery.Retryable(errors.New(code + ": " + message)).WithStatus(response.StatusCode)
+		outcome.Response = []byte(snsProviderError(requestIDField, code, message))
+		return outcome
+	}
+	return snsRefused(response.StatusCode, requestIDField, code, message)
+}
+
+// snsAttemptFirehose puts the notification on the delivery stream through
+// Amazon Data Firehose's PutRecord, as the subscription's
+// SubscriptionRoleArn. A throttled record moves onto the delivery policy for
+// customer managed endpoints (sns-message-delivery-retries.md.gz).
+func snsAttemptFirehose(ctx context.Context, item *delivery.Item[snsSubscriberDelivery]) delivery.Outcome {
+	d := item.Payload
+	sub, _ := snsSubscriptions.Get(d.SubscriptionARN)
+	input, err := json.Marshal(map[string]any{
+		"DeliveryStreamName": d.Endpoint[strings.LastIndex(d.Endpoint, "/")+1:],
+		"Record":             map[string]any{"Data": d.Body},
+	})
+	if err != nil {
+		return delivery.Permanent(err)
+	}
+	header := http.Header{"Content-Type": {"application/x-amz-json-1.1"}, "X-Amz-Target": {"Firehose_20150804.PutRecord"}}
+	actor := awsActor{Service: "sns.amazonaws.com", Source: d.TopicARN, Role: sub.Attributes["SubscriptionRoleArn"]}
+	outcome := snsManagedEndpointCall(ctx, actor, "firehose", "/", header, input, "firehoseRequestId", func(answer []byte) map[string]string {
+		var put struct {
+			RecordID string `json:"RecordId"`
+		}
+		if err := json.Unmarshal(answer, &put); err != nil {
+			return nil
+		}
+		return map[string]string{"recordId": put.RecordID}
+	})
+	if outcome.Retry && (outcome.Status == http.StatusTooManyRequests || snsProviderErrorCode(outcome.Response) == "ServiceUnavailableException") {
+		item.Payload.Policy = snsCustomerEndpointRetryPolicy
+	}
+	return outcome
+}
+
+// snsProviderErrorCode is the ErrorCode of a recorded providerResponse.
+func snsProviderErrorCode(response []byte) string {
+	var provider struct {
+		ErrorCode string `json:"ErrorCode"`
+	}
+	if json.Unmarshal(response, &provider) != nil {
+		return ""
+	}
+	return provider.ErrorCode
 }
 
 // snsAttemptEmail sends the notification over SMTP. A permanent SMTP reply
@@ -353,11 +414,8 @@ func snsDeadLetterDelivery(item delivery.Item[snsSubscriberDelivery], reason del
 // EndpointUnavailable for an endpoint that did not answer.
 func snsDeadLetterErrorCode(protocol string, item delivery.Item[snsSubscriberDelivery]) string {
 	if protocol != "http" && protocol != "https" {
-		var provider struct {
-			ErrorCode string `json:"ErrorCode"`
-		}
-		if json.Unmarshal([]byte(item.LastResponse), &provider) == nil && provider.ErrorCode != "" {
-			return provider.ErrorCode
+		if code := snsProviderErrorCode([]byte(item.LastResponse)); code != "" {
+			return code
 		}
 	}
 	if item.LastStatus != 0 {
