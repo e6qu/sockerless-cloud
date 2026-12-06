@@ -161,8 +161,9 @@ to verify routing and retention across an upgrade.
 ## Runtime security patches
 
 The simulator, sidecar and microVM-agent builders adopted Go 1.27.4. The
-runtime images installed exact signed Alpine packages from SHA-256 manifests
-for AMD64 and ARM64, including OpenSSL 3.5.10-r0 and zlib 1.4-r0. Installation
+runtime images moved to Alpine 3.25 and installed exact signed packages from
+its main repository through SHA-256 manifests for AMD64 and ARM64, including
+OpenSSL 3.5.10-r0 and zlib 1.4-r0. Installation
 rejected changed hashes or publication dates and versions younger than
 24 hours. Both native architectures passed the package installation check.
 The manifests included wget's complete dependency closure, so APK resolved

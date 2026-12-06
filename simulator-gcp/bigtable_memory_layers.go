@@ -183,7 +183,7 @@ func bigtableMemoryLayerToPB(layer bigtableMemoryLayer) *btadmin.MemoryLayer {
 		State: btadmin.MemoryLayer_State(btadmin.MemoryLayer_State_value[layer.State]),
 	}
 	if layer.MemoryConfig != nil {
-		out.MemoryConfig = &btadmin.MemoryLayer_MemoryConfig{StorageSizeGib: int32(layer.MemoryConfig.StorageSizeGiB)} // #nosec G115 -- a size the simulator never sets past zero
+		out.MemoryConfig = &btadmin.MemoryLayer_MemoryConfig{}
 	}
 	return out
 }

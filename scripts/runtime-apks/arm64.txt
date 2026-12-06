@@ -1,8 +1,8 @@
-98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2 1796143167 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libcrypto3-3.5.10-r0.apk
-d02ffda4510652f89c5fb89cd2e7ff721afb0c74e7d75476ad60bebe7ac0ae20 1776764668 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libidn2-2.3.8-r0.apk
-48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4 1796143167 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libssl3-3.5.10-r0.apk
-58abfcbce2459071c505771a572a79953d6043d72b643ed0d5285ca39cdaf85c 1776764669 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libunistring-1.4.2-r0.apk
-2e17864102278d9049c3a56f1bceed9e8cf287065617e579325123443daed8a5 1792606222 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/musl-1.2.6-r3.apk
-03efd0b29f7f38deb10a9ccb54f56e19683eb7ac27eb1f347e6dbd2e59ea000d 1790852257 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/pcre2-10.49-r0.apk
-134f2c1b9daf33e9b670ba28a82f511f2106160513daffc320b24fa0685a494f 1776764761 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/wget-1.25.0-r3.apk
-d3e30d012a3445222b0b4a28f1d4d97ce67387f8b48561921111696da174f0de 1793989332 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/zlib-1.4-r0.apk
+9f0041b9f4cebf0399316e305523bf36cc68db124c4ccfec9de989c7bf39b4ae 1796141524 https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/libcrypto3-3.5.10-r0.apk
+8d2e2970cbfa3476dfbcd2c22f5989d558bb6964606a01fd601e13014fe39a4f 1794262605 https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/libidn2-2.3.8-r0.apk
+599e7da3c161853553e3c8ab372b8517afdf3465dd1331684b61a34207e74570 1796141524 https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/libssl3-3.5.10-r0.apk
+801fc51e2b6dcdbff14b2a0617598cea071473517710e2fafa6b021cb269503b 1794262617 https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/libunistring-1.4.2-r0.apk
+1940044c6e276d36caa76b930eed6b091509c0e016c8bad63ca7f39937bc25ec 1796025910 https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/musl-1.2.6-r7.apk
+7d05ae7554ef131759c854469af8229ee9ba23ce0cd6f382f1b91a1ec1781430 1794264185 https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/pcre2-10.49-r0.apk
+884e8bee3f0248a23f4467498fe8e025c66abbadd8486dc11dedaa0fc45984d4 1794264388 https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/wget-1.25.0-r3.apk
+dd5fd78f4a41e92bb11a06c8895dd1f751ed77b12b17a8e9df4a7920520f8bb0 1794264409 https://dl-cdn.alpinelinux.org/alpine/v3.25/main/aarch64/zlib-1.4-r0.apk

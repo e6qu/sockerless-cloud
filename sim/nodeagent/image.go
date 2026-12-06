@@ -32,7 +32,7 @@ const (
 	firecrackerVersion = "v1.15.1"
 	kernelVersion      = "6.1.155"
 	goImage            = "mirror.gcr.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
-	runtimeImage       = "mirror.gcr.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+	runtimeImage       = "mirror.gcr.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
 )
 
 // The release archives and CI kernels Firecracker publishes, by architecture.

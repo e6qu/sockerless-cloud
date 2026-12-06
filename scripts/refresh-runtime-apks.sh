@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rewrite scripts/runtime-apks/<arch>.txt to the packages Alpine v3.24 main
+# Rewrite scripts/runtime-apks/<arch>.txt to the packages Alpine v3.25 main
 # serves now. Alpine removes a superseded package from its CDN, so a manifest
 # naming one fails every image build until it moves on.
 #
@@ -12,7 +12,7 @@
 set -euo pipefail
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-base=https://dl-cdn.alpinelinux.org/alpine/v3.24/main
+base=https://dl-cdn.alpinelinux.org/alpine/v3.25/main
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 now=$(date +%s)

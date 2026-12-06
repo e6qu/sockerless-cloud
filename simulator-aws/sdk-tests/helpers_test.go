@@ -159,7 +159,7 @@ var (
 // terraformECSBaseImage comes from Google's Docker Hub mirror at the index
 // digest Docker Hub serves: Docker Hub limits anonymous pulls per address.
 const (
-	terraformECSBaseImage = "mirror.gcr.io/hashicorp/terraform:1.17.1@sha256:a5d5a5a892c98f60fcbfa81eac2a40fc19e7b3fa7719bccae10ff6111d22524a"
+	terraformECSBaseImage = "mirror.gcr.io/hashicorp/terraform:1.17.3@sha256:6d6999dfef9c3b8c2e2b34bd13cd8c5f856b17565933d505c62add4893891a0f"
 	terraformECSImage     = "sockerless-terraform-aws:aws-sdk"
 )
 

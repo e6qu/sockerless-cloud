@@ -423,7 +423,7 @@ func testRunSelects(name string) bool {
 // debianCatalogImage is the OCI image the simulator's public catalog boots a
 // Debian 12 instance from, pinned as the catalog pins it; the engine picks the
 // platform's manifest out of the index.
-const debianCatalogImage = "mirror.gcr.io/library/debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8"
+const debianCatalogImage = "mirror.gcr.io/library/debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75"
 
 // holdSimulatorPorts binds a simulator's HTTP and gRPC ports and holds them for
 // the simulators handed them, so no other process can take either before a

@@ -18,7 +18,7 @@ while read -r checksum published url extra; do
     fi
     case "$checksum" in *[!0-9a-f]*) echo "Malformed checksum: $checksum" >&2; exit 1 ;; esac
     case "$published" in ''|*[!0-9]*) echo "Malformed publication time: $published" >&2; exit 1 ;; esac
-    case "$url" in https://dl-cdn.alpinelinux.org/alpine/v3.24/main/*/*.apk) ;; *) echo "Package URL outside Alpine v3.24 main: $url" >&2; exit 1 ;; esac
+    case "$url" in https://dl-cdn.alpinelinux.org/alpine/v3.25/main/*/*.apk) ;; *) echo "Package URL outside Alpine v3.25 main: $url" >&2; exit 1 ;; esac
     [ "$((now - published))" -ge 86400 ] || { echo 'Package is inside the 24-hour quarantine' >&2; exit 1; }
     file=$package_dir/${url##*/}
     attempt=1
