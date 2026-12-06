@@ -182,6 +182,12 @@ func filesSettleShareExpiry(deletedKey string, due time.Time) {
 		log.Printf("azure files: deleting the expired share %s/%s: %v", d.Account, d.Share, err)
 		return
 	}
+	label := filesDeletedShareLabel(d.Share, d.Version)
+	deleteFileObjectProperties(d.Account, label)
+	if err := filesDeleteShareContents(d.Account, label); err != nil {
+		log.Printf("azure files: deleting the expired share %s/%s's snapshots: %v", d.Account, d.Share, err)
+		return
+	}
 	fileDeletedShares.Delete(deletedKey)
 }
 

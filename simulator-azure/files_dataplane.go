@@ -100,13 +100,15 @@ type FilesServiceConfig struct {
 // stay on disk under the account's deleted-share root until Restore Share puts
 // them back.
 type FileDeletedShareData struct {
-	Account  string
-	Share    string
-	Version  string
-	Deleted  string
-	Quota    int
-	Metadata map[string]string
-	ACLs     []TableSignedIdentifier
+	Account    string
+	Share      string
+	Version    string
+	Deleted    string
+	Quota      int
+	AccessTier string
+	RootSquash string
+	Metadata   map[string]string
+	ACLs       []TableSignedIdentifier
 	// RetentionDays is the policy's period when the share was deleted, which
 	// fixes its expiry (storage-files-soft-delete.md.gz).
 	RetentionDays int
@@ -913,13 +915,18 @@ func filesRestoreShare(account, share, name, version string) (FileShareData, err
 	if err := os.Rename(fileDeletedShareHostDir(account, name, version), target); err != nil {
 		return FileShareData{}, err
 	}
+	if err := filesMoveShareRecords(account, filesDeletedShareLabel(name, version), share); err != nil {
+		return FileShareData{}, err
+	}
 	restored := FileShareData{
 		Account: account, Name: share,
-		Quota:    deleted.Quota,
-		Metadata: deleted.Metadata,
-		ACLs:     deleted.ACLs,
-		Created:  time.Now().UTC().Format(http.TimeFormat),
-		ETag:     `"` + sim.NewUUID() + `"`,
+		Quota:      deleted.Quota,
+		AccessTier: deleted.AccessTier,
+		RootSquash: deleted.RootSquash,
+		Metadata:   deleted.Metadata,
+		ACLs:       deleted.ACLs,
+		Created:    time.Now().UTC().Format(http.TimeFormat),
+		ETag:       `"` + sim.NewUUID() + `"`,
 	}
 	fileShareData.Put(fileShareKey(account, share), restored)
 	fileDeletedShares.Delete(fileDeletedShareKey(account, name, version))

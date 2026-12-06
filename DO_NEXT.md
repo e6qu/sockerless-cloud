@@ -48,9 +48,8 @@
   `scripts/simulators-dupl.sh` to 120.
 - **M3: the next shared libraries in ranked order** — the build runner,
   then registry ingest and the token service. Serve the Recycle Bin on
-  `sim/deadline` (BUG-4005), the share snapshots soft delete keeps
-  (BUG-4007), blob versioning (BUG-4010) and the storage resource provider
-  operations that still answer without acting (BUG-4011).
+  `sim/deadline` (BUG-4005), blob versioning (BUG-4010) and the storage
+  resource provider operations that still answer without acting (BUG-4011).
 - **Key services.** Serve Managed HSM symmetric key operations (BUG-3999),
   the `aws-cn` partition for SM2 (BUG-3997), real multi-Region KMS replicas
   (BUG-4001), and Key Vault's soft-delete rules: `createMode: recover`

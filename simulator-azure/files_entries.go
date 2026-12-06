@@ -1326,20 +1326,64 @@ func filesSoftDeleteRetentionDays(account string) int {
 	return 0
 }
 
-// filesSoftDeleteShare moves a deleted share's contents into the account's
-// deleted-share root and records it so Restore Share can put it back.
 // filesDeleteShare deletes a share, keeping it for the account's share
 // delete-retention period when one is in force.
 func filesDeleteShare(account, share string, data FileShareData) error {
 	fileShareData.Delete(fileShareKey(account, share))
+	filesDropLeases(account, share)
+	if days := filesSoftDeleteRetentionDays(account); days > 0 {
+		return filesSoftDeleteShare(account, share, data, days)
+	}
 	deleteFileObjectProperties(account, share)
 	if err := filesDeleteShareContents(account, share); err != nil {
 		return err
 	}
-	if days := filesSoftDeleteRetentionDays(account); days > 0 {
-		return filesSoftDeleteShare(account, share, data, days)
-	}
 	return removeFileShareHostDir(account, share)
+}
+
+// filesDeletedShareLabel is the share label a soft-deleted share's snapshots,
+// directory and file records and permissions are filed under, apart from a
+// live share of the same name; a share name cannot hold '#'.
+func filesDeletedShareLabel(share, version string) string {
+	return share + "#deleted#" + version
+}
+
+// filesMoveShareRecords refiles every record share label from owns, and its
+// snapshots' backing directories, under label to.
+func filesMoveShareRecords(account, from, to string) error {
+	snapshotRoot := fileShareSnapshotRoot(account)
+	if _, err := os.Stat(filepath.Join(snapshotRoot, from)); err == nil {
+		if err := os.RemoveAll(filepath.Join(snapshotRoot, to)); err != nil {
+			return err
+		}
+		if err := os.Rename(filepath.Join(snapshotRoot, from), filepath.Join(snapshotRoot, to)); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	prefix := filesSharePrefix(account, from)
+	for _, snap := range fileShareSnapshotsUnder(prefix) {
+		fileShareSnapshots.Delete(fileShareSnapshotKey(account, from, snap.Snapshot))
+		snap.Share = to
+		fileShareSnapshots.Put(fileShareSnapshotKey(account, to, snap.Snapshot), snap)
+	}
+	for _, dir := range fileDirectoriesUnder(prefix) {
+		fileDirectories.Delete(fileDirectoryKey(account, from, dir.Path))
+		dir.Share = to
+		fileDirectories.Put(fileDirectoryKey(account, to, dir.Path), dir)
+	}
+	for _, obj := range fileObjectsUnder(prefix) {
+		fileObjects.Delete(fileObjectKey(account, from, obj.Path))
+		obj.Share = to
+		fileObjects.Put(fileObjectKey(account, to, obj.Path), obj)
+	}
+	for _, perm := range filePermissionsUnder(prefix) {
+		filePermissions.Delete(filePermissionKey(account, from, perm.Key))
+		perm.Share = to
+		filePermissions.Put(filePermissionKey(account, to, perm.Key), perm)
+	}
+	return nil
 }
 
 // filesDefaultShareRetentionDays is the retention period of a policy enabled
@@ -1355,10 +1399,15 @@ func filesSoftDeleteShare(account, share string, data FileShareData, days int) e
 	if err := os.Rename(FileShareHostDir(account, share), target); err != nil {
 		return err
 	}
+	if err := filesMoveShareRecords(account, share, filesDeletedShareLabel(share, version)); err != nil {
+		return err
+	}
 	deleted := FileDeletedShareData{
 		Account: account, Share: share, Version: version,
 		Deleted:       time.Now().UTC().Format(http.TimeFormat),
 		Quota:         data.Quota,
+		AccessTier:    data.AccessTier,
+		RootSquash:    data.RootSquash,
 		Metadata:      data.Metadata,
 		ACLs:          data.ACLs,
 		RetentionDays: days,

@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -145,6 +147,8 @@ func TestShareSoftDeleteThroughARMExpires(t *testing.T) {
 	storageSoftDeleteARM(t, srv, account, "/fileServices/default",
 		`{"properties":{"shareDeleteRetentionPolicy":{"enabled":true,"days":4}}}`)
 	storageSoftDeleteARM(t, srv, account, "/fileServices/default/shares/"+share, `{"properties":{"shareQuota":5}}`)
+	assertStatus(t, storagePlaneReq(t, srv, http.MethodPut, account, "file", "/"+share+"?restype=share&comp=snapshot", nil, nil),
+		http.StatusCreated, "Snapshot Share")
 
 	now := time.Now().UTC()
 	token, err := mintBootstrapSimJWT("https://management.azure.com/", now, now.Add(time.Hour))
@@ -164,10 +168,23 @@ func TestShareSoftDeleteThroughARMExpires(t *testing.T) {
 	if len(deleted) != 1 || deleted[0].RetentionDays != 4 {
 		t.Fatalf("deleted shares = %+v, want one kept for 4 days", deleted)
 	}
+	label := filesDeletedShareLabel(share, deleted[0].Version)
+	if got := filesShareSnapshotsFor(account, label); len(got) != 1 {
+		t.Fatalf("the deleted share keeps %d snapshots, want its one", len(got))
+	}
+	if got := filesShareSnapshotsFor(account, share); len(got) != 0 {
+		t.Fatalf("the deleted share's snapshots stay under its live name: %+v", got)
+	}
 	key := fileDeletedShareKey(account, share, deleted[0].Version)
 	storageDeletions.Settle(storageDueFor(t, storageExpireShare+key))
 	if _, ok := fileDeletedShares.Get(key); ok {
 		t.Fatal("the deleted share outlived its retention period")
+	}
+	if got := filesShareSnapshotsFor(account, label); len(got) != 0 {
+		t.Fatalf("the expired share's snapshots outlived it: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(fileShareSnapshotRoot(account), label)); !os.IsNotExist(err) {
+		t.Fatalf("the expired share's snapshot directory remains: %v", err)
 	}
 }
 

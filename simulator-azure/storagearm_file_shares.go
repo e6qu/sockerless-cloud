@@ -248,6 +248,9 @@ func armFileShareSnapshots(account, base, namePrefix string) []FileShare {
 		if snap.Account != account || !strings.HasPrefix(snap.Share, namePrefix) {
 			continue
 		}
+		if _, live := fileShareData.Get(fileShareKey(account, snap.Share)); !live {
+			continue
+		}
 		out = append(out, FileShare{
 			ID:   base + "/" + snap.Share,
 			Name: snap.Share,

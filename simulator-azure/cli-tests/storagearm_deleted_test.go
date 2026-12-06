@@ -19,7 +19,7 @@ type cliARMListed struct {
 // `az storage container-rm list --include-deleted` and
 // `az storage share-rm list --include-deleted --include-snapshot` list what the
 // delete-retention policies keep, and `az storage share-rm restore` brings a
-// deleted share back through the resource provider.
+// deleted share and its snapshots back through the resource provider.
 func TestStorageARMListsDeletedContainersAndSharesCLI(t *testing.T) {
 	t.Parallel()
 	env := startAzLoginSimulator(t)
@@ -72,8 +72,14 @@ func TestStorageARMListsDeletedContainersAndSharesCLI(t *testing.T) {
 	require.NotEmpty(t, snap.SnapshotTime, "share-rm snapshot takes a snapshot")
 	runCLI(t, env.command("storage", "share-rm", "create", "--storage-account", account, "-g", rg,
 		"-n", "dropped-share", "--quota", "5", "-o", "json"))
+	var droppedSnap struct {
+		SnapshotTime string `json:"snapshotTime"`
+	}
+	parseJSON(t, runCLI(t, env.command("storage", "share-rm", "snapshot", "--storage-account", account, "-g", rg,
+		"-n", "dropped-share", "-o", "json")), &droppedSnap)
+	require.NotEmpty(t, droppedSnap.SnapshotTime)
 	runCLI(t, env.command("storage", "share-rm", "delete", "--storage-account", account, "-g", rg,
-		"-n", "dropped-share", "--yes"))
+		"-n", "dropped-share", "--include", "snapshots", "--yes"))
 
 	var shares []cliARMListed
 	out = runCLI(t, env.command("storage", "share-rm", "list", "--storage-account", account, "-g", rg,
@@ -104,4 +110,16 @@ func TestStorageARMListsDeletedContainersAndSharesCLI(t *testing.T) {
 		"-n", "dropped-share", "-o", "json")), &restored)
 	assert.Equal(t, "dropped-share", restored.Name)
 	assert.Equal(t, 5, restored.ShareQuota, "the restored share keeps its quota")
+
+	var after []cliARMListed
+	out = runCLI(t, env.command("storage", "share-rm", "list", "--storage-account", account, "-g", rg,
+		"--include-snapshot", "-o", "json"))
+	parseJSON(t, out, &after)
+	var restoredSnapshots int
+	for _, s := range after {
+		if s.Name == "dropped-share" && s.SnapshotTime != "" {
+			restoredSnapshots++
+		}
+	}
+	assert.Equal(t, 1, restoredSnapshots, "share-rm restore brings the share's snapshot back: %s", out)
 }

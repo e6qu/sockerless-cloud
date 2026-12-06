@@ -97,6 +97,13 @@ KMS version destruction settled lazily when a read happened to look.
   restores; a write over a soft-deleted blob of another type deletes its
   soft-deleted data permanently (`storage-blob-soft-delete.md.gz`). Neither
   applies in a hierarchical namespace or with blob versioning on.
+- **A deleted share keeps all of its contents.** Under a share
+  delete-retention policy, Delete Share files the share's snapshots,
+  directory and file records and permissions under the deleted share's
+  version with its files, apart from a new share of its name; Restore Share
+  brings them all back, and the expiry deletes them all
+  (`storage-files-soft-delete.md.gz`). A share's access tier and root squash
+  survive the round trip too.
 - **One container, one share, on both planes.** A container or share
   created, changed, restored or deleted on the data plane is the same
   resource through Azure Resource Manager, and an ARM update reaches the data
