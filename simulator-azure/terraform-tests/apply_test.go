@@ -289,6 +289,20 @@ func TestTerraformApplyDestroy(t *testing.T) {
 	azrmCAJ := outputs.must(t, "azrm_container_app_job_id")
 	require.Contains(t, azrmCAJ, "/providers/Microsoft.App/jobs/tf-azrm-caj",
 		"azurerm Container App Job id must include canonical ARM path; got %s", azrmCAJ)
+	var eventScale struct {
+		MaxExecutions   int `json:"max_executions"`
+		PollingInterval int `json:"polling_interval_in_seconds"`
+		Rules           []struct {
+			Type     string            `json:"custom_rule_type"`
+			Metadata map[string]string `json:"metadata"`
+		} `json:"rules"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(outputs.must(t, "azrm_container_app_event_job_scale")), &eventScale))
+	require.Equal(t, 5, eventScale.MaxExecutions)
+	require.Equal(t, 10, eventScale.PollingInterval)
+	require.Len(t, eventScale.Rules, 1, "the event-driven job's scale rule reads back")
+	require.Equal(t, "azure-queue", eventScale.Rules[0].Type)
+	require.Equal(t, "1", eventScale.Rules[0].Metadata["queueLength"])
 
 	azrmCAEStorage := outputs.must(t, "azrm_container_app_env_storage_id")
 	require.Contains(t, azrmCAEStorage,

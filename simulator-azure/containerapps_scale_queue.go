@@ -18,9 +18,7 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim"
 )
 
-// acaQueueReader reads a queue's length as the rule's scaler does: Get Queue
-// Metadata signed with the account key of the secret's connection string, or
-// with a token of the managed identity the rule names.
+// acaQueueReader reads the length of the queue a scale rule watches.
 type acaQueueReader struct {
 	appID    string
 	identity *SiteIdentity
@@ -42,21 +40,53 @@ func (q acaQueueReader) connection(auths []ContainerAppScaleRuleAuth) (map[strin
 }
 
 func (q acaQueueReader) length(ctx context.Context, rule ContainerAppQueueScaleRule) (int, error) {
-	connection, err := q.connection(rule.Auth)
+	response, err := q.queueCall(ctx, rule, "?comp=metadata")
 	if err != nil {
 		return 0, err
+	}
+	return strconv.Atoi(response.Header().Get("x-ms-approximate-messages-count"))
+}
+
+// visibleLength counts the visible messages with Peek Messages, which returns
+// 32 at most; the azure-queue scaler counts every message once 32 or more are
+// visible (keda-scaler-azure-storage-queue.md.gz, queueLengthStrategy).
+func (q acaQueueReader) visibleLength(ctx context.Context, rule ContainerAppQueueScaleRule) (int, error) {
+	const peekLimit = 32
+	response, err := q.queueCall(ctx, rule, "/messages?peekonly=true&numofmessages="+strconv.Itoa(peekLimit))
+	if err != nil {
+		return 0, err
+	}
+	var peeked struct {
+		Messages []struct{} `xml:"QueueMessage"`
+	}
+	if err := xml.Unmarshal(response.Body.Bytes(), &peeked); err != nil {
+		return 0, fmt.Errorf("the Queue service answered Peek Messages with an unreadable list: %w", err)
+	}
+	if len(peeked.Messages) >= peekLimit {
+		return q.length(ctx, rule)
+	}
+	return len(peeked.Messages), nil
+}
+
+// queueCall reads the rule's queue as its scaler does: signed with the account
+// key of the secret's connection string, or with a token of the managed
+// identity the rule names.
+func (q acaQueueReader) queueCall(ctx context.Context, rule ContainerAppQueueScaleRule, suffix string) (*sim.CallResponse, error) {
+	connection, err := q.connection(rule.Auth)
+	if err != nil {
+		return nil, err
 	}
 	account := rule.AccountName
 	if account == "" {
 		account = connection["AccountName"]
 	}
 	if account == "" || rule.QueueName == "" {
-		return 0, errors.New("the rule names no storage account or no queue")
+		return nil, errors.New("the rule names no storage account or no queue")
 	}
 	ctx = sim.WithCaller(azureServer.RequestContext(ctx), sim.Caller{Service: "Microsoft.App", Source: q.appID})
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/"+rule.QueueName+"?comp=metadata", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/"+rule.QueueName+suffix, nil)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	req.Host = account + ".queue.core.windows.net"
 	req.Header.Set("x-ms-version", "2021-12-02")
@@ -65,7 +95,7 @@ func (q acaQueueReader) length(ctx context.Context, rule ContainerAppQueueScaleR
 	case connection != nil:
 		key, err := base64.StdEncoding.DecodeString(connection["AccountKey"])
 		if err != nil || len(key) == 0 {
-			return 0, errors.New("the rule's connection string carries no account key")
+			return nil, errors.New("the rule's connection string carries no account key")
 		}
 		mac := hmac.New(sha256.New, key)
 		mac.Write([]byte(blobSharedKeyStringToSign(account, req, false)))
@@ -73,17 +103,17 @@ func (q acaQueueReader) length(ctx context.Context, rule ContainerAppQueueScaleR
 	case rule.Identity != "":
 		token, err := q.token(rule.Identity)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	default:
-		return 0, errors.New("the rule names neither a connection secret nor a managed identity")
+		return nil, errors.New("the rule names neither a connection secret nor a managed identity")
 	}
 	response := azureServer.Call(req)
 	if response.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("the Queue service answered Get Queue Metadata with %d: %s", response.StatusCode, response.Body.String())
+		return nil, fmt.Errorf("the Queue service answered %s with %d: %s", req.URL.RequestURI(), response.StatusCode, response.Body.String())
 	}
-	return strconv.Atoi(response.Header().Get("x-ms-approximate-messages-count"))
+	return response, nil
 }
 
 // serviceBusLength reads the active messages of the queue or subscription from

@@ -118,7 +118,7 @@ Shared mechanisms, one package each:
   Event Grid subscriptions; Pub/Sub topic fan-out and Eventarc Cloud Audit
   Logs triggers, both into queues that own their retries.
 - **`cron` and `delivery`**: Cloud Scheduler, EventBridge Scheduler,
-  CloudWatch Logs scheduled queries and Container Apps scheduled jobs; Cloud Tasks HTTP tasks go out through
+  CloudWatch Logs scheduled queries, Container Apps scheduled jobs and the polling interval of event-driven ones; Cloud Tasks HTTP tasks go out through
   `delivery.Post`, keeping their attempts in the queue; CloudWatch Logs
   subscription filters and the account-level subscription filter policy
   forward matching events to Amazon Kinesis Data Streams, Amazon Data

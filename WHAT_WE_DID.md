@@ -31,6 +31,41 @@ endpoint, as gcloud writes it, translated to no address; both paths now
 resolve the reference whatever its host. BUG-4024 tracks the automatic
 addresses' names in the address list and `getNatMappingInfo`.
 
+## Event-driven Container Apps jobs start on their scale rules
+
+A Container Apps job with `triggerType: Event` started only through the `start`
+operation, and `eventTriggerConfig.scale` did not round-trip at all. The job
+now stores its scale (`pollingInterval`, `minExecutions`, `maxExecutions`,
+`rules`) as written and evaluates it every polling interval (30 seconds by
+default) as a KEDA ScaledJob does with the default scaling strategy, the
+strategy Container Apps leaves no way to change. The rules come from the
+vendored KEDA ScaledJob page and its pinned sources (`keda-scaledjob-spec.md.gz`,
+`keda-scaledjob-metrics.go.gz`, `keda-scale-jobs.go.gz`):
+
+- a rule is active when its length exceeds its activation threshold
+  (`activationQueueLength`, `activationMessageCount`, 0 by default), and asks
+  for length ÷ target executions, held to `maxExecutions`; of several rules
+  the one with the longest queue decides;
+- below `minExecutions` running executions the job starts the shortfall,
+  whatever the queues hold;
+- otherwise it starts the lesser of the queue length and the asked-for count
+  less the executions running beyond the minimum.
+
+`azure-queue` rules read the queue through Get Queue Metadata, or through Peek
+Messages under `queueLengthStrategy: visibleonly`, counting every message once
+32 or more are visible (`keda-scaler-azure-storage-queue.md.gz`);
+`azure-servicebus` rules read the entity's active messages, both with the
+reader the app scaler already used and the job's own secrets and identity.
+
+The Terraform case surfaced a second fault: a queue created through Azure
+Resource Manager (`queueServices/default/queues`, which `azurerm_storage_queue`
+writes) lived in a store of its
+own that the Queue service never read, so the data plane answered
+`QueueNotFound` for it and a queue the data plane created was missing from the
+ARM list. Both now read and write the Queue service's queue; the ARM `Get`
+reports its `approximateMessageCount`, and a migration moves the queues
+earlier builds stored apart into the Queue service.
+
 ## Public addresses keep their leases across a restart
 
 The public IPv4 pools in `sim/ipam` live in memory, and nothing leased the

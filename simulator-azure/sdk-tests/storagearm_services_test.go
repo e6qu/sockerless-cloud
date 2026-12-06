@@ -1,6 +1,7 @@
 package azure_sdk_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -204,15 +205,31 @@ func TestStorageARM_QueueAndTableServices(t *testing.T) {
 		QueueProperties: &armstorage.QueueProperties{Metadata: map[string]*string{"env": to.Ptr("prod")}},
 	}, nil)
 	require.NoError(t, err)
+	// The queue Azure Resource Manager created is the one the Queue service
+	// serves.
+	dataPlane := queueSDKService(t, account).NewQueueClient(queue)
+	_, err = dataPlane.EnqueueMessage(ctx, "work", nil)
+	require.NoError(t, err)
+	props, err := dataPlane.GetProperties(ctx, nil)
+	require.NoError(t, err)
+	metadata := map[string]string{}
+	for name, value := range props.Metadata {
+		metadata[strings.ToLower(name)] = *value
+	}
+	assert.Equal(t, map[string]string{"env": "prod"}, metadata)
 	qGet, err := qClient.Get(ctx, rg, account, queue, nil)
 	require.NoError(t, err)
 	require.NotNil(t, qGet.Name)
+	require.NotNil(t, qGet.QueueProperties.ApproximateMessageCount)
+	assert.Equal(t, int32(1), *qGet.QueueProperties.ApproximateMessageCount)
 	qPager := qClient.NewListPager(rg, account, nil)
 	qPage, err := qPager.NextPage(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, qPage.Value)
 	_, err = qClient.Delete(ctx, rg, account, queue, nil)
 	require.NoError(t, err)
+	_, err = dataPlane.GetProperties(ctx, nil)
+	require.Error(t, err, "deleting the queue through Azure Resource Manager deletes it from the Queue service")
 
 	tsClient, err := armstorage.NewTableServicesClient(subscriptionID, &clientCredential{}, clientOpts())
 	require.NoError(t, err)

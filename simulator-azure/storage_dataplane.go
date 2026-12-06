@@ -154,6 +154,9 @@ func registerStorageDataPlane(srv *sim.Server) {
 	if err := queueMigrateMessages(srv.DB()); err != nil {
 		log.Fatalf("queue storage: %v", err)
 	}
+	if err := queueMigrateARMQueues(srv.DB()); err != nil {
+		log.Fatalf("queue storage: %v", err)
+	}
 	tableData = sim.MakeStore[TableData](srv.DB(), "table_data")
 	tableEntities = sim.MakeStore[TableEntity](srv.DB(), "table_entities")
 	registerFilesDataPlaneStores(srv)

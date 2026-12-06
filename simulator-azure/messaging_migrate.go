@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	amqp "github.com/Azure/go-amqp"
@@ -159,6 +160,37 @@ func ehMigratePartitions(db *sql.DB) error {
 			}
 			if err := ehLog.Import(row.ID, row.Item.NextSeq, recs); err != nil {
 				return err
+			}
+			legacy.Delete(row.ID)
+		}
+		return nil
+	})
+}
+
+// Earlier builds kept the queues Azure Resource Manager created in a store of
+// their own, which the Queue service never read.
+func queueMigrateARMQueues(db *sql.DB) error {
+	return sim.Migrate(db, "storage_queues/queue_data", func() error {
+		legacy, rows, err := sim.LegacyRows[storageARMChild](db, "storage_queues")
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			_, rest, ok := strings.Cut(row.ID, "/storageAccounts/")
+			account, _, _ := strings.Cut(rest, "/")
+			if !ok || account == "" || row.Item.Name == "" {
+				return fmt.Errorf("queue %s names no storage account", row.ID)
+			}
+			key := queueKey(account, row.Item.Name)
+			if _, exists := queueData.Get(key); !exists {
+				q := QueueData{Account: account, Name: row.Item.Name, Created: time.Now().UTC().Format(time.RFC1123)}
+				if metadata, ok := row.Item.Properties["metadata"].(map[string]any); ok {
+					q.Metadata = make(map[string]string, len(metadata))
+					for name, value := range metadata {
+						q.Metadata[name] = fmt.Sprint(value)
+					}
+				}
+				queueData.Put(key, q)
 			}
 			legacy.Delete(row.ID)
 		}

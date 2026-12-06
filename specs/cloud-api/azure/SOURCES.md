@@ -217,3 +217,8 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `keyvault-rest-keys-sign.md.gz` | `learn.microsoft.com` | `en-us/rest/api/keyvault/keys/sign/sign` | CC-BY-4.0 | `commitda4d11192107312ecb4f2a92f4ebc0e9fc45cb48` | 2026-12-06T09:46:18Z |
 | `keyvault-rest-keys-wrap-key.md.gz` | `learn.microsoft.com` | `en-us/rest/api/keyvault/keys/wrap-key/wrap-key` | CC-BY-4.0 | `commitda4d11192107312ecb4f2a92f4ebc0e9fc45cb48` | 2026-12-06T09:46:19Z |
 | `vnet-default-outbound-access.md.gz` | `learn.microsoft.com` | `en-us/azure/virtual-network/ip-services/default-outbound-access` | CC-BY-4.0 | `commite8c3f40845eb970c6a231bf67fbdd8132fe63e79` | 2026-12-06T11:07:07Z |
+| `keda-scaling-jobs.md.gz` | `kedacore/keda-docs@main` | `content/docs/2.17/concepts/scaling-jobs.md` | Apache-2.0 | `73f6a144b116155590f4da72cf6e6fb3866329c9` | 2026-12-06T12:47:12Z |
+| `keda-scaler-azure-storage-queue.md.gz` | `kedacore/keda-docs@main` | `content/docs/2.17/scalers/azure-storage-queue.md` | Apache-2.0 | `73f6a144b116155590f4da72cf6e6fb3866329c9` | 2026-12-06T12:47:13Z |
+| `keda-scaledjob-spec.md.gz` | `kedacore/keda-docs@main` | `content/docs/2.17/reference/scaledjob-spec.md` | Apache-2.0 | `df2024f08623fb91ed1b3b84f16b43a3ab147d5e` | 2026-12-06T12:47:18Z |
+| `keda-scale-jobs.go.gz` | `kedacore/keda@main` | `pkg/scaling/executor/scale_jobs.go` | Apache-2.0 | `1e3954fdb56c418de435d7992b9a5d74d8f8d884` | 2026-12-06T12:47:32Z |
+| `keda-scaledjob-metrics.go.gz` | `kedacore/keda@main` | `pkg/scaling/scaledjob/metrics.go` | Apache-2.0 | `5bfd2fd0fbe63c9489201d113d4d54347884138c` | 2026-12-06T12:47:33Z |

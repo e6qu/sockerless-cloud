@@ -247,6 +247,9 @@ func registerStorageAccountCRUD(srv *sim.Server, armBase string, storageAccounts
 					deleteTableDataPlaneProjection(name, t.Name)
 				}
 			}
+			for _, q := range queueData.ListPrefix(queueKey(name, "")) {
+				queueData.Delete(q.ID)
+			}
 			w.WriteHeader(http.StatusOK)
 		} else {
 			w.WriteHeader(http.StatusNoContent)

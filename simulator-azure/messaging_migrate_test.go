@@ -167,3 +167,25 @@ func TestEventHubsMigratesLegacyPartitions(t *testing.T) {
 		t.Fatalf("the next event took sequence %d", seq)
 	}
 }
+
+func TestQueueStorageARMQueuesMigrateIntoTheQueueService(t *testing.T) {
+	db := migrateTestDB(t)
+	const id = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/acct/queueServices/default/queues/q"
+	putLegacy(t, db, "storage_queues", id, storageARMChild{ID: id, Name: "q",
+		Properties: map[string]any{"metadata": map[string]any{"team": "jobs"}}})
+
+	saved := queueData
+	t.Cleanup(func() { queueData = saved })
+	queueData = sim.MakeStore[QueueData](db, "queue_data")
+	if err := queueMigrateARMQueues(db); err != nil {
+		t.Fatal(err)
+	}
+	q, ok := queueData.Get(queueKey("acct", "q"))
+	if !ok || q.Account != "acct" || q.Name != "q" || q.Metadata["team"] != "jobs" {
+		t.Fatalf("the Queue service holds the migrated queue as %+v (found %v)", q, ok)
+	}
+	_, left, err := sim.LegacyRows[storageARMChild](db, "storage_queues")
+	if err != nil || len(left) != 0 {
+		t.Fatalf("legacy rows left: %v %v", left, err)
+	}
+}

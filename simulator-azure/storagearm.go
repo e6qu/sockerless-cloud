@@ -100,7 +100,6 @@ func registerStorageAccounts(srv *sim.Server) {
 	localUsers := sim.MakeStore[storageARMChild](srv.DB(), "storage_local_users")
 	immutabilityPolicies := sim.MakeStore[storageARMChild](srv.DB(), "storage_immutability_policies")
 	azImmutabilityPolicies = immutabilityPolicies
-	storageQueues := sim.MakeStore[storageARMChild](srv.DB(), "storage_queues")
 	serviceProperties := sim.MakeStore[map[string]any](srv.DB(), "storage_service_properties")
 	// The blob/file/queue/table service resources an administrator writes here
 	// configure the matching data planes; the Files data plane reads the share
@@ -237,11 +236,11 @@ func registerStorageAccounts(srv *sim.Server) {
 	srv.HandleFunc("GET "+acct+"/queueServices", storageServiceListHandler("queueServices", "Microsoft.Storage/storageAccounts/queueServices", serviceProperties))
 	srv.HandleFunc("PUT "+acct+"/queueServices/default", storageServiceSetHandler("queueServices", "Microsoft.Storage/storageAccounts/queueServices", serviceProperties))
 	const queues = acct + "/queueServices/default/queues"
-	srv.HandleFunc("PUT "+queues+"/{queueName}", storageQueuePut(storageQueues))
-	srv.HandleFunc("PATCH "+queues+"/{queueName}", storageQueuePut(storageQueues))
-	srv.HandleFunc("GET "+queues+"/{queueName}", storageQueueGet(storageQueues))
-	srv.HandleFunc("DELETE "+queues+"/{queueName}", storageQueueDelete(storageQueues))
-	srv.HandleFunc("GET "+queues, storageQueueList(storageQueues))
+	srv.HandleFunc("PUT "+queues+"/{queueName}", storageQueuePut)
+	srv.HandleFunc("PATCH "+queues+"/{queueName}", storageQueuePut)
+	srv.HandleFunc("GET "+queues+"/{queueName}", storageQueueGet)
+	srv.HandleFunc("DELETE "+queues+"/{queueName}", storageQueueDelete)
+	srv.HandleFunc("GET "+queues, storageQueueList)
 
 	srv.HandleFunc("GET "+acct+"/tableServices", storageServiceListHandler("tableServices", "Microsoft.Storage/storageAccounts/tableServices", serviceProperties))
 	srv.HandleFunc("PUT "+acct+"/tableServices/default", storageServiceSetHandler("tableServices", "Microsoft.Storage/storageAccounts/tableServices", serviceProperties))
@@ -258,7 +257,7 @@ func registerStorageAccounts(srv *sim.Server) {
 			moveStorageAccountARM(oldID, newID,
 				managementPolicies, inventoryPolicies, privateEndpointConns,
 				objectReplicationPolicies, encryptionScopes, localUsers,
-				immutabilityPolicies, storageQueues)
+				immutabilityPolicies)
 		},
 	})
 }
@@ -1203,83 +1202,102 @@ func storageQueueID(acctID, name string) string {
 	return armChildID(acctID, "queueServices", "default", "queues", name)
 }
 
-func storageQueuePut(store sim.Store[storageARMChild]) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		acctID, _, ok := requireStorageAccount(w, r)
-		if !ok {
-			return
-		}
-		name := sim.PathParam(r, "queueName")
-		var req struct {
-			Properties struct {
-				Metadata map[string]string `json:"metadata"`
-			} `json:"properties"`
-		}
-		if r.Body != nil {
-			if err := sim.ReadJSON(r, &req); err != nil && err != io.EOF {
-				AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
-				return
-			}
-		}
-		props := map[string]any{}
-		if req.Properties.Metadata != nil {
-			props["metadata"] = req.Properties.Metadata
-		}
-		id := storageQueueID(acctID, name)
-		q := storageARMChild{
-			ID:         id,
-			Name:       name,
-			Type:       "Microsoft.Storage/storageAccounts/queueServices/queues",
-			Properties: props,
-		}
-		store.Put(id, q)
-		sim.WriteJSON(w, http.StatusOK, q)
-	}
+// The queueServices/default/queues resource and the Queue service's queue are
+// one queue: Azure Resource Manager writes and reads the queue the data plane
+// serves.
+type storageARMQueue struct {
+	ID         string               `json:"id"`
+	Name       string               `json:"name"`
+	Type       string               `json:"type"`
+	Properties storageARMQueueProps `json:"properties"`
 }
 
-func storageQueueGet(store sim.Store[storageARMChild]) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		acctID, _, ok := requireStorageAccount(w, r)
-		if !ok {
+type storageARMQueueProps struct {
+	Metadata                map[string]string `json:"metadata,omitempty"`
+	ApproximateMessageCount *int              `json:"approximateMessageCount,omitempty"`
+}
+
+func storageARMQueueOf(acctID string, q QueueData, withCount bool) storageARMQueue {
+	out := storageARMQueue{
+		ID:         storageQueueID(acctID, q.Name),
+		Name:       q.Name,
+		Type:       "Microsoft.Storage/storageAccounts/queueServices/queues",
+		Properties: storageARMQueueProps{Metadata: q.Metadata},
+	}
+	if withCount {
+		count := queueApproximateCount(q)
+		out.Properties.ApproximateMessageCount = &count
+	}
+	return out
+}
+
+func storageQueuePut(w http.ResponseWriter, r *http.Request) {
+	acctID, account, ok := requireStorageAccount(w, r)
+	if !ok {
+		return
+	}
+	name := sim.PathParam(r, "queueName")
+	var req struct {
+		Properties struct {
+			Metadata map[string]string `json:"metadata"`
+		} `json:"properties"`
+	}
+	if r.Body != nil {
+		if err := sim.ReadJSON(r, &req); err != nil && err != io.EOF {
+			AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		name := sim.PathParam(r, "queueName")
-		q, found := store.Get(storageQueueID(acctID, name))
-		if !found {
+	}
+	key := queueKey(account, name)
+	if _, exists := queueData.Get(key); !exists {
+		if r.Method == http.MethodPatch {
 			AzureErrorf(w, "QueueNotFound", http.StatusNotFound, "The specified queue %q was not found.", name)
 			return
 		}
-		sim.WriteJSON(w, http.StatusOK, q)
+		queueData.Put(key, QueueData{Account: account, Name: name, Created: time.Now().UTC().Format(time.RFC1123)})
 	}
+	queueData.Update(key, func(q *QueueData) { q.Metadata = req.Properties.Metadata })
+	q, _ := queueData.Get(key)
+	sim.WriteJSON(w, http.StatusOK, storageARMQueueOf(acctID, q, false))
 }
 
-func storageQueueDelete(store sim.Store[storageARMChild]) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		acctID, _, ok := requireStorageAccount(w, r)
-		if !ok {
-			return
-		}
-		name := sim.PathParam(r, "queueName")
-		if store.Delete(storageQueueID(acctID, name)) {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
+func storageQueueGet(w http.ResponseWriter, r *http.Request) {
+	acctID, account, ok := requireStorageAccount(w, r)
+	if !ok {
+		return
+	}
+	name := sim.PathParam(r, "queueName")
+	q, found := queueData.Get(queueKey(account, name))
+	if !found {
 		AzureErrorf(w, "QueueNotFound", http.StatusNotFound, "The specified queue %q was not found.", name)
+		return
 	}
+	sim.WriteJSON(w, http.StatusOK, storageARMQueueOf(acctID, q, true))
 }
 
-func storageQueueList(store sim.Store[storageARMChild]) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		acctID, _, ok := requireStorageAccount(w, r)
-		if !ok {
-			return
-		}
-		prefix := acctID + "/queueServices/default/queues/"
-		items := store.Filter(func(c storageARMChild) bool { return strings.HasPrefix(c.ID, prefix) })
-		sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
-		if items == nil {
-			items = []storageARMChild{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": items})
+func storageQueueDelete(w http.ResponseWriter, r *http.Request) {
+	_, account, ok := requireStorageAccount(w, r)
+	if !ok {
+		return
 	}
+	name := sim.PathParam(r, "queueName")
+	if queueData.Delete(queueKey(account, name)) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	AzureErrorf(w, "QueueNotFound", http.StatusNotFound, "The specified queue %q was not found.", name)
+}
+
+func storageQueueList(w http.ResponseWriter, r *http.Request) {
+	acctID, account, ok := requireStorageAccount(w, r)
+	if !ok {
+		return
+	}
+	rows := queueData.ListPrefix(queueKey(account, ""))
+	items := make([]storageARMQueue, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, storageARMQueueOf(acctID, row.Item, false))
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": items})
 }

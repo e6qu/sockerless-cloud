@@ -65,8 +65,26 @@ type ScheduleTrigger struct {
 }
 
 type EventTrigger struct {
-	Parallelism            int `json:"parallelism,omitempty"`
-	ReplicaCompletionCount int `json:"replicaCompletionCount,omitempty"`
+	Parallelism            int       `json:"parallelism,omitempty"`
+	ReplicaCompletionCount int       `json:"replicaCompletionCount,omitempty"`
+	Scale                  *JobScale `json:"scale,omitempty"`
+}
+
+type JobScale struct {
+	PollingInterval *int32         `json:"pollingInterval,omitempty"`
+	MinExecutions   *int32         `json:"minExecutions,omitempty"`
+	MaxExecutions   *int32         `json:"maxExecutions,omitempty"`
+	Rules           []JobScaleRule `json:"rules,omitempty"`
+}
+
+// JobScaleRule carries a KEDA scaler's metadata as an untyped object, which
+// clients fill with strings and the SDKs let carry numbers.
+type JobScaleRule struct {
+	Name     string                      `json:"name,omitempty"`
+	Type     string                      `json:"type,omitempty"`
+	Metadata map[string]any              `json:"metadata,omitempty"`
+	Auth     []ContainerAppScaleRuleAuth `json:"auth,omitempty"`
+	Identity string                      `json:"identity,omitempty"`
 }
 
 // JobSecret is a value, or the Key Vault secret KeyVaultURL names, read as the
@@ -581,6 +599,7 @@ func registerContainerApps(srv *sim.Server) {
 	})
 
 	startACAJobSchedules(srv, jobs, executions)
+	startACAEventJobs(srv, jobs, executions)
 
 	// The exec WebSocket takes the command in the `command` query parameter and
 	// bridges to a `docker exec` against the execution's container.

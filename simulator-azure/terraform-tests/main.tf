@@ -885,6 +885,59 @@ resource "azurerm_container_app_job" "az_caj" {
   }
 }
 
+resource "azurerm_storage_queue" "az_st_jobs" {
+  name               = "tfazrmjobs"
+  storage_account_id = azurerm_storage_account.az_st.id
+}
+
+# An event-driven job starts executions from its azure-queue rule on its
+# polling interval.
+resource "azurerm_container_app_job" "az_caj_event" {
+  name                         = "tf-azrm-caj-event"
+  container_app_environment_id = azurerm_container_app_environment.az_cae.id
+  resource_group_name          = azurerm_resource_group.az_rg.name
+  location                     = azurerm_resource_group.az_rg.location
+
+  replica_timeout_in_seconds = 60
+
+  secret {
+    name  = "queue-connection"
+    value = azurerm_storage_account.az_st.primary_connection_string
+  }
+
+  event_trigger_config {
+    parallelism              = 1
+    replica_completion_count = 1
+    scale {
+      max_executions              = 5
+      polling_interval_in_seconds = 10
+      rules {
+        name             = "queue"
+        custom_rule_type = "azure-queue"
+        metadata = {
+          accountName = azurerm_storage_account.az_st.name
+          queueName   = azurerm_storage_queue.az_st_jobs.name
+          queueLength = "1"
+        }
+        authentication {
+          secret_name       = "queue-connection"
+          trigger_parameter = "connection"
+        }
+      }
+    }
+  }
+
+  template {
+    container {
+      name    = "main"
+      image   = "mirror.gcr.io/library/alpine:latest"
+      cpu     = 0.25
+      memory  = "0.5Gi"
+      command = ["sh", "-c", "echo event && exit 0"]
+    }
+  }
+}
+
 # The Azure Files mount definition an app or job references by name for a
 # shared volume: the managedEnvironments/{env}/storages sub-resource.
 resource "azurerm_container_app_environment_storage" "az_cae_storage" {
@@ -1944,6 +1997,17 @@ output "azrm_container_app_multi_ingress_fqdn" {
 
 output "azrm_container_app_job_id" {
   value = azurerm_container_app_job.az_caj.id
+}
+
+output "azrm_container_app_event_job_scale" {
+  value = jsonencode({
+    max_executions              = azurerm_container_app_job.az_caj_event.event_trigger_config[0].scale[0].max_executions
+    polling_interval_in_seconds = azurerm_container_app_job.az_caj_event.event_trigger_config[0].scale[0].polling_interval_in_seconds
+    rules = [for rule in azurerm_container_app_job.az_caj_event.event_trigger_config[0].scale[0].rules : {
+      custom_rule_type = rule.custom_rule_type
+      metadata         = rule.metadata
+    }]
+  })
 }
 
 output "azrm_container_app_env_storage_id" {
