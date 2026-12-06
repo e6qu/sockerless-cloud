@@ -50,8 +50,8 @@ resource "aws_iam_role_policy" "stream_reader" {
     Version = "2012-10-17"
     Statement = [{
       Effect   = "Allow"
-      Action   = ["kinesis:GetShardIterator", "kinesis:GetRecords", "kinesis:DescribeStream", "kinesis:ListShards"]
-      Resource = aws_kinesis_stream.records.arn
+      Action   = ["kinesis:GetShardIterator", "kinesis:GetRecords", "kinesis:DescribeStream", "kinesis:ListShards", "kinesis:SubscribeToShard"]
+      Resource = [aws_kinesis_stream.records.arn, "${aws_kinesis_stream.records.arn}/consumer/*"]
     }]
   })
 }
@@ -111,6 +111,32 @@ resource "aws_lambda_event_source_mapping" "records" {
   }
 
   depends_on = [aws_iam_role_policy.stream_reader]
+}
+
+# A second mapping reads the same stream through an enhanced fan-out consumer.
+resource "aws_kinesis_stream_consumer" "fan_out" {
+  name       = "tf-lambda-concurrency"
+  stream_arn = aws_kinesis_stream.records.arn
+}
+
+resource "aws_lambda_event_source_mapping" "fan_out" {
+  function_name     = aws_lambda_function.counter.arn
+  event_source_arn  = aws_kinesis_stream_consumer.fan_out.arn
+  starting_position = "LATEST"
+
+  depends_on = [aws_iam_role_policy.stream_reader]
+}
+
+output "consumer_arn" {
+  value = aws_kinesis_stream_consumer.fan_out.arn
+}
+
+output "fan_out_mapping_source" {
+  value = aws_lambda_event_source_mapping.fan_out.event_source_arn
+}
+
+output "fan_out_mapping_state" {
+  value = aws_lambda_event_source_mapping.fan_out.state
 }
 
 output "warm_invocation" {

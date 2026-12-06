@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -525,6 +526,71 @@ func handleLambdaInvokeAsync(w http.ResponseWriter, r *http.Request) {
 	// The deprecated InvokeAsync response binds Status to the HTTP code (202)
 	// and carries no body.
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// awsEventStreamRead decodes the next AWS event-stream frame from r,
+// checking both of its CRCs, and returns its string headers and payload.
+// Headers of the other value types are skipped by their declared widths.
+func awsEventStreamRead(r io.Reader) (map[string]string, []byte, error) {
+	var prelude [12]byte
+	if _, err := io.ReadFull(r, prelude[:]); err != nil {
+		return nil, nil, err
+	}
+	if crc32.ChecksumIEEE(prelude[:8]) != binary.BigEndian.Uint32(prelude[8:12]) {
+		return nil, nil, errors.New("event stream: prelude CRC mismatch")
+	}
+	total := binary.BigEndian.Uint32(prelude[0:4])
+	headersLen := binary.BigEndian.Uint32(prelude[4:8])
+	if total < 16 || headersLen > total-16 {
+		return nil, nil, fmt.Errorf("event stream: frame of %d bytes declares %d bytes of headers", total, headersLen)
+	}
+	rest := make([]byte, total-12)
+	if _, err := io.ReadFull(r, rest); err != nil {
+		return nil, nil, err
+	}
+	body, crc := rest[:len(rest)-4], binary.BigEndian.Uint32(rest[len(rest)-4:])
+	if crc32.Update(crc32.ChecksumIEEE(prelude[:]), crc32.IEEETable, body) != crc {
+		return nil, nil, errors.New("event stream: message CRC mismatch")
+	}
+	headers := map[string]string{}
+	raw := body[:headersLen]
+	for len(raw) > 0 {
+		nameLen := int(raw[0])
+		if len(raw) < 2+nameLen {
+			return nil, nil, errors.New("event stream: truncated header")
+		}
+		name, kind := string(raw[1:1+nameLen]), raw[1+nameLen]
+		raw = raw[2+nameLen:]
+		width := 0
+		switch kind {
+		case 0, 1:
+		case 2:
+			width = 1
+		case 3:
+			width = 2
+		case 4:
+			width = 4
+		case 5, 8:
+			width = 8
+		case 9:
+			width = 16
+		case 6, 7:
+			if len(raw) < 2 {
+				return nil, nil, errors.New("event stream: truncated header")
+			}
+			width = 2 + int(binary.BigEndian.Uint16(raw))
+		default:
+			return nil, nil, fmt.Errorf("event stream: header %q has unknown value type %d", name, kind)
+		}
+		if len(raw) < width {
+			return nil, nil, errors.New("event stream: truncated header")
+		}
+		if kind == 7 {
+			headers[name] = string(raw[2:width])
+		}
+		raw = raw[width:]
+	}
+	return headers, body[headersLen:], nil
 }
 
 // awsEventStreamMessage encodes a single AWS event-stream (vnd.amazon.eventstream)

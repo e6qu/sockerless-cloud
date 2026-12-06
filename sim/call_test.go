@@ -77,3 +77,68 @@ func mustRequest(t *testing.T, method, target string) *http.Request {
 	}
 	return req
 }
+
+// streamWriter hands each flushed write to the test as it happens.
+type streamWriter struct {
+	header  http.Header
+	status  int
+	pending []byte
+	parts   chan string
+}
+
+func (w *streamWriter) Header() http.Header    { return w.header }
+func (w *streamWriter) WriteHeader(status int) { w.status = status }
+func (w *streamWriter) Write(b []byte) (int, error) {
+	w.pending = append(w.pending, b...)
+	return len(b), nil
+}
+func (w *streamWriter) Flush() {
+	w.parts <- string(w.pending)
+	w.pending = nil
+}
+
+// A streamed call reaches the caller part by part, while the handler still
+// runs, and ends when the caller's context does.
+func TestStreamDeliversEachFlushWhileTheHandlerRuns(t *testing.T) {
+	srv, err := NewServer(Config{Provider: "aws", LogLevel: "disabled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.HandleFunc("POST /subscribe", func(w http.ResponseWriter, r *http.Request) {
+		if !InProcess(r) {
+			http.Error(w, "not an in-process call", http.StatusForbidden)
+			return
+		}
+		controller := http.NewResponseController(w)
+		w.WriteHeader(http.StatusOK)
+		for _, part := range []string{"first", "second"} {
+			_, _ = io.WriteString(w, part)
+			if err := controller.Flush(); err != nil {
+				return
+			}
+		}
+		<-r.Context().Done()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/subscribe", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &streamWriter{header: http.Header{}, parts: make(chan string)}
+	done := make(chan struct{})
+	go func() {
+		srv.Stream(w, req)
+		close(done)
+	}()
+	for _, want := range []string{"first", "second"} {
+		if got := <-w.parts; got != want {
+			t.Fatalf("part %q, want %q", got, want)
+		}
+	}
+	cancel()
+	<-done
+	if w.status != http.StatusOK {
+		t.Fatalf("status %d, want 200", w.status)
+	}
+}

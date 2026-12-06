@@ -389,3 +389,5 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `services-kinesis-windows.md.gz` | `docs.aws.amazon.com` | `lambda/latest/dg/services-kinesis-windows.md` | CC-BY-SA-4.0 | `sha256d8c4daea01126fc006e2a0ae4081a0f8e0afc8994f0c0d90d3bd0f62663db01e` | 2026-12-06T14:17:01Z |
 | `services-kinesis-batchfailurereporting.md.gz` | `docs.aws.amazon.com` | `lambda/latest/dg/services-kinesis-batchfailurereporting.md` | CC-BY-SA-4.0 | `sha256d86d8686c6829580ff168338267aa8d8f8de4ed178b73d3143d743ef7e618111` | 2026-12-06T14:17:02Z |
 | `services-kinesis-create.md.gz` | `docs.aws.amazon.com` | `lambda/latest/dg/services-kinesis-create.md` | CC-BY-SA-4.0 | `sha256161e690fc4d94c0132495514d88c868628860d23d5c28a04b9d9e05590068405` | 2026-12-06T14:17:02Z |
+| `kpl-aggregation-format.md.gz` | `awslabs/amazon-kinesis-producer` | `aggregation-format.md` | Apache-2.0 | `162a68a8d91f3a8060416635ae8f9f45613aa805` | 2026-12-06T14:57:49Z |
+| `kinesis-aggregation-potential-data-loss.md.gz` | `awslabs/kinesis-aggregation` | `potential_data_loss.md` | Apache-2.0 | `b06a97ace10c8dc752c9a9bff6057bde3e5fb9d8` | 2026-12-06T15:12:13Z |

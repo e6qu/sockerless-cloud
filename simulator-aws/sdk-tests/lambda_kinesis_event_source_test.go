@@ -1,7 +1,9 @@
 package aws_sdk_test
 
 import (
+	"crypto/md5"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -125,7 +127,7 @@ func (c *invocationCallback) returns(body string) {
 	c.answer <- callbackAnswer{status: http.StatusOK, body: body}
 }
 
-func createKinesisMappingFixture(t *testing.T, name string, callback *invocationCallback) (streamARN string) {
+func createKinesisMappingFixture(t *testing.T, name string, callback *invocationCallback, actions ...string) (streamARN string) {
 	t.Helper()
 	kc := kinesisClient()
 	lc := lambdaClient()
@@ -140,7 +142,7 @@ func createKinesisMappingFixture(t *testing.T, name string, callback *invocation
 
 	_, err = lc.CreateFunction(ctx, &lambda.CreateFunctionInput{
 		FunctionName:  aws.String(name),
-		Role:          aws.String(lambdaRole(t, "kinesis:GetShardIterator", "kinesis:GetRecords", "sqs:SendMessage")),
+		Role:          aws.String(lambdaRole(t, append([]string{"kinesis:GetShardIterator", "kinesis:GetRecords", "sqs:SendMessage"}, actions...)...)),
 		PackageType:   lambdatypes.PackageTypeImage,
 		Code:          &lambdatypes.FunctionCode{ImageUri: aws.String(lambdaHandlerImageName)},
 		Architectures: nativeLambdaArchitectures(),
@@ -339,4 +341,78 @@ func TestLambda_KinesisEventSourceMappingAggregatesATumblingWindow(t *testing.T)
 	assert.JSONEq(t, `{}`, string(next.State), "the next window starts from fresh state")
 	assert.False(t, next.IsFinalInvokeForWindow)
 	assert.NotEqual(t, aggregate.Window.Start, next.Window.Start)
+}
+
+// kplAggregate builds a Kinesis Producer Library aggregated record as
+// kpl-aggregation-format.md.gz lays it out: the magic number, an
+// AggregatedRecord message whose user records share partitionKey, and the
+// message's MD5.
+func kplAggregate(partitionKey string, data ...string) []byte {
+	field := func(number int, wireType byte, body []byte) []byte {
+		out := binary.AppendUvarint(nil, uint64(number)<<3|uint64(wireType))
+		if wireType == 2 {
+			out = binary.AppendUvarint(out, uint64(len(body)))
+		}
+		return append(out, body...)
+	}
+	message := field(1, 2, []byte(partitionKey))
+	for _, d := range data {
+		inner := append(field(1, 0, []byte{0}), field(3, 2, []byte(d))...)
+		message = append(message, field(3, 2, inner)...)
+	}
+	sum := md5.Sum(message)
+	return append(append([]byte{0xF3, 0x89, 0x9A, 0xC2}, message...), sum[:]...)
+}
+
+// A mapping on an enhanced fan-out consumer reads the shard through
+// SubscribeToShard as the function's execution role, and splits each Kinesis
+// Producer Library aggregated record into its user records, which may carry a
+// partition key other than the aggregate's (with-kinesis.md.gz,
+// services-kinesis-create.md.gz).
+func TestLambda_KinesisEventSourceMappingReadsAnEnhancedFanOutConsumer(t *testing.T) {
+	t.Parallel()
+	const name = "esm-kinesis-efo"
+	callback := newInvocationCallback(t)
+	streamARN := createKinesisMappingFixture(t, name, callback, "kinesis:SubscribeToShard")
+	kc := kinesisClient()
+	registered, err := kc.RegisterStreamConsumer(ctx, &kinesis.RegisterStreamConsumerInput{
+		StreamARN: aws.String(streamARN), ConsumerName: aws.String(name),
+	})
+	require.NoError(t, err)
+	consumerARN := aws.ToString(registered.Consumer.ConsumerARN)
+	t.Cleanup(func() {
+		_, _ = kc.DeregisterStreamConsumer(ctx, &kinesis.DeregisterStreamConsumerInput{ConsumerARN: aws.String(consumerARN)})
+	})
+	waitForKinesisConsumerActive(t, kc, consumerARN)
+
+	putKinesisRecords(t, name, "one")
+	_, err = kc.PutRecord(ctx, &kinesis.PutRecordInput{
+		StreamName: aws.String(name), PartitionKey: aws.String("p"), Data: kplAggregate("user", "two", "three"),
+	})
+	require.NoError(t, err)
+
+	lc := lambdaClient()
+	mapping, err := lc.CreateEventSourceMapping(ctx, &lambda.CreateEventSourceMappingInput{
+		FunctionName: aws.String(name), EventSourceArn: aws.String(consumerARN),
+		StartingPosition: lambdatypes.EventSourcePositionTrimHorizon, BatchSize: aws.Int32(10),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = lc.DeleteEventSourceMapping(ctx, &lambda.DeleteEventSourceMappingInput{UUID: mapping.UUID})
+	})
+	assert.Equal(t, consumerARN, aws.ToString(mapping.EventSourceArn))
+
+	var got, keys []string
+	for len(got) < 3 {
+		event := callback.next(t, http.StatusOK)
+		got = append(got, event.data(t)...)
+		for _, record := range event.Records {
+			keys = append(keys, record.Kinesis.PartitionKey)
+		}
+	}
+	assert.Equal(t, []string{"one", "two", "three"}, got)
+	assert.Equal(t, []string{"p", "user", "user"}, keys, "each user record carries its own partition key")
+
+	putKinesisRecords(t, name, "four")
+	assert.Equal(t, []string{"four"}, callback.next(t, http.StatusOK).data(t), "the subscription carries records put after it opened")
 }

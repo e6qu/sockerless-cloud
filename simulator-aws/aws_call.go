@@ -58,6 +58,28 @@ func awsCall(ctx context.Context, actor awsActor, signingService, method, path s
 
 // awsCallResponse also returns headers, for REST protocols' output bindings.
 func awsCallResponse(ctx context.Context, actor awsActor, signingService, method, path string, header http.Header, body []byte) (*sim.CallResponse, error) {
+	req, err := awsCallRequest(ctx, actor, signingService, method, path, header, body)
+	if err != nil {
+		return nil, err
+	}
+	return sfnAWSServer.Call(req), nil
+}
+
+// awsCallStream makes the call as awsCallResponse does, handing w the
+// answer as the receiving service writes it, for an operation whose response
+// is an event stream.
+func awsCallStream(ctx context.Context, actor awsActor, signingService, method, path string, header http.Header, body []byte, w http.ResponseWriter) error {
+	req, err := awsCallRequest(ctx, actor, signingService, method, path, header, body)
+	if err != nil {
+		return err
+	}
+	sfnAWSServer.Stream(w, req)
+	return nil
+}
+
+// awsCallRequest builds the request a call as actor makes, signed with the
+// actor's credential.
+func awsCallRequest(ctx context.Context, actor awsActor, signingService, method, path string, header http.Header, body []byte) (*http.Request, error) {
 	if body == nil {
 		body = []byte{}
 	}
@@ -89,7 +111,7 @@ func awsCallResponse(ctx context.Context, actor awsActor, signingService, method
 		}
 		sigv4Sign(req, body, IAMTempCred{AccessKeyID: actor.AccessKeyID, SecretAccessKey: secret, SessionToken: actor.SessionToken}, signingService, time.Now())
 	}
-	return sfnAWSServer.Call(req), nil
+	return req, nil
 }
 
 func awsAssumeServiceRole(actor awsActor) (IAMTempCred, error) {

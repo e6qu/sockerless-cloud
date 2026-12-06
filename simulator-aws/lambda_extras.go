@@ -197,7 +197,13 @@ func handleLambdaCreateEventSourceMapping(w http.ResponseWriter, r *http.Request
 	}
 	kinesis := strings.HasPrefix(req.EventSourceArn, "arn:aws:kinesis:")
 	if kinesis {
-		if _, exists := kinesisStreamByNameOrARN("", req.EventSourceArn); !exists {
+		var exists bool
+		if lambdaKinesisConsumerARN(req.EventSourceArn) {
+			_, exists = kinesisConsumers.Get(kinesisConsumerKey(req.EventSourceArn))
+		} else {
+			_, exists = kinesisStreamByNameOrARN("", req.EventSourceArn)
+		}
+		if !exists {
 			AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound,
 				"Event source does not exist: %s", req.EventSourceArn)
 			return

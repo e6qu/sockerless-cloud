@@ -141,7 +141,7 @@ Shared mechanisms, one package each:
 - **`funcrt`**: AWS Lambda reuses execution environments, scales out, is
   throttled by reserved concurrency and the account's unreserved concurrency,
   keeps provisioned environments warm, and polls Amazon SQS and Amazon Kinesis
-  Data Streams event sources. Azure Functions keeps its App Service site
+  Data Streams event sources, enhanced fan-out consumers included. Azure Functions keeps its App Service site
   instance and Cloud Run functions stay Cloud Run services on `replicas`.
 - **`simkms`**: AWS KMS, Cloud KMS and Azure Key Vault generate, encode,
   sign with, verify, encrypt under and agree keys through it: RSA, EC on

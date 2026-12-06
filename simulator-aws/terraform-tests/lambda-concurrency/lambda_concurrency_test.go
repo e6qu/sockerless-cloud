@@ -13,7 +13,8 @@ import (
 
 // TestLambdaConcurrencyTerraform configures a function's reserved
 // concurrency, an alias's provisioned concurrency and a Kinesis event source
-// mapping with two pollers per shard and a tumbling window. The provider waits for the provisioned concurrency configuration
+// mapping with two pollers per shard and a tumbling window, and a second
+// mapping on an enhanced fan-out consumer of the stream. The provider waits for the provisioned concurrency configuration
 // to read READY, after which the alias's first invocation runs on an
 // environment it initialised.
 func TestLambdaConcurrencyTerraform(t *testing.T) {
@@ -40,6 +41,9 @@ func TestLambdaConcurrencyTerraform(t *testing.T) {
 		"a Kinesis mapping retries without limit unless told otherwise")
 	assert.Equal(t, "2", outputs["mapping_parallelization_factor"].Value)
 	assert.Equal(t, "30", outputs["mapping_tumbling_window_in_seconds"].Value)
+	assert.Contains(t, outputs["consumer_arn"].Value, "/consumer/tf-lambda-concurrency:")
+	assert.Equal(t, outputs["consumer_arn"].Value, outputs["fan_out_mapping_source"].Value)
+	assert.Equal(t, "Enabled", outputs["fan_out_mapping_state"].Value)
 
 	env.Terraform(t, "destroy", "-auto-approve", "-var", "lambda_architecture="+architecture)
 }

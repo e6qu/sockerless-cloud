@@ -192,16 +192,17 @@ func lambdaESMPollsKinesis(mapping LambdaEventSourceMapping) bool {
 }
 
 // lambdaKinesisStreamName is the stream an ARN of the form
-// arn:aws:kinesis:<region>:<account>:stream/<name> names.
+// arn:aws:kinesis:<region>:<account>:stream/<name>, or a consumer of it,
+// names.
 func lambdaKinesisStreamName(arn string) string {
-	_, name, _ := strings.Cut(arn, ":stream/")
+	_, name, _ := strings.Cut(lambdaKinesisStreamARN(arn), ":stream/")
 	return name
 }
 
 // lambdaKinesisShardKeys lists the shards a mapping's pollers read now: every
 // shard not yet read to its end whose parents have been.
 func lambdaKinesisShardKeys(mapping LambdaEventSourceMapping) []string {
-	stream, ok := kinesisStreamByNameOrARN("", mapping.EventSourceArn)
+	stream, ok := kinesisStreamByNameOrARN("", lambdaKinesisStreamARN(mapping.EventSourceArn))
 	if !ok {
 		return nil
 	}
@@ -293,19 +294,21 @@ func lambdaPollKinesisShard(ctx context.Context, pollerKey string) funcrt.Outcom
 		lambdaSetESMProcessingResult(uuid, "PROBLEM: "+err.Error())
 		return funcrt.Blocked
 	}
-	actor := awsActor{Service: "lambda.amazonaws.com", Source: mapping.EventSourceMappingArn, Role: function.Role}
-	streamName := lambdaKinesisStreamName(mapping.EventSourceArn)
-
-	iteratorRequest := map[string]any{"StreamARN": mapping.EventSourceArn, "ShardId": shardID}
+	rd := lambdaKinesisRead{
+		ctx:       ctx,
+		actor:     awsActor{Service: "lambda.amazonaws.com", Source: mapping.EventSourceMappingArn, Role: function.Role},
+		mapping:   mapping,
+		shardID:   shardID,
+		poller:    poller,
+		batchSize: 100,
+	}
 	switch {
 	case state.Slots[slot].Sequence != "":
-		iteratorRequest["ShardIteratorType"] = "AFTER_SEQUENCE_NUMBER"
-		iteratorRequest["StartingSequenceNumber"] = state.Slots[slot].Sequence
+		rd.start = lambdaKinesisStart{kind: "AFTER_SEQUENCE_NUMBER", sequence: state.Slots[slot].Sequence}
 	case mapping.StartingPosition == "TRIM_HORIZON":
-		iteratorRequest["ShardIteratorType"] = "TRIM_HORIZON"
+		rd.start = lambdaKinesisStart{kind: "TRIM_HORIZON"}
 	case mapping.StartingPosition == "AT_TIMESTAMP" && mapping.StartingPositionTimestamp != nil:
-		iteratorRequest["ShardIteratorType"] = "AT_TIMESTAMP"
-		iteratorRequest["Timestamp"] = *mapping.StartingPositionTimestamp
+		rd.start = lambdaKinesisStart{kind: "AT_TIMESTAMP", timestamp: *mapping.StartingPositionTimestamp}
 	default:
 		if state.StartAt == 0 {
 			lambdaESMShards.Upsert(key, func(state *lambdaESMShardState) {
@@ -315,94 +318,48 @@ func lambdaPollKinesisShard(ctx context.Context, pollerKey string) funcrt.Outcom
 			})
 			state, _ = lambdaESMShards.Get(key)
 		}
-		iteratorRequest["ShardIteratorType"] = "AT_TIMESTAMP"
-		iteratorRequest["Timestamp"] = state.StartAt
+		rd.start = lambdaKinesisStart{kind: "AT_TIMESTAMP", timestamp: state.StartAt}
 	}
-	var iterator struct {
-		ShardIterator string `json:"ShardIterator"`
-	}
-	if !lambdaKinesisCall(ctx, actor, uuid, "GetShardIterator", iteratorRequest, &iterator) {
-		return lambdaKinesisRefused(ctx)
-	}
-
-	batchSize := 100
 	if mapping.BatchSize != nil && *mapping.BatchSize > 0 {
-		batchSize = *mapping.BatchSize
+		rd.batchSize = *mapping.BatchSize
 	}
-	var window <-chan time.Time
 	if mapping.MaximumBatchingWindowInSeconds != nil && *mapping.MaximumBatchingWindowInSeconds > 0 {
 		timer := time.NewTimer(time.Duration(*mapping.MaximumBatchingWindowInSeconds) * time.Second)
 		defer timer.Stop()
-		window = timer.C
+		rd.window = timer.C
 	}
 	windowSize := lambdaESMWindowSize(mapping)
 	open := state.Slots[slot].Window
-	var windowOver <-chan time.Time
 	if windowSize > 0 && open != nil {
 		timer := time.NewTimer(time.Until(epochTime(open.End).Add(lambdaWindowGrace)))
 		defer timer.Stop()
-		windowOver = timer.C
+		rd.windowOver = timer.C
 	}
-	shardSignal := kinesisShardSignalKey(kinesisShardRecordKey(streamName, shardID))
+
 	var records []kinesisGetRecordsRecord
-	next := iterator.ShardIterator
-reading:
-	for len(records) < batchSize {
-		arrived := kinesisSignals.Changed(shardSignal)
-		var page struct {
-			Records           []kinesisGetRecordsRecord `json:"Records"`
-			NextShardIterator *string                   `json:"NextShardIterator"`
-		}
-		if !lambdaKinesisCall(ctx, actor, uuid, "GetRecords", map[string]any{"ShardIterator": next, "Limit": min(batchSize-len(records), 10000)}, &page) {
-			return lambdaKinesisRefused(ctx)
-		}
-		mine := poller.mine(page.Records)
-		records = append(records, mine...)
-		if page.NextShardIterator == nil {
-			if len(records) == 0 {
-				// "When a shard ends, Lambda considers the current window to
-				// be closed."
-				if windowSize > 0 && open != nil {
-					if outcome := lambdaKinesisCloseWindow(ctx, mapping, function, poller, shardID, *open, false); outcome != funcrt.Polled {
-						return outcome
-					}
-				}
-				// The shard closed and the slot read every record in it:
-				// once every slot has, its children become readable.
-				poller.update(func(slot *lambdaESMSlotState) { slot.Done = true })
-				lambdaESMChanges.Announce(uuid)
-				return funcrt.Inactive
-			}
-			break
-		}
-		next = *page.NextShardIterator
-		if len(records) == 0 && len(page.Records) > 0 {
-			// Every record read so far belongs to other slots: move past them.
-			poller.update(func(slot *lambdaESMSlotState) { slot.Sequence = page.Records[len(page.Records)-1].SequenceNumber })
-		}
-		if len(mine) > 0 {
-			if window == nil {
-				break
-			}
-			continue
-		}
-		if len(records) > 0 && window == nil {
-			break
-		}
-		// "By default, Lambda invokes your function as soon as records are
-		// available"; a batching window keeps reading until it closes.
-		select {
-		case <-ctx.Done():
-			return funcrt.Polled
-		case <-arrived:
-		case <-window:
-			break reading
-		case <-windowOver:
-			break reading
-		}
+	var drained bool
+	var outcome funcrt.Outcome
+	if lambdaKinesisConsumerARN(mapping.EventSourceArn) {
+		records, drained, outcome = rd.readConsumer()
+	} else {
+		records, drained, outcome = rd.readIterator()
 	}
-	if ctx.Err() != nil {
-		return funcrt.Polled
+	if outcome != funcrt.Polled || ctx.Err() != nil {
+		return outcome
+	}
+	if drained {
+		// "When a shard ends, Lambda considers the current window to be
+		// closed."
+		if windowSize > 0 && open != nil {
+			if outcome := lambdaKinesisCloseWindow(ctx, mapping, function, poller, shardID, *open, false); outcome != funcrt.Polled {
+				return outcome
+			}
+		}
+		// The shard closed and the slot read every record in it: once every
+		// slot has, its children become readable.
+		poller.update(func(slot *lambdaESMSlotState) { slot.Done = true })
+		lambdaESMChanges.Announce(uuid)
+		return funcrt.Inactive
 	}
 	if windowSize > 0 {
 		return lambdaKinesisWindowBatch(ctx, mapping, function, filters, poller, shardID, records, windowSize)
@@ -411,6 +368,70 @@ reading:
 		return funcrt.Polled
 	}
 	return lambdaProcessKinesisBatch(ctx, mapping, function, filters, poller, shardID, records, nil)
+}
+
+// readIterator reads the slot's records with GetShardIterator and GetRecords,
+// as the function's execution role, until it has a batch. drained reports a
+// closed shard the slot read to its end.
+func (rd lambdaKinesisRead) readIterator() (records []kinesisGetRecordsRecord, drained bool, outcome funcrt.Outcome) {
+	uuid := rd.mapping.UUID
+	streamARN := rd.mapping.EventSourceArn
+	iteratorRequest := map[string]any{"StreamARN": streamARN, "ShardId": rd.shardID, "ShardIteratorType": rd.start.kind}
+	switch rd.start.kind {
+	case "AFTER_SEQUENCE_NUMBER":
+		iteratorRequest["StartingSequenceNumber"] = rd.start.sequence
+	case "AT_TIMESTAMP":
+		iteratorRequest["Timestamp"] = rd.start.timestamp
+	}
+	var iterator struct {
+		ShardIterator string `json:"ShardIterator"`
+	}
+	if !lambdaKinesisCall(rd.ctx, rd.actor, uuid, "GetShardIterator", iteratorRequest, &iterator) {
+		return nil, false, lambdaKinesisRefused(rd.ctx)
+	}
+	shardSignal := kinesisShardSignalKey(kinesisShardRecordKey(lambdaKinesisStreamName(streamARN), rd.shardID))
+	next := iterator.ShardIterator
+	for len(records) < rd.batchSize {
+		arrived := kinesisSignals.Changed(shardSignal)
+		var page struct {
+			Records           []kinesisGetRecordsRecord `json:"Records"`
+			NextShardIterator *string                   `json:"NextShardIterator"`
+		}
+		if !lambdaKinesisCall(rd.ctx, rd.actor, uuid, "GetRecords", map[string]any{"ShardIterator": next, "Limit": min(rd.batchSize-len(records), 10000)}, &page) {
+			return nil, false, lambdaKinesisRefused(rd.ctx)
+		}
+		mine := rd.poller.mine(page.Records)
+		records = append(records, mine...)
+		if page.NextShardIterator == nil {
+			return records, len(records) == 0, funcrt.Polled
+		}
+		next = *page.NextShardIterator
+		if len(records) == 0 && len(page.Records) > 0 {
+			// Every record read so far belongs to other slots: move past them.
+			rd.poller.checkpoint(page.Records[len(page.Records)-1].SequenceNumber)
+		}
+		if len(mine) > 0 {
+			if rd.window == nil {
+				break
+			}
+			continue
+		}
+		if len(records) > 0 && rd.window == nil {
+			break
+		}
+		// "By default, Lambda invokes your function as soon as records are
+		// available"; a batching window keeps reading until it closes.
+		select {
+		case <-rd.ctx.Done():
+			return nil, false, funcrt.Polled
+		case <-arrived:
+		case <-rd.window:
+			return records, false, funcrt.Polled
+		case <-rd.windowOver:
+			return records, false, funcrt.Polled
+		}
+	}
+	return records, false, funcrt.Polled
 }
 
 // lambdaKinesisWindowRun is the tumbling window a batch aggregates into: the

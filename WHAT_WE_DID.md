@@ -152,12 +152,13 @@ serving. It follows `ecs-services.md.gz` and
   room, the scheduler stops unhealthy tasks oldest first, so the first
   unhealthy task leaves and the service returns to its desired count.
 
-## Kinesis event source mappings parallelize shards and aggregate windows
+## Kinesis event source mappings parallelize shards, aggregate windows and read consumers
 
 An Amazon Kinesis event source mapping read each shard with one poller
-whatever its `ParallelizationFactor`, and dropped `TumblingWindowInSeconds`
-from the mapping altogether. `with-kinesis.md.gz` and
-`services-kinesis-windows.md.gz` set both.
+whatever its `ParallelizationFactor`, dropped `TumblingWindowInSeconds`
+from the mapping altogether, and never read a stream consumer's ARN.
+`with-kinesis.md.gz`, `services-kinesis-windows.md.gz` and
+`services-kinesis-create.md.gz` set all three.
 
 - **A shard runs `ParallelizationFactor` pollers.** Each handles the records
   whose partition key's MD5 hash, the one Kinesis Data Streams maps keys by,
@@ -176,6 +177,19 @@ from the mapping altogether. `with-kinesis.md.gz` and
   ends, or 2 minutes pass after its end. Its final invocation carries no
   records and repeats until it succeeds; state above 1 MB ends the window
   early. BUG-4028 lists the choices the page leaves open.
+- **A mapping reads an enhanced fan-out consumer.** A consumer ARN as
+  `EventSourceArn` subscribes to each shard with `SubscribeToShard`, as the
+  function's execution role, through `sim.Server.Stream`: an in-process call
+  that hands the handler a writer whose every flush reaches the caller while
+  the handler still runs. `awsEventStreamRead` decodes the event-stream
+  frames and checks both CRCs.
+- **Enhanced fan-out splits Kinesis Producer Library aggregates.** A record
+  that opens with the format's magic number and ends with its message's MD5
+  (`kpl-aggregation-format.md.gz`) splits into its user records, each under
+  its own partition key. A user record whose explicit hash key, or the MD5 of
+  whose partition key, falls outside the shard's range is dropped, as
+  `kinesis-aggregation-potential-data-loss.md.gz` describes. BUG-4029 lists
+  the event fields no source fixes.
 
 ## Cloud Run liveness probes shut a wedged container down
 
