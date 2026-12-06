@@ -112,7 +112,12 @@ func registerStorageAccountCRUD(srv *sim.Server, armBase string, storageAccounts
 				ImmutableStorageWithVersioning: req.Properties.ImmutableStorageWithVersioning,
 			},
 		}
-		if existing, ok := storageAccounts.Get(resourceID); ok {
+		existing, exists := storageAccounts.Get(resourceID)
+		if !exists {
+			storageForgetDeletedAccount(name)
+		}
+		if exists {
+			acct.Properties.CreationTime = existing.Properties.CreationTime
 			acct.Properties.ImmutableStorageWithVersioning = storageAccountKeepsVersionLevelWorm(
 				existing.Properties.ImmutableStorageWithVersioning, req.Properties.ImmutableStorageWithVersioning)
 		}
@@ -238,18 +243,9 @@ func registerStorageAccountCRUD(srv *sim.Server, armBase string, storageAccounts
 
 		resourceID := armResourceID(sub, rg, "Microsoft.Storage", "storageAccounts", name)
 
-		if storageAccounts.Delete(resourceID) {
+		if acct, ok := storageAccounts.Get(resourceID); ok && storageAccounts.Delete(resourceID) {
 			storageDropAccountKeyGens(resourceID)
-			tablePrefix := resourceID + "/tableServices/default/tables/"
-			for _, t := range storageTables.List() {
-				if strings.HasPrefix(t.ID, tablePrefix) {
-					storageTables.Delete(t.ID)
-					deleteTableDataPlaneProjection(name, t.Name)
-				}
-			}
-			for _, q := range queueData.ListPrefix(queueKey(name, "")) {
-				queueData.Delete(q.ID)
-			}
+			storageRecordDeletedAccount(acct, time.Now())
 			w.WriteHeader(http.StatusOK)
 		} else {
 			w.WriteHeader(http.StatusNoContent)

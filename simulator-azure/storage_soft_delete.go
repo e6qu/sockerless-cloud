@@ -116,6 +116,8 @@ func storageSettleExpiry(entry string, due time.Time) {
 		blobSettleContainerExpiry(strings.TrimPrefix(entry, storageExpireContainer), due)
 	case strings.HasPrefix(entry, storageExpireShare):
 		filesSettleShareExpiry(strings.TrimPrefix(entry, storageExpireShare), due)
+	case strings.HasPrefix(entry, storageExpireAccount):
+		storageSettleDeletedAccount(strings.TrimPrefix(entry, storageExpireAccount), due)
 	}
 }
 

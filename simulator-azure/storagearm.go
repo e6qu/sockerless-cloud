@@ -114,8 +114,7 @@ func registerStorageAccounts(srv *sim.Server) {
 	// action verb to lowercase, so the handler registers the lowercase spelling.
 	srv.HandleFunc("POST /subscriptions/{subscriptionId}/providers/Microsoft.Storage/checknameavailability", handleStorageCheckNameAvailability)
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.Storage/locations/{location}/usages", handleStorageUsagesByLocation)
-	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.Storage/deletedAccounts", handleStorageDeletedAccountsList)
-	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.Storage/locations/{location}/deletedAccounts/{deletedAccountName}", handleStorageDeletedAccountGet)
+	registerStorageDeletedAccounts(srv)
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts", handleStorageAccountsListByRG)
 
 	registerStorageMigrations(srv, acct)
@@ -500,15 +499,6 @@ func handleStorageUsagesByLocation(w http.ResponseWriter, r *http.Request) {
 			},
 		},
 	})
-}
-
-func handleStorageDeletedAccountsList(w http.ResponseWriter, r *http.Request) {
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": []any{}})
-}
-
-func handleStorageDeletedAccountGet(w http.ResponseWriter, r *http.Request) {
-	name := sim.PathParam(r, "deletedAccountName")
-	AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "The deleted account %q was not found.", name)
 }
 
 func handleStorageAccountsListByRG(w http.ResponseWriter, r *http.Request) {

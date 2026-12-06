@@ -107,7 +107,7 @@ table_for_file() {
     azure:logicapps*) echo "azure-logicapps" ;;
     azure:postgres*) echo "azure-postgresql-flexible-server" ;;
     azure:resourcesarm) echo "azure-resources" ;;
-    azure:storagearm|azure:storagearm_*|azure:storage_migrations) echo "azure-storage" ;;
+    azure:storagearm|azure:storagearm_*|azure:storage_migrations|azure:storage_deleted_accounts) echo "azure-storage" ;;
     azure:keyvault_vaults) echo "azure-keyvault" ;;
     azure:network_vnets|azure:network_nsgs|azure:network_nat_route_tables) echo "azure-network" ;;
     azure:web*) echo "azure-functions" ;;

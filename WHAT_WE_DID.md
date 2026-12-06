@@ -66,6 +66,22 @@ ARM list. Both now read and write the Queue service's queue; the ARM `Get`
 reports its `approximateMessageCount`, and a migration moves the queues
 earlier builds stored apart into the Queue service.
 
+## Deleted storage accounts stay listed for their recovery period
+
+Deleting a storage account removed its tables and nothing else, and the
+`deletedAccounts` list and get always answered empty, so an account created
+again under the same name served the old account's containers, blobs, shares,
+files and queues. `storage-account-recover.md.gz` keeps a deleted account
+recoverable for 14 days unless a new account takes its name. The simulator
+now records the deleted account (`storageAccountResourceId`, `location`,
+`creationTime`, `deletionTime`, `restoreReference`) on deletion, lists it
+under the subscription and gets it in its location, and keeps its data for the
+period. When the period ends, or a new account takes the name, it purges the
+account's blobs, blocks, containers, shares, files, queues and tables,
+retained soft deletions included, with the containers, shares and tables
+Azure Resource Manager listed under it. A storage account update no longer
+resets the account's `creationTime`. BUG-4026 tracks recovery itself.
+
 ## Public addresses keep their leases across a restart
 
 The public IPv4 pools in `sim/ipam` live in memory, and nothing leased the
