@@ -32,6 +32,14 @@ type kinesisEvent struct {
 		EventSourceARN string `json:"eventSourceARN"`
 		EventID        string `json:"eventID"`
 	} `json:"Records"`
+	Window *struct {
+		Start string `json:"start"`
+		End   string `json:"end"`
+	} `json:"window"`
+	State                   json.RawMessage `json:"state"`
+	ShardID                 string          `json:"shardId"`
+	IsFinalInvokeForWindow  bool            `json:"isFinalInvokeForWindow"`
+	IsWindowTerminatedEarly bool            `json:"isWindowTerminatedEarly"`
 }
 
 func (e kinesisEvent) data(t *testing.T) []string {
@@ -50,14 +58,20 @@ func (e kinesisEvent) data(t *testing.T) []string {
 type invocationCallback struct {
 	url    string
 	events chan kinesisEvent
-	answer chan int
+	answer chan callbackAnswer
+}
+
+// callbackAnswer is the status and body the function answers an event with.
+type callbackAnswer struct {
+	status int
+	body   string
 }
 
 func newInvocationCallback(t *testing.T) *invocationCallback {
 	t.Helper()
 	ln, err := net.Listen("tcp", "0.0.0.0:0")
 	require.NoError(t, err)
-	c := &invocationCallback{events: make(chan kinesisEvent), answer: make(chan int)}
+	c := &invocationCallback{events: make(chan kinesisEvent), answer: make(chan callbackAnswer)}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var event kinesisEvent
@@ -70,9 +84,9 @@ func newInvocationCallback(t *testing.T) *invocationCallback {
 		case <-r.Context().Done():
 			return
 		}
-		status := <-c.answer
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(`{}`))
+		answer := <-c.answer
+		w.WriteHeader(answer.status)
+		_, _ = w.Write([]byte(answer.body))
 	})}
 	go func() { _ = server.Serve(ln) }()
 	t.Cleanup(func() { _ = server.Close() })
@@ -83,14 +97,32 @@ func newInvocationCallback(t *testing.T) *invocationCallback {
 // next waits for the function's next event and answers it with status.
 func (c *invocationCallback) next(t *testing.T, status int) kinesisEvent {
 	t.Helper()
+	event := c.receive(t)
+	c.reply(status)
+	return event
+}
+
+// receive waits for the function's next event and leaves it unanswered, the
+// invocation still running, until reply.
+func (c *invocationCallback) receive(t *testing.T) kinesisEvent {
+	t.Helper()
 	select {
 	case event := <-c.events:
-		c.answer <- status
 		return event
 	case <-time.After(2 * time.Minute):
 		t.Fatal("the function never received the next batch")
 		return kinesisEvent{}
 	}
+}
+
+// reply answers one invocation that receive left running.
+func (c *invocationCallback) reply(status int) {
+	c.answer <- callbackAnswer{status: status, body: `{}`}
+}
+
+// returns answers one invocation that receive left running with body.
+func (c *invocationCallback) returns(body string) {
+	c.answer <- callbackAnswer{status: http.StatusOK, body: body}
 }
 
 func createKinesisMappingFixture(t *testing.T, name string, callback *invocationCallback) (streamARN string) {
@@ -208,4 +240,103 @@ func TestLambda_KinesisEventSourceMappingDiscardsAfterItsRetries(t *testing.T) {
 
 	putKinesisRecords(t, name, "healthy")
 	assert.Equal(t, []string{"healthy"}, callback.next(t, http.StatusOK).data(t), "the shard moves past the discarded batch")
+}
+
+// With a ParallelizationFactor of 2, "Lambda polls" two concurrent batches
+// from one shard and "still ensures in-order processing at the partition-key
+// level" (with-kinesis.md.gz): a second batch reaches the function while the
+// first is still running, and no partition key is in both.
+func TestLambda_KinesisEventSourceMappingParallelizesAShard(t *testing.T) {
+	t.Parallel()
+	const name = "esm-kinesis-parallel"
+	callback := newInvocationCallback(t)
+	streamARN := createKinesisMappingFixture(t, name, callback)
+	kc := kinesisClient()
+	for i := range 16 {
+		_, err := kc.PutRecord(ctx, &kinesis.PutRecordInput{
+			StreamName: aws.String(name), PartitionKey: aws.String(fmt.Sprintf("key-%02d", i)), Data: []byte(fmt.Sprintf("record-%02d", i)),
+		})
+		require.NoError(t, err)
+	}
+
+	lc := lambdaClient()
+	mapping, err := lc.CreateEventSourceMapping(ctx, &lambda.CreateEventSourceMappingInput{
+		FunctionName: aws.String(name), EventSourceArn: aws.String(streamARN),
+		StartingPosition: lambdatypes.EventSourcePositionTrimHorizon, BatchSize: aws.Int32(100),
+		ParallelizationFactor: aws.Int32(2),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = lc.DeleteEventSourceMapping(ctx, &lambda.DeleteEventSourceMappingInput{UUID: mapping.UUID})
+	})
+	assert.Equal(t, int32(2), aws.ToInt32(mapping.ParallelizationFactor))
+
+	first := callback.receive(t)
+	second := callback.receive(t)
+	callback.reply(http.StatusOK)
+	callback.reply(http.StatusOK)
+	keys := map[string]bool{}
+	for _, record := range first.Records {
+		keys[record.Kinesis.PartitionKey] = true
+	}
+	for _, record := range second.Records {
+		assert.False(t, keys[record.Kinesis.PartitionKey], "partition key %s is in both concurrent batches", record.Kinesis.PartitionKey)
+	}
+	assert.Equal(t, 16, len(first.Records)+len(second.Records), "the two batches carry every record between them")
+}
+
+// A mapping with a tumbling window hands each invocation the state the
+// function returned last in the window, counts an answer without state as a
+// failure, and ends a window once a later record arrives with a final
+// invocation that carries the window's state and no records
+// (services-kinesis-windows.md.gz).
+func TestLambda_KinesisEventSourceMappingAggregatesATumblingWindow(t *testing.T) {
+	t.Parallel()
+	const name = "esm-kinesis-window"
+	callback := newInvocationCallback(t)
+	streamARN := createKinesisMappingFixture(t, name, callback)
+	putKinesisRecords(t, name, "first")
+
+	lc := lambdaClient()
+	mapping, err := lc.CreateEventSourceMapping(ctx, &lambda.CreateEventSourceMappingInput{
+		FunctionName: aws.String(name), EventSourceArn: aws.String(streamARN),
+		StartingPosition: lambdatypes.EventSourcePositionTrimHorizon, TumblingWindowInSeconds: aws.Int32(1),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = lc.DeleteEventSourceMapping(ctx, &lambda.DeleteEventSourceMappingInput{UUID: mapping.UUID})
+	})
+	assert.Equal(t, int32(1), aws.ToInt32(mapping.TumblingWindowInSeconds))
+
+	aggregate := callback.receive(t)
+	callback.returns(`{}`)
+	require.NotNil(t, aggregate.Window)
+	assert.Equal(t, []string{"first"}, aggregate.data(t))
+	assert.JSONEq(t, `{}`, string(aggregate.State), "a window opens with empty state")
+	assert.False(t, aggregate.IsFinalInvokeForWindow)
+	assert.Equal(t, aggregate.Records[0].EventID[:len(aggregate.ShardID)], aggregate.ShardID)
+
+	retried := callback.receive(t)
+	callback.returns(`{"state":{"count":1}}`)
+	assert.Equal(t, []string{"first"}, retried.data(t), "an answer without state fails the invocation")
+
+	end, err := time.Parse(time.RFC3339, aggregate.Window.End)
+	require.NoError(t, err)
+	// The window ends at its end time; a record put after it opens the next.
+	<-time.After(time.Until(end))
+	putKinesisRecords(t, name, "second")
+
+	final := callback.receive(t)
+	callback.reply(http.StatusOK)
+	assert.True(t, final.IsFinalInvokeForWindow)
+	assert.Empty(t, final.Records)
+	assert.JSONEq(t, `{"count":1}`, string(final.State))
+	assert.Equal(t, aggregate.Window.Start, final.Window.Start)
+
+	next := callback.receive(t)
+	callback.returns(`{"state":{"count":1}}`)
+	assert.Equal(t, []string{"second"}, next.data(t))
+	assert.JSONEq(t, `{}`, string(next.State), "the next window starts from fresh state")
+	assert.False(t, next.IsFinalInvokeForWindow)
+	assert.NotEqual(t, aggregate.Window.Start, next.Window.Start)
 }

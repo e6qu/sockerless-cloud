@@ -152,6 +152,31 @@ serving. It follows `ecs-services.md.gz` and
   room, the scheduler stops unhealthy tasks oldest first, so the first
   unhealthy task leaves and the service returns to its desired count.
 
+## Kinesis event source mappings parallelize shards and aggregate windows
+
+An Amazon Kinesis event source mapping read each shard with one poller
+whatever its `ParallelizationFactor`, and dropped `TumblingWindowInSeconds`
+from the mapping altogether. `with-kinesis.md.gz` and
+`services-kinesis-windows.md.gz` set both.
+
+- **A shard runs `ParallelizationFactor` pollers.** Each handles the records
+  whose partition key's MD5 hash, the one Kinesis Data Streams maps keys by,
+  falls to its slot, so one key's records stay in order while two keys'
+  batches run at once. Each slot keeps its own checkpoint, and a shard's
+  children open once every slot read it to its end.
+- **A change of factor loses nothing.** Keys move between slots, so every
+  slot restarts from the earliest checkpoint any slot held; a record some
+  slot handled may come again, as Lambda's at-least-once delivery allows.
+- **A tumbling window aligns on its size.** A record belongs to the window
+  its arrival time falls in, counted in multiples of the window from the
+  epoch. Each invocation carries `window`, `state`, `shardId`,
+  `eventSourceARN`, `isFinalInvokeForWindow` and `isWindowTerminatedEarly`,
+  and an answer without `state` fails the invocation.
+- **A window ends three ways**: a record past its end arrives, its shard
+  ends, or 2 minutes pass after its end. Its final invocation carries no
+  records and repeats until it succeeds; state above 1 MB ends the window
+  early. BUG-4028 lists the choices the page leaves open.
+
 ## Cloud Run liveness probes shut a wedged container down
 
 A container's `livenessProbe` read back on the wire and never ran. Each

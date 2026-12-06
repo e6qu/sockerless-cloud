@@ -103,6 +103,9 @@ resource "aws_lambda_event_source_mapping" "records" {
   starting_position = "TRIM_HORIZON"
   batch_size        = 50
 
+  parallelization_factor     = 2
+  tumbling_window_in_seconds = 30
+
   tags = {
     stream = "records"
   }
@@ -124,4 +127,12 @@ output "mapping_state" {
 
 output "mapping_maximum_retry_attempts" {
   value = tostring(aws_lambda_event_source_mapping.records.maximum_retry_attempts)
+}
+
+output "mapping_parallelization_factor" {
+  value = tostring(aws_lambda_event_source_mapping.records.parallelization_factor)
+}
+
+output "mapping_tumbling_window_in_seconds" {
+  value = tostring(aws_lambda_event_source_mapping.records.tumbling_window_in_seconds)
 }

@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/md5"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/big"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,22 +18,151 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim/signals"
 )
 
-// An event source mapping over an Amazon Kinesis data stream runs one poller
-// per shard. "Lambda processes records in each shard in order. It stops
-// processing additional records in a shard if your function returns an
-// error" (with-kinesis.md.gz), and it reads a child shard only once its
-// parents are read to their end. Each poller checkpoints the last sequence
-// number its function handled, so a restarted poller resumes after it.
+// An event source mapping over an Amazon Kinesis data stream runs
+// ParallelizationFactor pollers per shard, each handling the records whose
+// partition keys hash to it. "Lambda processes records in each shard in
+// order. It stops processing additional records in a shard if your function
+// returns an error", and with a parallelization factor above one "Lambda
+// still ensures in-order processing at the partition-key level"
+// (with-kinesis.md.gz). It reads a child shard only once its parents are read
+// to their end. Each poller checkpoints the last sequence number its function
+// handled, so a restarted poller resumes after it.
 
 type lambdaESMShardState struct {
-	// Sequence is the last sequence number the function handled or the
-	// mapping discarded.
+	// Sequence and Done are the checkpoint of a shard read before mappings
+	// kept one per slot; settle moves them into Slots.
 	Sequence string `json:"sequence,omitempty"`
+	Done     bool   `json:"done,omitempty"`
 	// StartAt pins StartingPosition LATEST to the moment the poller first
 	// read the shard, so a poller that restarts reads what arrived since.
 	StartAt float64 `json:"startAt,omitempty"`
-	// Done reports a closed shard read to its end.
+	// Slots holds one checkpoint per poller of the shard, as many as the
+	// mapping's parallelization factor.
+	Slots []lambdaESMSlotState `json:"slots,omitempty"`
+}
+
+type lambdaESMSlotState struct {
+	// Sequence is the last sequence number the slot's function handled or
+	// the mapping discarded.
+	Sequence string `json:"sequence,omitempty"`
+	// Done reports a closed shard the slot read to its end.
 	Done bool `json:"done,omitempty"`
+	// Window is the tumbling window the slot is aggregating, with the state
+	// the function last returned for it.
+	Window *lambdaESMWindow `json:"window,omitempty"`
+}
+
+// lambdaESMWindow is an open tumbling window: its bounds in epoch seconds
+// and the state the function returned last.
+type lambdaESMWindow struct {
+	Start float64         `json:"start"`
+	End   float64         `json:"end"`
+	State json.RawMessage `json:"state,omitempty"`
+}
+
+const (
+	// "Your state can be a maximum of 1 MB for each shard. If it exceeds that
+	// size, Lambda terminates the window early" (services-kinesis-windows.md.gz).
+	lambdaWindowStateLimit = 1 << 20
+	// "When no new records are being added to the current window, Lambda
+	// waits for up to 2 minutes before assuming that the window is over."
+	lambdaWindowGrace = 2 * time.Minute
+)
+
+// lambdaESMWindowSize is the mapping's tumbling window, or 0 without one.
+func lambdaESMWindowSize(mapping LambdaEventSourceMapping) float64 {
+	if mapping.TumblingWindowInSeconds != nil && *mapping.TumblingWindowInSeconds > 0 {
+		return float64(*mapping.TumblingWindowInSeconds)
+	}
+	return 0
+}
+
+func epochTime(seconds float64) time.Time {
+	return time.Unix(0, int64(seconds*float64(time.Second))).UTC()
+}
+
+// fields are the members a tumbling-window event carries beside its records
+// (services-kinesis-windows.md.gz, KinesisTimeWindowEvent).
+func (w lambdaESMWindow) fields(shardID, streamARN string, final, early bool) map[string]any {
+	state := w.State
+	if len(state) == 0 {
+		state = json.RawMessage(`{}`)
+	}
+	return map[string]any{
+		"window": map[string]any{
+			"start": epochTime(w.Start).Format(time.RFC3339),
+			"end":   epochTime(w.End).Format(time.RFC3339),
+		},
+		"state":                   state,
+		"shardId":                 shardID,
+		"eventSourceARN":          streamARN,
+		"isFinalInvokeForWindow":  final,
+		"isWindowTerminatedEarly": early,
+	}
+}
+
+// settle gives the shard factor slots. A change of factor moves partition
+// keys between slots, so every slot restarts from the earliest checkpoint any
+// slot held: records some slot already handled may come again, none is lost.
+func (s *lambdaESMShardState) settle(factor int) {
+	if len(s.Slots) == 0 {
+		s.Slots = []lambdaESMSlotState{{Sequence: s.Sequence, Done: s.Done}}
+		s.Sequence, s.Done = "", false
+	}
+	if len(s.Slots) == factor {
+		return
+	}
+	earliest, done := s.Slots[0].Sequence, true
+	for _, slot := range s.Slots {
+		if kinesisSequenceBefore(slot.Sequence, earliest) {
+			earliest = slot.Sequence
+		}
+		done = done && slot.Done
+	}
+	s.Slots = make([]lambdaESMSlotState, factor)
+	for i := range s.Slots {
+		s.Slots[i] = lambdaESMSlotState{Sequence: earliest, Done: done}
+	}
+}
+
+// done reports a shard every slot read to its end.
+func (s lambdaESMShardState) done() bool {
+	if len(s.Slots) == 0 {
+		return s.Done
+	}
+	for _, slot := range s.Slots {
+		if !slot.Done {
+			return false
+		}
+	}
+	return true
+}
+
+// kinesisSequenceBefore orders sequence numbers, decimal strings of one shard;
+// the empty checkpoint, which reads from the starting position, comes first.
+func kinesisSequenceBefore(a, b string) bool {
+	if a == "" || b == "" {
+		return a == "" && b != ""
+	}
+	if len(a) != len(b) {
+		return len(a) < len(b)
+	}
+	return a < b
+}
+
+// lambdaESMFactor is the number of pollers the mapping runs per shard.
+func lambdaESMFactor(mapping LambdaEventSourceMapping) int {
+	if mapping.ParallelizationFactor != nil && *mapping.ParallelizationFactor > 1 {
+		return *mapping.ParallelizationFactor
+	}
+	return 1
+}
+
+// lambdaKinesisSlot is the poller of factor that handles a partition key,
+// read off the MD5 hash Kinesis Data Streams maps the key with.
+func lambdaKinesisSlot(partitionKey string, factor int) int {
+	sum := md5.Sum([]byte(partitionKey))
+	return int(new(big.Int).Mod(new(big.Int).SetBytes(sum[:]), big.NewInt(int64(factor))).Int64())
 }
 
 var lambdaESMShards sim.Store[lambdaESMShardState]
@@ -40,6 +173,19 @@ var lambdaESMShards sim.Store[lambdaESMShardState]
 var lambdaEnvironmentChanges = signals.New[string]()
 
 func lambdaESMShardKey(uuid, shardID string) string { return uuid + "\x00" + shardID }
+
+// lambdaESMPollerKey names one poller: a slot of a shard of a mapping.
+func lambdaESMPollerKey(uuid, shardID string, slot int) string {
+	return lambdaESMShardKey(uuid, shardID) + "\x00" + strconv.Itoa(slot)
+}
+
+func lambdaParsePollerKey(key string) (uuid, shardID string, slot int) {
+	parts := strings.SplitN(key, "\x00", 3)
+	if len(parts) == 3 {
+		slot, _ = strconv.Atoi(parts[2])
+	}
+	return parts[0], parts[1], slot
+}
 
 func lambdaESMPollsKinesis(mapping LambdaEventSourceMapping) bool {
 	return mapping.State == "Enabled" && strings.HasPrefix(mapping.EventSourceArn, "arn:aws:kinesis:")
@@ -67,14 +213,16 @@ func lambdaKinesisShardKeys(mapping LambdaEventSourceMapping) []string {
 			return true
 		}
 		state, _ := lambdaESMShards.Get(lambdaESMShardKey(mapping.UUID, shardID))
-		return state.Done
+		return state.done()
 	}
 	var keys []string
 	for _, shard := range stream.Shards {
 		if done(shard.ShardId) || !done(shard.ParentShardId) || !done(shard.AdjacentParentShardId) {
 			continue
 		}
-		keys = append(keys, lambdaESMShardKey(mapping.UUID, shard.ShardId))
+		for slot := range lambdaESMFactor(mapping) {
+			keys = append(keys, lambdaESMPollerKey(mapping.UUID, shard.ShardId, slot))
+		}
 	}
 	return keys
 }
@@ -96,7 +244,7 @@ func startLambdaStreamEventSourcePollers(srv *sim.Server) {
 			return []<-chan struct{}{lambdaESMChanges.Any(), kinesisSignals.Any()}
 		},
 		Wake: func(key string) []<-chan struct{} {
-			uuid, _, _ := strings.Cut(key, "\x00")
+			uuid, _, _ := lambdaParsePollerKey(key)
 			wake := []<-chan struct{}{lambdaESMChanges.Changed(uuid), iamChanges.Any(), lambdaEnvironmentChanges.Any()}
 			if mapping, ok := lambdaESMs.Get(uuid); ok {
 				wake = append(wake, lambdaFunctionChanges.Changed(lambdaFunctionNameOfArn(mapping.FunctionArn)))
@@ -118,16 +266,23 @@ type kinesisGetRecordsRecord struct {
 // lambdaPollKinesisShard reads the next batch of one shard, as the
 // function's execution role, and hands it to the function until it is
 // handled or the mapping's error handling discards it.
-func lambdaPollKinesisShard(ctx context.Context, key string) funcrt.Outcome {
-	uuid, shardID, _ := strings.Cut(key, "\x00")
+func lambdaPollKinesisShard(ctx context.Context, pollerKey string) funcrt.Outcome {
+	uuid, shardID, slot := lambdaParsePollerKey(pollerKey)
 	mapping, ok := lambdaESMs.Get(uuid)
 	if !ok || !lambdaESMPollsKinesis(mapping) {
 		return funcrt.Inactive
 	}
-	state, _ := lambdaESMShards.Get(key)
-	if state.Done {
+	factor := lambdaESMFactor(mapping)
+	if slot >= factor {
 		return funcrt.Inactive
 	}
+	key := lambdaESMShardKey(uuid, shardID)
+	lambdaESMShards.Upsert(key, func(state *lambdaESMShardState) { state.settle(factor) })
+	state, _ := lambdaESMShards.Get(key)
+	if len(state.Slots) != factor || state.Slots[slot].Done {
+		return funcrt.Inactive
+	}
+	poller := lambdaKinesisPoller{key: key, slot: slot, factor: factor}
 	function, _, ok := lambdaResolveInvocationTarget(mapping.FunctionArn, "")
 	if !ok {
 		lambdaSetESMProcessingResult(uuid, "PROBLEM: AWS Lambda function not found")
@@ -143,9 +298,9 @@ func lambdaPollKinesisShard(ctx context.Context, key string) funcrt.Outcome {
 
 	iteratorRequest := map[string]any{"StreamARN": mapping.EventSourceArn, "ShardId": shardID}
 	switch {
-	case state.Sequence != "":
+	case state.Slots[slot].Sequence != "":
 		iteratorRequest["ShardIteratorType"] = "AFTER_SEQUENCE_NUMBER"
-		iteratorRequest["StartingSequenceNumber"] = state.Sequence
+		iteratorRequest["StartingSequenceNumber"] = state.Slots[slot].Sequence
 	case mapping.StartingPosition == "TRIM_HORIZON":
 		iteratorRequest["ShardIteratorType"] = "TRIM_HORIZON"
 	case mapping.StartingPosition == "AT_TIMESTAMP" && mapping.StartingPositionTimestamp != nil:
@@ -153,8 +308,12 @@ func lambdaPollKinesisShard(ctx context.Context, key string) funcrt.Outcome {
 		iteratorRequest["Timestamp"] = *mapping.StartingPositionTimestamp
 	default:
 		if state.StartAt == 0 {
-			state.StartAt = float64(time.Now().UnixMilli()) / 1000
-			lambdaESMShards.Put(key, state)
+			lambdaESMShards.Upsert(key, func(state *lambdaESMShardState) {
+				if state.StartAt == 0 {
+					state.StartAt = float64(time.Now().UnixMilli()) / 1000
+				}
+			})
+			state, _ = lambdaESMShards.Get(key)
 		}
 		iteratorRequest["ShardIteratorType"] = "AT_TIMESTAMP"
 		iteratorRequest["Timestamp"] = state.StartAt
@@ -176,6 +335,14 @@ func lambdaPollKinesisShard(ctx context.Context, key string) funcrt.Outcome {
 		defer timer.Stop()
 		window = timer.C
 	}
+	windowSize := lambdaESMWindowSize(mapping)
+	open := state.Slots[slot].Window
+	var windowOver <-chan time.Time
+	if windowSize > 0 && open != nil {
+		timer := time.NewTimer(time.Until(epochTime(open.End).Add(lambdaWindowGrace)))
+		defer timer.Stop()
+		windowOver = timer.C
+	}
 	shardSignal := kinesisShardSignalKey(kinesisShardRecordKey(streamName, shardID))
 	var records []kinesisGetRecordsRecord
 	next := iterator.ShardIterator
@@ -189,20 +356,31 @@ reading:
 		if !lambdaKinesisCall(ctx, actor, uuid, "GetRecords", map[string]any{"ShardIterator": next, "Limit": min(batchSize-len(records), 10000)}, &page) {
 			return lambdaKinesisRefused(ctx)
 		}
-		records = append(records, page.Records...)
+		mine := poller.mine(page.Records)
+		records = append(records, mine...)
 		if page.NextShardIterator == nil {
 			if len(records) == 0 {
-				// The shard closed and every record in it was read: its
-				// children become readable.
-				state.Done = true
-				lambdaESMShards.Put(key, state)
+				// "When a shard ends, Lambda considers the current window to
+				// be closed."
+				if windowSize > 0 && open != nil {
+					if outcome := lambdaKinesisCloseWindow(ctx, mapping, function, poller, shardID, *open, false); outcome != funcrt.Polled {
+						return outcome
+					}
+				}
+				// The shard closed and the slot read every record in it:
+				// once every slot has, its children become readable.
+				poller.update(func(slot *lambdaESMSlotState) { slot.Done = true })
 				lambdaESMChanges.Announce(uuid)
 				return funcrt.Inactive
 			}
 			break
 		}
 		next = *page.NextShardIterator
-		if len(page.Records) > 0 {
+		if len(records) == 0 && len(page.Records) > 0 {
+			// Every record read so far belongs to other slots: move past them.
+			poller.update(func(slot *lambdaESMSlotState) { slot.Sequence = page.Records[len(page.Records)-1].SequenceNumber })
+		}
+		if len(mine) > 0 {
 			if window == nil {
 				break
 			}
@@ -219,12 +397,154 @@ reading:
 		case <-arrived:
 		case <-window:
 			break reading
+		case <-windowOver:
+			break reading
 		}
 	}
-	if len(records) == 0 || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return funcrt.Polled
 	}
-	return lambdaProcessKinesisBatch(ctx, mapping, function, filters, key, shardID, records)
+	if windowSize > 0 {
+		return lambdaKinesisWindowBatch(ctx, mapping, function, filters, poller, shardID, records, windowSize)
+	}
+	if len(records) == 0 {
+		return funcrt.Polled
+	}
+	return lambdaProcessKinesisBatch(ctx, mapping, function, filters, poller, shardID, records, nil)
+}
+
+// lambdaKinesisWindowRun is the tumbling window a batch aggregates into: the
+// state the function returns carries to its next invocation in the window.
+type lambdaKinesisWindowRun struct {
+	window lambdaESMWindow
+	// early says the state outgrew its limit, which ends the window.
+	early bool
+}
+
+// lambdaKinesisWindowBatch hands the records of the slot's open window to the
+// function, opening the window the first record belongs to when none is
+// open, and closes the window once a record past its end arrives, or its end
+// is lambdaWindowGrace behind. "Lambda determines tumbling window boundaries
+// based on the time when records were inserted into the stream"
+// (services-kinesis-windows.md.gz): windows align on multiples of their size.
+func lambdaKinesisWindowBatch(ctx context.Context, mapping LambdaEventSourceMapping, function LambdaFunction,
+	filters []map[string]any, poller lambdaKinesisPoller, shardID string, records []kinesisGetRecordsRecord, size float64) funcrt.Outcome {
+	state, _ := lambdaESMShards.Get(poller.key)
+	if len(state.Slots) != poller.factor {
+		return funcrt.Inactive
+	}
+	open := state.Slots[poller.slot].Window
+	if open == nil {
+		if len(records) == 0 {
+			return funcrt.Polled
+		}
+		start := math.Floor(records[0].ApproximateArrivalTimestamp/size) * size
+		open = &lambdaESMWindow{Start: start, End: start + size}
+		opened := *open
+		poller.update(func(slot *lambdaESMSlotState) { slot.Window = &opened })
+	}
+	in := records
+	for i, record := range records {
+		if record.ApproximateArrivalTimestamp >= open.End {
+			in = records[:i]
+			break
+		}
+	}
+	over := len(in) < len(records) || !time.Now().Before(epochTime(open.End).Add(lambdaWindowGrace))
+	if len(in) > 0 {
+		run := &lambdaKinesisWindowRun{window: *open}
+		if outcome := lambdaProcessKinesisBatch(ctx, mapping, function, filters, poller, shardID, in, run); outcome != funcrt.Polled {
+			return outcome
+		}
+		if run.early {
+			return lambdaKinesisCloseWindow(ctx, mapping, function, poller, shardID, run.window, true)
+		}
+		*open = run.window
+	}
+	if !over {
+		return funcrt.Polled
+	}
+	return lambdaKinesisCloseWindow(ctx, mapping, function, poller, shardID, *open, false)
+}
+
+// lambdaKinesisCloseWindow makes the window's final invocation, with no
+// records and isFinalInvokeForWindow set, and drops the window once it
+// succeeds: "If invocation is unsuccessful, your Lambda Event Function
+// suspends further processing until a successful invocation."
+func lambdaKinesisCloseWindow(ctx context.Context, mapping LambdaEventSourceMapping, function LambdaFunction,
+	poller lambdaKinesisPoller, shardID string, open lambdaESMWindow, early bool) funcrt.Outcome {
+	event := open.fields(shardID, mapping.EventSourceArn, true, early)
+	event["Records"] = []any{}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		lambdaSetESMProcessingResult(mapping.UUID, "PROBLEM: failed to serialize Amazon Kinesis event")
+		return funcrt.Blocked
+	}
+	for {
+		if current, ok := lambdaESMs.Get(mapping.UUID); !ok || !lambdaESMPollsKinesis(current) || lambdaESMFactor(current) != poller.factor {
+			return funcrt.Inactive
+		}
+		_, unhandled, serviceErr := invokeLambdaViaRuntimeAPI(ctx, function, payload)
+		if ctx.Err() != nil {
+			return funcrt.Polled
+		}
+		if serviceErr != nil && serviceErr.Status == http.StatusTooManyRequests {
+			return funcrt.Blocked
+		}
+		if serviceErr == nil && !unhandled {
+			poller.update(func(slot *lambdaESMSlotState) { slot.Window = nil })
+			lambdaSetESMProcessingResult(mapping.UUID, "OK")
+			return funcrt.Polled
+		}
+		lambdaSetESMProcessingResult(mapping.UUID, "PROBLEM: Function call failed")
+	}
+}
+
+// lambdaWindowState is the state a tumbling-window invocation returned: "If
+// the response does not contain a state property, Lambda considers this a
+// failed invocation."
+func lambdaWindowState(response []byte) (json.RawMessage, bool) {
+	var result struct {
+		State json.RawMessage `json:"state"`
+	}
+	if json.Unmarshal(response, &result) != nil || len(result.State) == 0 || string(result.State) == "null" {
+		return nil, false
+	}
+	return result.State, true
+}
+
+// lambdaKinesisPoller is one slot's view of a shard's checkpoint.
+type lambdaKinesisPoller struct {
+	key          string
+	slot, factor int
+}
+
+// mine keeps the records whose partition keys the slot handles.
+func (p lambdaKinesisPoller) mine(records []kinesisGetRecordsRecord) []kinesisGetRecordsRecord {
+	if p.factor == 1 {
+		return records
+	}
+	var kept []kinesisGetRecordsRecord
+	for _, record := range records {
+		if lambdaKinesisSlot(record.PartitionKey, p.factor) == p.slot {
+			kept = append(kept, record)
+		}
+	}
+	return kept
+}
+
+// update changes the slot's checkpoint, unless the mapping's factor changed
+// since the slot began reading and settle restarted every slot.
+func (p lambdaKinesisPoller) update(change func(*lambdaESMSlotState)) {
+	lambdaESMShards.Upsert(p.key, func(state *lambdaESMShardState) {
+		if len(state.Slots) == p.factor {
+			change(&state.Slots[p.slot])
+		}
+	})
+}
+
+func (p lambdaKinesisPoller) checkpoint(sequence string) {
+	p.update(func(slot *lambdaESMSlotState) { slot.Sequence = sequence })
 }
 
 // lambdaKinesisCall calls a Kinesis Data Streams action as actor, recording
@@ -300,10 +620,8 @@ func lambdaKinesisFilterView(record map[string]any, data []byte) map[string]any 
 // its on-failure destination and moves past it
 // (kinesis-on-failure-destination.md.gz).
 func lambdaProcessKinesisBatch(ctx context.Context, mapping LambdaEventSourceMapping, function LambdaFunction,
-	filters []map[string]any, key, shardID string, records []kinesisGetRecordsRecord) funcrt.Outcome {
-	checkpoint := func(sequence string) {
-		lambdaESMShards.Upsert(key, func(state *lambdaESMShardState) { state.Sequence = sequence })
-	}
+	filters []map[string]any, poller lambdaKinesisPoller, shardID string, records []kinesisGetRecordsRecord, win *lambdaKinesisWindowRun) funcrt.Outcome {
+	checkpoint := poller.checkpoint
 	maxRetries := -1
 	if mapping.MaximumRetryAttempts != nil {
 		maxRetries = *mapping.MaximumRetryAttempts
@@ -321,7 +639,7 @@ func lambdaProcessKinesisBatch(ctx context.Context, mapping LambdaEventSourceMap
 	queue := [][]kinesisGetRecordsRecord{records}
 	retries := 0
 	for len(queue) > 0 {
-		if current, ok := lambdaESMs.Get(mapping.UUID); !ok || !lambdaESMPollsKinesis(current) {
+		if current, ok := lambdaESMs.Get(mapping.UUID); !ok || !lambdaESMPollsKinesis(current) || lambdaESMFactor(current) != poller.factor {
 			return funcrt.Inactive
 		}
 		batch := queue[0]
@@ -362,7 +680,13 @@ func lambdaProcessKinesisBatch(ctx context.Context, mapping LambdaEventSourceMap
 			queue, retries = queue[1:], 0
 			continue
 		}
-		payload, err := json.Marshal(map[string]any{"Records": eventRecords})
+		event := map[string]any{"Records": eventRecords}
+		if win != nil {
+			for name, value := range win.window.fields(shardID, mapping.EventSourceArn, false, false) {
+				event[name] = value
+			}
+		}
+		payload, err := json.Marshal(event)
 		if err != nil {
 			lambdaSetESMProcessingResult(mapping.UUID, "PROBLEM: failed to serialize Amazon Kinesis event")
 			return funcrt.Blocked
@@ -378,11 +702,28 @@ func lambdaProcessKinesisBatch(ctx context.Context, mapping LambdaEventSourceMap
 			// for the function's concurrency to free up, from its checkpoint.
 			return funcrt.Blocked
 		}
-		if !unhandled {
-			if !reportsItems {
+		failed := unhandled
+		if !failed && win != nil {
+			if state, ok := lambdaWindowState(response); ok {
+				win.window.State = state
+				win.early = len(state) > lambdaWindowStateLimit
+				poller.update(func(slot *lambdaESMSlotState) {
+					if slot.Window != nil {
+						slot.Window.State = state
+					}
+				})
+			} else {
+				failed = true
+			}
+		}
+		if !failed {
+			if !reportsItems || win != nil && win.early {
 				checkpoint(last)
 				queue, retries = queue[1:], 0
 				lambdaSetESMProcessingResult(mapping.UUID, "OK")
+				if win != nil && win.early {
+					return funcrt.Polled
+				}
 				continue
 			}
 			failedFrom := lambdaKinesisFirstFailure(batch, response)

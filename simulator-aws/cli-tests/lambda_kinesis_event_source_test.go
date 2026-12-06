@@ -95,4 +95,14 @@ func TestLambda_KinesisEventSourceMapping_CLI(t *testing.T) {
 		got = append(got, string(decoded))
 	}
 	assert.Equal(t, []string{"alpha", "beta"}, got)
+
+	// The mapping takes two pollers per shard and a tumbling window.
+	var updated struct {
+		ParallelizationFactor   int `json:"ParallelizationFactor"`
+		TumblingWindowInSeconds int `json:"TumblingWindowInSeconds"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("lambda", "update-event-source-mapping", "--uuid", mapping.UUID,
+		"--parallelization-factor", "2", "--tumbling-window-in-seconds", "60", "--output", "json")), &updated)
+	assert.Equal(t, 2, updated.ParallelizationFactor)
+	assert.Equal(t, 60, updated.TumblingWindowInSeconds)
 }

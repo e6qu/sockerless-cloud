@@ -37,12 +37,12 @@ func TestLambdaKinesisMappingReadsParentShardsFirst(t *testing.T) {
 	if parent == "" || len(children) != 2 {
 		t.Fatalf("resharding left shards %+v", stream.Shards)
 	}
-	if keys := lambdaKinesisShardKeys(mapping); len(keys) != 1 || keys[0] != lambdaESMShardKey("m", parent) {
+	if keys := lambdaKinesisShardKeys(mapping); len(keys) != 1 || keys[0] != lambdaESMPollerKey("m", parent, 0) {
 		t.Fatalf("pollers before the parent is read: %q, want the parent's alone", keys)
 	}
 	lambdaESMShards.Put(lambdaESMShardKey("m", parent), lambdaESMShardState{Done: true})
 	keys := lambdaKinesisShardKeys(mapping)
-	if len(keys) != 2 || keys[0] != lambdaESMShardKey("m", children[0]) || keys[1] != lambdaESMShardKey("m", children[1]) {
+	if len(keys) != 2 || keys[0] != lambdaESMPollerKey("m", children[0], 0) || keys[1] != lambdaESMPollerKey("m", children[1], 0) {
 		t.Fatalf("pollers once the parent is read: %q, want the two children", keys)
 	}
 }

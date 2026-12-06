@@ -37,6 +37,7 @@ type LambdaEventSourceMapping struct {
 	MaximumRecordAgeInSeconds  *int                     `json:"MaximumRecordAgeInSeconds,omitempty"`
 	BisectBatchOnFunctionError *bool                    `json:"BisectBatchOnFunctionError,omitempty"`
 	DestinationConfig          *lambdaDestinationConfig `json:"DestinationConfig,omitempty"`
+	TumblingWindowInSeconds    *int                     `json:"TumblingWindowInSeconds,omitempty"`
 }
 
 // lambdaESMStreamSettings are the stream settings CreateEventSourceMapping and
@@ -47,6 +48,7 @@ type lambdaESMStreamSettings struct {
 	MaximumRecordAgeInSeconds  *int                     `json:"MaximumRecordAgeInSeconds"`
 	BisectBatchOnFunctionError *bool                    `json:"BisectBatchOnFunctionError"`
 	DestinationConfig          *lambdaDestinationConfig `json:"DestinationConfig"`
+	TumblingWindowInSeconds    *int                     `json:"TumblingWindowInSeconds"`
 }
 
 func (s lambdaESMStreamSettings) apply(esm *LambdaEventSourceMapping) {
@@ -64,6 +66,9 @@ func (s lambdaESMStreamSettings) apply(esm *LambdaEventSourceMapping) {
 	}
 	if s.DestinationConfig != nil {
 		esm.DestinationConfig = s.DestinationConfig
+	}
+	if s.TumblingWindowInSeconds != nil {
+		esm.TumblingWindowInSeconds = s.TumblingWindowInSeconds
 	}
 }
 
