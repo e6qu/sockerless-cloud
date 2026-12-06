@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon ECS services replace tasks whose container health check fails
+
+The service scheduler replaced only tasks whose Elastic Load Balancing target
+failed, so a task whose essential container reported `UNHEALTHY` kept
+serving. It follows `ecs-services.md.gz` and
+`ecs-service-definition-parameters.md.gz` now.
+
+- **A failed container health check makes the task unhealthy**, after the
+  service's health check grace period, which covers container and load
+  balancer checks alike. The stop carries the reason `Task failed container
+  health checks` (BUG-4022 tracks its source).
+- **A task with an essential health check counts as healthy only once it
+  reports `HEALTHY`**, so the unhealthy task stops once its replacement
+  passes, as the page orders.
+- **A health change wakes the scheduler**, and so does the end of the grace
+  period, rather than the next unrelated reconciliation.
+- **An unhealthy replacement gives way.** When `maximumPercent` leaves no
+  room, the scheduler stops unhealthy tasks oldest first, so the first
+  unhealthy task leaves and the service returns to its desired count.
+
 ## Cloud Run readiness probes gate traffic
 
 A container's `readinessProbe` read back on the wire and never ran. Each

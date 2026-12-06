@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,6 +33,8 @@ var (
 // a container health check or a load balancer target group health check
 // fails."
 const ecsUnhealthyTaskReplacedReason = "Task failed ELB health checks"
+
+const ecsUnhealthyContainerTaskReplacedReason = "Task failed container health checks"
 
 type ecsServiceLoadBalancer struct {
 	TargetGroupArn string `json:"targetGroupArn"`
@@ -173,6 +177,26 @@ func ecsRequestServiceReconcileForTask(task ECSTask) {
 		if delay > 0 {
 			bg.AfterFunc(delay, func() { ecsRequestServiceReconcile(key) })
 		}
+	}
+}
+
+// ecsRequestServiceReconcileForHealth wakes the scheduler of the task's
+// service when the task's health changes, and again when the service's health
+// check grace period ends, since the scheduler ignores an unhealthy task until
+// then.
+func ecsRequestServiceReconcileForHealth(task ECSTask) {
+	serviceName, ok := strings.CutPrefix(task.Group, "service:")
+	if !ok {
+		return
+	}
+	key := ecsServiceKey(ecsClusterNameFromRef(task.ClusterArn), serviceName)
+	ecsRequestServiceReconcile(key)
+	service, ok := ecsServices.Get(key)
+	if !ok || task.HealthStatus != ecsHealthUnhealthy || task.StartedAt == nil {
+		return
+	}
+	if delay := time.Until(ecsServiceHealthGraceEnd(service, task)); delay > 0 {
+		bg.AfterFunc(delay, func() { ecsRequestServiceReconcile(key) })
 	}
 }
 
@@ -414,7 +438,11 @@ func ecsReconcileService(key string) {
 				stoppable = len(unhealthy)
 			}
 			if stoppable > 0 {
-				ecsStopServiceTaskSlice(unhealthy, stoppable, ecsUnhealthyTaskReplacedReason)
+				// Oldest first: a replacement that fails as well then gives way to the next
+				// one rather than keeping the first unhealthy task alive, and the service
+				// returns to its desired count either way, as "the scheduler will stop
+				// either the unhealthy replacement task or the existing unhealthy task".
+				ecsStopOldestServiceTasks(unhealthy, stoppable, ecsUnhealthyTaskStopReason)
 				active = ecsServiceRunningTasks(service.ClusterArn, group)
 				available = maximumActive - len(active)
 				launchCount = targetCount - (len(current) - len(unhealthy))
@@ -476,7 +504,7 @@ func ecsReconcileService(key string) {
 	if currentHealthy >= targetCount {
 		ecsStopServiceTaskSlice(previous, len(previous), "Service deployment replaced task")
 		// The replacements are in service, so the replaced tasks go.
-		ecsStopServiceTaskSlice(unhealthy, len(unhealthy), ecsUnhealthyTaskReplacedReason)
+		ecsStopServiceTasksBy(unhealthy, len(unhealthy), ecsUnhealthyTaskStopReason)
 	}
 	if surplus := len(current) - len(unhealthy) - targetCount; surplus > 0 {
 		ecsStopServiceTaskSlice(ecsTasksExcluding(current, unhealthy), surplus,
@@ -532,6 +560,11 @@ func ecsServiceTaskHealthy(service ECSService, task ECSTask) bool {
 	if task.StartedAt == nil || !ecsTaskHeldSteadyState(*task.StartedAt) {
 		return false
 	}
+	// "A task is considered healthy when all essential containers within the
+	// task have passed their health checks."
+	if task.HealthStatus != "" && task.HealthStatus != ecsHealthHealthy {
+		return false
+	}
 	states, ok := ecsServiceTaskTargetHealth(service, task)
 	if !ok {
 		return false
@@ -544,6 +577,25 @@ func ecsServiceTaskHealthy(service ECSService, task ECSTask) bool {
 	return true
 }
 
+// ecsServiceHealthGraceEnd is when the scheduler starts acting on the task's
+// health checks, container and load balancer alike.
+func ecsServiceHealthGraceEnd(service ECSService, task ECSTask) time.Time {
+	grace := ecsServiceSteadyStateWindow
+	if service.HealthCheckGracePeriodSeconds != nil {
+		grace = time.Duration(*service.HealthCheckGracePeriodSeconds) * time.Second
+	}
+	return ecsEpochTime(*task.StartedAt).Add(grace)
+}
+
+// ecsUnhealthyTaskStopReason is the stopped reason of an unhealthy task the
+// scheduler replaces: the failed container health check when there is one.
+func ecsUnhealthyTaskStopReason(task ECSTask) string {
+	if task.HealthStatus == ecsHealthUnhealthy {
+		return ecsUnhealthyContainerTaskReplacedReason
+	}
+	return ecsUnhealthyTaskReplacedReason
+}
+
 // Not the negation of ecsServiceTaskHealthy: `initial` is neither. The
 // scheduler ignores verdicts for healthCheckGracePeriodSeconds after the task
 // first started.
@@ -551,13 +603,11 @@ func ecsServiceTaskUnhealthy(service ECSService, task ECSTask) bool {
 	if task.LastStatus != ECSTaskStatusRunning || task.StartedAt == nil {
 		return false
 	}
-	started := ecsEpochTime(*task.StartedAt)
-	grace := ecsServiceSteadyStateWindow
-	if service.HealthCheckGracePeriodSeconds != nil {
-		grace = time.Duration(*service.HealthCheckGracePeriodSeconds) * time.Second
-	}
-	if time.Since(started) < grace {
+	if time.Now().Before(ecsServiceHealthGraceEnd(service, task)) {
 		return false
+	}
+	if task.HealthStatus == ecsHealthUnhealthy {
+		return true
 	}
 	states, ok := ecsServiceTaskTargetHealth(service, task)
 	if !ok {
@@ -640,16 +690,36 @@ func ecsRequestServiceReconcileForTargetGroup(targetGroupArn string) {
 }
 
 func ecsStopServiceTaskSlice(tasks []ECSTask, count int, reason string) {
-	sort.Slice(tasks, func(i, j int) bool {
-		left, right := float64(0), float64(0)
-		if tasks[i].CreatedAt != nil {
-			left = *tasks[i].CreatedAt
-		}
-		if tasks[j].CreatedAt != nil {
-			right = *tasks[j].CreatedAt
-		}
-		return left > right
+	ecsStopServiceTasksBy(tasks, count, func(ECSTask) string { return reason })
+}
+
+func ecsStopOldestServiceTasks(tasks []ECSTask, count int, reason func(ECSTask) string) {
+	oldest := slices.Clone(tasks)
+	slices.SortFunc(oldest, func(a, b ECSTask) int {
+		return cmp.Compare(ecsTaskCreatedAt(a), ecsTaskCreatedAt(b))
 	})
+	for _, task := range oldest {
+		if count == 0 {
+			return
+		}
+		if ecsServiceTaskProtected(task) {
+			continue
+		}
+		if _, ok := stopECSTask(task.TaskID(), reason(task), "ServiceSchedulerInitiated"); ok {
+			count--
+		}
+	}
+}
+
+func ecsTaskCreatedAt(task ECSTask) float64 {
+	if task.CreatedAt == nil {
+		return 0
+	}
+	return *task.CreatedAt
+}
+
+func ecsStopServiceTasksBy(tasks []ECSTask, count int, reason func(ECSTask) string) {
+	sort.Slice(tasks, func(i, j int) bool { return ecsTaskCreatedAt(tasks[i]) > ecsTaskCreatedAt(tasks[j]) })
 	for _, task := range tasks {
 		if count == 0 {
 			return
@@ -657,7 +727,7 @@ func ecsStopServiceTaskSlice(tasks []ECSTask, count int, reason string) {
 		if ecsServiceTaskProtected(task) {
 			continue
 		}
-		if _, ok := stopECSTask(task.TaskID(), reason, "ServiceSchedulerInitiated"); ok {
+		if _, ok := stopECSTask(task.TaskID(), reason(task), "ServiceSchedulerInitiated"); ok {
 			count--
 		}
 	}
