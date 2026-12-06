@@ -120,6 +120,7 @@ func handleRestoreContainer(w http.ResponseWriter, r *http.Request, account, con
 	c.RetentionDays = 0
 	blobContainersData.Put(liveKey, c)
 	blobMoveContainerContents(account, blobDeletedContainerLabel(name, version), container)
+	upsertBlobContainerARMProjection(c)
 	w.Header().Set("ETag", c.ETag)
 	w.Header().Set("Last-Modified", c.Created)
 	w.WriteHeader(http.StatusCreated)
@@ -162,6 +163,8 @@ func handleRenameContainer(w http.ResponseWriter, r *http.Request, account, cont
 	src.Lease = BlobLease{}
 	blobContainersData.Put(dstKey, src)
 	blobMoveContainerContents(account, source, container)
+	deleteBlobContainerARMProjection(account, source)
+	upsertBlobContainerARMProjection(src)
 
 	w.Header().Set("ETag", src.ETag)
 	w.Header().Set("Last-Modified", src.Created)

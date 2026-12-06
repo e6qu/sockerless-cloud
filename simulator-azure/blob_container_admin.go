@@ -32,6 +32,7 @@ func handleSetContainerMetadata(w http.ResponseWriter, r *http.Request, account,
 	c.Created = blobNowHTTP()
 	c.ETag = `"` + sim.NewUUID() + `"`
 	blobContainersData.Put(key, c)
+	upsertBlobContainerARMProjection(c)
 	w.Header().Set("ETag", c.ETag)
 	w.Header().Set("Last-Modified", c.Created)
 	w.WriteHeader(http.StatusOK)
@@ -125,6 +126,7 @@ func handleSetContainerAccessPolicy(w http.ResponseWriter, r *http.Request, acco
 	c.Created = blobNowHTTP()
 	c.ETag = `"` + sim.NewUUID() + `"`
 	blobContainersData.Put(key, c)
+	upsertBlobContainerARMProjection(c)
 	w.Header().Set("ETag", c.ETag)
 	w.Header().Set("Last-Modified", c.Created)
 	w.WriteHeader(http.StatusOK)

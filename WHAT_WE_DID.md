@@ -97,6 +97,18 @@ KMS version destruction settled lazily when a read happened to look.
   restores; a write over a soft-deleted blob of another type deletes its
   soft-deleted data permanently (`storage-blob-soft-delete.md.gz`). Neither
   applies in a hierarchical namespace or with blob versioning on.
+- **One container, one share, on both planes.** A container or share
+  created, changed, restored or deleted on the data plane is the same
+  resource through Azure Resource Manager, and an ARM update reaches the data
+  plane. The ARM lists serve `$filter`, `$maxpagesize` with a `$skiptoken`
+  `nextLink`, and the soft-deleted containers (`$include=deleted`) and shares
+  (`$expand=deleted`) from the data plane's own records, with `version`,
+  `deletedTime` and `remainingRetentionDays`; `$expand=snapshots` lists share
+  snapshots by `snapshotTime`, a share create under it takes one, and
+  `x-ms-snapshot` reads or deletes one. FileShares_Restore and
+  BlobContainers_Lease run the data plane's own Restore Share and lease
+  engine, and an ARM container read takes its lease state from the data plane
+  at read time, since a lease expires on its own clock.
 - **Coordinates in the environment.** Python reads `no_proxy` before
   `NO_PROXY`, so a gcloud command routed to a regional host through
   `HTTP_PROXY` clears both, or an inherited `no_proxy` naming loopback sends

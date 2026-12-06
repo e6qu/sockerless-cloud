@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -737,7 +739,9 @@ func handleStorageContainerUpdate(w http.ResponseWriter, r *http.Request) {
 		stored.Properties.LastModifiedTime = storageNow()
 	})
 	updated, _ := azBlobContainers.Get(c.ID)
-	sim.WriteJSON(w, http.StatusOK, updated)
+	account := sim.PathParam(r, "accountName")
+	mirrorARMContainerUpdateToBlobPlane(account, c.Name, req.Properties.PublicAccess, req.Properties.Metadata)
+	sim.WriteJSON(w, http.StatusOK, armContainerLeaseNow(account, updated, time.Now()))
 }
 
 func handleStorageContainerSetLegalHold(w http.ResponseWriter, r *http.Request) {
@@ -778,35 +782,70 @@ func handleStorageContainerClearLegalHold(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// handleStorageContainerLease is BlobContainers_Lease: the Blob data plane's
+// Lease Container through the resource provider, on the same lease.
 func handleStorageContainerLease(w http.ResponseWriter, r *http.Request) {
 	c, ok := requireBlobContainer(w, r)
 	if !ok {
 		return
 	}
-	var req struct {
+	var body struct {
 		Action          string `json:"action"`
-		ProposedLeaseID string `json:"proposedLeaseId"`
 		LeaseID         string `json:"leaseId"`
+		BreakPeriod     *int32 `json:"breakPeriod"`
+		LeaseDuration   *int32 `json:"leaseDuration"`
+		ProposedLeaseID string `json:"proposedLeaseId"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
+	if err := sim.ReadJSON(r, &body); err != nil {
 		AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	resp := map[string]any{}
-	switch req.Action {
-	case "Break":
-		resp["leaseTimeSeconds"] = "0"
-	default:
-		leaseID := req.ProposedLeaseID
-		if leaseID == "" {
-			leaseID = req.LeaseID
-		}
-		if leaseID == "" {
-			leaseID = sim.NewUUID()
-		}
-		resp["leaseId"] = leaseID
+	req := blobLeaseActionRequest{
+		action:     strings.ToLower(body.Action),
+		leaseID:    body.LeaseID,
+		proposedID: body.ProposedLeaseID,
 	}
-	_ = c
+	switch req.action {
+	case "acquire", "renew", "change", "release", "break":
+	default:
+		AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The lease action %q is not valid.", body.Action)
+		return
+	}
+	if d := body.LeaseDuration; d != nil {
+		if *d != -1 && (*d < 15 || *d > 60) {
+			AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The leaseDuration %d is not -1 or 15 to 60 seconds.", *d)
+			return
+		}
+		req.duration, req.hasDuration, req.durationRaw = *d, true, strconv.Itoa(int(*d))
+	}
+	if p := body.BreakPeriod; p != nil {
+		if *p < 0 || *p > 60 {
+			AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The breakPeriod %d is not 0 to 60 seconds.", *p)
+			return
+		}
+		req.breakPeriod, req.hasBreakPer, req.breakPeriodRw = *p, true, strconv.Itoa(int(*p))
+	}
+	account := sim.PathParam(r, "accountName")
+	key := blobContainerKey(account, c.Name)
+	data, ok := blobContainersData.Get(key)
+	if !ok {
+		AzureErrorf(w, "ContainerNotFound", http.StatusNotFound, "The specified container %q was not found.", c.Name)
+		return
+	}
+	refuse := func(code, message string, status int) { AzureError(w, code, message, status) }
+	next, _, headers, ok := applyBlobLeaseAction(refuse, req, data.Lease, "container")
+	if !ok {
+		return
+	}
+	data.Lease = next
+	blobContainersData.Put(key, data)
+	resp := map[string]any{}
+	if id := headers["x-ms-lease-id"]; id != "" {
+		resp["leaseId"] = id
+	}
+	if seconds, ok := headers["x-ms-lease-time"]; ok {
+		resp["leaseTimeSeconds"] = seconds
+	}
 	sim.WriteJSON(w, http.StatusOK, resp)
 }
 
@@ -999,13 +1038,45 @@ func handleStorageFileShareUpdate(w http.ResponseWriter, r *http.Request) {
 		stored.Properties.LastModifiedTime = storageNow()
 	})
 	updated, _ := azFileShares.Get(share.ID)
+	if err := upsertFileShareDataPlaneProjection(sim.PathParam(r, "accountName"), updated.Name, updated.Properties.ShareQuota, updated.Properties.Metadata); err != nil {
+		AzureError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
 	sim.WriteJSON(w, http.StatusOK, updated)
 }
 
+// writeARMFilesRefusal answers err through the resource provider.
+func writeARMFilesRefusal(w http.ResponseWriter, err error) {
+	var refusal *filesRefusal
+	if errors.As(err, &refusal) {
+		AzureError(w, refusal.code, refusal.message, refusal.status)
+		return
+	}
+	AzureError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+}
+
+// handleStorageFileShareRestore is FileShares_Restore: Restore Share through the
+// resource provider, putting the deleted share the body names back under the
+// path's share name.
 func handleStorageFileShareRestore(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireFileShare(w, r); !ok {
-		// Restore can target a soft-deleted share; treat the named share as the
-		// restore subject and succeed when the live share exists.
+	if _, _, ok := requireStorageAccount(w, r); !ok {
+		return
+	}
+	var req struct {
+		DeletedShareName    string `json:"deletedShareName"`
+		DeletedShareVersion string `json:"deletedShareVersion"`
+	}
+	if err := sim.ReadJSON(r, &req); err != nil {
+		AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if req.DeletedShareName == "" || req.DeletedShareVersion == "" {
+		AzureError(w, "InvalidRequestContent", "The request body must name deletedShareName and deletedShareVersion.", http.StatusBadRequest)
+		return
+	}
+	account := sim.PathParam(r, "accountName")
+	if _, err := filesRestoreShare(account, sim.PathParam(r, "shareName"), req.DeletedShareName, req.DeletedShareVersion); err != nil {
+		writeARMFilesRefusal(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusOK)

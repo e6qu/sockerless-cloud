@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"hash/fnv"
 	"io"
 	"net/http"
@@ -613,32 +614,38 @@ func handleFilesShareOperation(w http.ResponseWriter, r *http.Request, account, 
 // identifier, so a later read with `?sharesnapshot=` sees those bytes even
 // after the share itself has moved on.
 func handleFilesCreateShareSnapshot(w http.ResponseWriter, r *http.Request, account, share string) {
-	s, ok := fileShareData.Get(fileShareKey(account, share))
-	if !ok {
-		writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
+	entry, err := filesCreateShareSnapshot(account, share, collectMetadata(r))
+	if err != nil {
+		writeFilesRefusal(w, err)
 		return
 	}
+	w.Header().Set("x-ms-snapshot", entry.Snapshot)
+	w.Header().Set("ETag", entry.ETag)
+	w.Header().Set("Last-Modified", entry.Created)
+	w.WriteHeader(http.StatusCreated)
+}
+
+// filesCreateShareSnapshot is Snapshot Share: a read-only copy of the share's
+// files now, carrying metadata or, with none given, the share's own.
+func filesCreateShareSnapshot(account, share string, metadata map[string]string) (FileShareSnapshotData, error) {
+	s, ok := fileShareData.Get(fileShareKey(account, share))
+	if !ok {
+		return FileShareSnapshotData{}, &filesRefusal{"ShareNotFound", "The specified share does not exist.", http.StatusNotFound}
+	}
 	if !isStoragePathSegment(account) || !isStoragePathSegment(share) {
-		writeStorageError(w, "InvalidResourceName",
-			"The specified resource name contains invalid characters.", http.StatusBadRequest)
-		return
+		return FileShareSnapshotData{}, &filesRefusal{"InvalidResourceName", "The specified resource name contains invalid characters.", http.StatusBadRequest}
 	}
 	snapshot := time.Now().UTC().Format("2006-01-02T15:04:05.0000000Z")
 	dir := fileShareSnapshotHostDir(account, share, snapshot)
 	if _, err := os.Stat(dir); err == nil {
-		writeStorageError(w, "ShareSnapshotInProgress",
-			"A previous snapshot operation for the specified share is in progress.", http.StatusConflict)
-		return
+		return FileShareSnapshotData{}, &filesRefusal{"ShareSnapshotInProgress", "A previous snapshot operation for the specified share is in progress.", http.StatusConflict}
 	}
 	if err := os.MkdirAll(dir, 0o777); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
+		return FileShareSnapshotData{}, err
 	}
 	if err := filesCopyTree(FileShareHostDir(account, share), dir); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
+		return FileShareSnapshotData{}, err
 	}
-	metadata := collectMetadata(r)
 	if len(metadata) == 0 {
 		metadata = s.Metadata
 	}
@@ -650,10 +657,17 @@ func handleFilesCreateShareSnapshot(w http.ResponseWriter, r *http.Request, acco
 		ETag:     `"` + sim.NewUUID() + `"`,
 	}
 	fileShareSnapshots.Put(fileShareSnapshotKey(account, share, snapshot), entry)
-	w.Header().Set("x-ms-snapshot", snapshot)
-	w.Header().Set("ETag", entry.ETag)
-	w.Header().Set("Last-Modified", entry.Created)
-	w.WriteHeader(http.StatusCreated)
+	return entry, nil
+}
+
+// writeFilesRefusal answers err on the Files data plane.
+func writeFilesRefusal(w http.ResponseWriter, err error) {
+	var refusal *filesRefusal
+	if errors.As(err, &refusal) {
+		writeStorageError(w, refusal.code, refusal.message, refusal.status)
+		return
+	}
+	writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
 }
 
 // handleFilesSetShareProperties is Set Share Properties: the quota, access tier
@@ -862,24 +876,42 @@ func handleFilesRestoreShare(w http.ResponseWriter, r *http.Request, account, sh
 			http.StatusBadRequest)
 		return
 	}
-	deleted, ok := fileDeletedShares.Get(fileDeletedShareKey(account, name, version))
-	if !ok {
-		writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
+	restored, err := filesRestoreShare(account, share, name, version)
+	if err != nil {
+		writeFilesRefusal(w, err)
 		return
 	}
+	w.Header().Set("ETag", restored.ETag)
+	w.Header().Set("Last-Modified", restored.Created)
+	w.Header().Set("x-ms-share-quota", strconv.Itoa(restored.Quota))
+	w.WriteHeader(http.StatusCreated)
+}
+
+// filesRefusal is a Files request the service refuses, in the code both the
+// data plane and the resource provider answer with.
+type filesRefusal struct {
+	code, message string
+	status        int
+}
+
+func (e *filesRefusal) Error() string { return e.message }
+
+// filesRestoreShare puts the soft-deleted share name at version back as share,
+// with its contents, quota, metadata and stored access policies.
+func filesRestoreShare(account, share, name, version string) (FileShareData, error) {
+	deleted, ok := fileDeletedShares.Get(fileDeletedShareKey(account, name, version))
+	if !ok {
+		return FileShareData{}, &filesRefusal{"ShareNotFound", "The specified share does not exist.", http.StatusNotFound}
+	}
 	if _, ok := fileShareData.Get(fileShareKey(account, share)); ok {
-		writeStorageError(w, "ShareAlreadyExists",
-			"The specified share already exists.", http.StatusConflict)
-		return
+		return FileShareData{}, &filesRefusal{"ShareAlreadyExists", "The specified share already exists.", http.StatusConflict}
 	}
 	target := FileShareHostDir(account, share)
 	if err := os.RemoveAll(target); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
+		return FileShareData{}, err
 	}
 	if err := os.Rename(fileDeletedShareHostDir(account, name, version), target); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
+		return FileShareData{}, err
 	}
 	restored := FileShareData{
 		Account: account, Name: share,
@@ -893,10 +925,7 @@ func handleFilesRestoreShare(w http.ResponseWriter, r *http.Request, account, sh
 	fileDeletedShares.Delete(fileDeletedShareKey(account, name, version))
 	storageDeletions.Cancel(storageExpireShare + fileDeletedShareKey(account, name, version))
 	upsertFileShareARMProjection(account, share, restored.Quota, restored.Metadata)
-	w.Header().Set("ETag", restored.ETag)
-	w.Header().Set("Last-Modified", restored.Created)
-	w.Header().Set("x-ms-share-quota", strconv.Itoa(restored.Quota))
-	w.WriteHeader(http.StatusCreated)
+	return restored, nil
 }
 
 // ── Service level ───────────────────────────────────────────────────

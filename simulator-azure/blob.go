@@ -918,11 +918,6 @@ func mirrorARMContainerToBlobPlane(account, container, publicAccess string, meta
 	if _, ok := blobContainersData.Get(key); ok {
 		return
 	}
-	if publicAccess == "None" {
-		// The data plane spells "no public access" as an absent header, not as
-		// the Azure Resource Manager plane's "None" enum member.
-		publicAccess = ""
-	}
 	blobContainersData.Put(key, BlobContainerData{
 		Account:      account,
 		Name:         container,
@@ -930,7 +925,33 @@ func mirrorARMContainerToBlobPlane(account, container, publicAccess string, meta
 		ETag:         `"` + sim.NewUUID() + `"`,
 		Metadata:     metadata,
 		Version:      sim.NewUUID(),
-		PublicAccess: publicAccess,
+		PublicAccess: blobPublicAccessFromARM(publicAccess),
+	})
+}
+
+// blobPublicAccessFromARM spells the resource provider's PublicAccess enum as
+// the data plane's x-ms-blob-public-access value, which says "no public access"
+// by omitting the header.
+func blobPublicAccessFromARM(access string) string {
+	if strings.EqualFold(access, "None") {
+		return ""
+	}
+	return strings.ToLower(access)
+}
+
+// mirrorARMContainerUpdateToBlobPlane carries an ARM container update's access
+// level and metadata onto the data-plane container, as Set Container ACL and
+// Set Container Metadata would; an empty field leaves its value alone.
+func mirrorARMContainerUpdateToBlobPlane(account, container, publicAccess string, metadata map[string]string) {
+	blobContainersData.Update(blobContainerKey(account, container), func(c *BlobContainerData) {
+		if publicAccess != "" {
+			c.PublicAccess = blobPublicAccessFromARM(publicAccess)
+		}
+		if metadata != nil {
+			c.Metadata = metadata
+		}
+		c.Created = blobNowHTTP()
+		c.ETag = `"` + sim.NewUUID() + `"`
 	})
 }
 
@@ -960,6 +981,7 @@ func handleCreateContainer(w http.ResponseWriter, r *http.Request, account, cont
 		PublicAccess: r.Header.Get("x-ms-blob-public-access"),
 	}
 	blobContainersData.Put(key, c)
+	upsertBlobContainerARMProjection(c)
 	w.Header().Set("ETag", c.ETag)
 	w.Header().Set("Last-Modified", c.Created)
 	w.WriteHeader(http.StatusCreated)
@@ -986,6 +1008,7 @@ func handleDeleteContainer(w http.ResponseWriter, r *http.Request, account, cont
 // permanent.
 func blobDeleteContainer(account, container string, c BlobContainerData) {
 	blobContainersData.Delete(blobContainerKey(account, container))
+	deleteBlobContainerARMProjection(account, container)
 	if days, soft := blobContainerSoftDeleteDays(account); soft {
 		c.Deleted = true
 		c.DeletedTime = blobNowHTTP()

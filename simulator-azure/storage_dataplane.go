@@ -373,16 +373,10 @@ func handleFilesDeleteShare(w http.ResponseWriter, r *http.Request, account, sha
 		return
 	}
 	if snapshot := r.URL.Query().Get("sharesnapshot"); snapshot != "" {
-		snapKey := fileShareSnapshotKey(account, share, snapshot)
-		if _, ok := fileShareSnapshots.Get(snapKey); !ok {
-			writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
+		if err := filesDeleteShareSnapshot(account, share, snapshot); err != nil {
+			writeFilesRefusal(w, err)
 			return
 		}
-		if err := os.RemoveAll(fileShareSnapshotHostDir(account, share, snapshot)); err != nil {
-			writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-			return
-		}
-		fileShareSnapshots.Delete(snapKey)
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -395,6 +389,19 @@ func handleFilesDeleteShare(w http.ResponseWriter, r *http.Request, account, sha
 	}
 	deleteFileShareARMProjection(account, share)
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// filesDeleteShareSnapshot is Delete Share on one snapshot of the share.
+func filesDeleteShareSnapshot(account, share, snapshot string) error {
+	snapKey := fileShareSnapshotKey(account, share, snapshot)
+	if _, ok := fileShareSnapshots.Get(snapKey); !ok {
+		return &filesRefusal{"ShareNotFound", "The specified share does not exist.", http.StatusNotFound}
+	}
+	if err := os.RemoveAll(fileShareSnapshotHostDir(account, share, snapshot)); err != nil {
+		return err
+	}
+	fileShareSnapshots.Delete(snapKey)
+	return nil
 }
 
 func handleFilesGetShareProperties(w http.ResponseWriter, r *http.Request, account, share string) {

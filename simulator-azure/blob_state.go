@@ -483,10 +483,18 @@ func parseBlobLeaseRequest(w http.ResponseWriter, r *http.Request) (blobLeaseAct
 	return req, true
 }
 
+// storageRefuse answers a refused storage request in its surface's error
+// shape: the data plane's XML document or the resource provider's JSON.
+type storageRefuse func(code, message string, status int)
+
+func storageDataPlaneRefuse(w http.ResponseWriter) storageRefuse {
+	return func(code, message string, status int) { writeStorageError(w, code, message, status) }
+}
+
 // applyBlobLeaseAction runs one lease verb against the current lease and returns
-// the new lease plus the response status and headers. It writes the error and
-// returns ok=false when the verb is illegal in the current state.
-func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur BlobLease, resource string) (next BlobLease, status int, headers map[string]string, ok bool) {
+// the new lease plus the response status and headers. It refuses and returns
+// ok=false when the verb is illegal in the current state.
+func applyBlobLeaseAction(refuse storageRefuse, req blobLeaseActionRequest, cur BlobLease, resource string) (next BlobLease, status int, headers map[string]string, ok bool) {
 	now := time.Now()
 	state := blobLeaseState(cur, now)
 	headers = map[string]string{}
@@ -494,7 +502,7 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 	switch req.action {
 	case "acquire":
 		if !req.hasDuration {
-			writeStorageError(w, "MissingRequiredHeader",
+			refuse("MissingRequiredHeader",
 				"An HTTP header that's mandatory for this request is not specified: x-ms-lease-duration.",
 				http.StatusBadRequest)
 			return cur, 0, nil, false
@@ -504,12 +512,12 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 			// Re-acquiring with the same proposed ID is idempotent; any other
 			// acquisition conflicts with the live lease.
 			if req.proposedID == "" || !strings.EqualFold(req.proposedID, cur.ID) {
-				writeStorageError(w, "LeaseAlreadyPresent",
+				refuse("LeaseAlreadyPresent",
 					"There is already a lease present.", http.StatusConflict)
 				return cur, 0, nil, false
 			}
 		case blobLeaseStateBreaking:
-			writeStorageError(w, "LeaseIsBreakingAndCannotBeAcquired",
+			refuse("LeaseIsBreakingAndCannotBeAcquired",
 				"There is currently a pending break operation and the lease cannot be acquired until it is broken.",
 				http.StatusConflict)
 			return cur, 0, nil, false
@@ -527,13 +535,13 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 
 	case "renew":
 		if state == blobLeaseStateBroken {
-			writeStorageError(w, "LeaseIsBrokenAndCannotBeRenewed",
+			refuse("LeaseIsBrokenAndCannotBeRenewed",
 				"The lease ID matched, but the lease has been broken explicitly and cannot be renewed.",
 				http.StatusConflict)
 			return cur, 0, nil, false
 		}
 		if cur.ID == "" || !strings.EqualFold(req.leaseID, cur.ID) {
-			writeStorageError(w, "LeaseIdMismatchWithLeaseOperation",
+			refuse("LeaseIdMismatchWithLeaseOperation",
 				"The lease ID specified did not match the lease ID for the "+resource+".",
 				http.StatusConflict)
 			return cur, 0, nil, false
@@ -549,19 +557,19 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 
 	case "change":
 		if cur.ID == "" || !strings.EqualFold(req.leaseID, cur.ID) {
-			writeStorageError(w, "LeaseIdMismatchWithLeaseOperation",
+			refuse("LeaseIdMismatchWithLeaseOperation",
 				"The lease ID specified did not match the lease ID for the "+resource+".",
 				http.StatusConflict)
 			return cur, 0, nil, false
 		}
 		if state == blobLeaseStateBreaking {
-			writeStorageError(w, "LeaseIsBreakingAndCannotBeChanged",
+			refuse("LeaseIsBreakingAndCannotBeChanged",
 				"The lease ID matched, but the lease is currently in breaking state and cannot be changed.",
 				http.StatusConflict)
 			return cur, 0, nil, false
 		}
 		if req.proposedID == "" {
-			writeStorageError(w, "MissingRequiredHeader",
+			refuse("MissingRequiredHeader",
 				"An HTTP header that's mandatory for this request is not specified: x-ms-proposed-lease-id.",
 				http.StatusBadRequest)
 			return cur, 0, nil, false
@@ -573,7 +581,7 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 
 	case "release":
 		if cur.ID == "" || !strings.EqualFold(req.leaseID, cur.ID) {
-			writeStorageError(w, "LeaseIdMismatchWithLeaseOperation",
+			refuse("LeaseIdMismatchWithLeaseOperation",
 				"The lease ID specified did not match the lease ID for the "+resource+".",
 				http.StatusConflict)
 			return cur, 0, nil, false
@@ -582,7 +590,7 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 
 	case "break":
 		if state == blobLeaseStateAvailable {
-			writeStorageError(w, "LeaseNotPresentWith"+blobLeaseResourceSuffix(resource)+"Operation",
+			refuse("LeaseNotPresentWith"+blobLeaseResourceSuffix(resource)+"Operation",
 				"There is currently no lease on the "+resource+".", http.StatusConflict)
 			return cur, 0, nil, false
 		}
@@ -612,7 +620,7 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 		headers["x-ms-lease-time"] = strconv.Itoa(int(remaining))
 		return next, http.StatusAccepted, headers, true
 	}
-	writeStorageError(w, "InvalidHeaderValue",
+	refuse("InvalidHeaderValue",
 		"The value for one of the HTTP headers is not in the correct format: x-ms-lease-action.",
 		http.StatusBadRequest)
 	return cur, 0, nil, false
