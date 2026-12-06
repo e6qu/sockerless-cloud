@@ -65,9 +65,7 @@ func handleS3PostObjectDispatch(w http.ResponseWriter, r *http.Request) {
 		handleS3PostBucketDispatch(w, r)
 		return
 	}
-	bucket := sim.PathParam(r, "bucket")
-	if _, ok := s3Buckets_.Get(bucket); !ok {
-		http.NotFound(w, r)
+	if s3RefuseUnknownBucket(w, r) {
 		return
 	}
 	q := r.URL.Query()
@@ -115,9 +113,7 @@ func handleS3PutObjectDispatch(w http.ResponseWriter, r *http.Request) {
 		handleS3PutBucketDispatch(w, r)
 		return
 	}
-	bucket := sim.PathParam(r, "bucket")
-	if _, ok := s3Buckets_.Get(bucket); !ok {
-		http.NotFound(w, r)
+	if s3RefuseUnknownBucket(w, r) {
 		return
 	}
 	q := r.URL.Query()
@@ -165,9 +161,7 @@ func handleS3GetOrHeadObjectDispatch(w http.ResponseWriter, r *http.Request) {
 		handleS3GetOrHeadBucket(w, r)
 		return
 	}
-	bucket := sim.PathParam(r, "bucket")
-	if _, ok := s3Buckets_.Get(bucket); !ok {
-		http.NotFound(w, r)
+	if s3RefuseUnknownBucket(w, r) {
 		return
 	}
 	q := r.URL.Query()
@@ -204,9 +198,7 @@ func handleS3DeleteObjectDispatch(w http.ResponseWriter, r *http.Request) {
 		handleS3DeleteBucketDispatch(w, r)
 		return
 	}
-	bucket := sim.PathParam(r, "bucket")
-	if _, ok := s3Buckets_.Get(bucket); !ok {
-		http.NotFound(w, r)
+	if s3RefuseUnknownBucket(w, r) {
 		return
 	}
 	q := r.URL.Query()
@@ -948,4 +940,21 @@ func handleS3MultiObjectDelete(w http.ResponseWriter, r *http.Request) {
 		out.Deleted = append(out.Deleted, entry)
 	}
 	WriteXML(w, http.StatusOK, out)
+}
+
+// s3RefuseUnknownBucket answers a request on an object of a bucket that does
+// not exist. The object routes are the greediest on the shared mux and also
+// catch other services' unrouted paths, so only a request signed for Amazon
+// S3 gets S3's NoSuchBucket; any other gets the mux's 404.
+func s3RefuseUnknownBucket(w http.ResponseWriter, r *http.Request) bool {
+	bucket := sim.PathParam(r, "bucket")
+	if _, ok := s3Buckets_.Get(bucket); ok {
+		return false
+	}
+	if awsRequestSigningName(r) == "s3" {
+		S3ErrorXML(w, "NoSuchBucket", "The specified bucket does not exist", bucket, sim.RequestID(r.Context()), http.StatusNotFound)
+		return true
+	}
+	http.NotFound(w, r)
+	return true
 }

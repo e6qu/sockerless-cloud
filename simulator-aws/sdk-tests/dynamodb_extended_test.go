@@ -122,8 +122,9 @@ func TestDDB_RestoreToPointInTime(t *testing.T) {
 	target := "ddb-pitr-restored"
 	t.Cleanup(func() { _, _ = c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(target)}) })
 	out, err := c.RestoreTableToPointInTime(ctx, &dynamodb.RestoreTableToPointInTimeInput{
-		SourceTableName: aws.String(table),
-		TargetTableName: aws.String(target),
+		SourceTableName:         aws.String(table),
+		TargetTableName:         aws.String(target),
+		UseLatestRestorableTime: aws.Bool(true),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, out.TableDescription)
@@ -352,63 +353,6 @@ func ddbKinesisChange(t *testing.T, data []byte) ddbKinesisRecord {
 	var record ddbKinesisRecord
 	require.NoError(t, json.Unmarshal(data, &record))
 	return record
-}
-
-func TestDDB_ExportImport(t *testing.T) {
-	t.Parallel()
-	c := ddbClient()
-	table := "ddb-export"
-	arn := ddbMakeTable(t, c, table)
-
-	ex, err := c.ExportTableToPointInTime(ctx, &dynamodb.ExportTableToPointInTimeInput{
-		TableArn: aws.String(arn),
-		S3Bucket: aws.String("my-export-bucket"),
-		S3Prefix: aws.String("exports/ddb"),
-	})
-	require.NoError(t, err)
-	require.NotNil(t, ex.ExportDescription)
-	exportArn := aws.ToString(ex.ExportDescription.ExportArn)
-	assert.Equal(t, ddbtypes.ExportStatusCompleted, ex.ExportDescription.ExportStatus)
-
-	de, err := c.DescribeExport(ctx, &dynamodb.DescribeExportInput{ExportArn: aws.String(exportArn)})
-	require.NoError(t, err)
-	assert.Equal(t, arn, aws.ToString(de.ExportDescription.TableArn))
-
-	le, err := c.ListExports(ctx, &dynamodb.ListExportsInput{TableArn: aws.String(arn)})
-	require.NoError(t, err)
-	require.NotEmpty(t, le.ExportSummaries)
-
-	importTable := "ddb-imported"
-	t.Cleanup(func() { _, _ = c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(importTable)}) })
-	im, err := c.ImportTable(ctx, &dynamodb.ImportTableInput{
-		InputFormat:    ddbtypes.InputFormatDynamodbJson,
-		S3BucketSource: &ddbtypes.S3BucketSource{S3Bucket: aws.String("my-import-bucket"), S3KeyPrefix: aws.String("imports/")},
-		TableCreationParameters: &ddbtypes.TableCreationParameters{
-			TableName: aws.String(importTable),
-			AttributeDefinitions: []ddbtypes.AttributeDefinition{
-				{AttributeName: aws.String("pk"), AttributeType: ddbtypes.ScalarAttributeTypeS},
-			},
-			KeySchema: []ddbtypes.KeySchemaElement{
-				{AttributeName: aws.String("pk"), KeyType: ddbtypes.KeyTypeHash},
-			},
-			BillingMode: ddbtypes.BillingModePayPerRequest,
-		},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, im.ImportTableDescription)
-	importArn := aws.ToString(im.ImportTableDescription.ImportArn)
-	importedTableArn := aws.ToString(im.ImportTableDescription.TableArn)
-
-	di, err := c.DescribeImport(ctx, &dynamodb.DescribeImportInput{ImportArn: aws.String(importArn)})
-	require.NoError(t, err)
-	assert.Equal(t, ddbtypes.ImportStatusCompleted, di.ImportTableDescription.ImportStatus)
-
-	li, err := c.ListImports(ctx, &dynamodb.ListImportsInput{TableArn: aws.String(importedTableArn)})
-	require.NoError(t, err)
-	require.NotEmpty(t, li.ImportSummaryList)
-
-	_, err = c.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: aws.String(importTable)})
-	require.NoError(t, err)
 }
 
 func TestDDB_ContributorInsights(t *testing.T) {

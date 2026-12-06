@@ -23,6 +23,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/codebuild v1.79.3
 	github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider v1.80.3
 	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.74.4
+	github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.48.3
 	github.com/aws/aws-sdk-go-v2/service/ec2 v1.352.0
 	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.1
 	github.com/aws/aws-sdk-go-v2/service/ecs v1.106.3
@@ -64,6 +65,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/klauspost/compress v1.20.5
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/crypto v0.60.0
@@ -80,7 +82,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.15 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.15 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.15 // indirect
-	github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.48.3 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.27 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/checksum v1.11.16 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.13.15 // indirect
@@ -96,7 +97,6 @@ require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jonboulle/clockwork v0.5.0 // indirect
-	github.com/klauspost/compress v1.20.1 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/russellhaering/goxmldsig v1.6.1 // indirect

@@ -199,16 +199,24 @@ func ddbStreamCapture(t DDBTable, key string, old map[string]any, hadOld bool, u
 		change.Previous = &old
 	}
 	ddbKinesisReplicate(t, change)
-	if !ddbStreamEnabled(t) {
+	settings, _ := ddbTableSettings.Get(t.TableName)
+	recovered, streamed := ddbPITREnabled(settings), ddbStreamEnabled(t)
+	if !recovered && !streamed {
 		return
 	}
 	ddbStreamMu.Lock()
 	defer ddbStreamMu.Unlock()
+	change.Seq = ddbStreamNextSequence()
+	if recovered {
+		ddbPITRChanges.Append(t.TableId, change)
+	}
+	if !streamed {
+		return
+	}
 	stream, ok := ddbStreams.Get(t.LatestStreamArn)
 	if !ok || stream.EndingSequence != 0 {
 		return
 	}
-	change.Seq = ddbStreamNextSequence()
 	ddbStreamChanges.Append(stream.StreamArn, change)
 	ddbStreamSignals.Announce(stream.StreamArn)
 }

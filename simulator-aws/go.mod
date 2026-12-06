@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/HugoSmits86/nativewebp v1.3.0
 	github.com/PaesslerAG/jsonpath v0.1.1
+	github.com/amazon-ion/ion-go v1.5.0
 	github.com/beevik/etree v1.8.1
 	github.com/cloudflare/circl v1.6.5
 	github.com/coreos/go-oidc/v3 v3.22.0
@@ -17,6 +18,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/jsonata-go/jsonata v0.0.0-20250709164031-599f35f32e5f
+	github.com/klauspost/compress v1.20.5
 	github.com/miekg/dns v1.1.74
 	github.com/moby/moby/api v1.57.0
 	github.com/moby/moby/client v0.6.3

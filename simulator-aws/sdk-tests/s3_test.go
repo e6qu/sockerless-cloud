@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -285,6 +287,38 @@ func TestS3_HeadBucket_NoSuchBucket_ErrorClassification(t *testing.T) {
 	var notFound *s3types.NotFound
 	assert.True(t, errors.As(err, &notFound),
 		"S3 NotFound (HeadBucket) must be classified by SDK errors.As; got %T: %v", err, err)
+}
+
+// TestS3_ObjectOperationsOnAMissingBucketAnswerNoSuchBucket expects every
+// object operation on a bucket that does not exist to answer NoSuchBucket.
+func TestS3_ObjectOperationsOnAMissingBucketAnswerNoSuchBucket(t *testing.T) {
+	t.Parallel()
+	client := s3Client()
+	bucket, key := aws.String("no-such-object-bucket"), aws.String("k")
+	calls := map[string]func() error{
+		"PutObject": func() error {
+			_, err := client.PutObject(ctx, &s3.PutObjectInput{Bucket: bucket, Key: key, Body: strings.NewReader("x")})
+			return err
+		},
+		"GetObject": func() error {
+			_, err := client.GetObject(ctx, &s3.GetObjectInput{Bucket: bucket, Key: key})
+			return err
+		},
+		"DeleteObject": func() error {
+			_, err := client.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: bucket, Key: key})
+			return err
+		},
+		"CreateMultipartUpload": func() error {
+			_, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: bucket, Key: key})
+			return err
+		},
+	}
+	for name, call := range calls {
+		var apiErr smithy.APIError
+		err := call()
+		require.True(t, errors.As(err, &apiErr), "%s: %v", name, err)
+		assert.Equal(t, "NoSuchBucket", apiErr.ErrorCode(), name)
+	}
 }
 
 // TestS3_BucketIsAddressedWithOrWithoutATrailingSlash expects "/{bucket}" and

@@ -222,7 +222,11 @@ Shared mechanisms, one package each:
   extraction policies take effect at ingestion; ingested events carry the
   data source their log group's tags name, and an AWS service writing to a
   log group as its own principal is held to the CloudWatch Logs resource
-  policies.
+  policies. DynamoDB point-in-time recovery keeps each table's item history
+  for its recovery period: tables restore to a time in the window, export
+  full or incrementally to Amazon S3 in DynamoDB JSON or Amazon Ion, and
+  import from Amazon S3 in DynamoDB JSON, Amazon Ion or CSV, each job running
+  the caller's own Amazon S3 calls.
 - **Google Cloud**: every method spelling across the 35 vendored Discovery
   documents, Cloud Tasks, Cloud Scheduler and Cloud Quotas among them, reaches a route that
   serves it or answers a declared 501; the gRPC door, Cloud Tasks

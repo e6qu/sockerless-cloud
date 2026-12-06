@@ -24,6 +24,40 @@ REST only.
   once per transport, and `TestCrossDoor_CloudTasks` writes through one door
   and reads through the other.
 
+## DynamoDB export and import move their data through Amazon S3
+
+`ExportTableToPointInTime` answered `COMPLETED` at once and wrote nothing to
+the bucket, `ImportTable` created an empty table, and point-in-time recovery
+was a flag that restored the table as it stood at the call.
+
+- **Point-in-time recovery keeps the table's history.** While it is enabled,
+  every item change the stream capture sees also goes to a per-table
+  `kvstore.ChangeLog` trimmed to `RecoveryPeriodInDays` (1 to 35). A table
+  at a time in the window is its items now with every later change undone,
+  which serves `RestoreTableToPointInTime` with `RestoreDateTime` or
+  `UseLatestRestorableTime`, a full export at a past `ExportTime`, and an
+  incremental export, which writes each item's net change over a period of
+  15 minutes to 24 hours. Deleting such a table keeps a `SYSTEM` backup
+  named `<table>$DeletedTableBackup`, and `ListBackups` filters by
+  `BackupType` and creation time.
+- **Export and import run as background jobs over the caller's own Amazon
+  S3 calls.** Each answers `IN_PROGRESS` and finishes in a job that resumes
+  after a restart. The job calls Amazon S3 through `awsCallResponse` as the
+  requester, so the bucket's policy, owner check and encryption settings
+  apply as they would to the caller, and an Amazon S3 refusal ends the job
+  `FAILED` with that error.
+- **The objects follow `ddb-export-output.md.gz` and the import pages.** An
+  export writes `_started`, a gzipped data file in DynamoDB JSON or Amazon
+  Ion, `manifest-files.json`, `manifest-summary.json` and their checksums
+  under `AWSDynamoDB/<export-id>/`; `ExportManifest` names the summary. An
+  import reads every object under the prefix, uncompressed, GZIP or ZSTD,
+  in DynamoDB JSON, Amazon Ion or CSV, creates the table `CREATING`, and
+  logs each item it refuses to the `/aws-dynamodb/imports` log group.
+  BUG-4039 holds the details no vendored page fixes.
+- **Amazon S3 answers `NoSuchBucket` on object routes.** An object request to
+  a bucket that did not exist fell through to the mux's plain-text 404; the
+  four object dispatchers answer the S3 error document first.
+
 ## DynamoDB Streams feeds AWS Lambda through its own API
 
 The simulator served no DynamoDB Streams API, so an AWS Lambda event source
@@ -50,8 +84,7 @@ mapping over a table's stream was stored and never polled.
   `dynamodb:*` on the stream ARN, which the authorizer reads from the
   iterator for `GetRecords`; CloudTrail records the calls from
   `dynamodbstreams.amazonaws.com`, `GetRecords` and `GetShardIterator` as
-  data events. BUG-4035 holds what no vendored page fixes, BUG-4036 the
-  DynamoDB export and import that still move no data.
+  data events. BUG-4035 holds what no vendored page fixes.
 - **Kinesis Data Streams for DynamoDB reads the same capture.** Every item
   change that reaches the stream log also goes to the table's ACTIVE
   Kinesis destination, with both images and `ApproximateCreationDateTime`

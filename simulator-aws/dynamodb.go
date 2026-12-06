@@ -55,6 +55,8 @@ type DDBTable struct {
 // DescribeTable response.
 type DDBTableSettings struct {
 	PITRStatus       string  `json:"pitrStatus,omitempty"`
+	PITREnabledAt    int64   `json:"pitrEnabledAt,omitempty"`
+	PITRRecoveryDays int     `json:"pitrRecoveryDays,omitempty"`
 	TTLStatus        string  `json:"ttlStatus,omitempty"`
 	TTLAttributeName string  `json:"ttlAttributeName,omitempty"`
 	Tags             []SMTag `json:"tags,omitempty"`
@@ -198,7 +200,7 @@ func registerDynamoDB(r *AWSRouter, srv *sim.Server, startBackgroundEvaluators b
 		"BatchGetItem", "BatchWriteItem", "TransactWriteItems", "TransactGetItems",
 		"ExecuteStatement", "ExecuteTransaction", "BatchExecuteStatement")
 	ddbTables = sim.MakeStore[DDBTable](srv.DB(), "ddb_tables")
-	ddbTableSettings = sim.MakeStore[DDBTableSettings](srv.DB(), "ddb_table_settings")
+	ddbTableSettings = sim.MakeCachedStore[DDBTableSettings](srv.DB(), "ddb_table_settings")
 	// Index queries, scans, the usage refresh and the TTL sweep read every item of
 	// a table, so serve items from memory and write through to SQLite: a SQLite
 	// read per item held the table lock long enough to stall writes.
@@ -266,35 +268,54 @@ func handleDDBUpdateContinuousBackups(w http.ResponseWriter, r *http.Request) {
 		TableName                        string `json:"TableName"`
 		PointInTimeRecoverySpecification struct {
 			PointInTimeRecoveryEnabled bool `json:"PointInTimeRecoveryEnabled"`
+			RecoveryPeriodInDays       *int `json:"RecoveryPeriodInDays"`
 		} `json:"PointInTimeRecoverySpecification"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	_, ok := ddbTables.Get(req.TableName)
-	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"Requested resource not found: Table: %s not found", req.TableName)
+	spec := req.PointInTimeRecoverySpecification
+	if days := spec.RecoveryPeriodInDays; days != nil && (*days < 1 || *days > ddbPITRMaxRecoveryDays) {
+		AWSErrorf(w, "ValidationException", http.StatusBadRequest,
+			"1 validation error detected: Value '%d' at 'pointInTimeRecoverySpecification.recoveryPeriodInDays' failed to satisfy constraint: Member must have value between 1 and %d",
+			*days, ddbPITRMaxRecoveryDays)
 		return
 	}
-	status := "DISABLED"
-	if req.PointInTimeRecoverySpecification.PointInTimeRecoveryEnabled {
-		status = "ENABLED"
+	t, ok := ddbTables.Get(req.TableName)
+	if !ok {
+		AWSErrorf(w, "TableNotFoundException", http.StatusBadRequest, "Table not found: %s", req.TableName)
+		return
 	}
+	now := time.Now().UTC()
 	ddbTableSettingsMu.Lock()
 	settings, _ := ddbTableSettings.Get(req.TableName)
-	settings.PITRStatus = status
+	switch {
+	case spec.PointInTimeRecoveryEnabled && !ddbPITREnabled(settings):
+		settings.PITRStatus = "ENABLED"
+		settings.PITREnabledAt = now.UnixMilli()
+	case !spec.PointInTimeRecoveryEnabled && ddbPITREnabled(settings):
+		settings.PITRStatus = "DISABLED"
+		settings.PITREnabledAt = 0
+		ddbPITRChanges.Drop(t.TableId + "/")
+	}
+	if spec.RecoveryPeriodInDays != nil {
+		settings.PITRRecoveryDays = *spec.RecoveryPeriodInDays
+	}
 	ddbTableSettings.Put(req.TableName, settings)
 	ddbTableSettingsMu.Unlock()
-	writeDDBJSON(w, http.StatusOK, map[string]any{
+	writeDDBJSON(w, http.StatusOK, ddbContinuousBackups(t, settings, now))
+}
+
+// ContinuousBackupsStatus is always ENABLED; PointInTimeRecoveryStatus says
+// whether the table can be restored to a point in time (ddb-pitr-how.md.gz).
+func ddbContinuousBackups(t DDBTable, settings DDBTableSettings, now time.Time) map[string]any {
+	return map[string]any{
 		"ContinuousBackupsDescription": map[string]any{
-			"ContinuousBackupsStatus": "ENABLED",
-			"PointInTimeRecoveryDescription": map[string]any{
-				"PointInTimeRecoveryStatus": status,
-			},
+			"ContinuousBackupsStatus":        "ENABLED",
+			"PointInTimeRecoveryDescription": ddbPITRDescription(t, settings, now),
 		},
-	})
+	}
 }
 
 func handleDDBUpdateTimeToLive(w http.ResponseWriter, r *http.Request) {
@@ -419,25 +440,13 @@ func handleDDBDescribeContinuousBackups(w http.ResponseWriter, r *http.Request) 
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	_, ok := ddbTables.Get(req.TableName)
+	t, ok := ddbTables.Get(req.TableName)
 	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"Requested resource not found: Table: %s not found", req.TableName)
+		AWSErrorf(w, "TableNotFoundException", http.StatusBadRequest, "Table not found: %s", req.TableName)
 		return
 	}
 	settings, _ := ddbTableSettings.Get(req.TableName)
-	pitr := settings.PITRStatus
-	if pitr == "" {
-		pitr = "DISABLED"
-	}
-	writeDDBJSON(w, http.StatusOK, map[string]any{
-		"ContinuousBackupsDescription": map[string]any{
-			"ContinuousBackupsStatus": "ENABLED",
-			"PointInTimeRecoveryDescription": map[string]any{
-				"PointInTimeRecoveryStatus": pitr,
-			},
-		},
-	})
+	writeDDBJSON(w, http.StatusOK, ddbContinuousBackups(t, settings, time.Now().UTC()))
 }
 
 func handleDDBDescribeTimeToLive(w http.ResponseWriter, r *http.Request) {
@@ -841,6 +850,11 @@ func handleDDBDeleteTable(w http.ResponseWriter, r *http.Request) {
 			"Requested resource not found: Table: %s not found", req.TableName)
 		return
 	}
+	settings, _ := ddbTableSettings.Get(req.TableName)
+	if ddbPITREnabled(settings) {
+		ddbPITRSystemBackup(t)
+	}
+	ddbPITRChanges.Drop(t.TableId + "/")
 	ddbTables.Delete(req.TableName)
 	if ddbStreamEnabled(t) {
 		ddbCloseStream(t.LatestStreamArn, time.Now())

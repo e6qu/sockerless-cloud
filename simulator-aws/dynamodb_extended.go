@@ -56,41 +56,6 @@ type DDBStreamDestination struct {
 	CreatedAt                            float64 `json:"CreatedAt"`
 }
 
-type DDBExport struct {
-	ExportArn    string  `json:"ExportArn"`
-	TableArn     string  `json:"TableArn"`
-	TableId      string  `json:"TableId"`
-	ExportStatus string  `json:"ExportStatus"`
-	ExportFormat string  `json:"ExportFormat"`
-	ExportType   string  `json:"ExportType"`
-	ExportTime   float64 `json:"ExportTime"`
-	StartTime    float64 `json:"StartTime"`
-	EndTime      float64 `json:"EndTime"`
-	S3Bucket     string  `json:"S3Bucket"`
-	S3Prefix     string  `json:"S3Prefix"`
-	ItemCount    int64   `json:"ItemCount"`
-	ClientToken  string  `json:"ClientToken"`
-}
-
-type DDBImport struct {
-	ImportArn          string              `json:"ImportArn"`
-	ImportStatus       string              `json:"ImportStatus"`
-	TableArn           string              `json:"TableArn"`
-	TableId            string              `json:"TableId"`
-	TableName          string              `json:"TableName"`
-	InputFormat        string              `json:"InputFormat"`
-	StartTime          float64             `json:"StartTime"`
-	EndTime            float64             `json:"EndTime"`
-	ImportedItemCount  int64               `json:"ImportedItemCount"`
-	ProcessedItemCount int64               `json:"ProcessedItemCount"`
-	S3Bucket           string              `json:"S3Bucket"`
-	S3KeyPrefix        string              `json:"S3KeyPrefix"`
-	ClientToken        string              `json:"ClientToken"`
-	KeySchema          []DDBKeySchemaEntry `json:"KeySchema"`
-	AttributeDefs      []DDBAttributeDef   `json:"AttributeDefs"`
-	BillingMode        string              `json:"BillingMode"`
-}
-
 type DDBContributorInsight struct {
 	TableName string  `json:"TableName"`
 	IndexName string  `json:"IndexName"`
@@ -118,6 +83,8 @@ func registerDynamoDBExtended(r *AWSRouter, srv *sim.Server) {
 	ddbImports = sim.MakeStore[DDBImport](srv.DB(), "ddb_imports")
 	ddbContribInsts = sim.MakeStore[DDBContributorInsight](srv.DB(), "ddb_contributor_insights")
 	ddbResourcePols = sim.MakeStore[IAMResourcePolicy](srv.DB(), "ddb_resource_policies")
+	registerDynamoDBPITR(srv)
+	ddbJobServer = srv
 
 	reg := func(target string, h http.HandlerFunc) {
 		op := strings.TrimPrefix(target, "DynamoDB_20120810.")
@@ -313,20 +280,37 @@ func handleDDBDeleteBackup(w http.ResponseWriter, r *http.Request) {
 
 func handleDDBListBackups(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		TableName               string `json:"TableName"`
-		ExclusiveStartBackupArn string `json:"ExclusiveStartBackupArn"`
-		Limit                   int    `json:"Limit"`
+		TableName               string  `json:"TableName"`
+		ExclusiveStartBackupArn string  `json:"ExclusiveStartBackupArn"`
+		Limit                   int     `json:"Limit"`
+		BackupType              string  `json:"BackupType"`
+		TimeRangeLowerBound     float64 `json:"TimeRangeLowerBound"`
+		TimeRangeUpperBound     float64 `json:"TimeRangeUpperBound"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
+	if req.BackupType == "" {
+		req.BackupType = "USER"
+	}
+	if name, _, ok := ddbTableByArn(req.TableName); ok {
+		req.TableName = name
+	}
 	all := ddbBackups.List()
 	filtered := all[:0:0]
 	for _, b := range all {
-		if req.TableName == "" || b.TableName == req.TableName {
-			filtered = append(filtered, b)
+		if req.TableName != "" && b.TableName != req.TableName {
+			continue
 		}
+		if req.BackupType != "ALL" && b.BackupType != req.BackupType {
+			continue
+		}
+		if b.BackupCreationTime < req.TimeRangeLowerBound ||
+			(req.TimeRangeUpperBound > 0 && b.BackupCreationTime >= req.TimeRangeUpperBound) {
+			continue
+		}
+		filtered = append(filtered, b)
 	}
 	sortBy(filtered, func(b DDBBackup) string { return b.BackupArn })
 
@@ -392,9 +376,11 @@ func handleDDBRestoreTableFromBackup(w http.ResponseWriter, r *http.Request) {
 
 func handleDDBRestoreTableToPointInTime(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SourceTableName string `json:"SourceTableName"`
-		SourceTableArn  string `json:"SourceTableArn"`
-		TargetTableName string `json:"TargetTableName"`
+		SourceTableName         string   `json:"SourceTableName"`
+		SourceTableArn          string   `json:"SourceTableArn"`
+		TargetTableName         string   `json:"TargetTableName"`
+		UseLatestRestorableTime bool     `json:"UseLatestRestorableTime"`
+		RestoreDateTime         *float64 `json:"RestoreDateTime"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
@@ -412,22 +398,36 @@ func handleDDBRestoreTableToPointInTime(w http.ResponseWriter, r *http.Request) 
 			"Source table not found: %s", srcName)
 		return
 	}
-	// The source must have point-in-time recovery enabled.
 	settings, _ := ddbTableSettings.Get(srcName)
-	if settings.PITRStatus != "ENABLED" {
-		AWSErrorf(w, "InvalidRestoreTimeException", http.StatusBadRequest,
-			"Point in time recovery is not enabled for table: %s", srcName)
+	earliest, latest, enabled := ddbPITRWindow(src, settings, time.Now().UTC())
+	if !enabled {
+		AWSErrorf(w, "PointInTimeRecoveryUnavailableException", http.StatusBadRequest,
+			"Point in time recovery is not enabled for table '%s'", srcName)
 		return
+	}
+	at := latest
+	if !req.UseLatestRestorableTime {
+		if req.RestoreDateTime == nil {
+			AWSError(w, "ValidationException", "Either RestoreDateTime or UseLatestRestorableTime must be specified", http.StatusBadRequest)
+			return
+		}
+		at = ddbTimeOfEpochSeconds(*req.RestoreDateTime)
+		if at.Before(earliest) || at.After(latest) {
+			AWSErrorf(w, "InvalidRestoreTimeException", http.StatusBadRequest,
+				"Restore time %s is outside the restorable window %s to %s",
+				at.Format(time.RFC3339), earliest.Format(time.RFC3339), latest.Format(time.RFC3339))
+			return
+		}
 	}
 	if _, exists := ddbTables.Get(req.TargetTableName); exists {
 		AWSErrorf(w, "TableAlreadyExistsException", http.StatusBadRequest,
 			"Table already exists: %s", req.TargetTableName)
 		return
 	}
+	items := ddbItemsAt(src, at)
 	t := ddbRecreateTable(req.TargetTableName, src.KeySchema, src.AttributeDefinitions,
 		src.GlobalSecondaryIndexes, src.LocalSecondaryIndexes, ddbBillingModeOf(src))
 	ddbTables.Put(req.TargetTableName, t)
-	items := ddbTableItemsSnapshot(srcName)
 	ddbRestoreItems(items, srcName, t)
 	writeDDBJSON(w, http.StatusOK, map[string]any{"TableDescription": t})
 }
@@ -1052,81 +1052,6 @@ func handleDDBUpdateKinesisStreaming(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func ddbExportDescription(e DDBExport) map[string]any {
-	d := map[string]any{
-		"ExportArn":      e.ExportArn,
-		"ExportStatus":   e.ExportStatus,
-		"ExportFormat":   e.ExportFormat,
-		"ExportType":     e.ExportType,
-		"TableArn":       e.TableArn,
-		"TableId":        e.TableId,
-		"StartTime":      e.StartTime,
-		"EndTime":        e.EndTime,
-		"S3Bucket":       e.S3Bucket,
-		"ItemCount":      e.ItemCount,
-		"ExportManifest": fmt.Sprintf("%s/manifest-summary.json", e.S3Prefix),
-	}
-	if e.ExportTime > 0 {
-		d["ExportTime"] = e.ExportTime
-	}
-	if e.S3Prefix != "" {
-		d["S3Prefix"] = e.S3Prefix
-	}
-	if e.ClientToken != "" {
-		d["ClientToken"] = e.ClientToken
-	}
-	return d
-}
-
-func handleDDBExportTableToPointInTime(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		TableArn     string  `json:"TableArn"`
-		S3Bucket     string  `json:"S3Bucket"`
-		S3Prefix     string  `json:"S3Prefix"`
-		ExportFormat string  `json:"ExportFormat"`
-		ExportType   string  `json:"ExportType"`
-		ExportTime   float64 `json:"ExportTime"`
-		ClientToken  string  `json:"ClientToken"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	name, t, ok := ddbTableByArn(req.TableArn)
-	if !ok {
-		AWSErrorf(w, "TableNotFoundException", http.StatusBadRequest,
-			"Table not found for ARN: %s", req.TableArn)
-		return
-	}
-	format := req.ExportFormat
-	if format == "" {
-		format = "DYNAMODB_JSON"
-	}
-	etype := req.ExportType
-	if etype == "" {
-		etype = "FULL_EXPORT"
-	}
-	now := float64(time.Now().Unix())
-	items := ddbTableItemsSnapshot(name)
-	e := DDBExport{
-		ExportArn:    ddbExportArn(t.TableArn, sim.NewUUID()),
-		TableArn:     t.TableArn,
-		TableId:      t.TableId,
-		ExportStatus: "COMPLETED",
-		ExportFormat: format,
-		ExportType:   etype,
-		ExportTime:   req.ExportTime,
-		StartTime:    now,
-		EndTime:      now,
-		S3Bucket:     req.S3Bucket,
-		S3Prefix:     req.S3Prefix,
-		ItemCount:    int64(len(items)),
-		ClientToken:  req.ClientToken,
-	}
-	ddbExports.Put(e.ExportArn, e)
-	writeDDBJSON(w, http.StatusOK, map[string]any{"ExportDescription": ddbExportDescription(e)})
-}
-
 func handleDDBDescribeExport(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ExportArn string `json:"ExportArn"`
@@ -1174,166 +1099,6 @@ func handleDDBListExports(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	out := map[string]any{"ExportSummaries": summaries}
-	if next != "" {
-		out["NextToken"] = next
-	}
-	writeDDBJSON(w, http.StatusOK, out)
-}
-
-func ddbImportDescription(im DDBImport) map[string]any {
-	keySchema := make([]map[string]any, 0, len(im.KeySchema))
-	for _, k := range im.KeySchema {
-		keySchema = append(keySchema, map[string]any{"AttributeName": k.AttributeName, "KeyType": k.KeyType})
-	}
-	attrDefs := make([]map[string]any, 0, len(im.AttributeDefs))
-	for _, a := range im.AttributeDefs {
-		attrDefs = append(attrDefs, map[string]any{"AttributeName": a.AttributeName, "AttributeType": a.AttributeType})
-	}
-	return map[string]any{
-		"ImportArn":          im.ImportArn,
-		"ImportStatus":       im.ImportStatus,
-		"TableArn":           im.TableArn,
-		"TableId":            im.TableId,
-		"InputFormat":        im.InputFormat,
-		"StartTime":          im.StartTime,
-		"EndTime":            im.EndTime,
-		"ImportedItemCount":  im.ImportedItemCount,
-		"ProcessedItemCount": im.ProcessedItemCount,
-		"ErrorCount":         0,
-		"S3BucketSource": map[string]any{
-			"S3Bucket":    im.S3Bucket,
-			"S3KeyPrefix": im.S3KeyPrefix,
-		},
-		"TableCreationParameters": map[string]any{
-			"TableName":            im.TableName,
-			"KeySchema":            keySchema,
-			"AttributeDefinitions": attrDefs,
-			"BillingMode":          im.BillingMode,
-		},
-		"ClientToken": im.ClientToken,
-	}
-}
-
-func handleDDBImportTable(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		InputFormat    string `json:"InputFormat"`
-		ClientToken    string `json:"ClientToken"`
-		S3BucketSource *struct {
-			S3Bucket    string `json:"S3Bucket"`
-			S3KeyPrefix string `json:"S3KeyPrefix"`
-		} `json:"S3BucketSource"`
-		TableCreationParameters *struct {
-			TableName            string              `json:"TableName"`
-			KeySchema            []DDBKeySchemaEntry `json:"KeySchema"`
-			AttributeDefinitions []DDBAttributeDef   `json:"AttributeDefinitions"`
-			BillingMode          string              `json:"BillingMode"`
-		} `json:"TableCreationParameters"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.TableCreationParameters == nil || req.TableCreationParameters.TableName == "" {
-		AWSError(w, "ValidationException", "TableCreationParameters.TableName is required", http.StatusBadRequest)
-		return
-	}
-	tcp := req.TableCreationParameters
-	if _, exists := ddbTables.Get(tcp.TableName); exists {
-		AWSErrorf(w, "ImportConflictException", http.StatusBadRequest,
-			"Table already exists: %s", tcp.TableName)
-		return
-	}
-	billing := tcp.BillingMode
-	if billing == "" {
-		billing = "PAY_PER_REQUEST"
-	}
-	// ImportTable creates the destination table. The import completes at once and
-	// reads nothing from the Amazon S3 source.
-	t := ddbRecreateTable(tcp.TableName, tcp.KeySchema, tcp.AttributeDefinitions, nil, nil, billing)
-	ddbTables.Put(tcp.TableName, t)
-
-	s3bucket, s3prefix := "", ""
-	if req.S3BucketSource != nil {
-		s3bucket = req.S3BucketSource.S3Bucket
-		s3prefix = req.S3BucketSource.S3KeyPrefix
-	}
-	now := float64(time.Now().Unix())
-	im := DDBImport{
-		ImportArn:          ddbImportArn(t.TableArn, sim.NewUUID()),
-		ImportStatus:       "COMPLETED",
-		TableArn:           t.TableArn,
-		TableId:            t.TableId,
-		TableName:          tcp.TableName,
-		InputFormat:        req.InputFormat,
-		StartTime:          now,
-		EndTime:            now,
-		ImportedItemCount:  0,
-		ProcessedItemCount: 0,
-		S3Bucket:           s3bucket,
-		S3KeyPrefix:        s3prefix,
-		ClientToken:        req.ClientToken,
-		KeySchema:          tcp.KeySchema,
-		AttributeDefs:      tcp.AttributeDefinitions,
-		BillingMode:        billing,
-	}
-	ddbImports.Put(im.ImportArn, im)
-	writeDDBJSON(w, http.StatusOK, map[string]any{"ImportTableDescription": ddbImportDescription(im)})
-}
-
-func handleDDBDescribeImport(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ImportArn string `json:"ImportArn"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	im, ok := ddbImports.Get(req.ImportArn)
-	if !ok {
-		AWSErrorf(w, "ImportNotFoundException", http.StatusBadRequest,
-			"Import not found: %s", req.ImportArn)
-		return
-	}
-	writeDDBJSON(w, http.StatusOK, map[string]any{"ImportTableDescription": ddbImportDescription(im)})
-}
-
-func handleDDBListImports(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		TableArn  string `json:"TableArn"`
-		PageSize  int    `json:"PageSize"`
-		NextToken string `json:"NextToken"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	all := ddbImports.List()
-	filtered := all[:0:0]
-	for _, im := range all {
-		if req.TableArn == "" || im.TableArn == req.TableArn {
-			filtered = append(filtered, im)
-		}
-	}
-	page, next, pageOK := awsKeyPage(w, ddbBadToken, filtered, func(it DDBImport) string { return it.ImportArn }, req.NextToken, req.PageSize, 0)
-	if !pageOK {
-		return
-	}
-	summaries := make([]map[string]any, 0, len(page))
-	for _, im := range page {
-		summaries = append(summaries, map[string]any{
-			"ImportArn":    im.ImportArn,
-			"ImportStatus": im.ImportStatus,
-			"TableArn":     im.TableArn,
-			"InputFormat":  im.InputFormat,
-			"StartTime":    im.StartTime,
-			"EndTime":      im.EndTime,
-			"S3BucketSource": map[string]any{
-				"S3Bucket":    im.S3Bucket,
-				"S3KeyPrefix": im.S3KeyPrefix,
-			},
-		})
-	}
-	out := map[string]any{"ImportSummaryList": summaries}
 	if next != "" {
 		out["NextToken"] = next
 	}
