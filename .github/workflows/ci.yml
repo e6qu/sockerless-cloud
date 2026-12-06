@@ -1581,6 +1581,11 @@ jobs:
             tf_timeout: 600s
             tf_run: TestTerraformResourceGroupDeleteTakesItsResources
             timeout_minutes: 12
+          - suite: azure key vault recover
+            cloud: azure
+            tf_timeout: 600s
+            tf_run: TestTerraformKeyVaultRecoversASoftDeletedVault
+            timeout_minutes: 12
           - suite: azure missing resource group
             cloud: azure
             tf_timeout: 600s

@@ -97,6 +97,13 @@ KMS version destruction settled lazily when a read happened to look.
   restores; a write over a soft-deleted blob of another type deletes its
   soft-deleted data permanently (`storage-blob-soft-delete.md.gz`). Neither
   applies in a hierarchical namespace or with blob versioning on.
+- **A deleted vault keeps its name.** A create over a soft-deleted Key
+  Vault's name is refused in the default mode, since the deleted vault still
+  holds its keys, secrets and certificates under that name; `createMode:
+  recover` brings the vault back as it stood when deleted, whatever the
+  request's other properties say (`az keyvault recover` sends a bare
+  standard SKU), and cancels its purge. A deleted vault reports its tags and
+  purge protection.
 - **A deleted share keeps all of its contents.** Under a share
   delete-retention policy, Delete Share files the share's snapshots,
   directory and file records and permissions under the deleted share's

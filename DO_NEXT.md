@@ -52,9 +52,9 @@
   resource provider operations that still answer without acting (BUG-4011).
 - **Key services.** Serve Managed HSM symmetric key operations (BUG-3999),
   the `aws-cn` partition for SM2 (BUG-3997), real multi-Region KMS replicas
-  (BUG-4001), and Key Vault's soft-delete rules: `createMode: recover`
-  (BUG-4002), purge protection (BUG-4004) and the vault properties that
-  cannot revert (BUG-4009); capture the refusals BUG-3998 lists.
+  (BUG-4001), and Key Vault's soft-delete rules: purge protection
+  (BUG-4004) and the vault properties that cannot revert (BUG-4009);
+  capture the refusals BUG-3998 lists.
 - **Azure.** Close the Azure service gaps the M2 work left in view: Event
   Grid's Azure Functions, Event Hubs and Hybrid Connections destinations
   (BUG-3535), the Functions host's other stacks (BUG-3237), Azure Compute

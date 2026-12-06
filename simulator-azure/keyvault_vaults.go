@@ -26,6 +26,31 @@ func registerKeyVaultVaults(srv *sim.Server, armBase string) {
 			return
 		}
 		resourceID := armResourceID(sub, rg, "Microsoft.KeyVault", "vaults", name)
+		createMode := req.Properties.CreateMode
+		req.Properties.CreateMode = ""
+		deleted, hasDeleted := kvDeletedVaultNamed(sub, name)
+		switch createMode {
+		case "recover":
+			if !hasDeleted {
+				AzureErrorf(w, "VaultNotFound", http.StatusNotFound, "The vault %q was not found.", name)
+				return
+			}
+			vault := kvRecoverDeletedVault(deleted, resourceID, req)
+			vault.Properties.VaultURI = azureKeyVaultEndpointURL(r, name)
+			sim.WriteJSON(w, http.StatusOK, vault)
+			return
+		case "", "default":
+			if hasDeleted {
+				AzureError(w, "ConflictError",
+					"A vault with the same name already exists in deleted state. You need to either recover or purge existing key vault. Follow this link https://go.microsoft.com/fwlink/?linkid=2149745 for more information on soft delete.",
+					http.StatusConflict)
+				return
+			}
+		default:
+			AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest,
+				"The createMode %q is not one of recover or default.", createMode)
+			return
+		}
 		if req.Properties.Sku == nil {
 			req.Properties.Sku = &KeyVaultSku{Family: "A", Name: "standard"}
 		}
@@ -52,7 +77,6 @@ func registerKeyVaultVaults(srv *sim.Server, armBase string) {
 			Properties: req.Properties,
 		}
 		keyVaults.Put(resourceID, vault)
-		deleteDeletedVaultsFor(sub, name)
 		sim.WriteJSON(w, http.StatusOK, vault)
 	})
 
@@ -163,12 +187,15 @@ func registerKeyVaultVaults(srv *sim.Server, armBase string) {
 				Name: name,
 				Type: "Microsoft.KeyVault/deletedVaults",
 				Properties: DeletedKeyVaultProperties{
-					VaultID:            resourceID,
-					Location:           v.Location,
-					DeletionDate:       now.Format(time.RFC3339),
-					ScheduledPurgeDate: purgeAt.Format(time.RFC3339),
+					VaultID:                resourceID,
+					Location:               v.Location,
+					DeletionDate:           now.Format(time.RFC3339),
+					ScheduledPurgeDate:     purgeAt.Format(time.RFC3339),
+					Tags:                   v.Tags,
+					PurgeProtectionEnabled: v.Properties.EnablePurgeProtection,
 				},
 			})
+			deletedVaultStates.Put(deletedVaultID(sub, v.Location, name), v)
 		}
 		keyVaults.Delete(resourceID)
 		w.WriteHeader(http.StatusOK)
@@ -325,16 +352,41 @@ func deletedVaultID(sub, location, name string) string {
 	return armSubscriptionResourceID(sub, "Microsoft.KeyVault", "locations", location, "deletedVaults", name)
 }
 
-func deleteDeletedVaultsFor(sub, name string) {
-	if deletedVaults == nil {
-		return
-	}
+// kvDeletedVaultNamed finds the soft-deleted vault of name in the subscription,
+// whichever location it was deleted from: a vault name is unique across them.
+func kvDeletedVaultNamed(sub, name string) (DeletedKeyVault, bool) {
 	prefix := armSubscriptionResourceID(sub, "Microsoft.KeyVault", "locations") + "/"
-	for _, v := range deletedVaults.List() {
-		if strings.HasPrefix(v.ID, prefix) && v.Name == name {
-			deletedVaults.Delete(v.ID)
+	for _, row := range deletedVaults.ListPrefix(prefix) {
+		if strings.EqualFold(row.Item.Name, name) {
+			return row.Item, true
 		}
 	}
+	return DeletedKeyVault{}, false
+}
+
+// kvRecoverDeletedVault is `createMode: recover`: the soft-deleted vault comes
+// back as it stood when deleted, under resourceID, with the keys, secrets and
+// certificates it held, and its purge is cancelled. A vault an earlier build
+// deleted kept no state, and takes the request's properties.
+func kvRecoverDeletedVault(deleted DeletedKeyVault, resourceID string, req KeyVault) KeyVault {
+	vault, ok := deletedVaultStates.Get(deleted.ID)
+	if !ok {
+		vault = KeyVault{
+			Name:       deleted.Name,
+			Type:       "Microsoft.KeyVault/vaults",
+			Location:   deleted.Properties.Location,
+			Tags:       deleted.Properties.Tags,
+			Properties: req.Properties,
+		}
+		vault.Properties.EnablePurgeProtection = deleted.Properties.PurgeProtectionEnabled
+	}
+	vault.ID = resourceID
+	vault.Properties.ProvisioningState = "Succeeded"
+	deletedVaults.Delete(deleted.ID)
+	deletedVaultStates.Delete(deleted.ID)
+	kvCancelPurge(kvPurgeVault, deleted.ID)
+	keyVaults.Put(resourceID, vault)
+	return vault
 }
 
 func keyVaultResourceID(sub, rg, name string) string {

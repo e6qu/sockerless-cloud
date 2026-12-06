@@ -22,3 +22,7 @@ GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers
 POST /v1/$batch	unknown-field	$.responses[].body.error.innererror.innererror.line
 POST /v1/$batch	unknown-field	$.responses[].body.error.innererror.innererror.pos
 POST /v1/$batch	unknown-field	$.responses[].body.error.innererror.innererror.token
+
+# BUG-4012: Azure CLI's file-service-properties update adds an empty NfsSetting
+# the vendored 2024-01-01 ProtocolSettings lacks.
+PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}/fileServices/{FileServicesName}	unknown-field	$.properties.protocolSettings.nfs

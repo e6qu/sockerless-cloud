@@ -121,6 +121,7 @@ func kvSameInstant(rfc3339 string, due time.Time) bool {
 // certificates it held, unless a vault of its name lives again.
 func kvPurgeDeletedVault(v DeletedKeyVault) {
 	deletedVaults.Delete(v.ID)
+	deletedVaultStates.Delete(v.ID)
 	kvCancelPurge(kvPurgeVault, v.ID)
 	if _, live := keyVaultByName(v.Name); live {
 		return

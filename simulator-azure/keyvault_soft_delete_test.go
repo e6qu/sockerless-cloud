@@ -16,6 +16,7 @@ func resetKVSoftDeleteStores(t *testing.T) {
 	bg.Await()
 	keyVaults = sim.MakeStore[KeyVault](nil, "keyvaults")
 	deletedVaults = sim.MakeStore[DeletedKeyVault](nil, "keyvault_deleted_vaults")
+	deletedVaultStates = sim.MakeStore[KeyVault](nil, "keyvault_deleted_vault_states")
 	keyVaultData = sim.MakeStore[kvSecretStored](nil, "keyvault_secrets")
 	keyVaultKeys = sim.MakeStore[kvKeyStored](nil, "keyvault_keys")
 	keyVaultCertificates = sim.MakeStore[kvCertStored](nil, "keyvault_certificates")

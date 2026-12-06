@@ -42,10 +42,12 @@ type DeletedKeyVault struct {
 }
 
 type DeletedKeyVaultProperties struct {
-	VaultID            string `json:"vaultId"`
-	Location           string `json:"location"`
-	DeletionDate       string `json:"deletionDate"`
-	ScheduledPurgeDate string `json:"scheduledPurgeDate"`
+	VaultID                string            `json:"vaultId"`
+	Location               string            `json:"location"`
+	DeletionDate           string            `json:"deletionDate"`
+	ScheduledPurgeDate     string            `json:"scheduledPurgeDate"`
+	Tags                   map[string]string `json:"tags,omitempty"`
+	PurgeProtectionEnabled bool              `json:"purgeProtectionEnabled,omitempty"`
 }
 
 // KeyVaultProperties holds the per-vault settings.
@@ -64,6 +66,7 @@ type KeyVaultProperties struct {
 	NetworkAcls                  *KeyVaultNetworkAcls   `json:"networkAcls,omitempty"`
 	PublicNetworkAccess          string                 `json:"publicNetworkAccess,omitempty"`
 	ProvisioningState            string                 `json:"provisioningState,omitempty"`
+	CreateMode                   string                 `json:"createMode,omitempty"`
 }
 
 type KeyVaultSku struct {
@@ -144,15 +147,19 @@ func (a KeyVaultAttrs) inVault(vault string) KeyVaultAttrs {
 }
 
 var (
-	keyVaults        sim.Store[KeyVault]
-	deletedVaults    sim.Store[DeletedKeyVault]
-	keyVaultData     sim.Store[kvSecretStored] // key: <vault>/<secretName>
-	keyVaultPrivConn sim.Store[KeyVaultPrivateEndpointConnection]
+	keyVaults     sim.Store[KeyVault]
+	deletedVaults sim.Store[DeletedKeyVault]
+	// deletedVaultStates holds each soft-deleted vault as it stood when
+	// deleted, keyed like deletedVaults, for `createMode: recover`.
+	deletedVaultStates sim.Store[KeyVault]
+	keyVaultData       sim.Store[kvSecretStored] // key: <vault>/<secretName>
+	keyVaultPrivConn   sim.Store[KeyVaultPrivateEndpointConnection]
 )
 
 func registerKeyVault(srv *sim.Server) {
 	keyVaults = sim.MakeStore[KeyVault](srv.DB(), "keyvaults")
 	deletedVaults = sim.MakeStore[DeletedKeyVault](srv.DB(), "keyvault_deleted_vaults")
+	deletedVaultStates = sim.MakeStore[KeyVault](srv.DB(), "keyvault_deleted_vault_states")
 	keyVaultData = sim.MakeStore[kvSecretStored](srv.DB(), "keyvault_secrets")
 	keyVaultPrivConn = sim.MakeStore[KeyVaultPrivateEndpointConnection](srv.DB(), "keyvault_private_endpoint_connections")
 	keyVaultKeys = sim.MakeStore[kvKeyStored](srv.DB(), "keyvault_keys")
