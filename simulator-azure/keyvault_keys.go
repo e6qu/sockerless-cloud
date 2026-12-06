@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simkms"
 )
 
 // KeyVaultKey is a key stored at /keys/{name}. This is the persistence
@@ -253,6 +253,14 @@ func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name strin
 	}
 	body.Key["kid"] = id
 	privateKeyPEM := rsaPrivatePEMFromJWK(body.Key)
+	if kty, _ := body.Key["kty"].(string); (kty == "EC" || kty == "EC-HSM") && body.Key["d"] != nil {
+		pemText, err := kvECPrivatePEMFromJWK(body.Key)
+		if err != nil {
+			AzureError(w, "BadParameter", "invalid EC key: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		privateKeyPEM = pemText
+	}
 	publicKey := publicJWK(body.Key)
 	now := time.Now().Unix()
 	key := KeyVaultKey{
@@ -407,9 +415,10 @@ func handleKVDeleteKey(w http.ResponseWriter, r *http.Request, vault, name strin
 	}
 	now := time.Now().Unix()
 	rec.DeletedAt = now
-	rec.ScheduledPurgeAt = now + 90*24*60*60
+	rec.ScheduledPurgeAt = kvScheduledPurgeAt(vault, now)
 	rec.RecoveryID = buildKVURL(r, vault, "deletedkeys", name, "")
 	keyVaultKeys.Put(keyVaultKeyKey(vault, name), rec)
+	kvSchedulePurge(kvPurgeKey, keyVaultKeyKey(vault, name), rec.ScheduledPurgeAt)
 	sim.WriteJSON(w, http.StatusOK, deletedKeyBundle(rec))
 }
 
@@ -436,6 +445,7 @@ func handleKVPurgeDeletedKey(w http.ResponseWriter, r *http.Request, vault, name
 		return
 	}
 	keyVaultKeys.Delete(keyVaultKeyKey(vault, name))
+	kvCancelPurge(kvPurgeKey, keyVaultKeyKey(vault, name))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -514,7 +524,7 @@ func (e *kvKeyMaterialError) write(w http.ResponseWriter) {
 // and empty selects P-256.
 func generateKVKeyMaterial(kty string, keySize int, crv string) (map[string]any, string, *kvKeyMaterialError) {
 	jwk := map[string]any{"kty": kty}
-	privateKeyPEM := ""
+	var privateKeyPEM string
 	switch kty {
 	case "RSA", "RSA-HSM":
 		bits := keySize
@@ -530,10 +540,6 @@ func generateKVKeyMaterial(kty string, keySize int, crv string) (map[string]any,
 		jwk["e"] = base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.E)).Bytes())
 		privateKeyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}))
 	case "EC", "EC-HSM":
-		// Generate a real EC public key on the requested curve so
-		// JWK consumers (go-jose, crypto/ecdsa) can parse the
-		// resulting `x` / `y` / `crv` triple. The curve name is
-		// the JWK form (P-256 / P-384 / P-521); map to crypto/elliptic.
 		curveName := crv
 		if curveName == "" {
 			curveName = "P-256"
@@ -543,14 +549,19 @@ func generateKVKeyMaterial(kty string, keySize int, crv string) (map[string]any,
 			return nil, "", &kvKeyMaterialError{"InvalidRequest",
 				"unsupported curve: " + curveName, http.StatusBadRequest}
 		}
-		k, err := ecdsa.GenerateKey(curve, rand.Reader)
+		k, err := simkms.GenerateECKey(curve)
 		if err != nil {
 			return nil, "", &kvKeyMaterialError{"InternalServerError",
 				"failed to generate EC key: " + err.Error(), http.StatusInternalServerError}
 		}
-		jwk["crv"] = curveName
-		jwk["x"] = base64.RawURLEncoding.EncodeToString(k.X.Bytes())
-		jwk["y"] = base64.RawURLEncoding.EncodeToString(k.Y.Bytes())
+		if err := kvECPublicJWK(jwk, curveName, &k.PublicKey); err != nil {
+			return nil, "", &kvKeyMaterialError{"InternalServerError",
+				"failed to encode EC key: " + err.Error(), http.StatusInternalServerError}
+		}
+		if privateKeyPEM, err = kvECPrivatePEM(k); err != nil {
+			return nil, "", &kvKeyMaterialError{"InternalServerError",
+				"failed to encode EC key: " + err.Error(), http.StatusInternalServerError}
+		}
 	case "oct", "oct-HSM":
 		bits := keySize
 		if bits <= 0 {
@@ -584,6 +595,7 @@ func handleKVRecoverDeletedKey(w http.ResponseWriter, r *http.Request, vault, na
 	rec.ScheduledPurgeAt = 0
 	rec.RecoveryID = ""
 	keyVaultKeys.Put(key, rec)
+	kvCancelPurge(kvPurgeKey, key)
 	latest, ok := rec.latest()
 	if !ok {
 		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,

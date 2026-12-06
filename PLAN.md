@@ -100,7 +100,7 @@ change:
    whose event triggers are Eventarc on `sim/eventbus`. Closed BUG-3602;
    narrowed BUG-3603 to the sources whose services do not exist.
 
-The same pull request landed M3 items 1, 4 and 13 and most of M4 (marked
+The same pull request landed M3 items 1, 3, 4, 5 and 13 and most of M4 (marked
 below), and rebuilt the AWS, Google Cloud and Azure consoles on their real
 consoles' patterns.
 
@@ -128,8 +128,9 @@ consoles' patterns.
   these fixes is the first complete 3.x release.
   CI now builds every simulator for the four release platforms —
   `build-gates` the runner's, the `release platform build` jobs the other
-  three — and checks each Dockerfile's workspace. Release v3.9.0 passed
-  reconciliation with all 30 assets and three multi-architecture indexes.
+  three — and checks each Dockerfile's workspace. Releases v3.9.0 to
+  v3.9.3 passed reconciliation with all 30 assets and three
+  multi-architecture indexes.
 - **Remaining.** Create a GitHub App with contents, pull-requests and
   workflows permissions, install it on the repository, store its ID and
   private key as Actions secrets, and run release-please with its
@@ -159,11 +160,14 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    caller, and restart recovery as a hook (Azure fails, Google Cloud
    re-adopts). Unifies Google Cloud's `operations*.go` and Compute Engine's
    zone operations with Azure's `arm_lro.go` and `compute_vm_lro.go`.
-3. **Asymmetric cryptography in `sim/simkms`** (high, low–medium). RSA and EC
-   key generation, PSS, PKCS #1 v1.5 and ECDSA signing, OAEP and HMAC, written
-   separately in `simulator-aws/kms_crypto.go`, `simulator-gcp/cloudkms.go`
-   and `cloudkms_grpc.go`, and `simulator-azure/keyvault.go`, which does not
-   use `simkms` at all.
+3. **Asymmetric cryptography in `sim/simkms`** — *landed* (high, low–medium).
+   EC keys on P-256, P-384, P-521, secp256k1 and SM2 with their PKCS #8 and
+   SubjectPublicKeyInfo forms; ECDSA in DER or JWS r || s with optional low-S;
+   SM2DSA with its distinguishing ID and SM2PKE; RSA PSS, PKCS #1 v1.5 and
+   OAEP; Ed25519 and Ed25519ph; ECDH on every curve; ML-DSA and SLH-DSA.
+   AWS KMS, Cloud KMS and Azure Key Vault sign, verify, encrypt and agree
+   keys through it. Narrowed BUG-3793 and BUG-3810 to the external-μ and
+   HashSLH-DSA signers and the KEMs no library backs.
 4. **Probe runner and crash-loop back-off in `sim/replicas`** — *landed*
    with M2's front end (medium–high, low). Cloud Run's TCP, HTTP and gRPC
    probes and startup loop (`cloudrun_probes.go`) and Container Apps' await
@@ -172,11 +176,14 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    Container Apps replicas and Cloud Run worker pools. BUG-3311 and BUG-3539
    stay open on their own causes: no source confirms the back-off for Cloud
    Run, and a replica's containers share one network-namespace owner.
-5. **Time-bounded soft delete** (medium–high, medium). One settle-at-deadline
-   mechanism for Azure Key Vault, AWS KMS pending deletion, AWS Secrets
-   Manager recovery windows, Cloud Storage soft delete, Cloud KMS version
-   destruction, Blob and Files soft delete and the EC2 Recycle Bin.
-   *Closes:* BUG-3606.
+5. **Time-bounded soft delete** — *landed* as `sim/deadline` for Azure Key
+   Vault, AWS KMS pending deletion, AWS Secrets Manager recovery windows,
+   Cloud Storage soft delete and Cloud KMS version destruction, closing
+   BUG-3606 (medium–high, medium). A persisted queue of due times, one
+   `sim/bg` timer armed for the earliest, settles each record when its window
+   ends and re-arms from the store after a restart. Azure Blob, container and
+   Files soft delete expire on it too. The EC2 Recycle Bin joins it with the
+   Recycle Bin service (BUG-4005).
 6. **Build runner** (medium–high, high). The step pipeline, workspace,
    registry credentials, push and cleanup shared by AWS CodeBuild, Cloud
    Build and Azure Container Registry Tasks (`codebuild.go`, `cloudbuild.go`,

@@ -58,7 +58,13 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   schemas and Amazon Security Lake mappings CloudWatch Logs' `parseToOCSF`
   writes, and the CLDR 39 data and JDK 17 sources its `dateTimeConverter`
   formats with; `specs/SIM_SURFACE_TABLES/` holds the per-operation tables.
-  The CI workflow checks and captures specification drift per provider.
+  The CI workflow checks and captures specification drift per provider, and
+  the daily refresh re-vendors each drifted row through the fetcher its
+  origin names (`scripts/refresh-drifted-specs.sh`): AWS SDK models, the
+  Service Reference, user-guide pages on GitHub and on docs.aws.amazon.com,
+  the CloudWatch captures, the transformer sources, Kudu sources, and single
+  source files through `scripts/fetch-github-source.sh`. A refused GitHub
+  answer is an upstream the check could not read, never drift.
 - **No built artifacts in git.** The console `dist/` directories are
   ignored; the network sidecar, the node agent and Amazon RDS's
   `AWSAuthenticationPlugin` are built on the container engine from embedded
@@ -85,7 +91,7 @@ Shared mechanisms, one package each:
 | Runs and functions | `jobrun` (executions of N tasks with parallelism, retries, timeouts, cancellation and restart recovery), `funcrt` (execution-environment pools, concurrency limits, provisioned environments and event-source pollers) |
 | Storage and data | `blobstore`, `sparse`, `kvstore`, `listq` (offset, key and multi-column pages, filters, ordering), `logstore`, `dbengine` with `pgwire` and `mysqlwire` |
 | Identity and keys | `simjwt`, `oidcfed`, `simkms`, registry authentication (`ociauth.go`) |
-| Plumbing | `bg` (counted background work), `archive`, `Server.Call` (in-process calls through the whole request chain), `Wildcard` (the one `*` pattern matcher) |
+| Plumbing | `bg` (counted background work), `deadline` (persisted due times settled on one re-armed timer), `archive`, `Server.Call` (in-process calls through the whole request chain), `Wildcard` (the one `*` pattern matcher) |
 
 ## Services on the shared libraries
 
@@ -135,6 +141,23 @@ Shared mechanisms, one package each:
   keeps provisioned environments warm, and polls Amazon SQS and Amazon Kinesis
   Data Streams event sources. Azure Functions keeps its App Service site
   instance and Cloud Run functions stay Cloud Run services on `replicas`.
+- **`simkms`**: AWS KMS, Cloud KMS and Azure Key Vault generate, encode,
+  sign with, verify, encrypt under and agree keys through it: RSA, EC on
+  P-256, P-384, P-521, secp256k1 and SM2, Ed25519, ML-DSA and SLH-DSA. AWS
+  KMS binds an encryption context into symmetric ciphertext and serves
+  RSAES-OAEP and SM2PKE encryption; Cloud KMS signs low-S on secp256k1;
+  Key Vault keys on every JsonWebKeyCurveName sign with ES256, ES384, ES512
+  and ES256K.
+- **`deadline`**: Azure Key Vault purges a deleted vault, Managed HSM, key,
+  secret or certificate at its `scheduledPurgeDate`, which follows the
+  vault's `softDeleteRetentionInDays`; AWS KMS deletes a key at its
+  `DeletionDate` with its aliases, grants and material, and refuses the
+  operations `kms-key-state.md.gz` lists for a key pending deletion; AWS
+  Secrets Manager deletes a secret when its recovery window ends; Cloud
+  Storage removes a soft-deleted object at its `hardDeleteTime`; Cloud KMS
+  destroys a version at its `destroyTime`; Azure Storage deletes a
+  soft-deleted blob, snapshot, container or file share when the retention
+  period in force at its deletion ends, and reports the days left.
 
 ## What the simulators serve
 
@@ -247,8 +270,9 @@ Shared mechanisms, one package each:
   console's URLs under `/ui/` with `?project=`, filter-bar tables, full-page
   creates with Equivalent code, and operations waited on through each API's
   own wait.
-- **Azure** keeps its earlier portal shell; its rebuild on the Azure portal's
-  patterns follows (`DO_NEXT.md`).
+- **Azure** follows the Azure portal: its top bar with Notifications,
+  Settings, Help + support and the account card, browse and resource blades,
+  and create wizards.
 - **Browser suites** (Playwright, one per console) sign their operator in the
   way a deployment does: simulator-azure's Microsoft Entra ID is the OpenID
   Connect issuer, federated into AWS through `AssumeRoleWithWebIdentity` and
@@ -352,6 +376,6 @@ with consoles embedded (linux and darwin, amd64 and arm64), the console
 bundles and the per-architecture images composed into an unsuffixed OCI index,
 then reconciles them (`scripts/verify-release-complete.sh`). Release images
 are immortal; the per-commit image stream is pruned. Go consumers pin the
-release commit. Release v3.9.0 passed reconciliation with all 30 assets and all three
-multi-architecture image indexes; release-please runs with the Actions token
+release commit. Every release from v3.9.0 to v3.9.3 passed reconciliation with
+all 30 assets and all three multi-architecture image indexes; release-please runs with the Actions token
 until the owner installs a GitHub App for it (BUG-3465).

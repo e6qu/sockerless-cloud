@@ -106,6 +106,9 @@ type FileDeletedShareData struct {
 	Quota    int
 	Metadata map[string]string
 	ACLs     []TableSignedIdentifier
+	// RetentionDays is the policy's period when the share was deleted, which
+	// fixes its expiry (storage-files-soft-delete.md.gz).
+	RetentionDays int
 }
 
 var (
@@ -888,6 +891,7 @@ func handleFilesRestoreShare(w http.ResponseWriter, r *http.Request, account, sh
 	}
 	fileShareData.Put(fileShareKey(account, share), restored)
 	fileDeletedShares.Delete(fileDeletedShareKey(account, name, version))
+	storageDeletions.Cancel(storageExpireShare + fileDeletedShareKey(account, name, version))
 	upsertFileShareARMProjection(account, share, restored.Quota, restored.Metadata)
 	w.Header().Set("ETag", restored.ETag)
 	w.Header().Set("Last-Modified", restored.Created)

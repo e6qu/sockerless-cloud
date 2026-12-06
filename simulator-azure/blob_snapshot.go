@@ -74,8 +74,9 @@ func handleUndeleteBlob(w http.ResponseWriter, r *http.Request, account, contain
 		}
 		b.Deleted = false
 		b.DeletedTime = ""
-		b.RemainingRetentionDays = 0
+		b.RetentionDays = 0
 		putBlobObject(b)
+		storageDeletions.Cancel(storageExpireBlob + blobObjectKeyOf(b))
 		restored = true
 	}
 	if !found {
@@ -112,11 +113,13 @@ func handleRestoreContainer(w http.ResponseWriter, r *http.Request, account, con
 		return
 	}
 	blobContainersData.Delete(deletedKey)
+	storageDeletions.Cancel(storageExpireContainer + deletedKey)
 	c.Name = container
 	c.Deleted = false
 	c.DeletedTime = ""
-	c.RemainingRetentionDays = 0
+	c.RetentionDays = 0
 	blobContainersData.Put(liveKey, c)
+	blobMoveContainerContents(account, blobDeletedContainerLabel(name, version), container)
 	w.Header().Set("ETag", c.ETag)
 	w.Header().Set("Last-Modified", c.Created)
 	w.WriteHeader(http.StatusCreated)
@@ -154,8 +157,22 @@ func handleRenameContainer(w http.ResponseWriter, r *http.Request, account, cont
 		return
 	}
 
-	blobs := blobsInContainer(account, source)
-	blocks := blockKeysInContainer(account, source)
+	blobContainersData.Delete(srcKey)
+	src.Name = container
+	src.Lease = BlobLease{}
+	blobContainersData.Put(dstKey, src)
+	blobMoveContainerContents(account, source, container)
+
+	w.Header().Set("ETag", src.ETag)
+	w.Header().Set("Last-Modified", src.Created)
+	w.WriteHeader(http.StatusOK)
+}
+
+// blobMoveContainerContents moves every blob, snapshot and staged block filed
+// under container label from to label to.
+func blobMoveContainerContents(account, from, to string) {
+	blobs := blobsInContainer(account, from)
+	blocks := blockKeysInContainer(account, from)
 	staged := make([]BlobBlockData, 0, len(blocks))
 	for _, key := range blocks {
 		if bl, ok := blobBlocks.Get(key); ok {
@@ -168,21 +185,14 @@ func handleRenameContainer(w http.ResponseWriter, r *http.Request, account, cont
 	for _, bl := range staged {
 		removeBlobBlockRecord(bl.Account, bl.Container, bl.Blob, bl.BlockID)
 	}
-	blobContainersData.Delete(srcKey)
-
-	src.Name = container
-	src.Lease = BlobLease{}
-	blobContainersData.Put(dstKey, src)
 	for _, b := range blobs {
-		b.Container = container
+		storageDeletions.Cancel(storageExpireBlob + blobObjectKeyOf(b))
+		b.Container = to
 		putBlobObject(b)
+		blobScheduleExpiry(b)
 	}
 	for _, bl := range staged {
-		bl.Container = container
+		bl.Container = to
 		putBlobBlock(bl.Account, bl.Container, bl.Blob, bl.BlockID, bl)
 	}
-
-	w.Header().Set("ETag", src.ETag)
-	w.Header().Set("Last-Modified", src.Created)
-	w.WriteHeader(http.StatusOK)
 }

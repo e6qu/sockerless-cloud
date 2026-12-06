@@ -4,7 +4,6 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/hpke"
 	"crypto/mlkem"
 	"crypto/rand"
@@ -24,21 +23,61 @@ import (
 // error, which the REST door renders with GCPStatusError.
 
 // kmsUnservedAlgorithm names why the simulator holds no key material for an
-// algorithm the Discovery document lists, or "". The Go standard library has
-// no secp256k1 curve, no ML-DSA or SLH-DSA, and keeps the X-Wing shared secret
-// inside crypto/hpke; Cloud KMS documents no ciphertext format for KEM_ECDH.
+// algorithm the Discovery document lists, or "". circl signs only a whole
+// message, never an external μ or a precomputed HashSLH-DSA digest;
+// crypto/hpke keeps the X-Wing shared secret internal; Cloud KMS documents no
+// ciphertext format for KEM_ECDH.
 func kmsUnservedAlgorithm(algorithm string) string {
 	switch {
-	case algorithm == "EC_SIGN_SECP256K1_SHA256":
-		return "the simulator has no secp256k1 implementation"
-	case strings.HasPrefix(algorithm, "PQ_SIGN_"):
-		return "the simulator has no ML-DSA or SLH-DSA implementation"
+	case strings.HasSuffix(algorithm, "_EXTERNAL_MU"):
+		return "the simulator cannot sign an external mu"
+	case algorithm == "PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256":
+		return "the simulator cannot sign a HashSLH-DSA digest"
 	case algorithm == "KEM_XWING":
 		return "the simulator cannot decapsulate an X-Wing shared secret"
 	case strings.HasPrefix(algorithm, "KEM_ECDH_"):
 		return "the simulator has no KEM_ECDH encapsulation format"
 	}
 	return ""
+}
+
+// kmsPQSignerFor is the pure post-quantum signature scheme of a PQ_SIGN_
+// algorithm, or "".
+func kmsPQSignerFor(algorithm string) simkms.PQSigner {
+	switch algorithm {
+	case "PQ_SIGN_ML_DSA_44":
+		return simkms.MLDSA44
+	case "PQ_SIGN_ML_DSA_65":
+		return simkms.MLDSA65
+	case "PQ_SIGN_ML_DSA_87":
+		return simkms.MLDSA87
+	case "PQ_SIGN_SLH_DSA_SHA2_128S":
+		return simkms.SLHDSASHA2_128s
+	}
+	return ""
+}
+
+// kmsOAEPScheme is the OAEP hash an RSA_DECRYPT_OAEP_ algorithm names.
+func kmsOAEPScheme(algorithm string) simkms.RSAEncryption {
+	switch {
+	case strings.HasSuffix(algorithm, "_SHA1"):
+		return simkms.OAEPSHA1
+	case strings.HasSuffix(algorithm, "_SHA512"):
+		return simkms.OAEPSHA512
+	}
+	return simkms.OAEPSHA256
+}
+
+func kmsCurveFor(algorithm string) (simkms.Curve, bool) {
+	switch {
+	case strings.HasPrefix(algorithm, "EC_SIGN_P256_"):
+		return simkms.P256, true
+	case strings.HasPrefix(algorithm, "EC_SIGN_P384_"):
+		return simkms.P384, true
+	case strings.HasPrefix(algorithm, "EC_SIGN_SECP256K1_"):
+		return simkms.Secp256k1, true
+	}
+	return "", false
 }
 
 func kmsCheckAlgorithmServed(algorithm string) error {
@@ -74,12 +113,15 @@ func kmsGenerateMaterial(algorithm string) (kmsKeyMaterialRecord, error) {
 			return kmsKeyMaterialRecord{}, status.Errorf(codes.Internal, "could not generate key version: %v", err)
 		}
 		priv = key
-	case strings.HasPrefix(algorithm, "EC_SIGN_"):
-		curve := elliptic.P256()
-		if strings.Contains(algorithm, "P384") {
-			curve = elliptic.P384()
+	case kmsPQSignerFor(algorithm) != "":
+		seed, err := simkms.NewPQKey(kmsPQSignerFor(algorithm))
+		if err != nil {
+			return kmsKeyMaterialRecord{}, status.Errorf(codes.Internal, "could not generate key version: %v", err)
 		}
-		key, err := ecdsa.GenerateKey(curve, rand.Reader)
+		return kmsKeyMaterialRecord{Seed: seed}, nil
+	case strings.HasPrefix(algorithm, "EC_SIGN_"):
+		curve, _ := kmsCurveFor(algorithm)
+		key, err := simkms.GenerateECKey(curve)
 		if err != nil {
 			return kmsKeyMaterialRecord{}, status.Errorf(codes.Internal, "could not generate key version: %v", err)
 		}
@@ -125,6 +167,9 @@ func kmsExportPublicKey(version kmsCryptoKeyVersion, material kmsKeyMaterialReco
 		format = ""
 	}
 	algorithm := version.Algorithm
+	if signer := kmsPQSignerFor(algorithm); signer != "" {
+		return kmsExportPQSigningKey(algorithm, signer, material.Seed, format)
+	}
 	if strings.HasPrefix(algorithm, "ML_KEM_") {
 		switch format {
 		case "":
@@ -161,6 +206,37 @@ func kmsExportPublicKey(version kmsCryptoKeyVersion, material kmsKeyMaterialReco
 	default:
 		return kmsPublicKeyExport{}, status.Errorf(codes.InvalidArgument, "public_key_format %s is supported only for PQC algorithms, not %s", format, algorithm)
 	}
+}
+
+// kmsExportPQSigningKey renders a post-quantum signing key: NIST_PQC is the
+// FIPS 204 or FIPS 205 encoding, and an ML-DSA key also exports as PEM or DER
+// (kms-retrieve-public-key.md.gz).
+func kmsExportPQSigningKey(algorithm string, signer simkms.PQSigner, stored []byte, format string) (kmsPublicKeyExport, error) {
+	mldsa := strings.HasPrefix(algorithm, "PQ_SIGN_ML_DSA_")
+	switch {
+	case format == "NIST_PQC":
+		raw, err := simkms.PQPublicKey(signer, stored)
+		if err != nil {
+			return kmsPublicKeyExport{}, status.Errorf(codes.Internal, "stored %s key is invalid: %v", algorithm, err)
+		}
+		return kmsPublicKeyExport{Data: raw, Format: format}, nil
+	case !mldsa && format == "":
+		return kmsPublicKeyExport{}, status.Errorf(codes.InvalidArgument, "public_key_format is required for the PQC algorithm %s", algorithm)
+	case !mldsa || (format != "" && format != "PEM" && format != "DER"):
+		return kmsPublicKeyExport{}, status.Errorf(codes.InvalidArgument, "public_key_format %s is not supported for %s; use NIST_PQC", format, algorithm)
+	}
+	der, err := simkms.PQPublicKeyDER(signer, stored)
+	if err != nil {
+		return kmsPublicKeyExport{}, status.Errorf(codes.Internal, "stored %s key is invalid: %v", algorithm, err)
+	}
+	pemStr := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	switch format {
+	case "":
+		return kmsPublicKeyExport{Pem: pemStr, Format: "PEM"}, nil
+	case "PEM":
+		return kmsPublicKeyExport{Data: []byte(pemStr), Format: format}, nil
+	}
+	return kmsPublicKeyExport{Data: der, Format: format}, nil
 }
 
 func kmsMLKEMEncapsulationKey(algorithm string, seed []byte) ([]byte, error) {
@@ -221,7 +297,7 @@ type kmsSignInput struct {
 // Raw PKCS #1 and Ed25519 sign the data itself and have none.
 func kmsSignDigestField(algorithm string) (string, crypto.Hash, bool) {
 	switch {
-	case strings.HasPrefix(algorithm, "RSA_SIGN_RAW_PKCS1_"), algorithm == "EC_SIGN_ED25519":
+	case strings.HasPrefix(algorithm, "RSA_SIGN_RAW_PKCS1_"), algorithm == "EC_SIGN_ED25519", kmsPQSignerFor(algorithm) != "":
 		return "", 0, false
 	case strings.HasSuffix(algorithm, "_SHA512"):
 		return "sha512", crypto.SHA512, true
@@ -236,6 +312,16 @@ func kmsSignDigestField(algorithm string) (string, crypto.Hash, bool) {
 // digest of another type, and signs the data itself for the algorithms that
 // take data.
 func kmsAsymmetricSign(version kmsCryptoKeyVersion, material kmsKeyMaterialRecord, in kmsSignInput) ([]byte, error) {
+	if signer := kmsPQSignerFor(version.Algorithm); signer != "" {
+		if len(in.Digest) > 0 {
+			return nil, status.Errorf(codes.InvalidArgument, "algorithm %s signs data; supply data instead of a digest", version.Algorithm)
+		}
+		sig, err := simkms.SignPQ(signer, material.Seed, in.Data)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "signing failed: %v", err)
+		}
+		return sig, nil
+	}
 	if len(material.PrivatePEM) == 0 || !strings.Contains(version.Algorithm, "SIGN") {
 		return nil, status.Errorf(codes.FailedPrecondition, "CryptoKeyVersion %s is not an asymmetric-sign key", version.Name)
 	}
@@ -298,7 +384,10 @@ func kmsAsymmetricSign(version kmsCryptoKeyVersion, material kmsKeyMaterialRecor
 			sig, err = rsa.SignPKCS1v15(nil, key, hash, digest)
 		}
 	case *ecdsa.PrivateKey:
-		sig, err = ecdsa.SignASN1(rand.Reader, key, digest)
+		// Cloud KMS signs on secp256k1 in the low-S form only (BIP 62,
+		// kms-algorithms.md.gz).
+		curve, _ := simkms.CurveOf(&key.PublicKey)
+		sig, err = simkms.SignECDSA(key, digest, simkms.ECDSASignature{LowS: curve == simkms.Secp256k1})
 	default:
 		return nil, status.Errorf(codes.Internal, "algorithm %s holds a %T key", version.Algorithm, priv)
 	}

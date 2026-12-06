@@ -100,13 +100,19 @@ func kvClientOptions() azcore.ClientOptions {
 // permission, the policy `az keyvault create` gives a vault's creator.
 func createKVViaARM(t *testing.T, rg, vault string) {
 	t.Helper()
+	createKVViaARMWith(t, rg, vault, map[string]any{})
+}
+
+// createKVViaARMWith creates the vault with extra vault properties, such as
+// softDeleteRetentionInDays.
+func createKVViaARMWith(t *testing.T, rg, vault string, properties map[string]any) {
+	t.Helper()
 	ensureRG(t, rg)
+	properties["tenantId"] = simTenantID
+	properties["accessPolicies"] = []any{kvFullAccessPolicy(simCallerObjectID)}
 	createBody, _ := json.Marshal(map[string]any{
-		"location": "eastus",
-		"properties": map[string]any{
-			"tenantId":       simTenantID,
-			"accessPolicies": []any{kvFullAccessPolicy(simCallerObjectID)},
-		},
+		"location":   "eastus",
+		"properties": properties,
 	})
 	req, _ := http.NewRequest("PUT",
 		baseURL+"/subscriptions/"+subscriptionID+"/resourceGroups/"+rg+

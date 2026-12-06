@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/hmac"
@@ -9,7 +10,6 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -277,6 +277,7 @@ func registerCloudKMS(srv *sim.Server) {
 	kmsHsmInstances = sim.MakeStore[kmsSingleTenantHsmInstance](srv.DB(), "kms_hsm_instances")
 	kmsHsmProposals = sim.MakeStore[kmsHsmProposal](srv.DB(), "kms_hsm_proposals")
 	kmsRetiredResources = sim.MakeStore[kmsRetiredResource](srv.DB(), "kms_retired_resources")
+	registerKMSDestructions(srv)
 
 	srv.HandleFunc("POST /v1/projects/{project}/locations/{location}/keyRings", func(w http.ResponseWriter, r *http.Request) {
 		project := sim.PathParam(r, "project")
@@ -553,10 +554,8 @@ func registerCloudKMS(srv *sim.Server) {
 		}
 		prefix := keyName + "/cryptoKeyVersions/"
 		var all []kmsCryptoKeyVersion
-		for _, v := range kmsCryptoKeyVersions.List() {
-			if strings.HasPrefix(v.Name, prefix) {
-				all = append(all, kmsVersionSettled(v))
-			}
+		for _, keyed := range kmsCryptoKeyVersions.ListPrefix(prefix) {
+			all = append(all, keyed.Item)
 		}
 		sort.Slice(all, func(i, j int) bool { return kmsVersionLess(all[i].Name, all[j].Name) })
 		page, next, ok := paginateList(w, r, all, gcpAscNumber(func(v kmsCryptoKeyVersion) string { return v.Name[strings.LastIndex(v.Name, "/")+1:] }))
@@ -705,17 +704,14 @@ func registerCloudKMS(srv *sim.Server) {
 				GCPErrorf(w, http.StatusBadRequest, "FAILED_PRECONDITION", "CryptoKeyVersion %s is already %s", name, v.State)
 				return
 			}
-			v.State = "DESTROY_SCHEDULED"
-			v.DestroyTime = time.Now().UTC().Add(kmsDestroyDelayFor(kmsCryptoKeyName(r))).Format(time.RFC3339Nano)
+			kmsScheduleDestroy(&v, kmsCryptoKeyName(r))
 		case "restore":
 			if v.State != "DESTROY_SCHEDULED" {
 				GCPErrorf(w, http.StatusBadRequest, "FAILED_PRECONDITION", "CryptoKeyVersion %s is not DESTROY_SCHEDULED (state %s)", name, v.State)
 				return
 			}
-			v.State = "DISABLED"
-			v.DestroyTime = ""
+			kmsRestoreScheduled(&v)
 		}
-		kmsCryptoKeyVersions.Put(name, v)
 		sim.WriteJSON(w, http.StatusOK, v)
 	})
 
@@ -1430,39 +1426,15 @@ func kmsDestroyDelayFor(keyName string) time.Duration {
 	return time.Duration(seconds * float64(time.Second))
 }
 
-// kmsVersionSettled moves a DESTROY_SCHEDULED version whose DestroyTime has
-// passed to DESTROYED and drops its material. Deriving the transition from
-// DestroyTime instead of a timer keeps it correct across restarts.
-func kmsVersionSettled(v kmsCryptoKeyVersion) kmsCryptoKeyVersion {
-	if v.State != "DESTROY_SCHEDULED" || v.DestroyTime == "" {
-		return v
-	}
-	due, err := time.Parse(time.RFC3339, v.DestroyTime)
-	if err != nil || time.Now().UTC().Before(due) {
-		return v
-	}
-	v.State = "DESTROYED"
-	v.DestroyEventTime = v.DestroyTime
-	return v
-}
-
-// kmsGetCryptoKeyVersion reads a version with its scheduled destroy settled;
-// every read goes through it.
 func kmsGetCryptoKeyVersion(name string) (kmsCryptoKeyVersion, bool) {
-	v, ok := kmsCryptoKeyVersions.Get(name)
-	if !ok {
-		return v, false
-	}
-	return kmsVersionSettled(v), true
+	return kmsCryptoKeyVersions.Get(name)
 }
 
 func kmsCryptoKeyVersionsOf(keyName string) []kmsCryptoKeyVersion {
 	prefix := keyName + "/cryptoKeyVersions/"
 	var out []kmsCryptoKeyVersion
-	for _, v := range kmsCryptoKeyVersions.List() {
-		if strings.HasPrefix(v.Name, prefix) {
-			out = append(out, kmsVersionSettled(v))
-		}
+	for _, keyed := range kmsCryptoKeyVersions.ListPrefix(prefix) {
+		out = append(out, keyed.Item)
 	}
 	return out
 }
@@ -2113,7 +2085,7 @@ func kmsHandleAsymmetricDecrypt(w http.ResponseWriter, r *http.Request, versionN
 		GCPErrorf(w, http.StatusBadRequest, "FAILED_PRECONDITION", "asymmetric-decrypt requires an RSA key")
 		return
 	}
-	plaintext, err := rsa.DecryptOAEP(cryptoHashForAlg(version.Algorithm).New(), rand.Reader, rsaKey, ciphertext, nil)
+	plaintext, err := simkms.DecryptRSA(rsaKey, kmsOAEPScheme(version.Algorithm), ciphertext)
 	if err != nil {
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Decryption failed: verify the ciphertext")
 		return
@@ -2425,7 +2397,7 @@ func kmsLoadTrustedWrappingKey(w http.ResponseWriter, name string) (kmsCryptoKey
 func kmsImportedMaterialRecord(algorithm string, raw []byte) (kmsKeyMaterialRecord, error) {
 	switch {
 	case strings.HasPrefix(algorithm, "RSA_"), strings.HasPrefix(algorithm, "EC_SIGN_"):
-		privateKey, err := x509.ParsePKCS8PrivateKey(raw)
+		privateKey, err := simkms.ParsePrivateKey(raw)
 		if err != nil {
 			return kmsKeyMaterialRecord{}, fmt.Errorf("wrapped key material must contain a PKCS#8 private key: %w", err)
 		}
@@ -2456,12 +2428,9 @@ func kmsImportedMaterialRecord(algorithm string, raw []byte) (kmsKeyMaterialReco
 			if !ok {
 				return kmsKeyMaterialRecord{}, fmt.Errorf("algorithm %s requires an EC private key", algorithm)
 			}
-			wantBits := 256
-			if strings.Contains(algorithm, "P384") {
-				wantBits = 384
-			}
-			if ecKey.Curve.Params().BitSize != wantBits {
-				return kmsKeyMaterialRecord{}, fmt.Errorf("algorithm %s requires a P-%d EC private key", algorithm, wantBits)
+			want, _ := kmsCurveFor(algorithm)
+			if got, _ := simkms.CurveOf(&ecKey.PublicKey); got != want {
+				return kmsKeyMaterialRecord{}, fmt.Errorf("algorithm %s requires a %s EC private key", algorithm, want)
 			}
 		}
 		pemBytes, err := kmsPrivateKeyPEM(privateKey)
@@ -2614,7 +2583,7 @@ func kmsHashForAlg(algorithm string) func() hash.Hash {
 }
 
 func kmsPrivateKeyPEM(priv any) ([]byte, error) {
-	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	der, err := simkms.MarshalPrivateKey(priv)
 	if err != nil {
 		return nil, err
 	}
@@ -2623,7 +2592,7 @@ func kmsPrivateKeyPEM(priv any) ([]byte, error) {
 
 // kmsPublicKeyPEM marshals a public key to the PKIX PEM Cloud KMS returns.
 func kmsPublicKeyPEM(pub any) (string, error) {
-	der, err := x509.MarshalPKIXPublicKey(pub)
+	der, err := simkms.MarshalPublicKey(pub)
 	if err != nil {
 		return "", err
 	}
@@ -2635,7 +2604,7 @@ func kmsPrivateFromPEM(pemBytes []byte) (any, error) {
 	if block == nil {
 		return nil, fmt.Errorf("invalid private key PEM")
 	}
-	return x509.ParsePKCS8PrivateKey(block.Bytes)
+	return simkms.ParsePrivateKey(block.Bytes)
 }
 
 func kmsPublicFromPEM(pemBytes []byte) (any, error) {
@@ -2643,16 +2612,11 @@ func kmsPublicFromPEM(pemBytes []byte) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch k := priv.(type) {
-	case *rsa.PrivateKey:
-		return &k.PublicKey, nil
-	case *ecdsa.PrivateKey:
-		return &k.PublicKey, nil
-	case ed25519.PrivateKey:
-		return k.Public(), nil
-	default:
+	signer, ok := priv.(crypto.Signer)
+	if !ok {
 		return nil, fmt.Errorf("unsupported private key type %T", priv)
 	}
+	return signer.Public(), nil
 }
 
 // kmsAssembleCryptoKey builds the wire CryptoKey with its live primary version.

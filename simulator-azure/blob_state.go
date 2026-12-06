@@ -915,7 +915,7 @@ func blobListEntryFor(b BlobObject, include map[string]bool) blobListEntry {
 	}
 	if b.Deleted {
 		deleted := true
-		retention := b.RemainingRetentionDays
+		retention := storageRemainingRetentionDays(b.DeletedTime, b.RetentionDays, time.Now())
 		entry.Deleted = &deleted
 		entry.Properties.DeletedTime = b.DeletedTime
 		entry.Properties.RemainingRetentionDays = &retention

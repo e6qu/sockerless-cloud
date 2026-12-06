@@ -617,8 +617,21 @@ func TestStorageSDK_ContainerSoftDeleteAndRestore(t *testing.T) {
 	require.NotNil(t, page.ContainerItems[0].Version)
 	require.NotNil(t, page.ContainerItems[0].Properties.RemainingRetentionDays)
 	assert.Equal(t, int32(5), *page.ContainerItems[0].Properties.RemainingRetentionDays)
+	deletedVersion := *page.ContainerItems[0].Version
 
-	_, err = client.ServiceClient().RestoreContainer(ctx, containerName, *page.ContainerItems[0].Version, nil)
+	// A container created under the deleted one's name starts empty, and the
+	// deleted container cannot be restored over it.
+	_, err = client.CreateContainer(ctx, containerName, nil)
+	require.NoError(t, err)
+	blobs, err := client.NewListBlobsFlatPager(containerName, nil).NextPage(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, blobs.Segment.BlobItems, "a new container does not hold a deleted one's blobs")
+	_, err = client.ServiceClient().RestoreContainer(ctx, containerName, deletedVersion, nil)
+	requireBlobErrorCode(t, err, "ContainerAlreadyExists", "restore over a live container")
+	_, err = client.DeleteContainer(ctx, containerName, nil)
+	require.NoError(t, err)
+
+	_, err = client.ServiceClient().RestoreContainer(ctx, containerName, deletedVersion, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = client.DeleteContainer(ctx, containerName, nil) })
 

@@ -53,7 +53,9 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0
 	github.com/aws/aws-sdk-go-v2/service/wafv2 v1.89.0
 	github.com/aws/smithy-go v1.28.13
+	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/e6qu/sockerless-cloud/testutil v0.1.0
+	github.com/emmansun/gmsm v0.45.5
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/golang/snappy v1.0.0

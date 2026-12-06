@@ -10,60 +10,27 @@ import (
 	"crypto/x509"
 	"encoding/asn1"
 	"fmt"
+	"strings"
 
-	"github.com/cloudflare/circl/sign"
-	"github.com/cloudflare/circl/sign/mldsa/mldsa44"
-	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
-	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
+	"github.com/e6qu/sockerless-cloud/sim/simkms"
 )
 
-// ML-DSA keys (FIPS 204) keep their 32-byte seed; an Ed25519 key keeps its
-// PKCS#8 DER beside the RSA and ECDSA keys (kms-key-spec-reference.md.gz).
+// ML-DSA keys (FIPS 204) keep their 32-byte seed; RSA, ECC, SM2 and Ed25519
+// keys keep their PKCS#8 DER (kms-key-spec-reference.md.gz).
 
-func kmsMLDSASchemeFor(spec string) sign.Scheme {
+func kmsPQSignerFor(spec string) simkms.PQSigner {
 	switch spec {
 	case "ML_DSA_44":
-		return mldsa44.Scheme()
+		return simkms.MLDSA44
 	case "ML_DSA_65":
-		return mldsa65.Scheme()
+		return simkms.MLDSA65
 	case "ML_DSA_87":
-		return mldsa87.Scheme()
+		return simkms.MLDSA87
 	}
-	return nil
+	return ""
 }
 
-func kmsIsMLDSASpec(spec string) bool { return kmsMLDSASchemeFor(spec) != nil }
-
-func kmsMLDSAKeyPair(mat KMSKeyMaterial, spec string) (sign.Scheme, sign.PublicKey, sign.PrivateKey) {
-	scheme := kmsMLDSASchemeFor(spec)
-	pub, priv := scheme.DeriveKey(mat.MLDSASeed)
-	return scheme, pub, priv
-}
-
-// kmsSPKI encodes a raw public key under an algorithm OID with absent
-// parameters, as the ML-DSA and ML-KEM SubjectPublicKeyInfo carries it.
-func kmsSPKI(oid asn1.ObjectIdentifier, raw []byte) ([]byte, error) {
-	return asn1.Marshal(struct {
-		Algorithm struct{ Algorithm asn1.ObjectIdentifier }
-		PublicKey asn1.BitString
-	}{
-		Algorithm: struct{ Algorithm asn1.ObjectIdentifier }{oid},
-		PublicKey: asn1.BitString{Bytes: raw, BitLength: 8 * len(raw)},
-	})
-}
-
-func kmsMLDSAPublicKeyDER(mat KMSKeyMaterial, spec string) ([]byte, error) {
-	scheme, pub, _ := kmsMLDSAKeyPair(mat, spec)
-	raw, err := pub.MarshalBinary()
-	if err != nil {
-		return nil, err
-	}
-	identified, ok := scheme.(interface{ Oid() asn1.ObjectIdentifier })
-	if !ok {
-		return nil, errKMSUnsupportedSpec
-	}
-	return kmsSPKI(identified.Oid(), raw)
-}
+func kmsIsMLDSASpec(spec string) bool { return kmsPQSignerFor(spec) != "" }
 
 // kmsSigningMessageError is a Sign or Verify request whose MessageType does
 // not fit its signing algorithm.
@@ -92,41 +59,45 @@ func kmsSigningInput(alg, messageType string, message []byte) ([]byte, crypto.Ha
 // kmsSignWith signs per the key's spec. Ed25519 takes ED25519_SHA_512 over a
 // RAW message and ED25519_PH_SHA_512 (HashEdDSA, still prehashing the digest
 // with SHA-512) over a DIGEST; ML-DSA takes ML_DSA_SHAKE_256 over a RAW
-// message.
+// message; SM2DSA hashes a RAW message with the default distinguishing ID and
+// signs a DIGEST as given.
 func kmsSignWith(spec string, mat KMSKeyMaterial, alg, messageType string, message []byte) ([]byte, error) {
 	if kmsIsMLDSASpec(spec) {
 		if messageType != "" && messageType != "RAW" {
 			return nil, kmsSigningMessageError("ML_DSA_SHAKE_256 signing takes MessageType RAW.")
 		}
-		scheme, _, priv := kmsMLDSAKeyPair(mat, spec)
-		return scheme.Sign(priv, message, nil), nil
+		return simkms.SignPQ(kmsPQSignerFor(spec), mat.MLDSASeed, message)
 	}
-	priv, err := x509.ParsePKCS8PrivateKey(mat.PrivateKeyDER)
+	priv, err := simkms.ParsePrivateKey(mat.PrivateKeyDER)
 	if err != nil {
 		return nil, err
 	}
 	switch k := priv.(type) {
 	case ed25519.PrivateKey:
-		input, opts, err := kmsEd25519Input(alg, messageType, message)
+		input, prehashed, err := kmsEd25519Input(alg, messageType, message)
 		if err != nil {
 			return nil, err
 		}
-		return k.Sign(nil, input, opts)
+		return simkms.SignEd25519(k, input, prehashed)
 	case *rsa.PrivateKey:
 		digest, hash, err := kmsSigningInput(alg, messageType, message)
 		if err != nil {
 			return nil, err
 		}
-		if isPSS(alg) {
-			return rsa.SignPSS(rand.Reader, k, hash, digest, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash, Hash: hash})
-		}
-		return rsa.SignPKCS1v15(rand.Reader, k, hash, digest)
+		return simkms.SignRSA(k, kmsRSAPadding(alg), hash, digest)
 	case *ecdsa.PrivateKey:
+		if spec == "SM2" {
+			digest, err := kmsSM2Input(alg, messageType, &k.PublicKey, message)
+			if err != nil {
+				return nil, err
+			}
+			return simkms.SignSM2(k, digest)
+		}
 		digest, _, err := kmsSigningInput(alg, messageType, message)
 		if err != nil {
 			return nil, err
 		}
-		return ecdsa.SignASN1(rand.Reader, k, digest)
+		return simkms.SignECDSA(k, digest, simkms.ECDSASignature{})
 	}
 	return nil, errKMSUnsupportedSpec
 }
@@ -136,58 +107,91 @@ func kmsVerifyWith(spec string, mat KMSKeyMaterial, alg, messageType string, mes
 		if messageType != "" && messageType != "RAW" {
 			return false, kmsSigningMessageError("ML_DSA_SHAKE_256 signing takes MessageType RAW.")
 		}
-		scheme, pub, _ := kmsMLDSAKeyPair(mat, spec)
-		return scheme.Verify(pub, message, signature, nil), nil
+		return simkms.VerifyPQ(kmsPQSignerFor(spec), mat.MLDSASeed, message, signature)
 	}
-	priv, err := x509.ParsePKCS8PrivateKey(mat.PrivateKeyDER)
+	priv, err := simkms.ParsePrivateKey(mat.PrivateKeyDER)
 	if err != nil {
 		return false, err
 	}
 	switch k := priv.(type) {
 	case ed25519.PrivateKey:
-		input, opts, err := kmsEd25519Input(alg, messageType, message)
+		input, prehashed, err := kmsEd25519Input(alg, messageType, message)
 		if err != nil {
 			return false, err
 		}
-		public := ed25519.PublicKey(k[ed25519.SeedSize:])
-		return ed25519.VerifyWithOptions(public, input, signature, opts) == nil, nil
+		pub, ok := k.Public().(ed25519.PublicKey)
+		if !ok {
+			return false, fmt.Errorf("ed25519 private key yields a %T public key", k.Public())
+		}
+		return simkms.VerifyEd25519(pub, input, signature, prehashed), nil
 	case *rsa.PrivateKey:
 		digest, hash, err := kmsSigningInput(alg, messageType, message)
 		if err != nil {
 			return false, err
 		}
-		if isPSS(alg) {
-			return rsa.VerifyPSS(&k.PublicKey, hash, digest, signature, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash, Hash: hash}) == nil, nil
-		}
-		return rsa.VerifyPKCS1v15(&k.PublicKey, hash, digest, signature) == nil, nil
+		return simkms.VerifyRSA(&k.PublicKey, kmsRSAPadding(alg), hash, digest, signature), nil
 	case *ecdsa.PrivateKey:
+		if spec == "SM2" {
+			digest, err := kmsSM2Input(alg, messageType, &k.PublicKey, message)
+			if err != nil {
+				return false, err
+			}
+			return simkms.VerifySM2(&k.PublicKey, digest, signature), nil
+		}
 		digest, _, err := kmsSigningInput(alg, messageType, message)
 		if err != nil {
 			return false, err
 		}
-		return ecdsa.VerifyASN1(&k.PublicKey, digest, signature), nil
+		return simkms.VerifyECDSA(&k.PublicKey, digest, signature, simkms.ECDSASignature{}), nil
 	}
 	return false, errKMSUnsupportedSpec
 }
 
-func kmsEd25519Input(alg, messageType string, message []byte) ([]byte, *ed25519.Options, error) {
+func kmsRSAPadding(alg string) simkms.RSAPadding {
+	if strings.HasPrefix(alg, "RSASSA_PSS") {
+		return simkms.PSS
+	}
+	return simkms.PKCS1v15
+}
+
+// kmsSM2Input is the SM2DSA digest: SM3(Z_A || message) under the default
+// distinguishing ID for a RAW message, and the message itself, an SM3 digest
+// the caller computed with an ID of its choosing, for a DIGEST
+// (kms-offline-operations.md.gz).
+func kmsSM2Input(alg, messageType string, pub *ecdsa.PublicKey, message []byte) ([]byte, error) {
+	if alg != "SM2DSA" {
+		return nil, kmsSigningMessageError(fmt.Sprintf("%s is not a signing algorithm for SM2.", alg))
+	}
+	switch messageType {
+	case "", "RAW":
+		return simkms.SM2Digest(pub, []byte(simkms.SM2DefaultID), message)
+	case "DIGEST":
+		if len(message) != 32 {
+			return nil, kmsSigningMessageError("Digest is invalid length for algorithm SM2DSA.")
+		}
+		return message, nil
+	}
+	return nil, kmsSigningMessageError(fmt.Sprintf("MessageType %s is not valid for %s.", messageType, alg))
+}
+
+func kmsEd25519Input(alg, messageType string, message []byte) ([]byte, bool, error) {
 	switch alg {
 	case "ED25519_SHA_512":
 		if messageType != "" && messageType != "RAW" {
-			return nil, nil, kmsSigningMessageError("ED25519_SHA_512 signing requires MessageType RAW.")
+			return nil, false, kmsSigningMessageError("ED25519_SHA_512 signing requires MessageType RAW.")
 		}
-		return message, &ed25519.Options{}, nil
+		return message, false, nil
 	case "ED25519_PH_SHA_512":
 		if messageType != "DIGEST" {
-			return nil, nil, kmsSigningMessageError("ED25519_PH_SHA_512 signing requires MessageType DIGEST.")
+			return nil, false, kmsSigningMessageError("ED25519_PH_SHA_512 signing requires MessageType DIGEST.")
 		}
 		if len(message) != sha512.Size {
-			return nil, nil, kmsSigningMessageError("Digest is invalid length for algorithm ED25519_PH_SHA_512.")
+			return nil, false, kmsSigningMessageError("Digest is invalid length for algorithm ED25519_PH_SHA_512.")
 		}
 		prehash := sha512.Sum512(message)
-		return prehash[:], &ed25519.Options{Hash: crypto.SHA512}, nil
+		return prehash[:], true, nil
 	}
-	return nil, nil, kmsSigningMessageError(fmt.Sprintf("%s is not a signing algorithm for ECC_NIST_EDWARDS25519.", alg))
+	return nil, false, kmsSigningMessageError(fmt.Sprintf("%s is not a signing algorithm for ECC_NIST_EDWARDS25519.", alg))
 }
 
 // kmsMLKEMPrivateKeyDER encodes an ML-KEM data key pair's private key as the

@@ -1688,6 +1688,17 @@ jobs:
         timeout-minutes: 6
       - name: Install Caddy
         uses: ./.github/actions/install-caddy
+      # Compile the simulator and the stacks' test binaries while the base
+      # images load, so the timed test step holds the tests alone.
+      - name: Pre-build the simulator and the Terraform tests (warm build cache)
+        run: |
+          bash scripts/ci-go-mod-download.sh simulator-${{ matrix.cloud }}
+          bash scripts/ci-go-mod-download.sh simulator-${{ matrix.cloud }}/terraform-tests
+          make -C simulator-${{ matrix.cloud }} build-api
+          cd simulator-${{ matrix.cloud }}/terraform-tests
+          # shellcheck disable=SC2086
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/terraform-test-binaries/" ${{ matrix.tf_packages || '.' }}
+        timeout-minutes: 10
       - name: Wait for the base images
         # Priming a cache, not checking a dependency: if the registry refuses an
         # image here, the job carries on and whatever actually needs it fails at

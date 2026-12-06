@@ -35,6 +35,9 @@ fetch() {
 }
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/learn-commit.sh
+source "$ROOT/scripts/lib/learn-commit.sh"
 BASELINE=""
 if [ "${1:-}" = "--baseline" ]; then
   BASELINE="${2:?--baseline needs a git ref}"
@@ -107,8 +110,10 @@ check_repo_pinned() {
     # an archived AWS user guide's default branch deletes its pages.
     branch=""
     case "$repo" in *@*) branch="&sha=${repo#*@}" repo="${repo%@*}" ;; esac
-    latest="$(gh api "repos/$repo/commits?path=$srcpath$branch&per_page=1" --jq '.[0].sha' 2>/dev/null || echo "")"
-    if [ -z "$latest" ]; then
+    # gh prints a refusal's JSON body on stdout, so only a commit ID counts as
+    # an answer; anything else is an upstream the check could not read.
+    latest="$(gh api "repos/$repo/commits?path=$srcpath$branch&per_page=1" --jq '.[0].sha' 2>/dev/null)" || latest=""
+    if ! [[ "$latest" =~ ^[0-9a-f]{40}$ ]]; then
       echo "?     $file: cannot query upstream ($repo $srcpath)"
       fail=1
     elif [ "$latest" = "$pin" ]; then
@@ -225,7 +230,7 @@ check_azure_learn_pages() {
       rm -f "$page"
       continue
     fi
-    live="commit$(sed -n 's/^git_commit_id: *\([0-9a-f]\{40\}\) *$/\1/p' "$page" | head -1)"
+    live="commit$(learn_commit_id "$page" "https://$host/$srcpath")"
     if [ "$live" = "commit" ]; then
       echo "?     $file: https://$host/$srcpath names no git_commit_id"
       fail=1

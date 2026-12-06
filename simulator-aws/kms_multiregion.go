@@ -138,6 +138,9 @@ func handleKMSReplicateKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
+		return
+	}
 	key, _ := kmsKeys.Get(keyId)
 	if !key.MultiRegion {
 		AWSErrorf(w, "UnsupportedOperationException", http.StatusBadRequest,
@@ -218,6 +221,9 @@ func handleKMSUpdatePrimaryRegion(w http.ResponseWriter, r *http.Request) {
 	}
 	keyId, ok := kmsResolveOr404(w, r, req.KeyId)
 	if !ok {
+		return
+	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)

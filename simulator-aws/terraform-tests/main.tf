@@ -4,7 +4,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
 }
@@ -1666,6 +1666,46 @@ data "aws_kms_public_key" "tf_kms_mldsa" {
   key_id = aws_kms_key.tf_kms_mldsa.key_id
 }
 
+resource "aws_kms_key" "tf_kms_sm2" {
+  description              = "tf-test SM2 encryption key"
+  deletion_window_in_days  = 7
+  customer_master_key_spec = "SM2"
+  key_usage                = "ENCRYPT_DECRYPT"
+}
+
+data "aws_kms_public_key" "tf_kms_sm2" {
+  key_id = aws_kms_key.tf_kms_sm2.key_id
+}
+
+resource "aws_kms_key" "tf_kms_secp256k1" {
+  description              = "tf-test secp256k1 signing key"
+  deletion_window_in_days  = 7
+  customer_master_key_spec = "ECC_SECG_P256K1"
+  key_usage                = "SIGN_VERIFY"
+}
+
+data "aws_kms_public_key" "tf_kms_secp256k1" {
+  key_id = aws_kms_key.tf_kms_secp256k1.key_id
+}
+
+resource "aws_kms_ciphertext" "tf_kms_bound" {
+  key_id    = aws_kms_key.tf_kms.key_id
+  plaintext = "bound to its encryption context"
+  context = {
+    purpose = "terraform"
+  }
+}
+
+data "aws_kms_secrets" "tf_kms_bound" {
+  secret {
+    name    = "bound"
+    payload = aws_kms_ciphertext.tf_kms_bound.ciphertext_blob
+    context = {
+      purpose = "terraform"
+    }
+  }
+}
+
 resource "aws_kms_alias" "tf_kms_alias" {
   name          = "alias/tf-test-runner"
   target_key_id = aws_kms_key.tf_kms.key_id
@@ -1939,6 +1979,16 @@ output "kms_ed25519_public_key_pem" {
 }
 output "kms_mldsa_signing_algorithms" {
   value = join(",", data.aws_kms_public_key.tf_kms_mldsa.signing_algorithms)
+}
+output "kms_sm2_encryption_algorithms" {
+  value = join(",", data.aws_kms_public_key.tf_kms_sm2.encryption_algorithms)
+}
+output "kms_secp256k1_public_key_pem" {
+  value = data.aws_kms_public_key.tf_kms_secp256k1.public_key_pem
+}
+output "kms_bound_plaintext" {
+  value     = data.aws_kms_secrets.tf_kms_bound.plaintext["bound"]
+  sensitive = true
 }
 output "kms_key_tag_env" {
   value = aws_kms_key.tf_kms.tags["env"]

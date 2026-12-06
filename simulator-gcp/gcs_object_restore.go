@@ -84,14 +84,16 @@ func gcsRetireGeneration(bucket Bucket, obj GCSObject) bool {
 		gcsReleaseBody(obj.Body)
 		return false
 	}
-	now := time.Now().UTC()
-	gcsSoftDeletedObjects.Put(gcsSoftDeleteKey(obj.Bucket, obj.Name, obj.Generation), gcsSoftDeleted{
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	key := gcsSoftDeleteKey(obj.Bucket, obj.Name, obj.Generation)
+	gcsSoftDeletedObjects.Put(key, gcsSoftDeleted{
 		Object:         obj,
 		ACL:            gcsObjectACLEntries(obj.Bucket, obj.Name),
 		Body:           obj.Body,
-		SoftDeleteTime: now.Truncate(time.Millisecond).Format("2006-01-02T15:04:05.000Z"),
-		HardDeleteTime: now.Add(retention).Truncate(time.Millisecond).Format("2006-01-02T15:04:05.000Z"),
+		SoftDeleteTime: now.Format(gcsTimeLayout),
+		HardDeleteTime: now.Add(retention).Format(gcsTimeLayout),
 	})
+	gcsHardDeletes.Schedule(key, now.Add(retention))
 	return true
 }
 
@@ -131,6 +133,7 @@ func gcsRestoreGeneration(objects sim.PrefixStore[GCSObject], bucket Bucket, ent
 	replaced, existed := objects.Get(key)
 	objects.Put(key, restored)
 	gcsSoftDeletedObjects.Delete(gcsSoftDeleteKey(entry.Object.Bucket, entry.Object.Name, entry.Object.Generation))
+	gcsHardDeletes.Cancel(gcsSoftDeleteKey(entry.Object.Bucket, entry.Object.Name, entry.Object.Generation))
 	if existed {
 		gcsRetireGeneration(bucket, replaced)
 	}
@@ -149,27 +152,7 @@ func gcsRestoreGeneration(objects sim.PrefixStore[GCSObject], bucket Bucket, ent
 	return restored
 }
 
-// Past hardDeleteTime the service has deleted them permanently, so neither
-// the listing nor the bytes may survive.
-func gcsPurgeExpiredSoftDeletes(bucketName string) {
-	now := time.Now().UTC()
-	for _, entry := range gcsSoftDeletedObjects.Filter(func(e gcsSoftDeleted) bool {
-		return e.Object.Bucket == bucketName
-	}) {
-		hard, err := time.Parse("2006-01-02T15:04:05.000Z", entry.HardDeleteTime)
-		if err != nil || now.Before(hard) {
-			continue
-		}
-		gcsSoftDeletedObjects.Delete(gcsSoftDeleteKey(bucketName, entry.Object.Name, entry.Object.Generation))
-		gcsReleaseBody(entry.Body)
-		if _, live := gcsObjects.Get(bucketName + "/" + entry.Object.Name); !live {
-			gcsDropObjectACL(bucketName, entry.Object.Name)
-		}
-	}
-}
-
 func gcsSoftDeletedListing(bucketName, prefix string) []gcsSoftDeleted {
-	gcsPurgeExpiredSoftDeletes(bucketName)
 	items := gcsSoftDeletedObjects.Filter(func(e gcsSoftDeleted) bool {
 		return e.Object.Bucket == bucketName && (prefix == "" || strings.HasPrefix(e.Object.Name, prefix))
 	})
@@ -203,7 +186,6 @@ func registerGCSObjectRestore(srv *sim.Server, buckets sim.Store[Bucket], object
 			gcsRequired(w, "generation is required to restore an object")
 			return
 		}
-		gcsPurgeExpiredSoftDeletes(bucketName)
 		entry, ok := gcsSoftDeletedObjects.Get(gcsSoftDeleteKey(bucketName, objectName, generation))
 		if !ok {
 			gcsErrorf(w, http.StatusNotFound, "NOT_FOUND",

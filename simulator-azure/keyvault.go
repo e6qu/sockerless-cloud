@@ -166,6 +166,7 @@ func registerKeyVault(srv *sim.Server) {
 	keyVaultCertificates = sim.MakeStore[kvCertStored](srv.DB(), "keyvault_certificates")
 	keyVaultCertContacts = sim.MakeStore[kvCertContacts](srv.DB(), "keyvault_certificate_contacts")
 	keyVaultCertIssuers = sim.MakeStore[kvCertIssuerStored](srv.DB(), "keyvault_certificate_issuers")
+	registerKVPurges(srv)
 
 	const armBase = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault"
 

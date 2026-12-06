@@ -2,7 +2,9 @@ package aws_tf_test
 
 import (
 	"bytes"
+	"encoding/asn1"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"os/exec"
@@ -379,6 +381,19 @@ func TestStackProductionShape(t *testing.T) {
 	require.Equal(t, "ED25519_SHA_512,ED25519_PH_SHA_512", outputs.must(t, "kms_ed25519_signing_algorithms"))
 	require.Contains(t, outputs.must(t, "kms_ed25519_public_key_pem"), "BEGIN PUBLIC KEY")
 	require.Equal(t, "ML_DSA_SHAKE_256", outputs.must(t, "kms_mldsa_signing_algorithms"))
+	require.Equal(t, "SM2PKE", outputs.must(t, "kms_sm2_encryption_algorithms"))
+	secp256k1Block, _ := pem.Decode([]byte(outputs.must(t, "kms_secp256k1_public_key_pem")))
+	require.NotNil(t, secp256k1Block, "public_key_pem must hold a PEM block")
+	var secp256k1SPKI struct {
+		Algorithm struct{ Algorithm, Curve asn1.ObjectIdentifier }
+		PublicKey asn1.BitString
+	}
+	_, err = asn1.Unmarshal(secp256k1Block.Bytes, &secp256k1SPKI)
+	require.NoError(t, err)
+	require.True(t, secp256k1SPKI.Algorithm.Curve.Equal(asn1.ObjectIdentifier{1, 3, 132, 0, 10}),
+		"an ECC_SECG_P256K1 key lies on secp256k1, got curve %v", secp256k1SPKI.Algorithm.Curve)
+	require.Equal(t, "bound to its encryption context", outputs.must(t, "kms_bound_plaintext"),
+		"aws_kms_secrets decrypts aws_kms_ciphertext under the same encryption context")
 	require.True(t, strings.HasPrefix(kmsKeyARN, "arn:aws:kms:"),
 		"KMS key ARN must include arn:aws:kms; got %s", kmsKeyARN)
 

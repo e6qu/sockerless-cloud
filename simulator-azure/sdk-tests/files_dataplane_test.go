@@ -787,6 +787,10 @@ func TestFilesSDK_ShareSoftDeleteAndRestore(t *testing.T) {
 		for _, s := range page.Shares {
 			if s.Name != nil && *s.Name == share && s.Deleted != nil && *s.Deleted && s.Version != nil {
 				version = *s.Version
+				require.NotNil(t, s.Properties.DeletedTime)
+				require.NotNil(t, s.Properties.RemainingRetentionDays)
+				assert.Equal(t, int32(7), *s.Properties.RemainingRetentionDays,
+					"the retention period runs from the deletion")
 			}
 		}
 	}

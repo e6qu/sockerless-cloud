@@ -26,7 +26,9 @@ import (
 // region-prefixed Cloud Run host to the simulator.
 func gcloudRegionalRunCLI(args ...string) *exec.Cmd {
 	cmd := gcloudCLI(args...)
-	cmd.Env = append(cmd.Env, "HTTP_PROXY="+baseURL, "NO_PROXY=")
+	// Python reads no_proxy before NO_PROXY, so an inherited no_proxy naming
+	// loopback would bypass the proxy unless both are cleared.
+	cmd.Env = append(cmd.Env, "HTTP_PROXY="+baseURL, "NO_PROXY=", "no_proxy=")
 	return cmd
 }
 

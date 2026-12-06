@@ -5,6 +5,113 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Time-bounded deletions in sim/deadline
+
+Azure Key Vault recorded a `scheduledPurgeDate` and never purged, an AWS KMS
+key stayed `PendingDeletion` past its `DeletionDate`, an AWS Secrets Manager
+secret outlived its recovery window, and Cloud Storage soft delete and Cloud
+KMS version destruction settled lazily when a read happened to look.
+`sim/deadline` now holds every such deadline.
+
+- **One queue, one timer.** A queue persists each key's due time in a
+  `sim.Store` under a key that sorts by time, and arms one `sim/bg` timer
+  for the earliest. `Start` re-arms from the store, so a deadline that passed
+  while the simulator was down settles at start.
+- **The record decides.** The settle callback receives the key and the due
+  time it was scheduled for and acts only if the record still awaits that
+  deadline, so a restore, a cancelled deletion or a rescheduled date that
+  raced the timer leaves the record alone.
+- **Records from before the queue.** A `sim.Migrate` step per service
+  enqueues the soft-deleted records already in a persisted database; an AWS
+  KMS key or Secrets Manager secret deleted without a recorded date waits
+  the default period from the upgrade.
+- **Due times are whole seconds.** The services report the date in seconds,
+  so the queue holds the same truncated instant the response carried and the
+  callback's comparison matches.
+- **Key states from the documentation.** A key pending deletion refuses
+  management operations with `KMSInvalidStateException` and cryptographic
+  ones with `DisabledException`, both "is pending deletion."
+  (`kms-key-state.md.gz`); a multi-Region primary with replicas waits in
+  `PendingReplicaDeletion` with no `DeletionDate` (`kms-deleting-keys.md.gz`).
+- **Azure Storage fixes the expiry at the deletion.** A soft-deleted blob,
+  container or share keeps the retention period in force when it was deleted
+  (`storage-blob-soft-delete.md.gz`, `storage-files-soft-delete.md.gz`), and
+  `RemainingRetentionDays` counts down from it, a part day as a whole one. A
+  soft-deleted container files its blobs under its own version, apart from a
+  new container of its name, and Restore Container moves them back; deletes
+  through Azure Resource Manager honour the same policies as the data plane.
+- **Coordinates in the environment.** Python reads `no_proxy` before
+  `NO_PROXY`, so a gcloud command routed to a regional host through
+  `HTTP_PROXY` clears both, or an inherited `no_proxy` naming loopback sends
+  it to a name nothing resolves.
+
+## Asymmetric cryptography in sim/simkms
+
+AWS KMS, Cloud KMS and Azure Key Vault each carried their own key
+generation, encodings and signing, and each lacked what the others had: AWS
+KMS generated `ECC_SECG_P256K1` keys on NIST P-256 and held no SM2 material,
+Cloud KMS refused secp256k1 and every post-quantum signer, and Key Vault kept
+no private half for an EC key, so it could not sign with one. `sim/simkms`
+now holds the asymmetric primitives once, and the three services call it.
+
+- **Libraries.** `github.com/decred/dcrd/dcrec/secp256k1/v4` backs secp256k1,
+  `github.com/emmansun/gmsm` SM2, SM3 and the SM2PKE ASN.1 form, and circl
+  ML-DSA and SLH-DSA. Go's `crypto/x509` encodes neither secp256k1 nor SM2, so
+  `simkms` writes their PKCS #8 and SubjectPublicKeyInfo itself; OpenSSL reads
+  both back as `secp256k1` and `SM2`.
+- **Tests verify with a second implementation where one exists.** The SDK,
+  CLI and Terraform tests check signatures offline: gmsm verifies the ML-DSA
+  and SLH-DSA signatures circl made, and decred the secp256k1 signatures
+  `crypto/ecdsa` made, so a bug in the signer cannot pass its own check. SM2
+  has gmsm alone.
+- **SM2DSA.** A RAW message is hashed as SM3(Z_A || M) under the default
+  distinguishing ID `1234567812345678`; a DIGEST is signed as given, so a
+  caller may use its own ID (`kms-offline-operations.md.gz`).
+- **Encryption context.** AWS KMS binds the context into the symmetric
+  ciphertext as additional authenticated data, a length-prefixed encoding of
+  the pairs in key order, and an empty context binds nothing, so blobs sealed
+  before the change still open. Decrypt, ReEncrypt and the data key
+  operations need the same context, and the data key operations refuse an
+  asymmetric key.
+- **Persisted keys.** An `ECC_SECG_P256K1` key created before the change keeps
+  its P-256 material; only keys created after it lie on secp256k1.
+- **JWK coordinates** span the curve's whole field (RFC 7518 section
+  6.2.1.2), and Key Vault's `PS256`, `PS384` and `PS512` salt is the hash
+  length (section 3.5) where Go's default salt was the maximum.
+- **Test environments.** The gcloud suite installs its alpha and beta
+  components from `dl.google.com`, the Terraform suites their providers from
+  `registry.terraform.io`, and the Azure Terraform suite's gateway names
+  resolve under `*.localhost`, which CI's resolver answers with loopback and a
+  plain resolver does not.
+
+## Specification refresh by origin
+
+The daily specification refresh failed on every run from late November. It
+sent every row of the AWS `SOURCES.md` table to `fetch-aws-spec.sh` as an SDK
+model, and stopped at the first user-guide page, while the vendored AWS corpus
+had grown to user-guide pages, docs.aws.amazon.com pages, CloudWatch captures,
+OCSF dossiers and single source files of AWS's own clients. Azure's Kudu
+sources would have reached `fetch-azure-spec.sh` the same way. The refresh
+chose each row's fetcher by the origin the row names, re-ran a fetcher that
+vendors a family of rows once, and refreshed the hand-vendored source files
+through `scripts/fetch-github-source.sh`; an origin with no fetcher failed the
+run by name. A fetcher that failed recorded the failure and the other drifted
+rows still refreshed, where `set -e` had ended the run at the first.
+
+The freshness check took whatever `gh api` printed as the upstream commit, and
+gh prints a refusal's JSON body on stdout, so a 403 or a rate limit read as
+drift on every row. Only a 40-hex commit ID counts as an answer; anything else
+is an upstream the check could not read.
+
+Microsoft Learn serves a page's Markdown in two shapes, one whose front
+matter names `git_commit_id` and a short one without it, and the check read
+"names no git_commit_id" for whichever pages got the short one that day. The
+HTML rendering names the commit in `<meta name="git_commit_id">` every time;
+`scripts/lib/learn-commit.sh` reads it there when the Markdown does not. The
+public MicrosoftDocs/azure-management-docs repository went away, and the
+Azure Container Registry pages vendored from it moved to their Learn pages at
+the same commits.
+
 ## CloudWatch metric persistence
 
 Persisting NAT and API usage metrics read and rewrote every sample in each
@@ -55,14 +162,22 @@ to verify routing and retention across an upgrade.
 
 The simulator, sidecar and microVM-agent builders adopted Go 1.27.4. The
 runtime images installed exact signed Alpine packages from SHA-256 manifests
-for AMD64 and ARM64, including OpenSSL 3.5.9-r1 and zlib 1.4-r0. Installation
+for AMD64 and ARM64, including OpenSSL 3.5.10-r0 and zlib 1.4-r0. Installation
 rejected changed hashes or publication dates and versions younger than
 24 hours. Both native architectures passed the package installation check.
 The manifests included wget's complete dependency closure, so APK resolved
-no floating package versions during an image build. Linux build constraints
+no floating package versions during an image build. The installer once sent
+wget's errors into the headers file it parses and tried each package once, so
+a dropped CDN request failed CI's runtime package check with a bare exit 1; it
+retries a download in four bounded attempts and prints wget's error when the
+last one fails, and every refusal names its reason. Linux build constraints
 kept the guest-init and network sidecar executables and their kernel tests
 out of Darwin package loads;
 the Linux suites continued to build and exercise them.
+Alpine removes a superseded package from its CDN, so a manifest that names one
+fails every image build. `scripts/refresh-runtime-apks.sh` rewrote both
+manifests to the versions APKINDEX lists, recording each file's SHA-256 and
+Last-Modified time and refusing a version inside the 24-hour quarantine.
 
 ## Origin
 
@@ -2910,6 +3025,10 @@ unprivileged user namespaces, which the runner image leaves in force.
 A job that only restores the base-image cache loads it with `--load-only`:
 the race job had spent three of its fifteen minutes writing a tarball it
 never saves, after a changed image set left it the nearest earlier archive.
+A Terraform job compiles its simulator and its stacks' test binary in a step
+of its own while the base images load, so the timed test step holds only the
+tests: the Amazon RDS parameter group stack, whose provider waits first poll a
+minute after each modification, had run out the job's 15 minutes compiling.
 Caddy, Terraform and Bun come from their release archives through the
 `install-caddy`, `install-terraform` and `install-bun` composite actions, which keep the
 verified archive in the Actions cache keyed on the pin. GitHub release

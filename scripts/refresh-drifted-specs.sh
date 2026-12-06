@@ -9,7 +9,9 @@
 #
 # Every row it acts on is one the freshness check reported as DRIFT, and each is
 # refreshed through the fetcher that owns that corpus — fetch-aws-spec.sh,
-# fetch-aws-service-reference.sh, fetch-azure-spec.sh, fetch-gcp-discovery.sh —
+# fetch-aws-service-reference.sh, fetch-aws-doc.sh, fetch-aws-docs-page.sh,
+# fetch-azure-spec.sh, fetch-kudu-source.sh, fetch-gcp-discovery.sh and the
+# rest, chosen by the row's origin —
 # so the pin and the timestamp in SOURCES.md are recorded exactly as they are
 # for a hand-run refresh. Nothing here writes a pin itself.
 #
@@ -54,13 +56,67 @@ sources_row() {
 
 field() { echo "$1" | cut -d'|' -f"$2" | tr -d ' `'; }
 
+# run calls one fetcher and records its failure, so one upstream that cannot be
+# reached leaves the other drifted rows still refreshed.
+run() {
+  "$@" || {
+    echo "refresh failed: $*" >&2
+    failed=1
+  }
+}
+
+# once runs a fetcher that re-vendors a whole family of rows a single time,
+# however many of the family's rows drifted.
+declare -A ran=()
+once() {
+  [ -z "${ran[$*]:-}" ] || return 0
+  ran[$*]=1
+  run "$@"
+}
+
 refresh_aws() {
-  local file="$1" row upstream model
+  local file="$1" row origin upstream model page branch
   if row="$(sources_row "$ROOT/specs/cloud-api/aws/SOURCES.md" "$file")"; then
+    origin="$(field "$row" 2)"
     upstream="$(field "$row" 3)"
-    model="$(basename "$upstream" .json)"
-    echo "refresh aws model $model ($file)"
-    bash "$ROOT/scripts/fetch-aws-spec.sh" "$model"
+    case "$origin" in
+    aws/aws-sdk-go-v2)
+      model="$(basename "$upstream" .json)"
+      echo "refresh aws model $model ($file)"
+      run bash "$ROOT/scripts/fetch-aws-spec.sh" "$model"
+      ;;
+    docs.aws.amazon.com)
+      echo "refresh aws documentation page $upstream ($file)"
+      run bash "$ROOT/scripts/fetch-aws-docs-page.sh" "$upstream" "${file%.md.gz}"
+      ;;
+    awsdocs/*)
+      page="${upstream#doc_source/}"
+      branch=main
+      case "$origin" in *@*) branch="${origin#*@}" ;; esac
+      echo "refresh aws user guide page $origin $page ($file)"
+      run bash "$ROOT/scripts/fetch-aws-doc.sh" "${origin%@*}" "${page%.md}" "${file%.md.gz}" "$branch"
+      ;;
+    community.grafana.com | localstack/localstack)
+      echo "refresh the Amazon CloudWatch captures ($file)"
+      once bash "$ROOT/scripts/fetch-cloudwatch-captures.sh"
+      ;;
+    hashicorp/terraform-provider-aws)
+      echo "refresh the Elastic Load Balancing hosted zones ($file)"
+      once bash "$ROOT/scripts/fetch-aws-elb-hosted-zones.sh"
+      ;;
+    ocsf/*)
+      echo "refresh the CloudWatch Logs transformer sources ($file)"
+      once bash "$ROOT/scripts/fetch-cloudwatch-logs-transformer-sources.sh"
+      ;;
+    awslabs/aws-c-auth* | aws-samples/aws-gateway-load-balancer-tunnel-handler* | amazonwebservices/aws-elasticache-cluster-client-memcached-for-java*)
+      echo "refresh github source $origin $upstream ($file)"
+      run bash "$ROOT/scripts/fetch-github-source.sh" aws "$origin" "$upstream" "$file" "$(field "$row" 4)"
+      ;;
+    *)
+      echo "no fetcher refreshes AWS rows from $origin ($file)" >&2
+      failed=1
+      ;;
+    esac
     return
   fi
   if row="$(sources_row "$ROOT/specs/cloud-api/aws/SERVICE_REFERENCE_SOURCES.md" "$file")"; then
@@ -68,7 +124,7 @@ refresh_aws() {
     model="${upstream#v1/}"
     model="${model%%/*}"
     echo "refresh aws service reference $model ($file)"
-    bash "$ROOT/scripts/fetch-aws-service-reference.sh" "$model"
+    run bash "$ROOT/scripts/fetch-aws-service-reference.sh" "$model"
     return
   fi
   echo "no AWS source row for $file" >&2
@@ -89,16 +145,27 @@ refresh_azure() {
     origin="$(field "$row" 2)"
     if [ "$origin" = "learn.microsoft.com" ]; then
       echo "refresh microsoft learn page $upstream ($file)"
-      bash "$ROOT/scripts/fetch-azure-learn-page.sh" "$upstream" "${file%.md.gz}"
+      run bash "$ROOT/scripts/fetch-azure-learn-page.sh" "$upstream" "${file%.md.gz}"
     else
       echo "refresh azure documentation page $origin $upstream ($file)"
-      bash "$ROOT/scripts/fetch-azure-doc.sh" "${origin%@*}" "$upstream" "${file%.md.gz}" "${origin#*@}" "$(field "$row" 4)"
+      run bash "$ROOT/scripts/fetch-azure-doc.sh" "${origin%@*}" "$upstream" "${file%.md.gz}" "${origin#*@}" "$(field "$row" 4)"
     fi
+    return ;;
+  *.cs.gz)
+    local origin
+    origin="$(field "$row" 2)"
+    echo "refresh kudu source $upstream ($file)"
+    run bash "$ROOT/scripts/fetch-kudu-source.sh" "$upstream" "${file%.cs.gz}" "${origin#*@}"
+    return ;;
+  *.swagger.json.gz) ;;
+  *)
+    echo "no fetcher refreshes Azure rows like $file" >&2
+    failed=1
     return ;;
   esac
   name="${file%.swagger.json.gz}"
   echo "refresh azure spec $name ($upstream)"
-  bash "$ROOT/scripts/fetch-azure-spec.sh" "$upstream" "$name"
+  run bash "$ROOT/scripts/fetch-azure-spec.sh" "$upstream" "$name"
 }
 
 refresh_gcp() {
@@ -115,11 +182,11 @@ refresh_gcp() {
   case "$file" in
   *.md.gz)
     echo "refresh google documentation page $srcpath ($file)"
-    bash "$ROOT/scripts/fetch-gcp-doc.sh" "$srcpath" "${file%.md.gz}"
+    run bash "$ROOT/scripts/fetch-gcp-doc.sh" "$srcpath" "${file%.md.gz}"
     return ;;
   method-permissions.json.gz)
     echo "refresh the methods' reference-page permissions ($file)"
-    (cd "$ROOT" && go run scripts/fetch-gcp-method-permissions.go)
+    run bash -c 'cd "$1" && go run scripts/fetch-gcp-method-permissions.go' _ "$ROOT"
     return ;;
   esac
   # `$discovery/rest?version=v2` for a per-host document, and
@@ -154,9 +221,9 @@ refresh_gcp() {
   fi
   echo "refresh google discovery $host $version (${captured:-live fetch})"
   if [ -n "$captured" ]; then
-    GCP_DISCOVERY_FROM="$captured" bash "$ROOT/scripts/fetch-gcp-discovery.sh" "$host" "$version" "$name" ${central:+"$central"}
+    run env GCP_DISCOVERY_FROM="$captured" bash "$ROOT/scripts/fetch-gcp-discovery.sh" "$host" "$version" "$name" ${central:+"$central"}
   else
-    bash "$ROOT/scripts/fetch-gcp-discovery.sh" "$host" "$version" "$name" ${central:+"$central"}
+    run bash "$ROOT/scripts/fetch-gcp-discovery.sh" "$host" "$version" "$name" ${central:+"$central"}
   fi
 }
 

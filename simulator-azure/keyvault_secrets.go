@@ -281,12 +281,10 @@ func handleKVDeleteSecret(w http.ResponseWriter, r *http.Request, vault, name st
 	}
 	now := time.Now().Unix()
 	rec.DeletedAt = now
-	// Real KV defaults to 90-day soft-delete retention; sim uses the
-	// same so tests asserting against `scheduledPurgeDate` see a
-	// plausible interval.
-	rec.ScheduledPurgeAt = now + 90*24*60*60
+	rec.ScheduledPurgeAt = kvScheduledPurgeAt(vault, now)
 	rec.RecoveryID = buildKVURL(r, vault, "deletedsecrets", name, "")
 	keyVaultData.Put(key, rec)
+	kvSchedulePurge(kvPurgeSecret, key, rec.ScheduledPurgeAt)
 	emitDeletedSecretBundle(w, r, vault, name, rec)
 }
 
@@ -482,6 +480,7 @@ func handleKVRecoverDeletedSecret(w http.ResponseWriter, r *http.Request, vault,
 	rec.ScheduledPurgeAt = 0
 	rec.RecoveryID = ""
 	keyVaultData.Put(key, rec)
+	kvCancelPurge(kvPurgeSecret, key)
 	sim.WriteJSON(w, http.StatusOK, secretBundle(r, vault, name, rec.latest()))
 }
 
@@ -496,5 +495,6 @@ func handleKVPurgeDeletedSecret(w http.ResponseWriter, r *http.Request, vault, n
 		return
 	}
 	keyVaultData.Delete(key)
+	kvCancelPurge(kvPurgeSecret, key)
 	w.WriteHeader(http.StatusNoContent)
 }

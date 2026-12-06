@@ -19,8 +19,9 @@
   by service, each with its SDK, CLI and Terraform tests.
 
 - **M1 of `PLAN.md`: the App token**
-  (BUG-3465). Release v3.9.0 passed `scripts/verify-release-complete.sh` with
-  all 30 assets and three multi-architecture indexes. The owner creates a
+  (BUG-3465). Releases v3.9.0 to v3.9.3 passed
+  `scripts/verify-release-complete.sh` with all 30 assets and three
+  multi-architecture indexes. The owner creates a
   GitHub App with contents, pull-requests and workflows permissions, stores
   its ID and private key as Actions secrets, and release-please runs with its
   installation token.
@@ -46,8 +47,14 @@
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
 - **M3: the next shared libraries in ranked order** — the long-running
-  operation tracker, asymmetric cryptography in `sim/simkms`, time-bounded
-  soft delete (BUG-3606), then the build runner.
+  operation tracker, then the build runner. Serve the Recycle Bin on
+  `sim/deadline` (BUG-4005) and the soft-delete details BUG-4006 to BUG-4008
+  list.
+- **Key services.** Serve Managed HSM symmetric key operations (BUG-3999),
+  the `aws-cn` partition for SM2 (BUG-3997), real multi-Region KMS replicas
+  (BUG-4001), and Key Vault's soft-delete rules: `createMode: recover`
+  (BUG-4002), `recoverableDays` from the vault's retention (BUG-4003) and
+  purge protection (BUG-4004); capture the refusals BUG-3998 lists.
 - **Azure.** Close the Azure service gaps the M2 work left in view: Event
   Grid's Azure Functions, Event Hubs and Hybrid Connections destinations
   (BUG-3535), the Functions host's other stacks (BUG-3237), Azure Compute

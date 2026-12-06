@@ -228,6 +228,11 @@ func TestTerraformApplyDestroy(t *testing.T) {
 	require.Contains(t, azrmKVKey, "/keys/tf-azrm-key/",
 		"azurerm Key Vault key id must include key name and version; got %s", azrmKVKey)
 
+	require.Equal(t, "P-256K", outputs.must(t, "azrm_key_vault_ec_key_curve"))
+	ecX, err := base64.RawURLEncoding.DecodeString(outputs.must(t, "azrm_key_vault_ec_key_x"))
+	require.NoError(t, err, "azurerm reports the JWK x coordinate base64url-encoded")
+	require.Len(t, ecX, 32, "a P-256K key's x spans the curve's 32-byte field")
+
 	azrmKVCert := outputs.must(t, "azrm_key_vault_certificate_id")
 	require.Contains(t, azrmKVCert, "tf-azrm-kv.vault.",
 		"azurerm Key Vault certificate id must be data-plane URL-shaped; got %s", azrmKVCert)
