@@ -30,7 +30,7 @@ const rdsAuthPluginBuildImage = "mirror.gcr.io/library/alpine:3.25@sha256:694479
 func rdsAuthPluginDockerfile(define string) string {
 	return `FROM ` + rdsAuthPluginBuildImage + ` AS build
 COPY ` + sim.EngineBuildTrustFile + ` /tmp/
-RUN cat /tmp/` + sim.EngineBuildTrustFile + ` >> /etc/ssl/certs/ca-certificates.crt && apk add --no-cache clang22 lld22
+RUN cat /tmp/` + sim.EngineBuildTrustFile + ` >> /etc/ssl/certs/ca-certificates.crt && apk add --no-cache clang23 lld23
 COPY aws_authentication_plugin.c /src/
 RUN mkdir /out
 RUN clang ` + define + ` -std=c11 -O2 -Wall -Wextra -Werror \

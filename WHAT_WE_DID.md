@@ -206,6 +206,17 @@ Alpine removes a superseded package from its CDN, so a manifest that names one
 fails every image build. `scripts/refresh-runtime-apks.sh` rewrote both
 manifests to the versions APKINDEX lists, recording each file's SHA-256 and
 Last-Modified time and refusing a version inside the 24-hour quarantine.
+Alpine 3.25 ships clang 23 as its default compiler, and only the default
+package installs the unversioned `clang`, so the engine build of Amazon RDS's
+`AWSAuthenticationPlugin` installs `clang23` and `lld23`.
+
+Bun keeps a nested copy of a package through an upgrade while the copy still
+meets its parent's range. After the Fluent UI upgrade,
+`react-motion-components-preview` 0.15.11 kept its own `react-motion` 9.16.4
+under a `*` range, and every Azure console dialog crashed with "e is not a
+function". `scripts/check-bun-lock-duplicates.ts`, run by CI's console job and
+by the pre-commit hook on `ui/bun.lock`, fails on any nested copy where the
+copy its parent would otherwise reach also satisfies the parent's range.
 
 ## Origin
 

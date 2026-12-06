@@ -1958,6 +1958,8 @@ jobs:
         uses: ./.github/actions/install-bun
       - run: cd ui && bun install --frozen-lockfile
         timeout-minutes: 3
+      - run: bun scripts/check-bun-lock-duplicates.ts
+        timeout-minutes: 1
       - run: cd ui && bunx turbo run build --no-daemon
         timeout-minutes: 4
       - run: cd ui && bunx turbo run typecheck --no-daemon
