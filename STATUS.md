@@ -156,8 +156,8 @@ Shared mechanisms, one package each:
   Secrets Manager deletes a secret when its recovery window ends; Cloud
   Storage removes a soft-deleted object at its `hardDeleteTime`; Cloud KMS
   destroys a version at its `destroyTime`; Azure Storage deletes a
-  soft-deleted blob, snapshot, container or file share when the retention
-  period in force at its deletion ends, and reports the days left.
+  soft-deleted blob, snapshot, blob version, container or file share when the
+  retention period in force at its deletion ends, and reports the days left.
 - **`lro`**: Google Cloud's long-running, Compute Engine and Cloud SQL
   operations and Azure Resource Manager's asynchronous operations end once, wake their
   waiters, and settle after a restart as each cloud does: Azure fails an

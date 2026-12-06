@@ -128,6 +128,12 @@ func storageOperationOf(r *http.Request, service, account string) storageOperati
 			return data("blobServices/containers/blobs/read", container)
 		case r.Method == http.MethodDelete && strings.EqualFold(q.Get("deletetype"), "permanent"):
 			return data("blobServices/containers/blobs/permanentDelete/action", container)
+		case r.Method == http.MethodDelete && q.Get("versionid") != "" &&
+			blobAddressedKey(q, account, first, rest) != blobObjectKey(account, first, rest):
+			// Deleting a previous version takes its own action, which Storage
+			// Blob Data Owner holds and Contributor does not
+			// (storage-blob-versioning.md.gz).
+			return data("blobServices/containers/blobs/deleteBlobVersion/action", container)
 		case r.Method == http.MethodPut && (comp == "snapshot" || comp == "appendblock"):
 			return data("blobServices/containers/blobs/write", container).or("blobServices/containers/blobs/add/action")
 		case r.Method == http.MethodPut && comp == "":
@@ -358,8 +364,8 @@ func storageUserDelegationSASAuthorizes(r *http.Request, service, account, conta
 	if !okStart || !okExpiry || now.Before(keyStart) || now.After(keyExpiry) {
 		return http.StatusForbidden, "AuthenticationFailed", "Signed key not valid in the specified time frame."
 	}
-	if !blobSASPermits(q.Get("sp"), r.Method) {
-		return http.StatusForbidden, "AuthorizationPermissionMismatch", "This request is not authorized to perform this operation using this permission."
+	if !blobSASPermits(q.Get("sp"), r.Method, q.Get("versionid") != "") {
+		return http.StatusForbidden, "AuthorizationPermissionMismatch", storagePermissionMismatch
 	}
 	signed := blob
 	if strings.EqualFold(q.Get("sr"), "c") || strings.EqualFold(q.Get("sr"), "s") {
@@ -379,7 +385,7 @@ func storageUserDelegationSASAuthorizes(r *http.Request, service, account, conta
 			"Signature did not match. String to sign used was " + strings.ReplaceAll(stringToSign, "\n", `\n`)
 	}
 	if !storageBearerAuthorizes(r, service, account, rbacCallerForObject(key.SignedOID)) {
-		return http.StatusForbidden, "AuthorizationPermissionMismatch", "This request is not authorized to perform this operation using this permission."
+		return http.StatusForbidden, "AuthorizationPermissionMismatch", storagePermissionMismatch
 	}
 	return 0, "", ""
 }

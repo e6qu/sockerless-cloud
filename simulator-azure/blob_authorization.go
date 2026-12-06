@@ -314,15 +314,22 @@ func storageSASTime(value string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// blobSASSnapshotField is the tenth signed field: a blob snapshot signs the
-// time it addresses, a directory signs its depth, and everything else signs
-// nothing there.
+// blobSASSnapshotField is the tenth signed field: a blob snapshot signature
+// signs the snapshot it addresses, a blob version signature the version, a
+// directory signature its depth, and everything else nothing there.
 func blobSASSnapshotField(q url.Values) string {
-	if snapshot := q.Get("sst"); snapshot != "" {
-		return snapshot
+	switch q.Get("sr") {
+	case "bs":
+		return q.Get("snapshot")
+	case "bv":
+		return q.Get("versionid")
+	case "d":
+		return q.Get("sdd")
 	}
-	return q.Get("sdd")
+	return ""
 }
+
+const storagePermissionMismatch = "This request is not authorized to perform this operation using this permission."
 
 // blobSASAuthorizes reports whether a Shared Access Signature on the request
 // authorizes it, and the reason when it does not.
@@ -357,7 +364,7 @@ func blobSASAuthorizes(service, account, container, blob string, q url.Values, m
 	if time.Now().UTC().After(expiry) {
 		return false, "Signature not valid in the specified time frame."
 	}
-	if !blobSASPermits(q.Get("sp"), method) {
+	if !blobSASPermits(q.Get("sp"), method, q.Get("versionid") != "") {
 		return false, "Signature did not match. String to sign used was " + q.Get("sp")
 	}
 	if accountSAS {
@@ -430,8 +437,14 @@ func blobAccountSASCovers(service, container, blob string, q url.Values) bool {
 
 // blobSASPermits reports whether the signed permission set covers the request's
 // method, following the permission letters "Create a service SAS" defines.
-func blobSASPermits(permissions, method string) bool {
+func blobSASPermits(permissions, method string, version bool) bool {
 	has := func(letters string) bool { return strings.ContainsAny(strings.ToLower(permissions), letters) }
+	switch {
+	case method == http.MethodDelete && version:
+		// Deleting a blob version takes the delete-version permission
+		// (storage-blob-versioning.md.gz).
+		return has("x")
+	}
 	switch method {
 	case http.MethodGet, http.MethodHead:
 		return has("rl")
@@ -592,8 +605,7 @@ func AuthorizeStorageDataPlane(w http.ResponseWriter, r *http.Request, service, 
 		}
 		caller := rbacCallerFromClaims(claims)
 		if !storageBearerAuthorizes(r, service, account, caller) {
-			return refuse(http.StatusForbidden, "AuthorizationPermissionMismatch",
-				"This request is not authorized to perform this operation using this permission.")
+			return refuse(http.StatusForbidden, "AuthorizationPermissionMismatch", storagePermissionMismatch)
 		}
 		return true
 

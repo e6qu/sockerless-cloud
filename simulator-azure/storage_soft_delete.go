@@ -135,13 +135,9 @@ func blobSettleExpiry(key string, due time.Time) {
 	if b, ok = blobObjects.Get(key); !ok || !blobExpiresAt(b, due) {
 		return
 	}
-	deleteBlobSnapshot(b.Account, b.Container, b.Name, b.Snapshot)
-	if b.Snapshot == "" {
-		for _, key := range blockKeysForBlob(b.Account, b.Container, b.Name) {
-			if block, ok := blobBlocks.Get(key); ok {
-				deleteBlobBlock(block.Account, block.Container, block.Blob, block.BlockID)
-			}
-		}
+	deleteBlobRecord(b)
+	if b.isCurrent() {
+		blobDeleteBlocks(b)
 	}
 }
 
@@ -157,7 +153,7 @@ func blobSettleContainerExpiry(deletedKey string, due time.Time) {
 	}
 	label := blobDeletedContainerLabel(c.Name, c.Version)
 	for _, b := range blobsInContainer(c.Account, label) {
-		deleteBlobSnapshot(b.Account, b.Container, b.Name, b.Snapshot)
+		deleteBlobRecord(b)
 		storageDeletions.Cancel(storageExpireBlob + blobObjectKeyOf(b))
 	}
 	for _, key := range blockKeysInContainer(c.Account, label) {
@@ -191,36 +187,42 @@ func filesSettleShareExpiry(deletedKey string, due time.Time) {
 	fileDeletedShares.Delete(deletedKey)
 }
 
-// blobKeepOverwrittenState keeps what an overwrite replaces while blob soft
-// delete is on (storage-blob-soft-delete.md.gz): Put Blob, Put Block List and
-// Copy Blob over an active blob, or over a soft-deleted one of the same type,
-// file its prior state as a soft-deleted snapshot that Undelete Blob restores
-// and the retention period expires; over a soft-deleted blob of another type
-// they delete the blob's soft-deleted data permanently.
-func blobKeepOverwrittenState(account, container, blob, blobType string) error {
+// blobKeepOverwrittenState keeps what an overwrite replaces. With blob
+// versioning on, the current version becomes a previous version and the
+// returned ID names the version the write creates. Otherwise, while blob soft
+// delete is on in a flat namespace (storage-blob-soft-delete.md.gz), Put Blob,
+// Put Block List and Copy Blob over an active blob, or over a soft-deleted one
+// of the same type, file its prior state as a soft-deleted snapshot that
+// Undelete Blob restores and the retention period expires; over a soft-deleted
+// blob of another type they delete the blob's soft-deleted data permanently.
+func blobKeepOverwrittenState(account, container, blob, blobType string) (string, error) {
+	if blobVersioningEnabled(account) {
+		return blobVersionWrite(account, container, blob)
+	}
 	days, soft := blobSoftDeleteDays(account)
-	if !soft || !blobOverwriteKeepsSnapshots(account) {
-		return nil
+	if !soft || blobHierarchicalNamespace(account) {
+		return "", nil
 	}
 	prior, ok := blobObjects.Get(blobObjectKey(account, container, blob))
 	if !ok {
-		return nil
+		return "", nil
 	}
 	storageDeletions.Cancel(storageExpireBlob + blobObjectKeyOf(prior))
 	if prior.Deleted && prior.BlobType != blobType {
 		for _, b := range blobRecords(account, container, blob) {
-			if b.Deleted {
+			if b.Deleted && !b.PreviousVersion {
 				storageDeletions.Cancel(storageExpireBlob + blobObjectKeyOf(b))
-				deleteBlobSnapshot(b.Account, b.Container, b.Name, b.Snapshot)
+				deleteBlobRecord(b)
 			}
 		}
-		return nil
+		return "", nil
 	}
 	snap := prior
 	snap.Snapshot = blobSnapshotStamp(time.Now())
+	snap.VersionID = ""
 	_, copied, digests, err := blobCopyContents(prior)
 	if err != nil {
-		return err
+		return "", err
 	}
 	snap.Body, snap.Size = copied, digests.Size
 	snap.PageRanges = append([]BlobPageRange(nil), prior.PageRanges...)
@@ -234,24 +236,10 @@ func blobKeepOverwrittenState(account, container, blob, blobType string) error {
 	}
 	putBlobObject(snap)
 	blobScheduleExpiry(snap)
-	return nil
+	return "", nil
 }
 
-// blobOverwriteKeepsSnapshots: Azure keeps an overwritten blob's prior state as
-// a soft-deleted snapshot only in a flat namespace without blob versioning; with
-// versioning on, the prior state becomes a version instead.
-func blobOverwriteKeepsSnapshots(account string) bool {
+func blobHierarchicalNamespace(account string) bool {
 	acct, ok := azureStorageAccountByName(account)
-	if !ok {
-		return true
-	}
-	if acct.Properties.IsHnsEnabled != nil && *acct.Properties.IsHnsEnabled {
-		return false
-	}
-	if blobARMServiceProps == nil {
-		return true
-	}
-	props, _ := blobARMServiceProps.Get(acct.ID)
-	versioning, _ := props["isVersioningEnabled"].(bool)
-	return !versioning
+	return ok && acct.Properties.IsHnsEnabled != nil && *acct.Properties.IsHnsEnabled
 }

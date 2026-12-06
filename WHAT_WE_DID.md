@@ -97,6 +97,18 @@ KMS version destruction settled lazily when a read happened to look.
   restores; a write over a soft-deleted blob of another type deletes its
   soft-deleted data permanently (`storage-blob-soft-delete.md.gz`). Neither
   applies in a hierarchical namespace or with blob versioning on.
+- **Every write to a versioned blob keeps a version.** With
+  `isVersioningEnabled` on the blob service, Put Blob, Put Block List, Copy
+  Blob, Set Blob Metadata and Snapshot Blob file the current version as a
+  previous version at `?versionid=<id>` and answer `x-ms-version-id`; Delete
+  Blob leaves only previous versions, a delete by version ID soft-deletes the
+  version under blob soft delete, Undelete Blob restores versions without
+  making one current, and a copy from a version promotes it
+  (`storage-blob-versioning.md.gz`). List Blobs and Find Blobs by Tags name
+  each version's `VersionId` and mark the current one. A snapshot or version
+  SAS signs the `snapshot` or `versionid` its request addresses, deleting a
+  previous version takes the SAS `x` permission or the
+  `deleteBlobVersion/action` data action.
 - **A vault's protections only tighten.** Key Vault refuses, with the
   `BadRequest` messages public captures quote, any request that sets
   `enablePurgeProtection` to false, turns soft delete off on an existing

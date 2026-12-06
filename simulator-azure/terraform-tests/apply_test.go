@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net"
@@ -85,6 +86,8 @@ func TestTerraformApplyDestroy(t *testing.T) {
 		"blob endpoint must include account subdomain (azurerm storage SDK parses URLs this way); got %s", blobEndpoint)
 
 	assertBlobCORSPreflight(t, blobEndpoint)
+	require.Equal(t, "true", outputs.must(t, "storage_account_versioning_enabled"))
+	assertBlobListedAsCurrentVersion(t, blobEndpoint, outputs.must(t, "storage_account_versioned_listing_sas"))
 
 	kvID := outputs.must(t, "key_vault_id")
 	require.Contains(t, kvID, "/providers/Microsoft.KeyVault/vaults/tf-test-kv",
@@ -776,6 +779,34 @@ func readOutputs(t *testing.T, dir string) tfOutputs {
 	var outputs tfOutputs
 	require.NoError(t, json.Unmarshal(out, &outputs))
 	return outputs
+}
+
+// assertBlobListedAsCurrentVersion lists the versioned container with every
+// version included: with blob_properties.versioning_enabled the provider's
+// upload is the blob's current version.
+func assertBlobListedAsCurrentVersion(t *testing.T, blobEndpoint, sas string) {
+	t.Helper()
+	client, err := trustedHTTPClient(caCertFile)
+	require.NoError(t, err)
+	resp, err := client.Get(strings.TrimRight(blobEndpoint, "/") + "/versioned?restype=container&comp=list&include=versions&" +
+		strings.TrimPrefix(sas, "?"))
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	var listing struct {
+		Blobs []struct {
+			Name             string `xml:"Name"`
+			VersionID        string `xml:"VersionId"`
+			IsCurrentVersion bool   `xml:"IsCurrentVersion"`
+		} `xml:"Blobs>Blob"`
+	}
+	require.NoError(t, xml.Unmarshal(body, &listing))
+	require.Len(t, listing.Blobs, 1, "%s", body)
+	require.Equal(t, "history.txt", listing.Blobs[0].Name)
+	require.NotEmpty(t, listing.Blobs[0].VersionID, "the upload created a version")
+	require.True(t, listing.Blobs[0].IsCurrentVersion)
 }
 
 // assertBlobCORSPreflight sends a browser preflight to the Blob endpoint: the

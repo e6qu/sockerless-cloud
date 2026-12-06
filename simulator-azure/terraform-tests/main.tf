@@ -85,8 +85,9 @@ resource "azurerm_storage_account" "main" {
   account_replication_type = "LRS"
 
   # The Blob service enforces its CORS rules on a browser's cross-origin
-  # requests.
+  # requests, and keeps every overwritten blob as a previous version.
   blob_properties {
+    versioning_enabled = true
     cors_rule {
       allowed_origins    = ["https://console.example.com"]
       allowed_methods    = ["GET", "PUT"]
@@ -94,6 +95,49 @@ resource "azurerm_storage_account" "main" {
       exposed_headers    = ["x-ms-request-id"]
       max_age_in_seconds = 600
     }
+  }
+}
+
+resource "azurerm_storage_container" "versioned" {
+  name               = "versioned"
+  storage_account_id = azurerm_storage_account.main.id
+}
+
+resource "azurerm_storage_blob" "versioned" {
+  name                 = "history.txt"
+  storage_container_id = azurerm_storage_container.versioned.id
+  type                 = "Block"
+  source_content       = "written by terraform"
+}
+
+data "azurerm_storage_account_sas" "versioned" {
+  connection_string = azurerm_storage_account.main.primary_connection_string
+  https_only        = false
+  signed_version    = "2022-11-02"
+  resource_types {
+    service   = false
+    container = true
+    object    = true
+  }
+  services {
+    blob  = true
+    queue = false
+    table = false
+    file  = false
+  }
+  start  = "2026-01-01T00:00:00Z"
+  expiry = "2030-01-01T00:00:00Z"
+  permissions {
+    read    = true
+    write   = false
+    delete  = false
+    list    = true
+    add     = false
+    create  = false
+    update  = false
+    process = false
+    tag     = false
+    filter  = false
   }
 }
 
@@ -1553,6 +1597,15 @@ output "nsg_rule_id" {
 
 output "storage_account_id" {
   value = azurerm_storage_account.main.id
+}
+
+output "storage_account_versioning_enabled" {
+  value = tostring(azurerm_storage_account.main.blob_properties[0].versioning_enabled)
+}
+
+output "storage_account_versioned_listing_sas" {
+  value     = data.azurerm_storage_account_sas.versioned.sas
+  sensitive = true
 }
 
 output "storage_account_blob_endpoint" {

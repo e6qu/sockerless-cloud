@@ -341,7 +341,7 @@ func storageRestoreBlob(blob BlobObject, restoreTo time.Time, ranges []struct {
 		if err != nil || created.Before(restoreTo.Truncate(time.Second).Add(time.Second)) {
 			return false
 		}
-		deleteBlobSnapshot(blob.Account, blob.Container, blob.Name, blob.Snapshot)
+		deleteBlobRecord(blob)
 		return true
 	}
 	deletedAt, err := time.Parse(time.RFC1123, blob.DeletedTime)

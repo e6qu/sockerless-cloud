@@ -38,6 +38,7 @@ func handleCreateBlobSnapshot(w http.ResponseWriter, r *http.Request, account, c
 
 	snap := base
 	snap.Snapshot = blobSnapshotStamp(time.Now())
+	snap.VersionID = ""
 	// A snapshot is a row of its own, so it gets a file of its own.
 	_, copied, digests, err := blobCopyContents(base)
 	if err != nil {
@@ -55,8 +56,21 @@ func handleCreateBlobSnapshot(w http.ResponseWriter, r *http.Request, account, c
 	if md := collectMetadata(r); len(md) > 0 {
 		snap.Metadata = md
 	}
+	// A snapshot of a versioned blob also files its current version as a
+	// previous version and makes a new current version of the same contents.
+	versionID, err := blobVersionWrite(account, container, blob)
+	if err != nil {
+		blobReleaseBody(snap.Body)
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
 	putBlobObject(snap)
+	if versionID != "" {
+		base.VersionID = versionID
+		putBlobObject(base)
+	}
 
+	writeBlobVersionHeader(w, versionID)
 	w.Header().Set("x-ms-snapshot", snap.Snapshot)
 	w.Header().Set("ETag", snap.ETag)
 	w.Header().Set("Last-Modified", snap.LastModified)
@@ -183,7 +197,7 @@ func blobMoveContainerContents(account, from, to string) {
 		}
 	}
 	for _, b := range blobs {
-		removeBlobRecord(b.Account, b.Container, b.Name, b.Snapshot)
+		removeBlobRecordOf(b)
 	}
 	for _, bl := range staged {
 		removeBlobBlockRecord(bl.Account, bl.Container, bl.Blob, bl.BlockID)

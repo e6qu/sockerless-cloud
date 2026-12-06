@@ -726,12 +726,11 @@ func blobContainerWriteAllowed(w http.ResponseWriter, r *http.Request, c BlobCon
 
 // Blob lookup
 
-// lookupBlob resolves the blob a request addresses, honoring the `?snapshot=`
-// query. Soft-deleted blobs are invisible to every operation except Undelete and
+// lookupBlob resolves the blob a request addresses, honoring the `snapshot`
+// and `versionid` queries. Soft-deleted blobs are invisible to every operation except Undelete and
 // a listing that asked to include them, exactly as on Azure.
 func lookupBlob(r *http.Request, account, container, name string) (BlobObject, bool) {
-	snapshot := r.URL.Query().Get("snapshot")
-	b, ok := blobObjects.Get(blobSnapshotKey(account, container, name, snapshot))
+	b, ok := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, name))
 	if !ok || b.Deleted {
 		return BlobObject{}, false
 	}
@@ -739,7 +738,8 @@ func lookupBlob(r *http.Request, account, container, name string) (BlobObject, b
 }
 
 // blobRecords returns every stored record of one blob — the base, its
-// snapshots and soft-deleted rows alike — ordered by snapshot.
+// snapshots, its previous versions and soft-deleted rows alike — in listing
+// order.
 func blobRecords(account, container, name string) []BlobObject {
 	blobIndexMu.RLock()
 	keys := make([]string, 0, len(recordsByBlob[blobObjectKey(account, container, name)]))
@@ -753,7 +753,7 @@ func blobRecords(account, container, name string) []BlobObject {
 			out = append(out, b)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Snapshot < out[j].Snapshot })
+	sortBlobs(out)
 	return out
 }
 
@@ -776,13 +776,20 @@ func blobsUnderPrefix(account, container, prefix string) []BlobObject {
 	return out
 }
 
-// sortBlobs orders blobs by name, and a blob's snapshots by timestamp.
+// sortBlobs orders blobs by name, a blob's snapshots by timestamp, and its
+// previous versions by ID ahead of the current version.
 func sortBlobs(out []BlobObject) {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
 			return out[i].Name < out[j].Name
 		}
-		return out[i].Snapshot < out[j].Snapshot
+		if out[i].Snapshot != out[j].Snapshot {
+			return out[i].Snapshot < out[j].Snapshot
+		}
+		if out[i].PreviousVersion != out[j].PreviousVersion {
+			return out[i].PreviousVersion
+		}
+		return out[i].VersionID < out[j].VersionID
 	})
 }
 
@@ -802,10 +809,12 @@ func blobETagFor(stamp string) string {
 	return `"0x` + strings.ToUpper(hex.EncodeToString(h.Sum(nil))[:16]) + `"`
 }
 
+const blobSnapshotLayout = "2006-01-02T15:04:05.0000000Z"
+
 // blobSnapshotStamp is the snapshot identity Azure mints: an ISO-8601 UTC
 // instant at 100-nanosecond resolution.
 func blobSnapshotStamp(t time.Time) string {
-	return t.UTC().Format("2006-01-02T15:04:05.0000000Z")
+	return t.UTC().Format(blobSnapshotLayout)
 }
 
 // blobRandomKeyMaterial returns 32 fresh random bytes, base64 encoded — the
@@ -870,12 +879,14 @@ type blobListProperties struct {
 
 // blobListEntry is one <Blob> element of a List Blobs response.
 type blobListEntry struct {
-	Name       string               `xml:"Name"`
-	Snapshot   string               `xml:"Snapshot,omitempty"`
-	Deleted    *bool                `xml:"Deleted,omitempty"`
-	Properties blobListProperties   `xml:"Properties"`
-	Metadata   *blobMetadataElement `xml:"Metadata,omitempty"`
-	Tags       *blobTagsDocument    `xml:"Tags,omitempty"`
+	Name             string               `xml:"Name"`
+	Snapshot         string               `xml:"Snapshot,omitempty"`
+	VersionID        string               `xml:"VersionId,omitempty"`
+	IsCurrentVersion *bool                `xml:"IsCurrentVersion,omitempty"`
+	Deleted          *bool                `xml:"Deleted,omitempty"`
+	Properties       blobListProperties   `xml:"Properties"`
+	Metadata         *blobMetadataElement `xml:"Metadata,omitempty"`
+	Tags             *blobTagsDocument    `xml:"Tags,omitempty"`
 }
 
 // blobListEntryFor projects a stored blob into its List Blobs element, honoring
@@ -885,8 +896,9 @@ func blobListEntryFor(b BlobObject, include map[string]bool) blobListEntry {
 	state := blobLeaseState(b.Lease, now)
 	encrypted := true
 	entry := blobListEntry{
-		Name:     b.Name,
-		Snapshot: b.Snapshot,
+		Name:      b.Name,
+		Snapshot:  b.Snapshot,
+		VersionID: b.VersionID,
 		Properties: blobListProperties{
 			CreationTime:            b.CreationTime,
 			LastModified:            b.LastModified,
@@ -916,6 +928,10 @@ func blobListEntryFor(b BlobObject, include map[string]bool) blobListEntry {
 			ImmutabilityPolicyUntil: b.ImmutabilityPolicyExpiry,
 			ImmutabilityPolicyMode:  b.ImmutabilityPolicyMode,
 		},
+	}
+	if b.VersionID != "" && b.isCurrent() {
+		current := true
+		entry.IsCurrentVersion = &current
 	}
 	if b.AccessTierInferred {
 		inferred := true

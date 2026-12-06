@@ -191,3 +191,8 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `storage-blob-soft-delete.md.gz` | `learn.microsoft.com` | `en-us/azure/storage/blobs/soft-delete-blob-overview` | CC-BY-4.0 | `commit0e760437c26f5e8693a40ed4344554540070850a` | 2026-12-05T20:39:32Z |
 | `storage-container-soft-delete.md.gz` | `learn.microsoft.com` | `en-us/azure/storage/blobs/soft-delete-container-overview` | CC-BY-4.0 | `commit0e760437c26f5e8693a40ed4344554540070850a` | 2026-12-05T20:39:32Z |
 | `storage-files-soft-delete.md.gz` | `learn.microsoft.com` | `en-us/azure/storage/files/storage-files-prevent-file-share-deletion` | CC-BY-4.0 | `commita8cb63811efc91b0376718adcc72740c70cfc558` | 2026-12-05T20:39:32Z |
+| `storage-blob-versioning.md.gz` | `learn.microsoft.com` | `en-us/azure/storage/blobs/versioning-overview` | CC-BY-4.0 | `commit456398bb35f5b0e51b7b8e983e020271fa00b9cb` | 2026-12-06T05:40:54Z |
+| `storage-rest-get-blob-properties.md.gz` | `learn.microsoft.com` | `en-us/rest/api/storageservices/get-blob-properties` | CC-BY-4.0 | `commit0eb2e907f98f5307eb3d70d85bca0144643b3536` | 2026-12-06T05:45:39Z |
+| `storage-rest-delete-blob.md.gz` | `learn.microsoft.com` | `en-us/rest/api/storageservices/delete-blob` | CC-BY-4.0 | `commit788bc9a3b971a055687ad66dfb9cc300173f5ce6` | 2026-12-06T05:45:39Z |
+| `storage-rest-list-blobs.md.gz` | `learn.microsoft.com` | `en-us/rest/api/storageservices/list-blobs` | CC-BY-4.0 | `commitdfcd9c1fa1de3284d5e9c153a5f97fd9476b2979` | 2026-12-06T05:45:39Z |
+| `storage-rest-common-error-codes.md.gz` | `learn.microsoft.com` | `en-us/rest/api/storageservices/common-rest-api-error-codes` | CC-BY-4.0 | `commit171f7fc7a4fe0bf55c5b47714041dbae888db077` | 2026-12-06T06:18:12Z |

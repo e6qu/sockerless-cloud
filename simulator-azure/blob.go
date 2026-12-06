@@ -74,6 +74,11 @@ type BlobObject struct {
 	// Snapshot is empty for the base blob and carries the snapshot timestamp
 	// (`?snapshot=<ts>`) for a snapshot, which is how Azure addresses one.
 	Snapshot string
+	// VersionID identifies the version a record holds while its account
+	// versions blobs: the current version on the base row, and a previous
+	// version on a row PreviousVersion marks, addressed `?versionid=<id>`.
+	VersionID       string `json:"versionId,omitempty"`
+	PreviousVersion bool   `json:"previousVersion,omitempty"`
 	// Body references the blob's contents in blobBodies; empty for an empty
 	// blob. A row is decoded whole on every read, so the bytes are not in it.
 	Body string `json:"body,omitempty"`
@@ -251,7 +256,17 @@ func putBlobObject(b BlobObject) {
 // empty, a snapshot otherwise — releases its contents, and keeps the container
 // index in step.
 func deleteBlobSnapshot(account, container, name, snapshot string) {
-	if b, ok := removeBlobRecord(account, container, name, snapshot); ok {
+	deleteBlobAt(account, container, name, blobSnapshotKey(account, container, name, snapshot))
+}
+
+// deleteBlobRecord removes the stored record b is, whichever of the base blob,
+// a snapshot or a previous version it is.
+func deleteBlobRecord(b BlobObject) {
+	deleteBlobAt(b.Account, b.Container, b.Name, blobObjectKeyOf(b))
+}
+
+func deleteBlobAt(account, container, name, key string) {
+	if b, ok := removeBlobAt(account, container, name, key); ok {
 		blobReleaseBody(b.Body)
 	}
 }
@@ -260,7 +275,14 @@ func deleteBlobSnapshot(account, container, name, snapshot string) {
 // keeps its contents: it is the first half of moving a record to a new key,
 // whose row takes the contents over.
 func removeBlobRecord(account, container, name, snapshot string) (BlobObject, bool) {
-	key := blobSnapshotKey(account, container, name, snapshot)
+	return removeBlobAt(account, container, name, blobSnapshotKey(account, container, name, snapshot))
+}
+
+func removeBlobRecordOf(b BlobObject) (BlobObject, bool) {
+	return removeBlobAt(b.Account, b.Container, b.Name, blobObjectKeyOf(b))
+}
+
+func removeBlobAt(account, container, name, key string) (BlobObject, bool) {
 	blobIndexMu.Lock()
 	indexRemove(blobIndex, blobContainerKey(account, container), key)
 	indexRemove(recordsByBlob, blobObjectKey(account, container, name), key)
@@ -606,6 +628,9 @@ func blobSnapshotKey(account, container, name, snapshot string) string {
 }
 
 func blobObjectKeyOf(b BlobObject) string {
+	if b.PreviousVersion {
+		return blobVersionKey(b.Account, b.Container, b.Name, b.VersionID)
+	}
 	return blobSnapshotKey(b.Account, b.Container, b.Name, b.Snapshot)
 }
 
@@ -1025,7 +1050,7 @@ func blobDeleteContainer(account, container string, c BlobContainerData) {
 	// via the secondary indexes, touching only the container's own keys.
 	for _, key := range blobKeysInContainer(account, container) {
 		if b, ok := blobObjects.Get(key); ok {
-			deleteBlobSnapshot(b.Account, b.Container, b.Name, b.Snapshot)
+			deleteBlobRecord(b)
 		}
 	}
 	for _, key := range blockKeysInContainer(account, container) {
@@ -1227,6 +1252,9 @@ func handleListBlobs(w http.ResponseWriter, r *http.Request, account, container 
 		if b.Snapshot != "" && !include["snapshots"] {
 			continue
 		}
+		if b.PreviousVersion && !include["versions"] {
+			continue
+		}
 		if b.Deleted && !include["deleted"] {
 			continue
 		}
@@ -1236,7 +1264,7 @@ func handleListBlobs(w http.ResponseWriter, r *http.Request, account, container 
 	// With a delimiter, names that continue past the request prefix to it roll
 	// up into one <BlobPrefix>; maxresults and the marker count both kinds.
 	entries := blobstore.RollUp(listed, func(b BlobObject) string { return b.Name },
-		func(b BlobObject) string { return b.Name + "\x00" + b.Snapshot }, reqPrefix, delimiter)
+		func(b BlobObject) string { return b.Name + "\x00" + b.Snapshot + "\x00" + b.VersionID }, reqPrefix, delimiter)
 	page, marker, ok := blobStoragePage(w, r, entries)
 	if !ok {
 		return
@@ -1349,12 +1377,15 @@ func handlePutBlob(w http.ResponseWriter, r *http.Request, account, container, b
 		return
 	}
 	b.ContentMD5 = digests.MD5Base64()
-	if err := blobKeepOverwrittenState(account, container, blob, blobType); err != nil {
+	versionID, err := blobKeepOverwrittenState(account, container, blob, blobType)
+	if err != nil {
 		blobReleaseBody(b.Body)
 		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
 		return
 	}
+	b.VersionID = versionID
 	putBlobObject(b)
+	writeBlobVersionHeader(w, versionID)
 
 	w.Header().Set("ETag", b.ETag)
 	w.Header().Set("Last-Modified", b.LastModified)
@@ -1401,7 +1432,7 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 			"The specified copy source is invalid.", http.StatusNotFound)
 		return
 	}
-	source, ok := blobObjects.Get(blobSnapshotKey(srcAccount, srcContainer, srcBlob, blobCopySourceSnapshot(sourceURL)))
+	source, ok := blobObjects.Get(blobCopySourceKey(sourceURL, srcAccount, srcContainer, srcBlob))
 	if !ok || source.Deleted {
 		writeCopySourceBlobNotFound(w)
 		return
@@ -1472,12 +1503,15 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 		dst.AccessTierChangeTime = completion
 	}
 	blobTouch(&dst)
-	if err := blobKeepOverwrittenState(account, container, blob, dst.BlobType); err != nil {
+	versionID, err := blobKeepOverwrittenState(account, container, blob, dst.BlobType)
+	if err != nil {
 		blobReleaseBody(dst.Body)
 		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
 		return
 	}
+	dst.VersionID = versionID
 	putBlobObject(dst)
+	writeBlobVersionHeader(w, versionID)
 	w.Header().Set("ETag", dst.ETag)
 	w.Header().Set("Last-Modified", dst.LastModified)
 	w.Header().Set("x-ms-copy-id", copyID)
@@ -1504,6 +1538,18 @@ func blobCopySourceSnapshot(raw string) string {
 		return ""
 	}
 	return u.Query().Get("snapshot")
+}
+
+// blobCopySourceKey is the store key of the record a copy source URL
+// addresses, so copying from a snapshot or a previous version copies its
+// bytes. Copying a previous version over its blob is how Azure promotes it to
+// the current version.
+func blobCopySourceKey(raw, account, container, blob string) string {
+	var q url.Values
+	if u, err := url.Parse(raw); err == nil {
+		q = u.Query()
+	}
+	return blobAddressedKey(q, account, container, blob)
 }
 
 func parseBlobCopySource(raw string) (account, container, blob string, ok bool) {
@@ -1757,12 +1803,15 @@ func handleCommitBlockList(w http.ResponseWriter, r *http.Request, account, cont
 		committedBlob.AccessTierChangeTime = blobNowHTTP()
 	}
 	blobTouch(&committedBlob)
-	if err := blobKeepOverwrittenState(account, container, blob, "BlockBlob"); err != nil {
+	versionID, err := blobKeepOverwrittenState(account, container, blob, "BlockBlob")
+	if err != nil {
 		blobReleaseBody(committedBlob.Body)
 		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
 		return
 	}
+	committedBlob.VersionID = versionID
 	putBlobObject(committedBlob)
+	writeBlobVersionHeader(w, versionID)
 	w.Header().Set("ETag", committedBlob.ETag)
 	w.Header().Set("Last-Modified", committedBlob.LastModified)
 	blobBodyChecksums.respond(w, r, account, listMD5Base64, listCRC64, "")
@@ -1920,8 +1969,7 @@ func handleHeadBlob(w http.ResponseWriter, r *http.Request, account, container, 
 }
 
 func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container, blob string) {
-	snapshot := r.URL.Query().Get("snapshot")
-	existing, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, snapshot))
+	existing, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || existing.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
@@ -1936,7 +1984,7 @@ func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container
 	// omitting the header on a blob that has snapshots is an error.
 	deleteSnapshots := strings.ToLower(r.Header.Get("x-ms-delete-snapshots"))
 	var snapshots []BlobObject
-	if snapshot == "" {
+	if existing.isCurrent() {
 		for _, s := range blobRecords(account, container, blob) {
 			if s.Snapshot != "" && !s.Deleted {
 				snapshots = append(snapshots, s)
@@ -1951,7 +1999,7 @@ func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container
 	}
 
 	days, soft := blobSoftDeleteDays(account)
-	removeOne := func(b BlobObject) {
+	removeOne := func(b BlobObject) (permanent bool) {
 		if soft {
 			b.Deleted = true
 			b.DeletedTime = blobNowHTTP()
@@ -1959,32 +2007,42 @@ func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container
 			b.Lease = BlobLease{}
 			putBlobObject(b)
 			blobScheduleExpiry(b)
-			return
+			return false
 		}
-		deleteBlobSnapshot(b.Account, b.Container, b.Name, b.Snapshot)
-		if b.Snapshot == "" {
-			for _, key := range blockKeysForBlob(b.Account, b.Container, b.Name) {
-				if block, ok := blobBlocks.Get(key); ok {
-					deleteBlobBlock(block.Account, block.Container, block.Blob, block.BlockID)
-				}
-			}
+		deleteBlobRecord(b)
+		if b.isCurrent() {
+			blobDeleteBlocks(b)
 		}
+		return true
 	}
 
-	if snapshot == "" && deleteSnapshots == "only" {
+	if existing.isCurrent() {
 		for _, s := range snapshots {
 			removeOne(s)
 		}
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	if snapshot == "" {
-		for _, s := range snapshots {
-			removeOne(s)
+		if deleteSnapshots == "only" {
+			w.WriteHeader(http.StatusAccepted)
+			return
 		}
 	}
-	removeOne(existing)
+	permanent := false
+	if existing.isCurrent() && blobVersioningEnabled(account) {
+		blobRetireCurrentVersion(existing)
+		blobDeleteBlocks(existing)
+	} else {
+		permanent = removeOne(existing)
+	}
+	w.Header().Set("x-ms-delete-type-permanent", strconv.FormatBool(permanent))
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// blobDeleteBlocks deletes the blocks staged and committed under a blob.
+func blobDeleteBlocks(b BlobObject) {
+	for _, key := range blockKeysForBlob(b.Account, b.Container, b.Name) {
+		if block, ok := blobBlocks.Get(key); ok {
+			deleteBlobBlock(block.Account, block.Container, block.Blob, block.BlockID)
+		}
+	}
 }
 
 func writeBlobHeaders(w http.ResponseWriter, b BlobObject) {
@@ -2066,6 +2124,12 @@ func writeBlobHeaders(w http.ResponseWriter, b BlobObject) {
 	}
 	if b.Snapshot != "" {
 		w.Header().Set("x-ms-snapshot", b.Snapshot)
+	}
+	if b.VersionID != "" {
+		w.Header().Set("x-ms-version-id", b.VersionID)
+		if b.isCurrent() {
+			w.Header().Set("x-ms-is-current-version", "true")
+		}
 	}
 	writeBlobLeaseHeaders(w, b.Lease, time.Now())
 	w.Header().Set("x-ms-server-encrypted", "true")

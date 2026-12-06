@@ -106,9 +106,8 @@ func handleACRBuildSource(w http.ResponseWriter, r *http.Request) {
 		blobAuthorizationError(w, http.StatusForbidden, "AuthenticationFailed", "Signature not valid in the specified time frame.")
 		return
 	}
-	if !blobSASPermits(q.Get("sp"), r.Method) {
-		blobAuthorizationError(w, http.StatusForbidden, "AuthorizationPermissionMismatch",
-			"This request is not authorized to perform this operation using this permission.")
+	if !blobSASPermits(q.Get("sp"), r.Method, q.Get("versionid") != "") {
+		blobAuthorizationError(w, http.StatusForbidden, "AuthorizationPermissionMismatch", storagePermissionMismatch)
 		return
 	}
 	if !hmac.Equal([]byte(q.Get("sig")), []byte(acrBuildSourceSign(container, blob, q))) {

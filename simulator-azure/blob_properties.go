@@ -24,9 +24,16 @@ func handleSetBlobMetadata(w http.ResponseWriter, r *http.Request, account, cont
 	if !ok {
 		return
 	}
+	versionID, err := blobVersionWrite(account, container, blob)
+	if err != nil {
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
+	b.VersionID = versionID
 	b.Metadata = collectMetadata(r)
 	blobTouch(&b)
 	putBlobObject(b)
+	writeBlobVersionHeader(w, versionID)
 	writeBlobPropertyWriteHeaders(w, b, http.StatusOK)
 }
 
@@ -68,8 +75,7 @@ func handleSetBlobTier(w http.ResponseWriter, r *http.Request, account, containe
 			http.StatusBadRequest)
 		return
 	}
-	snapshot := r.URL.Query().Get("snapshot")
-	b, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, snapshot))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
@@ -164,7 +170,7 @@ func handleSetBlobImmutabilityPolicy(w http.ResponseWriter, r *http.Request, acc
 			http.StatusBadRequest)
 		return
 	}
-	b, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, r.URL.Query().Get("snapshot")))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
@@ -188,7 +194,7 @@ func handleSetBlobImmutabilityPolicy(w http.ResponseWriter, r *http.Request, acc
 }
 
 func handleDeleteBlobImmutabilityPolicy(w http.ResponseWriter, r *http.Request, account, container, blob string) {
-	b, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, r.URL.Query().Get("snapshot")))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
@@ -222,7 +228,7 @@ func handleSetBlobLegalHold(w http.ResponseWriter, r *http.Request, account, con
 			http.StatusBadRequest)
 		return
 	}
-	b, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, r.URL.Query().Get("snapshot")))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
@@ -312,7 +318,7 @@ func handleSetBlobTags(w http.ResponseWriter, r *http.Request, account, containe
 			"XML specified is not syntactically valid.", http.StatusBadRequest)
 		return
 	}
-	b, exists := blobObjects.Get(blobObjectKey(account, container, blob))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
