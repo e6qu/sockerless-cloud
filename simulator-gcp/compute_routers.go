@@ -234,12 +234,16 @@ func registerComputeAddressesAndRouters(srv *sim.Server, addresses sim.Store[Com
 			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "router %q not found", name)
 			return
 		}
+		result := map[string]any{
+			"network":    rt.Network,
+			"bestRoutes": []map[string]any{},
+		}
+		if len(rt.Nats) > 0 {
+			result["natStatus"] = gcpRouterNATStatus(rt)
+		}
 		sim.WriteJSON(w, http.StatusOK, map[string]any{
-			"kind": "compute#routerStatusResponse",
-			"result": map[string]any{
-				"network":    rt.Network,
-				"bestRoutes": []map[string]any{},
-			},
+			"kind":   "compute#routerStatusResponse",
+			"result": result,
 		})
 	})
 }

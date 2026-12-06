@@ -725,7 +725,6 @@ func registerComputeRouterMore(srv *sim.Server) {
 	}{
 		{"GET /compute/v1/projects/{project}/regions/{region}/routers/{router}/listRoutePolicies", "compute#routersListRoutePolicies", "result"},
 		{"GET /compute/v1/projects/{project}/regions/{region}/routers/{router}/listBgpRoutes", "compute#routersListBgpRoutes", "result"},
-		{"GET /compute/v1/projects/{project}/regions/{region}/routers/{router}/getNatIpInfo", "compute#routersGetNatIpInfoResponse", "result"},
 		{"GET /compute/v1/projects/{project}/regions/{region}/routers/{router}/getNatMappingInfo", "compute#routersGetNatMappingInfoResponse", "result"},
 	} {
 		rv := rv
@@ -742,6 +741,15 @@ func registerComputeRouterMore(srv *sim.Server) {
 			sim.WriteJSON(w, http.StatusOK, resp)
 		})
 	}
+
+	srv.HandleFunc("GET /compute/v1/projects/{project}/regions/{region}/routers/{router}/getNatIpInfo", func(w http.ResponseWriter, r *http.Request) {
+		rt, ok := routers.Get(relPath(r))
+		if !ok {
+			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "router %q not found", sim.PathParam(r, "router"))
+			return
+		}
+		sim.WriteJSON(w, http.StatusOK, map[string]any{"result": gcpRouterNATIPInfo(rt, r.URL.Query().Get("natName"))})
+	})
 
 	// preview — returns the documented RouterPreviewResponse shape,
 	// echoing the previewed config without applying it.

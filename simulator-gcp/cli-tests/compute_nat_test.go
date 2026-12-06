@@ -72,13 +72,52 @@ func TestGcloudComputeAddressAndRouterNAT(t *testing.T) {
 	var status struct {
 		Kind   string `json:"kind"`
 		Result struct {
-			Network string `json:"network"`
+			Network   string `json:"network"`
+			NatStatus []struct {
+				Name                        string   `json:"name"`
+				UserAllocatedNatIPs         []string `json:"userAllocatedNatIps"`
+				UserAllocatedNatIPResources []string `json:"userAllocatedNatIpResources"`
+				AutoAllocatedNatIPs         []string `json:"autoAllocatedNatIps"`
+			} `json:"natStatus"`
 		} `json:"result"`
 	}
 	parseJSONObject(t, string(out), &status)
 	require.Equal(t, "compute#routerStatusResponse", status.Kind)
 	require.True(t, strings.HasSuffix(status.Result.Network, "/networks/"+network),
 		"the status reports the router's network: %q", status.Result.Network)
+	out, err = gcloudCLI("compute", "addresses", "describe", address,
+		"--region="+region, "--format=value(address)").CombinedOutput()
+	require.NoError(t, err, "address describe: %s", out)
+	reserved := strings.TrimSpace(string(out))
+	require.Len(t, status.Result.NatStatus, 1)
+	require.Equal(t, nat, status.Result.NatStatus[0].Name)
+	require.Equal(t, []string{reserved}, status.Result.NatStatus[0].UserAllocatedNatIPs,
+		"the status reports the address the NAT was pooled with")
+	require.Len(t, status.Result.NatStatus[0].UserAllocatedNatIPResources, 1)
+	require.True(t, strings.HasSuffix(status.Result.NatStatus[0].UserAllocatedNatIPResources[0], "/addresses/"+address))
+	require.Empty(t, status.Result.NatStatus[0].AutoAllocatedNatIPs)
+
+	out, err = gcloudCLI("compute", "routers", "get-nat-ip-info", router,
+		"--region="+region, "--nat-name="+nat,
+		"--format=json").CombinedOutput()
+	require.NoError(t, err, "router get-nat-ip-info: %s", out)
+	var ipInfo struct {
+		Result []struct {
+			NatName           string `json:"natName"`
+			NatIPInfoMappings []struct {
+				NatIP string `json:"natIp"`
+				Mode  string `json:"mode"`
+				Usage string `json:"usage"`
+			} `json:"natIpInfoMappings"`
+		} `json:"result"`
+	}
+	parseJSONObject(t, string(out), &ipInfo)
+	require.Len(t, ipInfo.Result, 1)
+	require.Equal(t, nat, ipInfo.Result[0].NatName)
+	require.Len(t, ipInfo.Result[0].NatIPInfoMappings, 1)
+	require.Equal(t, reserved, ipInfo.Result[0].NatIPInfoMappings[0].NatIP)
+	require.Equal(t, "MANUAL", ipInfo.Result[0].NatIPInfoMappings[0].Mode)
+	require.Equal(t, "UNUSED", ipInfo.Result[0].NatIPInfoMappings[0].Usage, "no VM uses the NAT")
 
 	out, err = gcloudCLI("compute", "routers", "nats", "delete", nat,
 		"--router="+router,

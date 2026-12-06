@@ -23,6 +23,7 @@ func gcpRestorePublicAddressLeases() {
 			}
 		}
 	}
+	gcpRestoreNATAutoAddressLeases()
 	if gcpForwardingRules != nil {
 		for _, fr := range gcpForwardingRules.List() {
 			ipam.RestoreGCPPublicIPv4(fr.SelfLink, fr.IPAddress)

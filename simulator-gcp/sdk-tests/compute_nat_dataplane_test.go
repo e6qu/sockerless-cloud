@@ -95,6 +95,22 @@ func TestCompute_CloudNATCarriesAnInstancesConnections(t *testing.T) {
 	require.Contains(t, console, "startup-script: rc=0", "the instance did not reach the outside through Cloud NAT")
 	assert.NotEqual(t, instanceIP, lastRemote(), "the connection arrived from the instance's own address, not the NAT's")
 
+	// One VM at the default 64 ports per VM needs one of an address's 64,512
+	// ports, so the NAT holds one automatic address.
+	status, err := svc.Routers.GetRouterStatus(project, region, "nat-router").Do()
+	require.NoError(t, err)
+	require.Len(t, status.Result.NatStatus, 1)
+	require.Len(t, status.Result.NatStatus[0].AutoAllocatedNatIps, 1, "the NAT allocated no address for its VM")
+	natIP := status.Result.NatStatus[0].AutoAllocatedNatIps[0]
+	assert.EqualValues(t, 1, status.Result.NatStatus[0].NumVmEndpointsWithNatMappings)
+	info, err := svc.Routers.GetNatIpInfo(project, region, "nat-router").NatName("nat").Do()
+	require.NoError(t, err)
+	require.Len(t, info.Result, 1)
+	require.Len(t, info.Result[0].NatIpInfoMappings, 1)
+	assert.Equal(t, natIP, info.Result[0].NatIpInfoMappings[0].NatIp)
+	assert.Equal(t, "AUTO", info.Result[0].NatIpInfoMappings[0].Mode)
+	assert.Equal(t, "IN_USE", info.Result[0].NatIpInfoMappings[0].Usage)
+
 	// The NAT logs each connection it translates to Cloud Logging as it happens.
 	logs := logadminClientFor(t, project)
 	var found bool
@@ -118,9 +134,19 @@ func TestCompute_CloudNATCarriesAnInstancesConnections(t *testing.T) {
 			payload := jsonPayload.AsMap()
 			connection, _ := payload["connection"].(map[string]any)
 			endpoint, _ := payload["endpoint"].(map[string]any)
-			if connection["src_ip"] == instanceIP && endpoint["vm_name"] == "nat-vm" && payload["allocation_status"] == "OK" {
+			if connection["src_ip"] == instanceIP && endpoint["vm_name"] == "nat-vm" && payload["allocation_status"] == "OK" && connection["nat_ip"] == natIP {
 				found = true
 			}
 		}
-	}, time.Minute, 2*time.Second, "Cloud Logging holds no nat_flows entry for the instance's connection")
+	}, time.Minute, 2*time.Second, "Cloud Logging holds no nat_flows entry for the instance's connection through the NAT's address")
+
+	// The NAT removes an address once no VM uses its ports.
+	deleted, err := svc.Instances.Delete(project, zone, "nat-vm").Do()
+	require.NoError(t, err)
+	require.Nil(t, awaitZoneOperation(t, svc, project, zone, deleted.Name).Error)
+	status, err = svc.Routers.GetRouterStatus(project, region, "nat-router").Do()
+	require.NoError(t, err)
+	require.Len(t, status.Result.NatStatus, 1)
+	assert.Empty(t, status.Result.NatStatus[0].AutoAllocatedNatIps)
+	assert.Zero(t, status.Result.NatStatus[0].NumVmEndpointsWithNatMappings)
 }

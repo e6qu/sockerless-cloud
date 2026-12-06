@@ -5,6 +5,32 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Cloud NAT allocates its automatic addresses
+
+A Cloud NAT whose `natIpAllocateOption` was `AUTO_ONLY` held no external
+address, so its logs carried no `nat_ip`, a call through it reached Cloud
+Audit Logs from the sidecar's address, and `getRouterStatus` and
+`getNatIpInfo` answered nothing about it. It follows
+`cloud-nat-ports-and-addresses.md.gz`: each address offers 64,512 source
+ports, a VM takes `minPortsPerVm` (64 by default), so the NAT holds
+⌈VMs × ports per VM ÷ 64,512⌉ addresses. The VMs it serves are the running
+instances without an external address in the subnetworks it covers. It adds
+addresses as they become needed and, since it never moves a VM between
+addresses, keeps them until no VM uses any port, when it removes them all.
+A switch to manual assignment, or the router's deletion, releases them.
+
+The allocation lives in its own store and leases its addresses again after a
+restart. The simulator brings it up to date wherever the address shows: the
+NAT's flow logs, caller attribution, `getRouterStatus` (`natStatus` with
+automatic or user-allocated addresses, the VM count and `minExtraNatIpsNeeded`
+for a manual NAT short of addresses) and `getNatIpInfo` (each address's mode,
+and `IN_USE` for the ones the VMs need).
+
+A manual NAT whose `natIps` named its address by a URL on the client's own
+endpoint, as gcloud writes it, translated to no address; both paths now
+resolve the reference whatever its host. BUG-4024 tracks the automatic
+addresses' names in the address list and `getNatMappingInfo`.
+
 ## Public addresses keep their leases across a restart
 
 The public IPv4 pools in `sim/ipam` live in memory, and nothing leased the

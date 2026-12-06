@@ -883,6 +883,7 @@ func registerCompute(srv *sim.Server) {
 	routers := sim.MakeStore[ComputeRouter](srv.DB(), "compute_routers")
 	gcpAddresses = addresses
 	gcpRouters = routers
+	gcpNATAutoAddresses = sim.MakeStore[gcpNATAutoAddressSet](srv.DB(), "compute_nat_auto_addresses")
 
 	registerComputeNetworks(srv, networks, subnetworks)
 	registerComputeInstanceTemplates(srv, instanceTemplates)
