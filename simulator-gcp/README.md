@@ -3,7 +3,8 @@
 `simulator-gcp` serves a slice of Google Cloud from one binary on one port,
 `4567`, where every REST API answers on its own paths. The services whose
 client libraries speak gRPC (Cloud Logging, Bigtable, Firestore, Pub/Sub,
-Spanner, Cloud Key Management Service and Secret Manager) also answer on a
+Spanner, Cloud Key Management Service, Secret Manager and Cloud Tasks) also
+answer on a
 gRPC port, `4569` by default, which `SIM_GCP_GRPC_PORT` moves. The simulator
 verifies the OAuth 2.0 access token on every REST and gRPC request and runs Compute
 Engine instances, Cloud Run workloads, Cloud Build steps and database engines
@@ -192,10 +193,10 @@ zones, err := dns.NewService(ctx, option.WithEndpoint("http://localhost:4567/"))
 ```
 
 Use the `New…RESTClient` constructor where a library has both: Cloud Run,
-Eventarc, Cloud Scheduler, Cloud Tasks, Memorystore for Redis and Cloud
-Resource Manager serve REST only. The Pub/Sub, Firestore, Spanner, Bigtable
-and Cloud Logging clients, and the gRPC constructors of Cloud KMS and Secret
-Manager, dial the gRPC port. They send their access token only over TLS, so
+Eventarc, Cloud Scheduler, Memorystore for Redis and Cloud Resource Manager
+serve REST only. The Pub/Sub, Firestore, Spanner, Bigtable and Cloud Logging
+clients, and the gRPC constructors of Cloud KMS, Secret Manager and Cloud
+Tasks, dial the gRPC port. They send their access token only over TLS, so
 serve that port with `SIM_GCP_GRPC_TLS_CERT` and `SIM_GCP_GRPC_TLS_KEY` and
 trust its certificate:
 
@@ -304,7 +305,7 @@ registers every REST slice, and `registerAllGRPCServices` every gRPC service.
 | Messaging | Pub/Sub | `pubsub.googleapis.com` | REST, gRPC | [pubsub](../specs/SIM_SURFACE_TABLES/gcp-pubsub.md) |
 | Messaging | Eventarc | `eventarc.googleapis.com` | REST | [eventarc](../specs/SIM_SURFACE_TABLES/gcp-eventarc.md) |
 | Messaging | Cloud Scheduler | `cloudscheduler.googleapis.com` | REST | [cloudscheduler](../specs/SIM_SURFACE_TABLES/gcp-cloudscheduler.md) |
-| Messaging | Cloud Tasks | `cloudtasks.googleapis.com` | REST | [cloudtasks](../specs/SIM_SURFACE_TABLES/gcp-cloudtasks.md) |
+| Messaging | Cloud Tasks | `cloudtasks.googleapis.com` | REST, gRPC | [cloudtasks](../specs/SIM_SURFACE_TABLES/gcp-cloudtasks.md) |
 | Networking | Cloud DNS | `dns.googleapis.com` | REST | [dns](../specs/SIM_SURFACE_TABLES/gcp-dns.md) |
 | Networking | Serverless VPC Access | `vpcaccess.googleapis.com` | REST | [vpcaccess](../specs/SIM_SURFACE_TABLES/gcp-vpcaccess.md) |
 | Networking | API Gateway | `apigateway.googleapis.com` | REST | [apigateway](../specs/SIM_SURFACE_TABLES/gcp-apigateway.md) |
@@ -467,7 +468,8 @@ HTTPS gateway, which needs `caddy` (or `CADDY=/path/to/caddy`).
 - 380 of 2,947 Discovery methods have no sourced permission; IAM admits only an Owner to them
   ([`docs/iam.md`](../docs/iam.md#google-cloud-enforcement)).
 - `Bigtable.OpenMaterializedView`, `Firestore.ExecutePipeline` and
-  `Spanner.FetchCacheUpdate` answer `UNIMPLEMENTED`.
+  `Spanner.FetchCacheUpdate` answer `UNIMPLEMENTED`, and Cloud Tasks'
+  `GetCmekConfig` and `UpdateCmekConfig` answer it on both doors.
 - Cloud DNS private, forwarding and peering zones, response policies and a DNS
   policy's alternative name servers answer only through a network's sidecar.
 - A workload reaches the metadata server at its sidecar's address, not at

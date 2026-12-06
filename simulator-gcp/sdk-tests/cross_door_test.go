@@ -6,6 +6,7 @@ import (
 
 	"cloud.google.com/go/bigtable"
 	adminpb "cloud.google.com/go/bigtable/admin/apiv2/adminpb"
+	"cloud.google.com/go/cloudtasks/apiv2/cloudtaskspb"
 	firestorepb "cloud.google.com/go/firestore/apiv1/firestorepb"
 	"cloud.google.com/go/kms/apiv1/kmspb"
 	"cloud.google.com/go/logging/apiv2/loggingpb"
@@ -24,6 +25,7 @@ import (
 	secretmanager "google.golang.org/api/secretmanager/v1"
 	mrpb "google.golang.org/genproto/googleapis/api/monitoredres"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 )
 
 // Several Google Cloud services serve two protocols, and the simulator serves
@@ -460,4 +462,29 @@ func TestCrossDoor_Spanner(t *testing.T) {
 	viaREST := spannerQueryRows(t, rest, database, "SELECT who FROM crossing WHERE id = 2")
 	require.Len(t, viaREST, 1, "a row written over gRPC must be readable over REST")
 	require.Equal(t, "grpc", viaREST[0][0])
+}
+
+func TestCrossDoor_CloudTasks(t *testing.T) {
+	t.Parallel()
+	rest := tasksClient(t)
+	grpcClient := tasksGRPCClient(t)
+	queue := tasksParent + "/queues/" + uniquename.New("cross-door")
+
+	// Created over REST, paused over gRPC, read paused over REST.
+	createTasksQueue(t, rest, &cloudtaskspb.Queue{Name: queue})
+	_, err := grpcClient.PauseQueue(ctx, &cloudtaskspb.PauseQueueRequest{Name: queue})
+	require.NoError(t, err)
+	read, err := rest.GetQueue(ctx, &cloudtaskspb.GetQueueRequest{Name: queue})
+	require.NoError(t, err)
+	assert.Equal(t, cloudtaskspb.Queue_PAUSED, read.GetState())
+
+	// A task created over gRPC, read over REST, deleted over REST, gone over gRPC.
+	created, err := grpcClient.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: httpTask("https://hooks.example/crossing")})
+	require.NoError(t, err)
+	got, err := rest.GetTask(ctx, &cloudtaskspb.GetTaskRequest{Name: created.GetName()})
+	require.NoError(t, err)
+	assert.Equal(t, created.GetScheduleTime().AsTime(), got.GetScheduleTime().AsTime())
+	require.NoError(t, rest.DeleteTask(ctx, &cloudtaskspb.DeleteTaskRequest{Name: created.GetName()}))
+	_, err = grpcClient.GetTask(ctx, &cloudtaskspb.GetTaskRequest{Name: created.GetName()})
+	assert.Equal(t, codes.NotFound, tasksErrorCode(err), "a task deleted over REST is gone over gRPC")
 }

@@ -1692,82 +1692,42 @@ func bigtableIAMResourceExists(resource string) bool {
 	return ok
 }
 
-func bigtableGetIamPolicy(req *iampb.GetIamPolicyRequest) (*iampb.Policy, error) {
-	resource := req.GetResource()
-	if !bigtableIAMResourceExists(resource) {
-		return nil, status.Errorf(codes.NotFound, "resource %q not found", resource)
-	}
-	gcpIAMPolicyWrites.Lock()
-	defer gcpIAMPolicyWrites.Unlock()
-	store := gcpResourceIAMStore()
-	policy, ok := store.Get(resource)
-	if !ok {
-		// Persist the default so its etag stays stable: SetIamPolicy validates
-		// against the etag a read returned.
-		policy = IAMPolicy{Bindings: []IAMBinding{}, Etag: gcpPolicyETag(), Version: 1}
-		store.Put(resource, policy)
-	}
-	return smPolicyToProto(policy), nil
-}
-
-func bigtableSetIamPolicy(req *iampb.SetIamPolicyRequest) (*iampb.Policy, error) {
-	resource := req.GetResource()
-	if !bigtableIAMResourceExists(resource) {
-		return nil, status.Errorf(codes.NotFound, "resource %q not found", resource)
-	}
-	policy := req.GetPolicy()
-	if policy == nil {
-		return nil, status.Error(codes.InvalidArgument, "policy is required")
-	}
-	gcpIAMPolicyWrites.Lock()
-	defer gcpIAMPolicyWrites.Unlock()
-	store := gcpResourceIAMStore()
-	current, present := store.Get(resource)
-	if reqEtag := string(policy.GetEtag()); reqEtag != "" && (!present || reqEtag != current.Etag) {
-		return nil, status.Error(codes.Aborted, "There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.")
-	}
-	stored := IAMPolicy{Bindings: smIamBindingsFromProto(policy.GetBindings()), Etag: gcpPolicyETag(), Version: 1}
-	if v := policy.GetVersion(); v != 0 {
-		stored.Version = int(v)
-	}
-	store.Put(resource, stored)
-	return smPolicyToProto(stored), nil
-}
-
-// bigtableTestIamPermissions answers from the resource's policy. A resource
-// that does not exist grants nothing: Google Cloud answers an empty set, not
-// an error.
-func bigtableTestIamPermissions(ctx context.Context, req *iampb.TestIamPermissionsRequest) (*iampb.TestIamPermissionsResponse, error) {
-	if !bigtableIAMResourceExists(req.GetResource()) {
-		return &iampb.TestIamPermissionsResponse{}, nil
-	}
-	policy, _ := gcpResourceIAMStore().Get(req.GetResource())
-	return &iampb.TestIamPermissionsResponse{
-		Permissions: gcpAnswerTestIamPermissionsForContext(ctx, req.GetResource(), policy, req.GetPermissions(), gcpIAMResourceNamed(req.GetResource()))}, nil
+// bigtableIAM serves the IAM methods of both Cloud Bigtable admin services. A
+// resource that does not exist grants nothing: Google Cloud answers an empty
+// set, not an error.
+var bigtableIAM = grpcResourceIAM{
+	exists:   bigtableIAMResourceExists,
+	notFound: func(resource string) error { return status.Errorf(codes.NotFound, "resource %q not found", resource) },
 }
 
 func (s *bigtableInstanceAdminGRPC) GetIamPolicy(_ context.Context, req *iampb.GetIamPolicyRequest) (*iampb.Policy, error) {
-	return bigtableGetIamPolicy(req)
+	return bigtableIAM.get(req)
 }
 
 func (s *bigtableInstanceAdminGRPC) SetIamPolicy(_ context.Context, req *iampb.SetIamPolicyRequest) (*iampb.Policy, error) {
-	return bigtableSetIamPolicy(req)
+	return bigtableIAM.set(req)
 }
 
 func (s *bigtableInstanceAdminGRPC) TestIamPermissions(ctx context.Context, req *iampb.TestIamPermissionsRequest) (*iampb.TestIamPermissionsResponse, error) {
-	return bigtableTestIamPermissions(ctx, req)
+	if !bigtableIAMResourceExists(req.GetResource()) {
+		return &iampb.TestIamPermissionsResponse{}, nil
+	}
+	return bigtableIAM.test(ctx, req), nil
 }
 
 func (s *bigtableTableAdminGRPC) GetIamPolicy(_ context.Context, req *iampb.GetIamPolicyRequest) (*iampb.Policy, error) {
-	return bigtableGetIamPolicy(req)
+	return bigtableIAM.get(req)
 }
 
 func (s *bigtableTableAdminGRPC) SetIamPolicy(_ context.Context, req *iampb.SetIamPolicyRequest) (*iampb.Policy, error) {
-	return bigtableSetIamPolicy(req)
+	return bigtableIAM.set(req)
 }
 
 func (s *bigtableTableAdminGRPC) TestIamPermissions(ctx context.Context, req *iampb.TestIamPermissionsRequest) (*iampb.TestIamPermissionsResponse, error) {
-	return bigtableTestIamPermissions(ctx, req)
+	if !bigtableIAMResourceExists(req.GetResource()) {
+		return &iampb.TestIamPermissionsResponse{}, nil
+	}
+	return bigtableIAM.test(ctx, req), nil
 }
 
 // bigtableCreateViewOperation stores view under name and answers the settled

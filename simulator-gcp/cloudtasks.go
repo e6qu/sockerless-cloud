@@ -382,25 +382,17 @@ func ctReadQueue(r *http.Request) (CTQueue, error) {
 	return q, err
 }
 
-func handleCTCreateQueue(w http.ResponseWriter, r *http.Request) {
-	q, err := ctReadQueue(r)
-	if err != nil {
-		ctInvalid(w, "invalid request body: %v", err)
-		return
-	}
-	parent := ctParent(r)
+// ctCreateQueue adds q under parent.
+func ctCreateQueue(parent string, q CTQueue) (CTQueue, *ctError) {
 	id, ok := strings.CutPrefix(q.Name, parent+"/queues/")
 	if !ok || !ctQueueIDPattern.MatchString(id) {
-		ctInvalid(w, "queue name %q is not %s/queues/QUEUE_ID with a QUEUE_ID of up to 100 letters, numbers or hyphens", q.Name, parent)
-		return
+		return CTQueue{}, ctInvalidArgument("queue name %q is not %s/queues/QUEUE_ID with a QUEUE_ID of up to 100 letters, numbers or hyphens", q.Name, parent)
 	}
 	if q.AppEngineRoutingOverride != nil {
-		GCPErrorf(w, http.StatusNotImplemented, "UNIMPLEMENTED", "%s", ctAppEngineUnservedWhy)
-		return
+		return CTQueue{}, ctRefusal(http.StatusNotImplemented, "UNIMPLEMENTED", "%s", ctAppEngineUnservedWhy)
 	}
 	if err := ctValidateQueue(&q); err != nil {
-		ctInvalid(w, "%v", err)
-		return
+		return CTQueue{}, ctInvalidArgument("%v", err)
 	}
 	q.State, q.PurgeTime = "RUNNING", ""
 	created := false
@@ -411,41 +403,69 @@ func handleCTCreateQueue(w http.ResponseWriter, r *http.Request) {
 		*existing, created = q, true
 	})
 	if !created {
-		GCPErrorf(w, http.StatusConflict, "ALREADY_EXISTS", "Queue %s already exists", q.Name)
-		return
+		return CTQueue{}, ctRefusal(http.StatusConflict, "ALREADY_EXISTS", "Queue %s already exists", q.Name)
 	}
 	ctBacklogs.Upsert(q.Name, func(*ctBacklog) {})
-	sim.WriteJSON(w, http.StatusOK, q)
+	return q, nil
+}
+
+func handleCTCreateQueue(w http.ResponseWriter, r *http.Request) {
+	q, err := ctReadQueue(r)
+	if err != nil {
+		ctInvalid(w, "invalid request body: %v", err)
+		return
+	}
+	created, refused := ctCreateQueue(ctParent(r), q)
+	if refused != nil {
+		refused.write(w)
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, created)
+}
+
+func ctGetQueue(name string) (CTQueue, *ctError) {
+	q, ok := ctQueues.Get(name)
+	if !ok {
+		return CTQueue{}, ctMissing("Queue", name)
+	}
+	return q, nil
 }
 
 func handleCTGetQueue(w http.ResponseWriter, r *http.Request) {
-	name := ctQueueName(r, sim.PathParam(r, "queue"))
-	q, ok := ctQueues.Get(name)
-	if !ok {
-		ctNotFound(w, "Queue", name)
+	q, refused := ctGetQueue(ctQueueName(r, sim.PathParam(r, "queue")))
+	if refused != nil {
+		refused.write(w)
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, q)
 }
 
-func handleCTListQueues(w http.ResponseWriter, r *http.Request) {
-	filter, err := gcpParseFilterExpr(r.URL.Query().Get("filter"))
+// ctListQueues lists the queues under parent that filter admits.
+func ctListQueues(parent, filter string) ([]CTQueue, *ctError) {
+	expr, err := gcpParseFilterExpr(filter)
 	if err != nil {
-		ctInvalid(w, "%v", err)
-		return
+		return nil, ctInvalidArgument("%v", err)
 	}
 	var queues []CTQueue
-	for _, row := range ctQueues.ListPrefix(ctParent(r) + "/queues/") {
+	for _, row := range ctQueues.ListPrefix(parent + "/queues/") {
 		doc, err := listq.ToDoc(row.Item)
 		if err != nil {
-			GCPErrorf(w, http.StatusInternalServerError, "INTERNAL", "%v", err)
-			return
+			return nil, ctRefusal(http.StatusInternalServerError, "INTERNAL", "%v", err)
 		}
-		if filter.Eval(doc) {
+		if expr.Eval(doc) {
 			queues = append(queues, row.Item)
 		}
 	}
-	page, next, ok := paginateList(w, r, queues, gcpAsc(func(q CTQueue) string { return q.Name }))
+	return queues, nil
+}
+
+func handleCTListQueues(w http.ResponseWriter, r *http.Request) {
+	queues, refused := ctListQueues(ctParent(r), r.URL.Query().Get("filter"))
+	if refused != nil {
+		refused.write(w)
+		return
+	}
+	page, next, ok := paginateList(w, r, queues, ctByName[CTQueue]())
 	if !ok {
 		return
 	}
@@ -454,6 +474,19 @@ func handleCTListQueues(w http.ResponseWriter, r *http.Request) {
 		resp["nextPageToken"] = next
 	}
 	sim.WriteJSON(w, http.StatusOK, resp)
+}
+
+// ctByName orders queues and tasks by name, the order both lists page in.
+func ctByName[T interface{ CTQueue | CTTask }]() gcpSortKey[T] {
+	return gcpAsc(func(v T) string {
+		switch v := any(v).(type) {
+		case CTQueue:
+			return v.Name
+		case CTTask:
+			return v.Name
+		}
+		return ""
+	})
 }
 
 // ctQueueMaskable names the update mask paths UpdateQueue honours and the
@@ -513,34 +546,25 @@ func ctTargetOf(q *CTQueue) *CTHTTPTarget {
 	return q.HTTPTarget
 }
 
-// handleCTPatchQueue serves UpdateQueue, which creates the queue when it does
-// not exist. An empty mask updates every field.
-func handleCTPatchQueue(w http.ResponseWriter, r *http.Request) {
-	name := ctQueueName(r, sim.PathParam(r, "queue"))
-	if !ctQueueIDPattern.MatchString(sim.PathParam(r, "queue")) {
-		ctInvalid(w, "queue name %q has a QUEUE_ID that is not up to 100 letters, numbers or hyphens", name)
-		return
-	}
-	patch, err := ctReadQueue(r)
-	if err != nil {
-		ctInvalid(w, "invalid request body: %v", err)
-		return
+// ctUpdateQueue serves UpdateQueue, which creates the queue when it does not
+// exist. An empty mask updates every field.
+func ctUpdateQueue(name string, patch CTQueue, mask string) (CTQueue, *ctError) {
+	if !ctQueueIDPattern.MatchString(ctShortName(name)) {
+		return CTQueue{}, ctInvalidArgument("queue name %q has a QUEUE_ID that is not up to 100 letters, numbers or hyphens", name)
 	}
 	if patch.Name != "" && patch.Name != name {
-		ctInvalid(w, "queue.name %q does not match the queue %s the request addresses", patch.Name, name)
-		return
+		return CTQueue{}, ctInvalidArgument("queue.name %q does not match the queue %s the request addresses", patch.Name, name)
 	}
 	existing, exists := ctQueues.Get(name)
 	updated := existing
 	if !exists {
 		updated = CTQueue{Name: name, State: "RUNNING"}
 	}
-	if mask := r.URL.Query().Get("updateMask"); mask != "" {
+	if mask != "" {
 		for _, path := range strings.Split(mask, ",") {
 			apply, known := ctQueueMaskable[fieldmask.Camel(strings.TrimSpace(path))]
 			if !known {
-				ctInvalid(w, "updateMask path %q names no field UpdateQueue changes", path)
-				return
+				return CTQueue{}, ctInvalidArgument("updateMask path %q names no field UpdateQueue changes", path)
 			}
 			apply(&updated, &patch)
 		}
@@ -550,12 +574,10 @@ func handleCTPatchQueue(w http.ResponseWriter, r *http.Request) {
 		updated.Name, updated.State, updated.PurgeTime = name, state, purge
 	}
 	if updated.AppEngineRoutingOverride != nil {
-		GCPErrorf(w, http.StatusNotImplemented, "UNIMPLEMENTED", "%s", ctAppEngineUnservedWhy)
-		return
+		return CTQueue{}, ctRefusal(http.StatusNotImplemented, "UNIMPLEMENTED", "%s", ctAppEngineUnservedWhy)
 	}
 	if err := ctValidateQueue(&updated); err != nil {
-		ctInvalid(w, "%v", err)
-		return
+		return CTQueue{}, ctInvalidArgument("%v", err)
 	}
 	ctQueues.Upsert(name, func(q *CTQueue) {
 		state, purge := updated.State, updated.PurgeTime
@@ -568,17 +590,37 @@ func handleCTPatchQueue(w http.ResponseWriter, r *http.Request) {
 	})
 	ctBacklogs.Upsert(name, func(*ctBacklog) {})
 	ctRun.kick(name)
+	return updated, nil
+}
+
+func handleCTPatchQueue(w http.ResponseWriter, r *http.Request) {
+	patch, err := ctReadQueue(r)
+	if err != nil {
+		ctInvalid(w, "invalid request body: %v", err)
+		return
+	}
+	updated, refused := ctUpdateQueue(ctQueueName(r, sim.PathParam(r, "queue")), patch, r.URL.Query().Get("updateMask"))
+	if refused != nil {
+		refused.write(w)
+		return
+	}
 	sim.WriteJSON(w, http.StatusOK, updated)
 }
 
-func handleCTDeleteQueue(w http.ResponseWriter, r *http.Request) {
-	name := ctQueueName(r, sim.PathParam(r, "queue"))
+func ctDeleteQueue(name string) *ctError {
 	if !ctQueues.Delete(name) {
-		ctNotFound(w, "Queue", name)
-		return
+		return ctMissing("Queue", name)
 	}
 	ctBacklogs.Delete(name)
 	ctRun.forget(name)
+	return nil
+}
+
+func handleCTDeleteQueue(w http.ResponseWriter, r *http.Request) {
+	if refused := ctDeleteQueue(ctQueueName(r, sim.PathParam(r, "queue"))); refused != nil {
+		refused.write(w)
+		return
+	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -600,8 +642,18 @@ func handleCTQueueAction(w http.ResponseWriter, r *http.Request) {
 		GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "unknown queue method %q", action)
 		return
 	}
+	q, refused := ctChangeQueue(name, action, time.Now().UTC())
+	if refused != nil {
+		refused.write(w)
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, q)
+}
+
+// ctChangeQueue pauses, resumes or purges a queue. A purge drops every task
+// created before it.
+func ctChangeQueue(name, action string, now time.Time) (CTQueue, *ctError) {
 	var q CTQueue
-	now := time.Now().UTC()
 	if !ctQueues.Update(name, func(stored *CTQueue) {
 		switch action {
 		case "pause":
@@ -613,8 +665,7 @@ func handleCTQueueAction(w http.ResponseWriter, r *http.Request) {
 		}
 		q = *stored
 	}) {
-		ctNotFound(w, "Queue", name)
-		return
+		return CTQueue{}, ctMissing("Queue", name)
 	}
 	switch action {
 	case "purge":
@@ -629,7 +680,7 @@ func handleCTQueueAction(w http.ResponseWriter, r *http.Request) {
 	case "resume":
 		ctRun.kick(name)
 	}
-	sim.WriteJSON(w, http.StatusOK, q)
+	return q, nil
 }
 
 // ctRemember keeps a task's id from being reused for the deduplication window

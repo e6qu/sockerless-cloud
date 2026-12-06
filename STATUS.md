@@ -225,8 +225,9 @@ Shared mechanisms, one package each:
   policies.
 - **Google Cloud**: every method spelling across the 35 vendored Discovery
   documents, Cloud Tasks, Cloud Scheduler and Cloud Quotas among them, reaches a route that
-  serves it or answers a declared 501; the gRPC door serves all but three
-  methods, each named in the simulator's README. Every gRPC service is crossed against its REST door.
+  serves it or answers a declared 501; the gRPC door, Cloud Tasks
+  included, serves all but three methods, each named in the simulator's
+  README. Every gRPC service is crossed against its REST door.
   One IAM gate decides every authenticated REST and gRPC call from the
   method's sourced permission and the policies on the resource and its
   ancestors; the bootstrap account is an Owner through an organization-level

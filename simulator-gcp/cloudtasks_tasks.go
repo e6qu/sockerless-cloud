@@ -11,37 +11,38 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/msgq"
+	"google.golang.org/genproto/googleapis/rpc/code"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-// ctTaskError is a task request Cloud Tasks refuses, in its HTTP status and
+// ctError is a task request Cloud Tasks refuses, in its HTTP status and
 // google.rpc code name.
-type ctTaskError struct {
+type ctError struct {
 	status int
 	code   string
 	msg    string
 }
 
-func ctRefusal(status int, code, format string, args ...any) *ctTaskError {
-	return &ctTaskError{status: status, code: code, msg: fmt.Sprintf(format, args...)}
+func ctRefusal(status int, code, format string, args ...any) *ctError {
+	return &ctError{status: status, code: code, msg: fmt.Sprintf(format, args...)}
 }
 
-func (e *ctTaskError) write(w http.ResponseWriter) { GCPErrorf(w, e.status, e.code, "%s", e.msg) }
+func (e *ctError) write(w http.ResponseWriter) { GCPErrorf(w, e.status, e.code, "%s", e.msg) }
 
 // rpcCode is the google.rpc.Code the refusal carries, for a batch's
 // failedRequests.
-func (e *ctTaskError) rpcCode() int {
-	switch e.code {
-	case "INVALID_ARGUMENT":
-		return int(codes.InvalidArgument)
-	case "NOT_FOUND":
-		return int(codes.NotFound)
-	case "ALREADY_EXISTS":
-		return int(codes.AlreadyExists)
-	case "UNIMPLEMENTED":
-		return int(codes.Unimplemented)
-	}
-	return int(codes.Unknown)
+func (e *ctError) rpcCode() int { return int(code.Code_value[e.code]) }
+
+// grpc is the refusal as a gRPC method answers it.
+func (e *ctError) grpc() error { return status.Error(codes.Code(e.rpcCode()), e.msg) }
+
+func ctInvalidArgument(format string, args ...any) *ctError {
+	return ctRefusal(http.StatusBadRequest, "INVALID_ARGUMENT", format, args...)
+}
+
+func ctMissing(what, name string) *ctError {
+	return ctRefusal(http.StatusNotFound, "NOT_FOUND", "%s %s does not exist", what, name)
 }
 
 // ctTaskRequest is CreateTaskRequest's body.
@@ -68,9 +69,9 @@ func ctTimestamp(t time.Time, precision time.Duration) string {
 
 // ctPrepareTask validates a task CreateTask adds to queue q and fills what
 // Cloud Tasks sets on creation, returning the task's id.
-func ctPrepareTask(q CTQueue, task *CTTask, now time.Time) (string, *ctTaskError) {
-	invalid := func(format string, args ...any) (string, *ctTaskError) {
-		return "", ctRefusal(http.StatusBadRequest, "INVALID_ARGUMENT", format, args...)
+func ctPrepareTask(q CTQueue, task *CTTask, now time.Time) (string, *ctError) {
+	invalid := func(format string, args ...any) (string, *ctError) {
+		return "", ctInvalidArgument(format, args...)
 	}
 	id := ctGeneratedTaskID()
 	if task.Name != "" {
@@ -157,10 +158,10 @@ func ctPrepareTask(q CTQueue, task *CTTask, now time.Time) (string, *ctTaskError
 }
 
 // ctCreateTask adds a task to the queue named queueName.
-func ctCreateTask(queueName string, task CTTask, now time.Time) (CTTask, *ctTaskError) {
-	q, ok := ctQueues.Get(queueName)
-	if !ok {
-		return CTTask{}, ctRefusal(http.StatusNotFound, "NOT_FOUND", "Queue %s does not exist", queueName)
+func ctCreateTask(queueName string, task CTTask, now time.Time) (CTTask, *ctError) {
+	q, refused := ctGetQueue(queueName)
+	if refused != nil {
+		return CTTask{}, refused
 	}
 	id, refused := ctPrepareTask(q, &task, now)
 	if refused != nil {
@@ -179,7 +180,7 @@ func ctCreateTask(queueName string, task CTTask, now time.Time) (CTTask, *ctTask
 		}
 		b.Tasks.Enqueue(ctStored{Task: task}, msgq.EnqueueOpts{ID: id, Delay: at.Sub(now)}, ctPolicy, now)
 	}) {
-		return CTTask{}, ctRefusal(http.StatusNotFound, "NOT_FOUND", "Queue %s does not exist", queueName)
+		return CTTask{}, ctMissing("Queue", queueName)
 	}
 	if dup {
 		return CTTask{}, ctRefusal(http.StatusConflict, "ALREADY_EXISTS", "The task %s cannot be created because a task with this name existed too recently", task.Name)
@@ -245,31 +246,32 @@ func ctExpired(m msgq.Message[ctStored], now time.Time) bool {
 	return now.UnixMilli()-m.EnqueuedAt >= ctTaskRetention.Milliseconds()
 }
 
-func handleCTGetTask(w http.ResponseWriter, r *http.Request) {
-	queueName := ctQueueName(r, sim.PathParam(r, "queue"))
-	view, err := ctResponseView(r)
-	if err != nil {
-		ctInvalid(w, "responseView: %v", err)
-		return
-	}
-	m, ok := ctTaskOf(queueName, sim.PathParam(r, "task"))
+func ctGetTask(queueName, id string) (CTTask, *ctError) {
+	m, ok := ctTaskOf(queueName, id)
 	if !ok {
-		ctNotFound(w, "Task", queueName+"/tasks/"+sim.PathParam(r, "task"))
-		return
+		return CTTask{}, ctMissing("Task", queueName+"/tasks/"+id)
 	}
-	sim.WriteJSON(w, http.StatusOK, ctView(m.Payload.Task, view))
+	return m.Payload.Task, nil
 }
 
-func handleCTListTasks(w http.ResponseWriter, r *http.Request) {
-	queueName := ctQueueName(r, sim.PathParam(r, "queue"))
+func handleCTGetTask(w http.ResponseWriter, r *http.Request) {
 	view, err := ctResponseView(r)
 	if err != nil {
 		ctInvalid(w, "responseView: %v", err)
 		return
 	}
-	if _, ok := ctQueues.Get(queueName); !ok {
-		ctNotFound(w, "Queue", queueName)
+	task, refused := ctGetTask(ctQueueName(r, sim.PathParam(r, "queue")), sim.PathParam(r, "task"))
+	if refused != nil {
+		refused.write(w)
 		return
+	}
+	sim.WriteJSON(w, http.StatusOK, ctView(task, view))
+}
+
+// ctListTasks lists the queue's tasks as view shows them.
+func ctListTasks(queueName string, view protoEnum[ctTaskView]) ([]CTTask, *ctError) {
+	if _, refused := ctGetQueue(queueName); refused != nil {
+		return nil, refused
 	}
 	b, _ := ctBacklogs.Get(queueName)
 	now := time.Now()
@@ -279,7 +281,21 @@ func handleCTListTasks(w http.ResponseWriter, r *http.Request) {
 			tasks = append(tasks, ctView(m.Payload.Task, view))
 		}
 	}
-	page, next, ok := paginateList(w, r, tasks, gcpAsc(func(t CTTask) string { return t.Name }))
+	return tasks, nil
+}
+
+func handleCTListTasks(w http.ResponseWriter, r *http.Request) {
+	view, err := ctResponseView(r)
+	if err != nil {
+		ctInvalid(w, "responseView: %v", err)
+		return
+	}
+	tasks, refused := ctListTasks(ctQueueName(r, sim.PathParam(r, "queue")), view)
+	if refused != nil {
+		refused.write(w)
+		return
+	}
+	page, next, ok := paginateList(w, r, tasks, ctByName[CTTask]())
 	if !ok {
 		return
 	}
@@ -292,7 +308,7 @@ func handleCTListTasks(w http.ResponseWriter, r *http.Request) {
 
 // ctDeleteTask removes a scheduled or dispatched task; one that succeeded or
 // failed for good is already gone.
-func ctDeleteTask(queueName, id string, now time.Time) *ctTaskError {
+func ctDeleteTask(queueName, id string, now time.Time) *ctError {
 	found := false
 	ctBacklogs.Update(queueName, func(b *ctBacklog) {
 		removed := b.Tasks.Remove(func(m msgq.Message[ctStored]) bool { return m.ID == id && !ctExpired(m, now) })
@@ -302,7 +318,7 @@ func ctDeleteTask(queueName, id string, now time.Time) *ctTaskError {
 		}
 	})
 	if !found {
-		return ctRefusal(http.StatusNotFound, "NOT_FOUND", "Task %s/tasks/%s does not exist", queueName, id)
+		return ctMissing("Task", queueName+"/tasks/"+id)
 	}
 	return nil
 }
@@ -338,7 +354,7 @@ func handleCTTaskAction(w http.ResponseWriter, r *http.Request) {
 	}
 	task, ok := ctRunTask(queueName, id)
 	if !ok {
-		ctNotFound(w, "Task", queueName+"/tasks/"+id)
+		ctMissing("Task", queueName+"/tasks/"+id).write(w)
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, ctView(task, req.ResponseView))
@@ -351,22 +367,21 @@ func handleCTBuffer(w http.ResponseWriter, r *http.Request) {
 
 const ctTypePrefix = "type.googleapis.com/google.cloud.tasks.v2."
 
-// ctBatchOperation answers a batch with the operation requestID names when one
-// exists — a retried batch is not run again — or runs it and records the
-// operation it finished as.
-func ctBatchOperation(w http.ResponseWriter, r *http.Request, requestID string, run func() Operation) {
+// ctBatchOperation answers a batch in the location with the operation
+// requestID names when one exists — a retried batch is not run again — or
+// runs it and records the operation it finished as.
+func ctBatchOperation(project, location, requestID string, run func() Operation) Operation {
 	if requestID == "" {
 		requestID = sim.NewUUID()
 	}
-	name := gcpLocationOperationName(sim.PathParam(r, "project"), sim.PathParam(r, "location"), requestID)
+	name := gcpLocationOperationName(project, location, requestID)
 	if op, ok := crOperations.Get(name); ok {
-		sim.WriteJSON(w, http.StatusOK, op)
-		return
+		return op
 	}
 	op := run()
 	op.Name = name
 	crOperations.Put(name, op)
-	sim.WriteJSON(w, http.StatusOK, op)
+	return op
 }
 
 // ctBatchResult is the operation a batch finished as: SUCCEEDED, or
@@ -396,39 +411,28 @@ func ctBatchResult(kind string, started time.Time, failed map[string]any, total 
 	return op
 }
 
-func handleCTBatchCreate(w http.ResponseWriter, r *http.Request) {
-	queueName := ctQueueName(r, sim.PathParam(r, "queue"))
-	var req struct {
-		Requests  []ctTaskRequest `json:"requests"`
-		RequestID string          `json:"requestId"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		ctInvalid(w, "invalid request body: %v", err)
-		return
-	}
+// ctBatchCreate validates a batch of CreateTask requests on a queue and
+// returns the run that creates them.
+func ctBatchCreate(queueName string, requests []ctTaskRequest) (func() Operation, *ctError) {
 	switch {
-	case len(req.Requests) == 0:
-		ctInvalid(w, "requests must name at least one task")
-		return
-	case len(req.Requests) > ctMaxBatchCreate:
-		ctInvalid(w, "a batch creates at most %d tasks", ctMaxBatchCreate)
-		return
+	case len(requests) == 0:
+		return nil, ctInvalidArgument("requests must name at least one task")
+	case len(requests) > ctMaxBatchCreate:
+		return nil, ctInvalidArgument("a batch creates at most %d tasks", ctMaxBatchCreate)
 	}
-	for i, each := range req.Requests {
+	for i, each := range requests {
 		if each.Parent != "" && each.Parent != queueName {
-			ctInvalid(w, "requests[%d].parent %q is not the queue %s the batch addresses", i, each.Parent, queueName)
-			return
+			return nil, ctInvalidArgument("requests[%d].parent %q is not the queue %s the batch addresses", i, each.Parent, queueName)
 		}
 	}
-	if _, ok := ctQueues.Get(queueName); !ok {
-		ctNotFound(w, "Queue", queueName)
-		return
+	if _, refused := ctGetQueue(queueName); refused != nil {
+		return nil, refused
 	}
-	ctBatchOperation(w, r, req.RequestID, func() Operation {
+	return func() Operation {
 		started := time.Now().UTC()
 		failed := map[string]any{}
 		created := []CTTask{}
-		for i, each := range req.Requests {
+		for i, each := range requests {
 			task, refused := ctCreateTask(queueName, each.Task, time.Now().UTC())
 			if refused != nil {
 				failed[fmt.Sprint(i)] = map[string]any{"code": refused.rpcCode(), "message": refused.msg}
@@ -437,13 +441,63 @@ func handleCTBatchCreate(w http.ResponseWriter, r *http.Request) {
 			created = append(created, ctView(task, each.ResponseView))
 		}
 		ctRun.kick(queueName)
-		return ctBatchResult("BatchCreateTasks", started, failed, len(req.Requests),
+		return ctBatchResult("BatchCreateTasks", started, failed, len(requests),
 			map[string]any{"@type": ctTypePrefix + "BatchCreateTasksResponse", "tasks": created})
-	})
+	}, nil
+}
+
+// ctBatchDelete validates a batch of task names in a queue and returns the
+// run that deletes them.
+func ctBatchDelete(queueName string, names []string) (func() Operation, *ctError) {
+	switch {
+	case len(names) == 0:
+		return nil, ctInvalidArgument("names must name at least one task")
+	case len(names) > ctMaxBatchDelete:
+		return nil, ctInvalidArgument("a batch deletes at most %d tasks", ctMaxBatchDelete)
+	}
+	return func() Operation {
+		started := time.Now().UTC()
+		failed := map[string]any{}
+		for i, name := range names {
+			id, ok := strings.CutPrefix(name, queueName+"/tasks/")
+			var refused *ctError
+			if !ok {
+				refused = ctInvalidArgument("task %q is not in the queue %s", name, queueName)
+			} else {
+				refused = ctDeleteTask(queueName, id, time.Now().UTC())
+			}
+			if refused != nil {
+				failed[fmt.Sprint(i)] = map[string]any{"code": refused.rpcCode(), "message": refused.msg}
+			}
+		}
+		return ctBatchResult("BatchDeleteTasks", started, failed, len(names),
+			map[string]any{"@type": gcpEmptyType})
+	}, nil
+}
+
+// handleCTBatch answers a batch request with the operation it runs as.
+func handleCTBatch(w http.ResponseWriter, r *http.Request, requestID string, run func() Operation, refused *ctError) {
+	if refused != nil {
+		refused.write(w)
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, ctBatchOperation(sim.PathParam(r, "project"), sim.PathParam(r, "location"), requestID, run))
+}
+
+func handleCTBatchCreate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Requests  []ctTaskRequest `json:"requests"`
+		RequestID string          `json:"requestId"`
+	}
+	if err := sim.ReadJSON(r, &req); err != nil {
+		ctInvalid(w, "invalid request body: %v", err)
+		return
+	}
+	run, refused := ctBatchCreate(ctQueueName(r, sim.PathParam(r, "queue")), req.Requests)
+	handleCTBatch(w, r, req.RequestID, run, refused)
 }
 
 func handleCTBatchDelete(w http.ResponseWriter, r *http.Request) {
-	queueName := ctQueueName(r, sim.PathParam(r, "queue"))
 	var req struct {
 		Names     []string `json:"names"`
 		RequestID string   `json:"requestId"`
@@ -452,30 +506,6 @@ func handleCTBatchDelete(w http.ResponseWriter, r *http.Request) {
 		ctInvalid(w, "invalid request body: %v", err)
 		return
 	}
-	switch {
-	case len(req.Names) == 0:
-		ctInvalid(w, "names must name at least one task")
-		return
-	case len(req.Names) > ctMaxBatchDelete:
-		ctInvalid(w, "a batch deletes at most %d tasks", ctMaxBatchDelete)
-		return
-	}
-	ctBatchOperation(w, r, req.RequestID, func() Operation {
-		started := time.Now().UTC()
-		failed := map[string]any{}
-		for i, name := range req.Names {
-			id, ok := strings.CutPrefix(name, queueName+"/tasks/")
-			var refused *ctTaskError
-			if !ok {
-				refused = ctRefusal(http.StatusBadRequest, "INVALID_ARGUMENT", "task %q is not in the queue %s", name, queueName)
-			} else {
-				refused = ctDeleteTask(queueName, id, time.Now().UTC())
-			}
-			if refused != nil {
-				failed[fmt.Sprint(i)] = map[string]any{"code": refused.rpcCode(), "message": refused.msg}
-			}
-		}
-		return ctBatchResult("BatchDeleteTasks", started, failed, len(req.Names),
-			map[string]any{"@type": "type.googleapis.com/google.protobuf.Empty"})
-	})
+	run, refused := ctBatchDelete(ctQueueName(r, sim.PathParam(r, "queue")), req.Names)
+	handleCTBatch(w, r, req.RequestID, run, refused)
 }

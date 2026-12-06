@@ -27,6 +27,7 @@ var crossDoorTests = map[string]string{
 	"google.cloud.kms.v1.Autokey":                        "TestCrossDoor_CloudKMSAutokey",
 	"google.cloud.kms.v1.KeyManagementService":           "TestCrossDoor_CloudKMS",
 	"google.cloud.secretmanager.v1.SecretManagerService": "TestCrossDoor_SecretManager",
+	"google.cloud.tasks.v2.CloudTasks":                   "TestCrossDoor_CloudTasks",
 	"google.firestore.v1.Firestore":                      "TestCrossDoor_Firestore",
 	"google.logging.v2.LoggingServiceV2":                 "TestCrossDoor_CloudLogging",
 	"google.longrunning.Operations":                      "TestCrossDoor_Operations",

@@ -5,6 +5,25 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Cloud Tasks answers the Go client's default gRPC transport
+
+`cloudtasks.NewClient` speaks gRPC, and the simulator served Cloud Tasks over
+REST only.
+
+- **One set of functions behind both doors.** The REST handlers became thin
+  readers of the request around functions that take and return the REST
+  resources (`ctCreateQueue`, `ctUpdateQueue`, `ctChangeQueue`,
+  `ctListTasks`, `ctBatchCreate` …) and refuse with a `ctError` that renders
+  as either a JSON error or a gRPC status. The gRPC service converts each
+  message through protojson, since the REST resources are the protos' JSON
+  mapping, and pages with the same name-ordered tokens.
+- **One gRPC IAM helper.** `grpcResourceIAM` serves GetIamPolicy and
+  SetIamPolicy over the shared policy store for Cloud Bigtable and Cloud
+  Tasks alike.
+- **Both transports run the same tests.** The core Cloud Tasks SDK tests run
+  once per transport, and `TestCrossDoor_CloudTasks` writes through one door
+  and reads through the other.
+
 ## DynamoDB Streams feeds AWS Lambda through its own API
 
 The simulator served no DynamoDB Streams API, so an AWS Lambda event source

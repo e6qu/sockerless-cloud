@@ -273,6 +273,7 @@ func registerAllGRPCServices(gs *grpc.Server) {
 	registerSpannerGRPC(gs)
 	registerCloudKMSGRPC(gs)
 	registerSecretManagerGRPC(gs)
+	registerCloudTasksGRPC(gs)
 }
 
 // newGRPCServer is the gRPC server with every service mounted, verifying each
