@@ -88,6 +88,7 @@ func TestTerraformApplyDestroy(t *testing.T) {
 	assertBlobCORSPreflight(t, blobEndpoint)
 	require.Equal(t, "true", outputs.must(t, "storage_account_versioning_enabled"))
 	assertBlobListedAsCurrentVersion(t, blobEndpoint, outputs.must(t, "storage_account_versioned_listing_sas"))
+	assertContainerHasImmutabilityPolicy(t, blobEndpoint, outputs.must(t, "storage_account_versioned_listing_sas"))
 
 	kvID := outputs.must(t, "key_vault_id")
 	require.Contains(t, kvID, "/providers/Microsoft.KeyVault/vaults/tf-test-kv",
@@ -807,6 +808,24 @@ func assertBlobListedAsCurrentVersion(t *testing.T, blobEndpoint, sas string) {
 	require.Equal(t, "history.txt", listing.Blobs[0].Name)
 	require.NotEmpty(t, listing.Blobs[0].VersionID, "the upload created a version")
 	require.True(t, listing.Blobs[0].IsCurrentVersion)
+}
+
+// assertContainerHasImmutabilityPolicy reads the worm container's properties
+// from the Blob data plane, which reports the policy
+// azurerm_storage_container_immutability_policy set through the resource
+// provider.
+func assertContainerHasImmutabilityPolicy(t *testing.T, blobEndpoint, sas string) {
+	t.Helper()
+	client, err := trustedHTTPClient(caCertFile)
+	require.NoError(t, err)
+	resp, err := client.Get(strings.TrimRight(blobEndpoint, "/") + "/worm?restype=container&" + strings.TrimPrefix(sas, "?"))
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	require.Equal(t, "true", resp.Header.Get("x-ms-has-immutability-policy"))
+	require.Equal(t, "false", resp.Header.Get("x-ms-has-legal-hold"))
 }
 
 // assertBlobCORSPreflight sends a browser preflight to the Blob endpoint: the

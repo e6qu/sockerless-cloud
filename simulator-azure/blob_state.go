@@ -675,9 +675,9 @@ var blobWriters = sim.NewKeyedLocks()
 
 // blobWriteAllowed evaluates a write's conditional headers and enforces the
 // write protections a stored blob carries: a locked or unlocked-but-named
-// lease, a legal hold, and an unexpired immutability policy. It writes the
-// Azure error and returns false when the write must be refused.
-func blobWriteAllowed(w http.ResponseWriter, r *http.Request, b BlobObject, exists bool, access blobstore.Access) bool {
+// lease, and the immutability protections that forbid op. It writes the Azure
+// error and returns false when the write must be refused.
+func blobWriteAllowed(w http.ResponseWriter, r *http.Request, b BlobObject, exists bool, access blobstore.Access, op blobWormOp) bool {
 	if !blobConditionsMet(w, r, b, exists, access) {
 		return false
 	}
@@ -687,35 +687,7 @@ func blobWriteAllowed(w http.ResponseWriter, r *http.Request, b BlobObject, exis
 	if !exists {
 		return true
 	}
-	return blobImmutabilityAllowsWrite(w, r, b)
-}
-
-// blobImmutabilityAllowsWrite refuses a write to a blob under legal hold or
-// under an unexpired immutability policy. An unlocked policy can be overridden
-// by a caller that carries x-ms-immutability-policy-mode: Mutable, which is how
-// Azure spells the override.
-func blobImmutabilityAllowsWrite(w http.ResponseWriter, r *http.Request, b BlobObject) bool {
-	if b.LegalHold {
-		writeStorageError(w, "BlobImmutableDueToPolicy",
-			"This operation is not permitted as the blob is immutable due to a legal hold.",
-			http.StatusConflict)
-		return false
-	}
-	if b.ImmutabilityPolicyExpiry == "" {
-		return true
-	}
-	expiry, err := http.ParseTime(b.ImmutabilityPolicyExpiry)
-	if err != nil || !time.Now().Before(expiry) {
-		return true
-	}
-	if strings.EqualFold(b.ImmutabilityPolicyMode, "Unlocked") &&
-		strings.EqualFold(r.Header.Get("x-ms-immutability-policy-mode"), "Mutable") {
-		return true
-	}
-	writeStorageError(w, "BlobImmutableDueToPolicy",
-		"This operation is not permitted as the blob is immutable due to a policy.",
-		http.StatusConflict)
-	return false
+	return !blobWormRefuses(w, b, op)
 }
 
 // blobContainerWriteAllowed enforces a container lease on a container-level
@@ -926,7 +898,7 @@ func blobListEntryFor(b BlobObject, include map[string]bool) blobListEntry {
 			AccessTierChangeTime:    b.AccessTierChangeTime,
 			ExpiresOn:               b.ExpiresOn,
 			ImmutabilityPolicyUntil: b.ImmutabilityPolicyExpiry,
-			ImmutabilityPolicyMode:  b.ImmutabilityPolicyMode,
+			ImmutabilityPolicyMode:  strings.ToLower(b.ImmutabilityPolicyMode),
 		},
 	}
 	if b.VersionID != "" && b.isCurrent() {

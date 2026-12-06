@@ -109,6 +109,19 @@ KMS version destruction settled lazily when a read happened to look.
   SAS signs the `snapshot` or `versionid` its request addresses, deleting a
   previous version takes the SAS `x` permission or the
   `deleteBlobVersion/action` data action.
+- **Immutable storage protects what its policy names.** A container-level
+  WORM policy refuses the overwrite, metadata write, property write and
+  snapshot of every blob in its container, and its delete until the interval
+  since the blob's creation runs out (`storage-blob-immutable-container-level.md.gz`).
+  A container created with `immutableStorageWithVersioning`, or migrated to it
+  through `BlobContainers_ObjectLevelWorm`, stamps each version a write
+  creates with the policy the write names or the container's default; an
+  overwrite then makes a new version, and each version's own policy and legal
+  hold refuse its delete and metadata write
+  (`storage-blob-immutable-version-level.md.gz`). The migration fails without
+  a container-level policy and stamps the blobs the container held. Get
+  Container Properties and List Containers report the policy, the legal hold
+  and version-level support.
 - **A vault's protections only tighten.** Key Vault refuses, with the
   `BadRequest` messages public captures quote, any request that sets
   `enablePurgeProtection` to false, turns soft delete off on an existing

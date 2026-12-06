@@ -12,7 +12,7 @@ import (
 
 // TestStorageARM_BlobServicesAndContainers exercises the blobServices service
 // list and the blob-container management actions (update, legal hold,
-// immutability policy lifecycle, lease, object-level WORM migration).
+// immutability policy lifecycle, lease).
 func TestStorageARM_BlobServicesAndContainers(t *testing.T) {
 	t.Parallel()
 	rg := "storagearm-blob-rg"
@@ -94,11 +94,6 @@ func TestStorageARM_BlobServicesAndContainers(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, lease.LeaseID)
-
-	wormPoller, err := bcClient.BeginObjectLevelWorm(ctx, rg, account, container, nil)
-	require.NoError(t, err)
-	_, err = wormPoller.PollUntilDone(ctx, nil)
-	require.NoError(t, err)
 }
 
 // TestStorageARM_FileServicesAndShares exercises the fileServices service

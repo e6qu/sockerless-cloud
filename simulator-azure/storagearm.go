@@ -99,6 +99,7 @@ func registerStorageAccounts(srv *sim.Server) {
 	encryptionScopes := sim.MakeStore[storageARMChild](srv.DB(), "storage_encryption_scopes")
 	localUsers := sim.MakeStore[storageARMChild](srv.DB(), "storage_local_users")
 	immutabilityPolicies := sim.MakeStore[storageARMChild](srv.DB(), "storage_immutability_policies")
+	azImmutabilityPolicies = immutabilityPolicies
 	storageQueues := sim.MakeStore[storageARMChild](srv.DB(), "storage_queues")
 	serviceProperties := sim.MakeStore[map[string]any](srv.DB(), "storage_service_properties")
 	// The blob/file/queue/table service resources an administrator writes here
@@ -588,9 +589,14 @@ func handleStorageFailover(w http.ResponseWriter, r *http.Request) {
 // 202 with both poll URLs pointing at the shared operation-status handler so the
 // SDK's azure-async-operation and Location-based pollers both resolve.
 func writeStorageAsyncAccepted(w http.ResponseWriter, r *http.Request, location string) {
+	writeStorageAsyncOperation(w, r, location, issueAzureAsyncOperation(nil))
+}
+
+// writeStorageAsyncOperation answers 202 with the status and result links of
+// operation opID.
+func writeStorageAsyncOperation(w http.ResponseWriter, r *http.Request, location, opID string) {
 	sub := sim.PathParam(r, "subscriptionId")
 	apiVersion := r.URL.Query().Get("api-version")
-	opID := issueAzureAsyncOperation(nil)
 	statusURL := azureAsyncOperationHeader(r, sub, "Microsoft.Storage", location, "operationStatuses", opID, apiVersion)
 	resultURL := azureAsyncOperationHeader(r, sub, "Microsoft.Storage", location, "operationResults", opID, apiVersion)
 	writeAzureAsyncCreateHeaders(w, opID, statusURL, resultURL)
@@ -849,13 +855,59 @@ func handleStorageContainerLease(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusOK, resp)
 }
 
+// handleStorageContainerObjectLevelWorm migrates a container from its
+// container-level WORM policy to version-level immutability support, which
+// storage-blob-immutable-configure-version-scope.md.gz describes: the
+// container-level policy becomes the container's default version-level
+// policy, and the migration fails when the container has none.
 func handleStorageContainerObjectLevelWorm(w http.ResponseWriter, r *http.Request) {
 	c, ok := requireBlobContainer(w, r)
 	if !ok {
 		return
 	}
-	_ = c
-	writeStorageAsyncAccepted(w, r, "eastus")
+	account := sim.PathParam(r, "accountName")
+	location := "eastus"
+	if acct, found := azureStorageAccountByName(account); found {
+		location = acct.Location
+	}
+	opID := issueAzureAsyncOperationOutcome(func() *AsyncOperationError {
+		return migrateContainerToVersionLevelWorm(account, c)
+	})
+	writeStorageAsyncOperation(w, r, location, opID)
+}
+
+func migrateContainerToVersionLevelWorm(account string, c BlobContainer) *AsyncOperationError {
+	if c.Properties.ImmutableStorageWithVersioning != nil && c.Properties.ImmutableStorageWithVersioning.Enabled {
+		return nil
+	}
+	worm := blobContainerWormOf(account, c.Name)
+	if !worm.hasPolicy {
+		return &AsyncOperationError{
+			Code: "ContainerOperationFailure",
+			Message: fmt.Sprintf("The container %s must have an immutability policy set as a default policy "+
+				"before initiating container migration to support object level immutability with versioning.", c.Name),
+		}
+	}
+	mode := "Unlocked"
+	if worm.locked {
+		mode = "Locked"
+	}
+	for _, b := range blobsInContainer(account, c.Name) {
+		if b.Deleted || b.ImmutabilityPolicyExpiry != "" {
+			continue
+		}
+		b.ImmutabilityPolicyExpiry = blobRetentionUntil(b, worm.days).UTC().Format(http.TimeFormat)
+		b.ImmutabilityPolicyMode = mode
+		putBlobObject(b)
+	}
+	azBlobContainers.Update(c.ID, func(stored *BlobContainer) {
+		stored.Properties.ImmutableStorageWithVersioning = &ImmutableStorageWithVersioning{
+			Enabled:        true,
+			TimeStamp:      time.Now().UTC().Format(time.RFC3339),
+			MigrationState: "Completed",
+		}
+	})
+	return nil
 }
 
 // immutability policies (one per container; Azure names it "default")

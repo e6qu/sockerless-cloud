@@ -78,7 +78,7 @@ func blobPageBlobFor(w http.ResponseWriter, r *http.Request, account, container,
 			"The blob type is invalid for this operation.", http.StatusConflict)
 		return BlobObject{}, false
 	}
-	if !blobWriteAllowed(w, r, b, true, blobstore.Modify) {
+	if !blobWriteAllowed(w, r, b, true, blobstore.Modify, blobWormContent) {
 		return BlobObject{}, false
 	}
 	return b, true

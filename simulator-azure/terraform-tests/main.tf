@@ -110,6 +110,17 @@ resource "azurerm_storage_blob" "versioned" {
   source_content       = "written by terraform"
 }
 
+resource "azurerm_storage_container" "worm" {
+  name               = "worm"
+  storage_account_id = azurerm_storage_account.main.id
+}
+
+resource "azurerm_storage_container_immutability_policy" "worm" {
+  storage_container_resource_manager_id = azurerm_storage_container.worm.id
+  immutability_period_in_days           = 1
+  protected_append_writes_enabled       = true
+}
+
 data "azurerm_storage_account_sas" "versioned" {
   connection_string = azurerm_storage_account.main.primary_connection_string
   https_only        = false

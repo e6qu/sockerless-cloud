@@ -35,6 +35,9 @@ func handleCreateBlobSnapshot(w http.ResponseWriter, r *http.Request, account, c
 	if !blobLeaseAccessOK(w, r, base.Lease, "blob") {
 		return
 	}
+	if blobWormRefuses(w, base, blobWormProperties) {
+		return
+	}
 
 	snap := base
 	snap.Snapshot = blobSnapshotStamp(time.Now())
@@ -67,6 +70,7 @@ func handleCreateBlobSnapshot(w http.ResponseWriter, r *http.Request, account, c
 	putBlobObject(snap)
 	if versionID != "" {
 		base.VersionID = versionID
+		blobRequestedImmutability{}.stampNewVersion(&base)
 		putBlobObject(base)
 	}
 

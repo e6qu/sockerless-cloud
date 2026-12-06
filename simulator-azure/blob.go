@@ -1072,7 +1072,8 @@ func handleGetContainer(w http.ResponseWriter, r *http.Request, account, contain
 }
 
 // writeContainerHeaders emits the container property headers Get Container
-// Properties answers with: identity, metadata, lease state and access level.
+// Properties answers with: identity, metadata, lease state, access level and
+// the immutability the container's resource-provider settings impose.
 func writeContainerHeaders(w http.ResponseWriter, c BlobContainerData) {
 	w.Header().Set("Last-Modified", c.Created)
 	w.Header().Set("ETag", c.ETag)
@@ -1083,23 +1084,28 @@ func writeContainerHeaders(w http.ResponseWriter, c BlobContainerData) {
 	if c.PublicAccess != "" {
 		w.Header().Set("x-ms-blob-public-access", c.PublicAccess)
 	}
-	w.Header().Set("x-ms-has-immutability-policy", "false")
-	w.Header().Set("x-ms-has-legal-hold", "false")
+	worm := blobContainerWormOf(c.Account, c.Name)
+	w.Header().Set("x-ms-has-immutability-policy", strconv.FormatBool(worm.hasPolicy))
+	w.Header().Set("x-ms-has-legal-hold", strconv.FormatBool(worm.legalHold))
+	if worm.versionLevel {
+		w.Header().Set("x-ms-immutable-storage-with-versioning-enabled", "true")
+	}
 }
 
 // blobListContainerProperties is the <Properties> element of one container in a
 // List Containers response.
 type blobListContainerProperties struct {
-	LastModified           string `xml:"Last-Modified"`
-	ETag                   string `xml:"Etag"`
-	LeaseStatus            string `xml:"LeaseStatus,omitempty"`
-	LeaseState             string `xml:"LeaseState,omitempty"`
-	LeaseDuration          string `xml:"LeaseDuration,omitempty"`
-	PublicAccess           string `xml:"PublicAccess,omitempty"`
-	HasImmutabilityPolicy  bool   `xml:"HasImmutabilityPolicy"`
-	HasLegalHold           bool   `xml:"HasLegalHold"`
-	DeletedTime            string `xml:"DeletedTime,omitempty"`
-	RemainingRetentionDays *int32 `xml:"RemainingRetentionDays,omitempty"`
+	LastModified                          string `xml:"Last-Modified"`
+	ETag                                  string `xml:"Etag"`
+	LeaseStatus                           string `xml:"LeaseStatus,omitempty"`
+	LeaseState                            string `xml:"LeaseState,omitempty"`
+	LeaseDuration                         string `xml:"LeaseDuration,omitempty"`
+	PublicAccess                          string `xml:"PublicAccess,omitempty"`
+	HasImmutabilityPolicy                 bool   `xml:"HasImmutabilityPolicy"`
+	HasLegalHold                          bool   `xml:"HasLegalHold"`
+	ImmutableStorageWithVersioningEnabled bool   `xml:"ImmutableStorageWithVersioningEnabled,omitempty"`
+	DeletedTime                           string `xml:"DeletedTime,omitempty"`
+	RemainingRetentionDays                *int32 `xml:"RemainingRetentionDays,omitempty"`
 }
 
 type blobListContainerEntry struct {
@@ -1173,6 +1179,12 @@ func handleListContainers(w http.ResponseWriter, r *http.Request, account string
 				LeaseDuration: blobLeaseDurationType(c.Lease, state),
 				PublicAccess:  c.PublicAccess,
 			},
+		}
+		if !c.Deleted {
+			worm := blobContainerWormOf(account, c.Name)
+			entry.Properties.HasImmutabilityPolicy = worm.hasPolicy
+			entry.Properties.HasLegalHold = worm.legalHold
+			entry.Properties.ImmutableStorageWithVersioningEnabled = worm.versionLevel
 		}
 		if c.Deleted {
 			deleted := true
@@ -1297,7 +1309,11 @@ func handlePutBlob(w http.ResponseWriter, r *http.Request, account, container, b
 		exists = false
 		existing = BlobObject{}
 	}
-	if !blobWriteAllowed(w, r, existing, exists, blobstore.Create) {
+	if !blobWriteAllowed(w, r, existing, exists, blobstore.Create, blobWormOverwrite) {
+		return
+	}
+	immutability, ok := readBlobRequestedImmutability(w, r)
+	if !ok {
 		return
 	}
 	blobType := r.Header.Get("x-ms-blob-type")
@@ -1384,6 +1400,7 @@ func handlePutBlob(w http.ResponseWriter, r *http.Request, account, container, b
 		return
 	}
 	b.VersionID = versionID
+	immutability.stampNewVersion(&b)
 	putBlobObject(b)
 	writeBlobVersionHeader(w, versionID)
 
@@ -1443,7 +1460,11 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 		exists = false
 		existing = BlobObject{}
 	}
-	if !blobWriteAllowed(w, r, existing, exists, blobstore.Create) {
+	if !blobWriteAllowed(w, r, existing, exists, blobstore.Create, blobWormOverwrite) {
+		return
+	}
+	immutability, ok := readBlobRequestedImmutability(w, r)
+	if !ok {
 		return
 	}
 
@@ -1510,6 +1531,7 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 		return
 	}
 	dst.VersionID = versionID
+	immutability.stampNewVersion(&dst)
 	putBlobObject(dst)
 	writeBlobVersionHeader(w, versionID)
 	w.Header().Set("ETag", dst.ETag)
@@ -1676,7 +1698,11 @@ func handleCommitBlockList(w http.ResponseWriter, r *http.Request, account, cont
 	if priorExists && priorBlob.Deleted {
 		priorExists, priorBlob = false, BlobObject{}
 	}
-	if !blobWriteAllowed(w, r, priorBlob, priorExists, blobstore.Create) {
+	if !blobWriteAllowed(w, r, priorBlob, priorExists, blobstore.Create, blobWormOverwrite) {
+		return
+	}
+	immutability, ok := readBlobRequestedImmutability(w, r)
+	if !ok {
 		return
 	}
 	defer r.Body.Close()
@@ -1810,6 +1836,7 @@ func handleCommitBlockList(w http.ResponseWriter, r *http.Request, account, cont
 		return
 	}
 	committedBlob.VersionID = versionID
+	immutability.stampNewVersion(&committedBlob)
 	putBlobObject(committedBlob)
 	writeBlobVersionHeader(w, versionID)
 	w.Header().Set("ETag", committedBlob.ETag)
@@ -1975,7 +2002,7 @@ func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container
 			"The specified blob does not exist.", http.StatusNotFound)
 		return
 	}
-	if !blobWriteAllowed(w, r, existing, true, blobstore.Modify) {
+	if !blobWriteAllowed(w, r, existing, true, blobstore.Modify, blobWormDelete) {
 		return
 	}
 
@@ -2114,7 +2141,7 @@ func writeBlobHeaders(w http.ResponseWriter, b BlobObject) {
 	}
 	if b.ImmutabilityPolicyExpiry != "" {
 		w.Header().Set("x-ms-immutability-policy-until-date", b.ImmutabilityPolicyExpiry)
-		w.Header().Set("x-ms-immutability-policy-mode", b.ImmutabilityPolicyMode)
+		w.Header().Set("x-ms-immutability-policy-mode", strings.ToLower(b.ImmutabilityPolicyMode))
 	}
 	if b.LegalHold {
 		w.Header().Set("x-ms-legal-hold", "true")

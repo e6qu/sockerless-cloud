@@ -50,6 +50,16 @@ func registerBlobContainersARM(srv *sim.Server, armBase string, storageAccounts 
 		if container.Properties.PublicAccess == "" {
 			container.Properties.PublicAccess = "None"
 		}
+		if existing, ok := blobContainers.Get(resourceID); ok {
+			container.Properties.HasImmutability = existing.Properties.HasImmutability
+			container.Properties.HasLegalHold = existing.Properties.HasLegalHold
+			container.Properties.ImmutableStorageWithVersioning = existing.Properties.ImmutableStorageWithVersioning
+		} else if vlw := req.Properties.ImmutableStorageWithVersioning; vlw != nil && vlw.Enabled {
+			container.Properties.ImmutableStorageWithVersioning = &ImmutableStorageWithVersioning{
+				Enabled:   true,
+				TimeStamp: time.Now().UTC().Format(time.RFC3339),
+			}
+		}
 		blobContainers.Put(resourceID, container)
 		// A blob container is ONE object with two management surfaces: the
 		// container the Azure Resource Manager plane creates here is the same
@@ -196,6 +206,8 @@ type BlobContainerProps struct {
 	Deleted                *bool  `json:"deleted,omitempty"`
 	DeletedTime            string `json:"deletedTime,omitempty"`
 	RemainingRetentionDays *int32 `json:"remainingRetentionDays,omitempty"`
+
+	ImmutableStorageWithVersioning *ImmutableStorageWithVersioning `json:"immutableStorageWithVersioning,omitempty"`
 }
 
 // armContainerPublicAccess spells a data-plane access level as the resource
@@ -248,6 +260,7 @@ func upsertBlobContainerARMProjection(c BlobContainerData) {
 	if existing, ok := azBlobContainers.Get(id); ok {
 		projected.Properties.HasImmutability = existing.Properties.HasImmutability
 		projected.Properties.HasLegalHold = existing.Properties.HasLegalHold
+		projected.Properties.ImmutableStorageWithVersioning = existing.Properties.ImmutableStorageWithVersioning
 	}
 	azBlobContainers.Put(id, projected)
 }
