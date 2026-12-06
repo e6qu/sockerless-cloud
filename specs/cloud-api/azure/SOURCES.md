@@ -216,3 +216,4 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `keyvault-rest-keys-decrypt.md.gz` | `learn.microsoft.com` | `en-us/rest/api/keyvault/keys/decrypt/decrypt` | CC-BY-4.0 | `commitda4d11192107312ecb4f2a92f4ebc0e9fc45cb48` | 2026-12-06T09:46:17Z |
 | `keyvault-rest-keys-sign.md.gz` | `learn.microsoft.com` | `en-us/rest/api/keyvault/keys/sign/sign` | CC-BY-4.0 | `commitda4d11192107312ecb4f2a92f4ebc0e9fc45cb48` | 2026-12-06T09:46:18Z |
 | `keyvault-rest-keys-wrap-key.md.gz` | `learn.microsoft.com` | `en-us/rest/api/keyvault/keys/wrap-key/wrap-key` | CC-BY-4.0 | `commitda4d11192107312ecb4f2a92f4ebc0e9fc45cb48` | 2026-12-06T09:46:19Z |
+| `vnet-default-outbound-access.md.gz` | `learn.microsoft.com` | `en-us/azure/virtual-network/ip-services/default-outbound-access` | CC-BY-4.0 | `commite8c3f40845eb970c6a231bf67fbdd8132fe63e79` | 2026-12-06T11:07:07Z |

@@ -283,13 +283,21 @@ func (ContainerBackend) Restart(ctx context.Context, id string, w Workload, sink
 		return nil, err
 	}
 	// A holder the engine stopped comes back with a fresh namespace and the
-	// network's own default route.
-	if holder != "" && !containerIsRunning(ctx, holder) {
-		if err := sim.StartExistingContainer(holder); err != nil {
+	// network's own default route; one that kept running keeps the route the
+	// workload's last placement set, which w's routing replaces.
+	if holder != "" {
+		gateway := w.Gateway
+		if containerIsRunning(ctx, holder) {
+			if gateway == "" {
+				if gateway, err = networkGateway(ctx, holder, w.Network); err != nil {
+					return nil, err
+				}
+			}
+		} else if err := sim.StartExistingContainer(holder); err != nil {
 			return nil, fmt.Errorf("restart the namespace holder of %s: %w", id, err)
 		}
-		if w.Gateway != "" || len(w.Routes) > 0 {
-			if err := sidecar.SetRoute(ctx, holder, w.Gateway, w.Routes); err != nil {
+		if gateway != "" || len(w.Routes) > 0 {
+			if err := sidecar.SetRoute(ctx, holder, gateway, w.Routes); err != nil {
 				return nil, err
 			}
 		}

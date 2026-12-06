@@ -52,6 +52,18 @@ resource "azurerm_subnet" "second_prefix" {
   address_prefixes     = ["10.111.1.0/24"]
 }
 
+resource "azurerm_subnet" "private" {
+  name                            = "tf-test-subnet-private"
+  resource_group_name             = azurerm_resource_group.main.name
+  virtual_network_name            = azurerm_virtual_network.main.name
+  address_prefixes                = ["10.0.2.0/24"]
+  default_outbound_access_enabled = false
+}
+
+output "subnet_private_default_outbound_access" {
+  value = tostring(azurerm_subnet.private.default_outbound_access_enabled)
+}
+
 output "azrm_vnet_address_space" {
   value = azurerm_virtual_network.main.address_space
 }

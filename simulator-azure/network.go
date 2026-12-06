@@ -67,6 +67,7 @@ type SubnetProperties struct {
 	PrivateLinkServiceNetworkPolicies string             `json:"privateLinkServiceNetworkPolicies,omitempty"`
 	// The policy resource reports the subnets that reference it from here.
 	ServiceEndpointPolicies []SubResource `json:"serviceEndpointPolicies,omitempty"`
+	DefaultOutboundAccess   *bool         `json:"defaultOutboundAccess,omitempty"`
 }
 
 type NSGReference struct {
@@ -930,6 +931,7 @@ func azureBuildSubnet(resourceID, subnetName string, req Subnet) Subnet {
 			PrivateEndpointNetworkPolicies:    privateEndpointPolicies,
 			PrivateLinkServiceNetworkPolicies: privateLinkPolicies,
 			ServiceEndpointPolicies:           req.Properties.ServiceEndpointPolicies,
+			DefaultOutboundAccess:             req.Properties.DefaultOutboundAccess,
 		},
 	}
 }

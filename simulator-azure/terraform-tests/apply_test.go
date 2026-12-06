@@ -66,6 +66,7 @@ func TestTerraformApplyDestroy(t *testing.T) {
 		"vnet id must include the canonical ARM path; got %s", vnetID)
 
 	subnetID := outputs.must(t, "subnet_id")
+	require.Equal(t, "false", outputs.must(t, "subnet_private_default_outbound_access"))
 	require.Contains(t, subnetID, "/virtualNetworks/tf-test-vnet/subnets/tf-test-subnet",
 		"subnet id must include the canonical ARM path; got %s", subnetID)
 

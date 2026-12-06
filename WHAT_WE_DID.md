@@ -5,6 +5,37 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Private Azure subnets withhold default outbound access
+
+A subnet's `defaultOutboundAccess` was neither stored nor honoured, so every
+machine without a NAT gateway reached the outside. It follows
+`vnet-default-outbound-access.md.gz`:
+
+- The subnet stores the property as written; unset means the earlier API
+  versions' implicit default outbound access.
+- Azure decides a machine's access when it allocates the machine, and records
+  it in the interface's read-only `defaultOutboundConnectivityEnabled`. The
+  simulator sets that field when it creates the machine and when it starts
+  one from `deallocated`, so a subnet made private, or public again, reaches
+  a running machine only after a deallocation, as the page says.
+- A machine without default outbound access and without an explicit method
+  gets no default route (`sim.NoGateway`). The explicit methods are the
+  page's four: a NAT gateway on the subnet, a public IP address on the
+  interface, a backend pool of a standard load balancer an outbound rule
+  covers, or of a basic public load balancer. Writing an interface or a load
+  balancer re-routes only the running machines it touches.
+- The page keeps same-region Azure Storage reachable from a private subnet.
+  The simulator serves every endpoint from one front-end address, so it
+  cannot open Storage alone; BUG-4023 tracks that.
+
+The SDK test proved two framework gaps on the way. The interface PUT built
+its record from the request alone and dropped the read-only `virtualMachine`
+reference on every rewrite; it now keeps the stored read-only fields. And a
+machine's namespace holder outlives a stop, so `ContainerBackend.Restart`
+left the route its previous placement set; it now reapplies the workload's
+gateway and routes to a holder that kept running, resolving the empty gateway
+to the network's own.
+
 ## Amazon ECS services replace tasks whose container health check fails
 
 The service scheduler replaced only tasks whose Elastic Load Balancing target
