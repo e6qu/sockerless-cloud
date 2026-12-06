@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 	"github.com/e6qu/sockerless-cloud/sim/simjwt"
 )
 
@@ -464,11 +465,11 @@ func serviceAccountCertificatePEM(key *rsa.PrivateKey, email string) (string, er
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	cert, err := simca.SelfSign(template, key)
 	if err != nil {
 		return "", fmt.Errorf("certify service-account key: %w", err)
 	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), nil
+	return cert.PEM(), nil
 }
 
 // gcpMakeSAKeyJSON generates a real RSA-2048 key pair and returns the private

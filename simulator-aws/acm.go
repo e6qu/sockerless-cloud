@@ -15,7 +15,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"slices"
 	"sort"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 // acmIssueManagedLeaf mints a key pair and a leaf signed by the AWS Certificate
@@ -41,17 +41,9 @@ func acmIssueManagedLeaf(commonName string, sans []string, keyAlgorithm string) 
 	if err != nil {
 		return "", "", "", nil, fmt.Errorf("parse managed certificate authority: %w", err)
 	}
-	block, _ := pem.Decode(caState.PrivateKeyPEM)
-	if block == nil {
-		return "", "", "", nil, fmt.Errorf("managed certificate authority private key is invalid")
-	}
-	caPrivateKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	caSigner, err := simca.ParsePrivateKeyPEM(caState.PrivateKeyPEM)
 	if err != nil {
-		return "", "", "", nil, fmt.Errorf("parse managed certificate authority private key: %w", err)
-	}
-	caSigner, ok := caPrivateKey.(crypto.Signer)
-	if !ok {
-		return "", "", "", nil, fmt.Errorf("managed certificate authority private key cannot sign")
+		return "", "", "", nil, fmt.Errorf("managed certificate authority: %w", err)
 	}
 	var leafSigner crypto.Signer
 	switch keyAlgorithm {
@@ -71,35 +63,23 @@ func acmIssueManagedLeaf(commonName string, sans []string, keyAlgorithm string) 
 	if err != nil {
 		return "", "", "", nil, err
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return "", "", "", nil, err
-	}
 	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: commonName},
-		DNSNames:     sans,
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().AddDate(1, 0, 0),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		Subject:     pkix.Name{CommonName: commonName},
+		DNSNames:    sans,
+		NotBefore:   time.Now().Add(-time.Hour),
+		NotAfter:    time.Now().AddDate(1, 0, 0),
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, root, leafSigner.Public(), caSigner)
+	issued, err := simca.Sign(tmpl, leafSigner.Public(), root, caSigner)
 	if err != nil {
 		return "", "", "", nil, err
 	}
-	leaf, err = x509.ParseCertificate(der)
+	keyPEM, err = simca.PrivateKeyPEM(leafSigner)
 	if err != nil {
 		return "", "", "", nil, err
 	}
-	privateDER, err := x509.MarshalPKCS8PrivateKey(leafSigner)
-	if err != nil {
-		return "", "", "", nil, err
-	}
-	certBlock := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	chainBlock := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caState.CertificateDER})
-	keyBlock := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER})
-	return string(certBlock), string(chainBlock), string(keyBlock), leaf, nil
+	return issued.PEM(), simca.CertificatePEM(caState.CertificateDER), keyPEM, issued.Cert, nil
 }
 
 // AWS Certificate Manager speaks AWS-JSON 1.1. A DNS-validated

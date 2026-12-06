@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -11,6 +10,8 @@ import (
 	"math/big"
 	"strings"
 	"time"
+
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 // The bootstrap service account and its key are the well-known credential the
@@ -129,7 +130,7 @@ func iamSeedBootstrapServiceAccount() error {
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	cert, err := simca.SelfSign(template, key)
 	if err != nil {
 		return fmt.Errorf("certify bootstrap key: %w", err)
 	}
@@ -144,7 +145,7 @@ func iamSeedBootstrapServiceAccount() error {
 	iamSAKeyPublics.Put(keyName, GCPServiceAccountKeyMaterial{
 		Name:           keyName,
 		PublicKeyPEM:   string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER})),
-		CertificatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})),
+		CertificatePEM: cert.PEM(),
 	})
 	return nil
 }

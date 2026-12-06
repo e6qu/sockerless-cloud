@@ -14,11 +14,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"log"
-	"math/big"
 	"net"
 	"strconv"
 	"strings"
@@ -30,6 +28,7 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/dbengine/mysqlwire"
 	"github.com/e6qu/sockerless-cloud/sim/dbengine/pgwire"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 type Family string
@@ -707,21 +706,17 @@ func SelfSignedCertificate(commonName string) func() (tls.Certificate, error) {
 		}
 		now := time.Now()
 		template := &x509.Certificate{
-			SerialNumber: big.NewInt(now.UnixNano()),
-			Subject:      pkix.Name{CommonName: commonName},
-			NotBefore:    now.Add(-time.Hour),
-			NotAfter:     now.AddDate(1, 0, 0),
-			KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+			Subject:     pkix.Name{CommonName: commonName},
+			NotBefore:   now.Add(-time.Hour),
+			NotAfter:    now.AddDate(1, 0, 0),
+			KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		}
-		der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		cert, err := simca.SelfSign(template, key)
 		if err != nil {
 			return tls.Certificate{}, err
 		}
-		return tls.X509KeyPair(
-			pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-			pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}),
-		)
+		return tls.Certificate{Certificate: [][]byte{cert.DER}, PrivateKey: key, Leaf: cert.Cert}, nil
 	})
 }
 

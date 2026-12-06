@@ -90,7 +90,7 @@ Shared mechanisms, one package each:
 | Messaging and events | `signals` (keyed change signals; `sim.Announcing` stores announce their writes), `msgq` (leased queues and the long-poll `Waiter`), `streamlog` (partitioned logs), `eventbus` (fan-out with a filter hook, batching, input transformation, archive and replay), `delivery` (persisted push delivery with retries and dead letters), `cron` |
 | Runs and functions | `jobrun` (executions of N tasks with parallelism, retries, timeouts, cancellation and restart recovery), `funcrt` (execution-environment pools, concurrency limits, provisioned environments and event-source pollers) |
 | Storage and data | `blobstore`, `sparse`, `kvstore`, `listq` (offset, key and multi-column pages, filters, ordering), `logstore`, `dbengine` with `pgwire` and `mysqlwire` |
-| Identity and keys | `simjwt`, `oidcfed`, `simkms`, registry authentication (`ociauth.go`) |
+| Identity and keys | `simjwt`, `oidcfed`, `simkms`, `simca` (certificate authorities, issued and self-signed certificates), registry authentication (`ociauth.go`) |
 | Plumbing | `bg` (counted background work), `deadline` (persisted due times settled on one re-armed timer), `lro` (long-running operations: run, finish once, await, recover after a restart), `archive`, `Server.Call` (in-process calls through the whole request chain), `Wildcard` (the one `*` pattern matcher) |
 
 ## Services on the shared libraries
@@ -162,6 +162,10 @@ Shared mechanisms, one package each:
   Azure Resource Manager's asynchronous operations end once, wake their
   waiters, and settle after a restart as each cloud does: Azure fails an
   operation its process lost, Google Cloud resumes from the resource.
+- **`simca`**: AWS Certificate Manager and its ACME endpoint, AWS Private CA,
+  Amazon RDS, Amazon SNS, API Gateway client certificates, Cloud SQL, IAM
+  service account keys, Azure Key Vault, the Azure attested document and the
+  cache and database engines issue every certificate through it.
 
 ## What the simulators serve
 

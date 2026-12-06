@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 type privateCASubject struct {
@@ -235,17 +236,9 @@ func compactStrings(values []string) []string {
 }
 
 func privateCASigner(ca privateCA) (crypto.Signer, error) {
-	block, _ := pem.Decode([]byte(ca.PrivateKeyPEM))
-	if block == nil {
-		return nil, fmt.Errorf("the certificate authority private key is unavailable")
-	}
-	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	signer, err := simca.ParsePrivateKeyPEM([]byte(ca.PrivateKeyPEM))
 	if err != nil {
-		return nil, err
-	}
-	signer, ok := key.(crypto.Signer)
-	if !ok {
-		return nil, fmt.Errorf("the certificate authority key is not a signer")
+		return nil, fmt.Errorf("the certificate authority private key: %w", err)
 	}
 	return signer, nil
 }
@@ -417,13 +410,9 @@ func privateCAIssueCertificate(ca privateCA, csrPEM []byte, signingAlgorithm, te
 	if end.Before(start) {
 		return privateCAIssuedCertificate{}, fmt.Errorf("certificate validity ends before it starts")
 	}
-	serialLimit := new(big.Int).Lsh(big.NewInt(1), 128)
-	serial, err := rand.Int(rand.Reader, serialLimit)
+	serial, err := simca.Serial(128)
 	if err != nil {
 		return privateCAIssuedCertificate{}, err
-	}
-	if serial.Sign() == 0 {
-		serial.SetInt64(1)
 	}
 	isCA := strings.Contains(templateARN, "CACertificate")
 	template := &x509.Certificate{
@@ -437,7 +426,7 @@ func privateCAIssueCertificate(ca privateCA, csrPEM []byte, signingAlgorithm, te
 		template.KeyUsage = x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature
 		template.ExtKeyUsage = nil
 	}
-	parent := template
+	var parent *x509.Certificate
 	chain := ""
 	if ca.Status == "ACTIVE" {
 		parent, err = privateCAParseCertificate(ca.CertificatePEM)
@@ -446,11 +435,11 @@ func privateCAIssueCertificate(ca privateCA, csrPEM []byte, signingAlgorithm, te
 		}
 		chain = ca.CertificatePEM + ca.CertificateChainPEM
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, parent, csr.PublicKey, signer)
+	issued, err := simca.Sign(template, csr.PublicKey, parent, signer)
 	if err != nil {
 		return privateCAIssuedCertificate{}, err
 	}
-	certificate := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	certificate := issued.PEM()
 	certificateARN := ca.ARN + "/certificate/" + serial.String()
 	return privateCAIssuedCertificate{
 		ARN: certificateARN, CAARN: ca.ARN, Certificate: certificate, Chain: chain,

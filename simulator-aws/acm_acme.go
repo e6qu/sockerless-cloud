@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 // AWS Certificate Manager ACME pairs a control plane with an RFC 8555 CA data
@@ -728,32 +729,18 @@ func acmGenerateCertificateAuthority(commonName string) (acmAcmeCA, error) {
 	if err != nil {
 		return acmAcmeCA{}, err
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return acmAcmeCA{}, err
-	}
 	now := time.Now().UTC()
-	template := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: commonName},
-		NotBefore:             now.Add(-time.Hour),
-		NotAfter:              now.AddDate(10, 0, 0),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &privateKey.PublicKey, privateKey)
+	template := simca.AuthorityTemplate(pkix.Name{CommonName: commonName}, now.Add(-time.Hour), now.AddDate(10, 0, 0))
+	template.KeyUsage |= x509.KeyUsageDigitalSignature
+	ca, err := simca.SelfSign(template, privateKey)
 	if err != nil {
 		return acmAcmeCA{}, err
 	}
-	privateDER, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	keyPEM, err := simca.PrivateKeyPEM(privateKey)
 	if err != nil {
 		return acmAcmeCA{}, err
 	}
-	return acmAcmeCA{
-		CertificateDER: der,
-		PrivateKeyPEM:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}),
-	}, nil
+	return acmAcmeCA{CertificateDER: ca.DER, PrivateKeyPEM: []byte(keyPEM)}, nil
 }
 
 func acmACMEURL(r *http.Request, suffix string) string {
@@ -1328,7 +1315,7 @@ func acmACMEFinalize(w http.ResponseWriter, r *http.Request, endpoint acmAcmeEnd
 		acmProblem(w, http.StatusBadRequest, "badPublicKey", "CSR key algorithm is not allowed by the endpoint")
 		return
 	}
-	leafDER, chainPEM, err := acmIssueAcmeCertificate(endpoint, account, csr)
+	leafDER, chainPEM, err := acmIssueAcmeCertificate(endpoint, csr)
 	if err != nil {
 		acmProblem(w, http.StatusInternalServerError, "serverInternal", err.Error())
 		return
@@ -1424,7 +1411,7 @@ func acmACMEPublicKeyAllowed(endpoint acmAcmeEndpoint, publicKey any) bool {
 	return false
 }
 
-func acmIssueAcmeCertificate(endpoint acmAcmeEndpoint, account acmAcmeAccount, csr *x509.CertificateRequest) ([]byte, string, error) {
+func acmIssueAcmeCertificate(endpoint acmAcmeEndpoint, csr *x509.CertificateRequest) ([]byte, string, error) {
 	endpointID := acmAcmeEndpointID(endpoint.AcmeEndpointArn)
 	caState, ok := acmAcmeCAs.Get(endpointID)
 	if !ok {
@@ -1434,25 +1421,12 @@ func acmIssueAcmeCertificate(endpoint acmAcmeEndpoint, account acmAcmeAccount, c
 	if err != nil {
 		return nil, "", err
 	}
-	block, _ := pem.Decode(caState.PrivateKeyPEM)
-	if block == nil {
-		return nil, "", fmt.Errorf("ACME certificate authority private key is invalid")
-	}
-	privateKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	signer, err := simca.ParsePrivateKeyPEM(caState.PrivateKeyPEM)
 	if err != nil {
-		return nil, "", err
-	}
-	signer, ok := privateKey.(crypto.Signer)
-	if !ok {
-		return nil, "", fmt.Errorf("ACME certificate authority key cannot sign")
-	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("ACME certificate authority: %w", err)
 	}
 	now := time.Now().UTC()
 	template := &x509.Certificate{
-		SerialNumber:    serial,
 		Subject:         csr.Subject,
 		DNSNames:        append([]string(nil), csr.DNSNames...),
 		NotBefore:       now.Add(-5 * time.Minute),
@@ -1461,13 +1435,11 @@ func acmIssueAcmeCertificate(endpoint acmAcmeEndpoint, account acmAcmeAccount, c
 		ExtKeyUsage:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		ExtraExtensions: append([]pkix.Extension(nil), csr.Extensions...),
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, root, csr.PublicKey, signer)
+	issued, err := simca.Sign(template, csr.PublicKey, root, signer)
 	if err != nil {
 		return nil, "", err
 	}
-	chain := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caState.CertificateDER})
-	_ = account
-	return der, string(chain), nil
+	return issued.DER, simca.CertificatePEM(caState.CertificateDER), nil
 }
 
 func acmACMECertificate(w http.ResponseWriter, orderID string, account acmAcmeAccount) {

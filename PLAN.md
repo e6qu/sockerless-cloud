@@ -100,7 +100,7 @@ change:
    whose event triggers are Eventarc on `sim/eventbus`. Closed BUG-3602;
    narrowed BUG-3603 to the sources whose services do not exist.
 
-The same pull request landed M3 items 1, 2, 3, 4, 5 and 13 and most of M4 (marked
+The same pull request landed M3 items 1, 2, 3, 4, 5, 7 and 13 and most of M4 (marked
 below), and rebuilt the AWS, Google Cloud and Azure consoles on their real
 consoles' patterns.
 
@@ -190,10 +190,14 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    registry credentials, push and cleanup shared by AWS CodeBuild, Cloud
    Build and Azure Container Registry Tasks (`codebuild.go`, `cloudbuild.go`,
    `acr_tasks*.go`). Narrows BUG-3225, BUG-3343, BUG-3570.
-7. **Simulated certificate authority `sim/simca`** (medium, low). The
-   `x509.CreateCertificate` sites in AWS Certificate Manager, AWS Private CA,
-   Amazon RDS, Amazon SNS, Memorystore for Redis, IAM, Key Vault and
-   `sim/dbengine`.
+7. **Simulated certificate authority `sim/simca`** — *landed* (medium,
+   low). Serials of the width each cloud uses, signing under an authority
+   or self-signed, the authority template, and PEM certificates and PKCS #8
+   keys. AWS Certificate Manager and its ACME endpoint, AWS Private CA,
+   Amazon RDS, Amazon SNS, API Gateway, Cloud SQL, IAM service account keys,
+   Key Vault, the Azure attested document, `sim/cacheengine` (Memorystore for
+   Redis, Amazon ElastiCache and Azure Cache for Redis) and `sim/dbengine`
+   issue through it.
 8. **Registry ingest and token service** (medium). Image-save ingestion and
    manifest hydration shared by Amazon ECR pull-through cache and Artifact
    Registry remote repositories, extended to Azure Container Registry cache

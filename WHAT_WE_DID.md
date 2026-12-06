@@ -5,6 +5,27 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Certificates in sim/simca
+
+Sixteen sites across the three simulators and two engines each drew a
+serial, called `x509.CreateCertificate`, parsed the result back and wrote the
+PEM. `sim/simca` holds those steps; each caller keeps the fields its cloud
+documents in its own template.
+
+- **The serial's width is the caller's.** `Serial(bits)` draws from
+  [1, 2^bits): AWS Private CA and AWS Certificate Manager use 128 bits, Amazon
+  RDS and Cloud SQL 127, the cache engine 63. A template without a serial gets
+  128 bits. A certificate whose serial derives from its key (a service
+  account key's ID, the Azure attested document's Region) keeps it.
+- **One call signs both ways.** `Sign` issues under an authority, or
+  self-signed when the issuer is nil, and returns the DER with the parsed
+  certificate; `AuthorityTemplate` is a CA whose key signs certificates and
+  revocation lists, and a caller adds digital signature where its cloud's
+  authority carries it.
+- **Persisted keys keep their encoding.** New keys encode as PKCS #8; the
+  Amazon SNS signing key and the cache authority's key stay PKCS #1, as the
+  stores that hold them already do.
+
 ## Long-running operations in sim/lro
 
 Google Cloud's long-running and Compute Engine operations and Azure Resource

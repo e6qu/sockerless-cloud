@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 // RDSCertificate is an Amazon RDS certificate authority: a CA certificate and
@@ -61,7 +62,7 @@ func rdsGenerateKey(identifier string) (crypto.Signer, error) {
 }
 
 func rdsSerialNumber() (*big.Int, error) {
-	return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	return simca.Serial(127)
 }
 
 // rdsSeedCertificates creates each CA with its key the first time the account
@@ -95,19 +96,14 @@ func rdsNewCertificateAuthority(id string) (RDSCertificate, error) {
 		return RDSCertificate{}, err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	template := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: id},
-		NotBefore:             now.AddDate(-1, 0, 0),
-		NotAfter:              now.AddDate(40, 0, 0),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	template := simca.AuthorityTemplate(pkix.Name{CommonName: id}, now.AddDate(-1, 0, 0), now.AddDate(40, 0, 0))
+	template.SerialNumber = serial
+	template.KeyUsage |= x509.KeyUsageDigitalSignature
+	ca, err := simca.SelfSign(template, key)
 	if err != nil {
 		return RDSCertificate{}, err
 	}
+	der := ca.DER
 	pkcs8, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
 		return RDSCertificate{}, err
@@ -208,15 +204,11 @@ func rdsIssueServerCertificate(caID, endpoint string) (tls.Certificate, error) {
 	} else {
 		template.DNSNames = []string{endpoint}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, caCert, key.Public(), caKey)
+	leaf, err := simca.Sign(template, key.Public(), caCert, caKey)
 	if err != nil {
 		return tls.Certificate{}, err
 	}
-	leaf, err := x509.ParseCertificate(der)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, nil
+	return tls.Certificate{Certificate: [][]byte{leaf.DER}, PrivateKey: key, Leaf: leaf.Cert}, nil
 }
 
 func renderRDSCertificate(c RDSCertificate) string {

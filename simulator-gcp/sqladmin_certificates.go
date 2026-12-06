@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 // A Cloud SQL instance's certificates are real X.509 material
@@ -129,7 +130,7 @@ func sqlCertTime(t time.Time) string {
 }
 
 func sqlSerialNumber() (*big.Int, error) {
-	return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	return simca.Serial(127)
 }
 
 // sqlIssue signs template with the issuer's key, or self-signs it when
@@ -140,18 +141,15 @@ func sqlIssue(template *x509.Certificate, public crypto.PublicKey, private crypt
 		return sqlCertificateVersion{}, err
 	}
 	template.SerialNumber = serial
-	parent, signer := template, issuerKey
-	if issuer != nil {
-		parent = issuer
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, parent, public, signer)
+	cert, err := simca.Sign(template, public, issuer, issuerKey)
 	if err != nil {
-		return sqlCertificateVersion{}, fmt.Errorf("sign certificate: %w", err)
+		return sqlCertificateVersion{}, err
 	}
+	der := cert.DER
 	version := sqlCertificateVersion{Cert: SQLSslCert{
 		Kind:             "sql#sslCert",
 		CertSerialNumber: serial.String(),
-		Cert:             string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		Cert:             cert.PEM(),
 		CreateTime:       sqlCertTime(time.Now()),
 		ExpirationTime:   sqlCertTime(template.NotAfter),
 		CommonName:       template.Subject.CommonName,
