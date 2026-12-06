@@ -576,9 +576,16 @@ func s3RunBatchLambdaInvoke(ctx context.Context, job S3BatchJob, task S3BatchTas
 		return s3BatchTaskFailure("PermanentFailure", http.StatusBadRequest,
 			fmt.Sprintf("build the task event: %v", err)), false
 	}
-	out, unhandled, _ := invokeLambdaViaRuntimeAPI(ctx, fn, payload)
+	out, unhandled, refused := invokeLambdaViaRuntimeAPI(ctx, fn, payload)
 	if ctx.Err() != nil {
 		return s3BatchTaskOutcome{}, true
+	}
+	if refused != nil {
+		// Lambda refused the invocation, so no result names the task, and a
+		// task without one takes treatMissingKeysAs, which defaults to
+		// TemporaryFailure (s3-batch-ops-invoke-lambda.md.gz).
+		return s3BatchTaskOutcome{status: s3BatchTaskRedrive, code: "TemporaryFailure",
+			http: http.StatusInternalServerError, message: refused.Message}, false
 	}
 	if unhandled {
 		return s3BatchTaskFailure("PermanentFailure", http.StatusBadRequest,
@@ -587,11 +594,11 @@ func s3RunBatchLambdaInvoke(ctx context.Context, job S3BatchJob, task S3BatchTas
 	var response s3BatchLambdaResponse
 	if err := json.Unmarshal(out, &response); err != nil {
 		return s3BatchTaskFailure("PermanentFailure", http.StatusBadRequest,
-			"the function's response is not a Batch Operations result: "+err.Error()), false
+			"Invalid JSON returned in Lambda payload"), false
 	}
 	code, message := response.TreatMissingKeysAs, ""
 	if code == "" {
-		code = "PermanentFailure"
+		code = "TemporaryFailure"
 	}
 	for _, result := range response.Results {
 		if result.TaskID == task.TaskID {

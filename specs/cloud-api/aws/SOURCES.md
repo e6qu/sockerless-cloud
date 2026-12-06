@@ -391,3 +391,5 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `services-kinesis-create.md.gz` | `docs.aws.amazon.com` | `lambda/latest/dg/services-kinesis-create.md` | CC-BY-SA-4.0 | `sha256161e690fc4d94c0132495514d88c868628860d23d5c28a04b9d9e05590068405` | 2026-12-06T14:17:02Z |
 | `kpl-aggregation-format.md.gz` | `awslabs/amazon-kinesis-producer` | `aggregation-format.md` | Apache-2.0 | `162a68a8d91f3a8060416635ae8f9f45613aa805` | 2026-12-06T14:57:49Z |
 | `kinesis-aggregation-potential-data-loss.md.gz` | `awslabs/kinesis-aggregation` | `potential_data_loss.md` | Apache-2.0 | `b06a97ace10c8dc752c9a9bff6057bde3e5fb9d8` | 2026-12-06T15:12:13Z |
+| `s3-batch-ops-invoke-lambda.md.gz` | `docs.aws.amazon.com` | `AmazonS3/latest/userguide/batch-ops-invoke-lambda.md` | CC-BY-SA-4.0 | `sha25631cdc9f66fb0abc5ce4dd62f0e4c14bf45503497536c715850615c94ffce6448` | 2026-12-06T16:08:05Z |
+| `s3-olap-writing-lambda.md.gz` | `docs.aws.amazon.com` | `AmazonS3/latest/userguide/olap-writing-lambda.md` | CC-BY-SA-4.0 | `sha25691d71859ad99364635908b7399892fa0e58e3a756aa9f0ffec0cf10d99b2501e` | 2026-12-06T16:08:05Z |

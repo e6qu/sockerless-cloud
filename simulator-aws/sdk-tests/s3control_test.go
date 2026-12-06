@@ -760,7 +760,7 @@ func TestS3Control_StorageLensConfigurationTagging(t *testing.T) {
 // holding one object per key and a manifest listing them, and runs a
 // LambdaInvoke job over them with a completion report under "reports". It
 // returns the job's ID, the bucket and the function's name.
-func s3BatchLambdaJob(t *testing.T, name string, keys []string, invoke *s3ctypes.LambdaInvokeOperation) (string, string, string) {
+func s3BatchLambdaJob(t *testing.T, name string, keys []string, invoke *s3ctypes.LambdaInvokeOperation, prepare ...func(functionName string)) (string, string, string) {
 	t.Helper()
 	sc := s3ControlClient()
 	s3c := s3Client()
@@ -781,6 +781,9 @@ func s3BatchLambdaJob(t *testing.T, name string, keys []string, invoke *s3ctypes
 		_, _ = lc.DeleteFunction(ctx, &lambda.DeleteFunctionInput{FunctionName: function.FunctionName})
 	})
 	invoke.FunctionArn = function.FunctionArn
+	for _, p := range prepare {
+		p(functionName)
+	}
 
 	_, err = s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	require.NoError(t, err)
@@ -989,6 +992,42 @@ func TestS3Control_BatchJobLambdaResultCodes(t *testing.T) {
 		}
 	}
 	assert.Greater(t, invocations, 1, "a TemporaryFailure task is redriven")
+}
+
+// A task the function's answer leaves out takes treatMissingKeysAs, which
+// defaults to TemporaryFailure, and a task Lambda throttles has no answer at
+// all: both are redriven before the job completes, then count failed
+// (s3-batch-ops-invoke-lambda.md.gz).
+func TestS3Control_BatchJobLambdaTasksWithoutAResultAreRedriven(t *testing.T) {
+	t.Parallel()
+	sc := s3ControlClient()
+	for _, c := range []struct {
+		name    string
+		key     string
+		prepare func(functionName string)
+	}{
+		{name: "batch-lambda-unanswered", key: "unanswered.txt", prepare: func(string) {}},
+		{name: "batch-lambda-throttled", key: "ok.txt", prepare: func(functionName string) {
+			_, err := lambdaClient().PutFunctionConcurrency(ctx, &lambda.PutFunctionConcurrencyInput{
+				FunctionName: aws.String(functionName), ReservedConcurrentExecutions: aws.Int32(0),
+			})
+			require.NoError(t, err)
+		}},
+	} {
+		jobID, bucket, _ := s3BatchLambdaJob(t, c.name, []string{c.key},
+			&s3ctypes.LambdaInvokeOperation{InvocationSchemaVersion: aws.String("2.0")}, c.prepare)
+		job := awaitS3BatchJob(t, sc, jobID, s3BatchJobSettled)
+		require.NotNil(t, job.ProgressSummary, c.name)
+		assert.Equal(t, int64(1), aws.ToInt64(job.ProgressSummary.NumberOfTasksFailed), c.name)
+		var failed []string
+		for _, results := range s3BatchCompletionReport(t, s3Client(), bucket, "reports/job-"+jobID) {
+			if results.status == "failed" {
+				failed = results.rows
+			}
+		}
+		require.Len(t, failed, 1, c.name)
+		assert.True(t, strings.HasPrefix(failed[0], bucket+","+c.key+",,failed,500,TemporaryFailure,"), "%s: %s", c.name, failed[0])
+	}
 }
 
 // TestS3Control_BatchJobCancelledBeforeConfirmation cancels a job awaiting

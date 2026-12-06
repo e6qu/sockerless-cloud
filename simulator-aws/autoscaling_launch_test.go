@@ -44,6 +44,11 @@ func asLaunchTestStores(t *testing.T) {
 		ec2Instances = sim.MakeStore[EC2Instance](nil, "ec2_instances")
 	}
 	{
+		prev := rbinRules
+		swap(func() { rbinRules = prev })
+		rbinRules = sim.MakeStore[RbinRule](nil, "rbin_rules")
+	}
+	{
 		prev := ec2Volumes
 		swap(func() { ec2Volumes = prev })
 		ec2Volumes = sim.MakeStore[EC2Volume](nil, "ec2_volumes")

@@ -5,6 +5,25 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A throttled function leaves S3 Batch Operations and S3 Object Lambda no answer
+
+Amazon S3 Batch Operations and S3 Object Lambda dropped the error AWS Lambda
+returns when it refuses an invocation, and read the empty answer as the
+function's own.
+
+- **A Batch Operations task without a result is redriven.** A task the
+  function's answer leaves out takes the answer's `treatMissingKeysAs`,
+  which defaults to `TemporaryFailure` (`s3-batch-ops-invoke-lambda.md.gz`),
+  not `PermanentFailure`. A throttled invocation answers nothing, so its
+  task takes the same default and runs again before the job completes. An
+  answer that is not JSON fails its task with the page's "Invalid JSON
+  returned in Lambda payload".
+- **An Object Lambda read without `WriteGetObjectResponse` answers 500.**
+  Whether the function returned early, failed or never ran, the caller
+  receives 500 (Internal Server Error), as `s3-olap-writing-lambda.md.gz`
+  states, never the untransformed object. BUG-4030 lists the details no
+  page fixes.
+
 ## Cloud NAT allocates its automatic addresses
 
 A Cloud NAT whose `natIpAllocateOption` was `AUTO_ONLY` held no external

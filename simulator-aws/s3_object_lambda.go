@@ -734,7 +734,11 @@ func s3ObjectLambdaGetObject(w http.ResponseWriter, r *http.Request, olap S3Obje
 	invokeErr := make(chan error, 1)
 	lifetime := sim.LifetimeContext(r.Context())
 	go func() {
-		out, unhandled, _ := invokeLambdaViaRuntimeAPI(lifetime, fn, payload)
+		out, unhandled, refused := invokeLambdaViaRuntimeAPI(lifetime, fn, payload)
+		if refused != nil {
+			invokeErr <- fmt.Errorf("AWS Lambda refused the invocation: %s: %s", refused.Code, refused.Message)
+			return
+		}
 		if unhandled {
 			invokeErr <- fmt.Errorf("the transformation function failed: %s", strings.TrimSpace(string(out)))
 			return
@@ -752,13 +756,13 @@ func s3ObjectLambdaGetObject(w http.ResponseWriter, r *http.Request, olap S3Obje
 		w.WriteHeader(res.status)
 		_, _ = w.Write(res.body)
 	case err := <-invokeErr:
-		// The function returned without writing a response. Whatever it did,
-		// there are no bytes to serve, so the read fails rather than falling
-		// back to the untransformed object.
+		// Without a completed WriteGetObjectResponse the caller receives 500
+		// (Internal Server Error) (s3-olap-writing-lambda.md.gz), never the
+		// untransformed object.
 		if err == nil {
 			err = fmt.Errorf("the transformation function returned without calling WriteGetObjectResponse")
 		}
-		s3ObjectLambdaError(w, r, "LambdaResponseNotReceived", err.Error(), http.StatusBadGateway)
+		s3ObjectLambdaError(w, r, "InternalError", err.Error(), http.StatusInternalServerError)
 	case <-r.Context().Done():
 	}
 }

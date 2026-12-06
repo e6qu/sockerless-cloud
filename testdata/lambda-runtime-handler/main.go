@@ -279,8 +279,9 @@ func postObjectLambdaHandlerError(base, requestID, message string) {
 
 // handleBatchOperationsTask answers an Amazon S3 Batch Operations task event
 // in either invocation schema: a key naming "permanent" fails permanently, one
-// naming "temporary" asks to be redriven, and any other succeeds with a result
-// string naming the object and the job's "label" user argument.
+// naming "temporary" asks to be redriven, one naming "unanswered" gets no
+// result and leaves treatMissingKeysAs unset, and any other succeeds with a
+// result string naming the object and the job's "label" user argument.
 func handleBatchOperationsTask(base, requestID string, payload []byte) {
 	var event struct {
 		InvocationSchemaVersion string `json:"invocationSchemaVersion"`
@@ -305,6 +306,7 @@ func handleBatchOperationsTask(base, requestID string, payload []byte) {
 		ResultString string `json:"resultString"`
 	}
 	var results []result
+	treatMissingKeysAs := "PermanentFailure"
 	for _, task := range event.Tasks {
 		bucket := task.S3Bucket
 		if bucket == "" {
@@ -312,6 +314,8 @@ func handleBatchOperationsTask(base, requestID string, payload []byte) {
 		}
 		object := bucket + "/" + task.S3Key
 		switch {
+		case strings.Contains(task.S3Key, "unanswered"):
+			treatMissingKeysAs = ""
 		case strings.Contains(task.S3Key, "permanent"):
 			results = append(results, result{task.TaskID, "PermanentFailure", "refused " + object})
 		case strings.Contains(task.S3Key, "temporary"):
@@ -324,11 +328,14 @@ func handleBatchOperationsTask(base, requestID string, payload []byte) {
 			results = append(results, result{task.TaskID, "Succeeded", message})
 		}
 	}
-	response, _ := json.Marshal(map[string]any{
+	answer := map[string]any{
 		"invocationSchemaVersion": event.InvocationSchemaVersion,
-		"treatMissingKeysAs":      "PermanentFailure",
 		"invocationId":            event.InvocationID,
 		"results":                 results,
-	})
+	}
+	if treatMissingKeysAs != "" {
+		answer["treatMissingKeysAs"] = treatMissingKeysAs
+	}
+	response, _ := json.Marshal(answer)
 	postResponse(base, requestID, response)
 }
