@@ -54,6 +54,8 @@ func registerBlobContainersARM(srv *sim.Server, armBase string, storageAccounts 
 			container.Properties.HasImmutability = existing.Properties.HasImmutability
 			container.Properties.HasLegalHold = existing.Properties.HasLegalHold
 			container.Properties.ImmutableStorageWithVersioning = existing.Properties.ImmutableStorageWithVersioning
+		} else if inherited := blobContainerVersionLevelSupport(acct); inherited != nil {
+			container.Properties.ImmutableStorageWithVersioning = inherited
 		} else if vlw := req.Properties.ImmutableStorageWithVersioning; vlw != nil && vlw.Enabled {
 			container.Properties.ImmutableStorageWithVersioning = &ImmutableStorageWithVersioning{
 				Enabled:   true,
@@ -261,6 +263,8 @@ func upsertBlobContainerARMProjection(c BlobContainerData) {
 		projected.Properties.HasImmutability = existing.Properties.HasImmutability
 		projected.Properties.HasLegalHold = existing.Properties.HasLegalHold
 		projected.Properties.ImmutableStorageWithVersioning = existing.Properties.ImmutableStorageWithVersioning
+	} else {
+		projected.Properties.ImmutableStorageWithVersioning = blobContainerVersionLevelSupport(c.Account)
 	}
 	azBlobContainers.Put(id, projected)
 }

@@ -112,9 +112,9 @@ The extractor reads the route out of a single string literal, so a registration 
 | `GET /providers/Microsoft.Web/locations/{location}/webAppStacks` | ○ `simulator-azure/web_stack_catalogs.go:44::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /providers/Microsoft.Web/locations/{location}/functionAppStacks` | ○ `simulator-azure/web_stack_catalogs.go:47::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /subscriptions/{subscriptionId}/providers/Microsoft.Web/availableStacks` | ○ `simulator-azure/web_stack_catalogs.go:50::availableStacks` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /subscriptions/{subscriptionId}/providers/Microsoft.Web/staticSites` | ✓ `simulator-azure/web_staticsites.go:314::handleStaticSitesListBySubscription` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Web/staticSites` | ✓ `simulator-azure/web_staticsites.go:315::handleStaticSitesListByResourceGroup` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /subscriptions/{subscriptionId}/providers/Microsoft.Web/locations/{location}/previewStaticSiteWorkflowFile` | ○ `simulator-azure/web_staticsites.go:376::handleStaticSitePreviewWorkflow` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /subscriptions/{subscriptionId}/providers/Microsoft.Web/staticSites` | ✓ `simulator-azure/web_staticsites.go:295::handleStaticSitesListBySubscription` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Web/staticSites` | ✓ `simulator-azure/web_staticsites.go:296::handleStaticSitesListByResourceGroup` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /subscriptions/{subscriptionId}/providers/Microsoft.Web/locations/{location}/previewStaticSiteWorkflowFile` | ○ `simulator-azure/web_staticsites.go:357::handleStaticSitePreviewWorkflow` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

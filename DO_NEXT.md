@@ -47,8 +47,7 @@
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
 - **M3: the next shared libraries in ranked order** — the build runner,
-  then registry ingest and the token service. Serve account-level
-  version-level immutability (BUG-4015); capture the immutable storage
+  then registry ingest and the token service. Capture the immutable storage
   refusals BUG-4016, the lifecycle management facts BUG-4018 and the archive
   tier facts BUG-4020 list.
 - **Key services.** Serve Managed HSM symmetric key operations (BUG-3999),

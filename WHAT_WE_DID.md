@@ -217,7 +217,12 @@ KMS version destruction settled lazily when a read happened to look.
   (`storage-blob-immutable-version-level.md.gz`). The migration fails without
   a container-level policy and stamps the blobs the container held. Get
   Container Properties and List Containers report the policy, the legal hold
-  and version-level support.
+  and version-level support. An account created with
+  `immutableStorageWithVersioning` turns blob versioning on, gives every
+  container version-level support, and stamps a version with its default
+  policy when neither the write nor the container names one, unless the
+  default is Disabled; the support stays as the account's creation set it,
+  and an update changes only the default policy.
 - **A vault's protections only tighten.** Key Vault refuses, with the
   `BadRequest` messages public captures quote, any request that sets
   `enablePurgeProtection` to false, turns soft delete off on an existing

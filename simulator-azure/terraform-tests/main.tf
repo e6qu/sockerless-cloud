@@ -162,6 +162,58 @@ resource "azurerm_storage_container_immutability_policy" "worm" {
   protected_append_writes_enabled       = true
 }
 
+# An account created with version-level immutability gives every container
+# version-level support and stamps each upload with its default policy.
+resource "azurerm_storage_account" "worm" {
+  name                     = "tftestwormsa12345"
+  resource_group_name      = azurerm_resource_group.main.name
+  location                 = azurerm_resource_group.main.location
+  account_tier             = "Standard"
+  account_replication_type = "LRS"
+
+  immutability_policy {
+    allow_protected_append_writes = false
+    state                         = "Unlocked"
+    period_since_creation_in_days = 1
+  }
+}
+
+resource "azurerm_storage_container" "account_worm" {
+  name               = "ledger"
+  storage_account_id = azurerm_storage_account.worm.id
+}
+
+data "azurerm_storage_account_sas" "worm" {
+  connection_string = azurerm_storage_account.worm.primary_connection_string
+  https_only        = false
+  signed_version    = "2022-11-02"
+  resource_types {
+    service   = false
+    container = true
+    object    = true
+  }
+  services {
+    blob  = true
+    queue = false
+    table = false
+    file  = false
+  }
+  start  = "2026-01-01T00:00:00Z"
+  expiry = "2030-01-01T00:00:00Z"
+  permissions {
+    read    = true
+    write   = false
+    delete  = false
+    list    = true
+    add     = false
+    create  = false
+    update  = false
+    process = false
+    tag     = false
+    filter  = false
+  }
+}
+
 data "azurerm_storage_account_sas" "versioned" {
   connection_string = azurerm_storage_account.main.primary_connection_string
   https_only        = false
@@ -1665,6 +1717,19 @@ output "storage_management_policy_rule" {
 
 output "storage_account_last_access_time_enabled" {
   value = tostring(azurerm_storage_account.main.blob_properties[0].last_access_time_enabled)
+}
+
+output "storage_account_worm_policy" {
+  value = "${azurerm_storage_account.worm.immutability_policy[0].state}/${azurerm_storage_account.worm.immutability_policy[0].period_since_creation_in_days}"
+}
+
+output "storage_account_worm_blob_endpoint" {
+  value = azurerm_storage_account.worm.primary_blob_endpoint
+}
+
+output "storage_account_worm_sas" {
+  value     = data.azurerm_storage_account_sas.worm.sas
+  sensitive = true
 }
 
 output "storage_account_versioned_listing_sas" {

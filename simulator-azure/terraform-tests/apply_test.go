@@ -92,6 +92,8 @@ func TestTerraformApplyDestroy(t *testing.T) {
 	require.Equal(t, "Archive", outputs.must(t, "storage_blob_archived_tier"))
 	assertBlobListedAsCurrentVersion(t, blobEndpoint, outputs.must(t, "storage_account_versioned_listing_sas"))
 	assertContainerHasImmutabilityPolicy(t, blobEndpoint, outputs.must(t, "storage_account_versioned_listing_sas"))
+	require.Equal(t, "Unlocked/1", outputs.must(t, "storage_account_worm_policy"))
+	assertContainerSupportsVersionLevelWorm(t, outputs.must(t, "storage_account_worm_blob_endpoint"), outputs.must(t, "storage_account_worm_sas"))
 
 	kvID := outputs.must(t, "key_vault_id")
 	require.Contains(t, kvID, "/providers/Microsoft.KeyVault/vaults/tf-test-kv",
@@ -829,6 +831,21 @@ func assertContainerHasImmutabilityPolicy(t *testing.T, blobEndpoint, sas string
 	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
 	require.Equal(t, "true", resp.Header.Get("x-ms-has-immutability-policy"))
 	require.Equal(t, "false", resp.Header.Get("x-ms-has-legal-hold"))
+}
+
+// assertContainerSupportsVersionLevelWorm reads the ledger container of the
+// account created with version-level immutability, which inherits support.
+func assertContainerSupportsVersionLevelWorm(t *testing.T, blobEndpoint, sas string) {
+	t.Helper()
+	client, err := trustedHTTPClient(caCertFile)
+	require.NoError(t, err)
+	resp, err := client.Get(strings.TrimRight(blobEndpoint, "/") + "/ledger?restype=container&" + strings.TrimPrefix(sas, "?"))
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	require.Equal(t, "true", resp.Header.Get("x-ms-immutable-storage-with-versioning-enabled"))
 }
 
 // assertBlobCORSPreflight sends a browser preflight to the Blob endpoint: the

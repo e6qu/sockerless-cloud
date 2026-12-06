@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -268,24 +267,6 @@ func staticSiteBuildOr404(w http.ResponseWriter, r *http.Request) (StaticSiteBui
 }
 
 func staticSiteNow() string { return time.Now().UTC().Format(time.RFC3339) }
-
-// The Azure CLI sends numHoursToExpiration="12", and Azure accepts a number
-// or a quoted string.
-type staticSiteFlexInt int
-
-func (f *staticSiteFlexInt) UnmarshalJSON(b []byte) error {
-	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
-	if s == "" || s == "null" {
-		*f = 0
-		return nil
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return fmt.Errorf("numHoursToExpiration: %w", err)
-	}
-	*f = staticSiteFlexInt(n)
-	return nil
-}
 
 // Static Web Apps deployment tokens are long lowercase hex strings.
 func staticSiteAPIKey() string {
@@ -998,11 +979,11 @@ func handleStaticSiteCreateUserInvitation(w http.ResponseWriter, r *http.Request
 	}
 	var req struct {
 		Properties struct {
-			Domain               string            `json:"domain"`
-			Provider             string            `json:"provider"`
-			UserDetails          string            `json:"userDetails"`
-			Roles                string            `json:"roles"`
-			NumHoursToExpiration staticSiteFlexInt `json:"numHoursToExpiration"`
+			Domain               string     `json:"domain"`
+			Provider             string     `json:"provider"`
+			UserDetails          string     `json:"userDetails"`
+			Roles                string     `json:"roles"`
+			NumHoursToExpiration armFlexInt `json:"numHoursToExpiration"`
 		} `json:"properties"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {

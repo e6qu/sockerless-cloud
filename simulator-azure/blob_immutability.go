@@ -54,6 +54,55 @@ func containerImmutabilityPolicyID(containerID string) string {
 	return containerID + "/immutabilityPolicies/default"
 }
 
+// ImmutableStorageAccount is an account's version-level immutability support,
+// which only its creation sets, and the default policy its containers inherit.
+type ImmutableStorageAccount struct {
+	Enabled            bool                                 `json:"enabled"`
+	ImmutabilityPolicy *AccountImmutabilityPolicyProperties `json:"immutabilityPolicy,omitempty"`
+}
+
+type AccountImmutabilityPolicyProperties struct {
+	ImmutabilityPeriodSinceCreationInDays armFlexInt `json:"immutabilityPeriodSinceCreationInDays,omitempty"`
+	State                                 string     `json:"state,omitempty"`
+	AllowProtectedAppendWrites            *bool      `json:"allowProtectedAppendWrites,omitempty"`
+}
+
+func storageAccountVersionLevelWorm(acct StorageAccount) bool {
+	vlw := acct.Properties.ImmutableStorageWithVersioning
+	return vlw != nil && vlw.Enabled
+}
+
+// storageAccountEnableVersionLevelWorm turns blob versioning on for an
+// account created with version-level immutability: the
+// ImmutableStorageAccount definition says enabling the feature auto-enables
+// Blob Versioning.
+func storageAccountEnableVersionLevelWorm(acct StorageAccount) {
+	if !storageAccountVersionLevelWorm(acct) || blobARMServiceProps == nil {
+		return
+	}
+	props, _ := blobARMServiceProps.Get(acct.ID)
+	if props == nil {
+		props = map[string]any{}
+	}
+	props["isVersioningEnabled"] = true
+	blobARMServiceProps.Put(acct.ID, props)
+}
+
+// storageAccountKeepsVersionLevelWorm is the account's immutability after an
+// update: support stays as the account's creation set it, since the swagger
+// makes the property settable only then, and the default policy follows the
+// update.
+func storageAccountKeepsVersionLevelWorm(stored, requested *ImmutableStorageAccount) *ImmutableStorageAccount {
+	if stored == nil || !stored.Enabled {
+		return stored
+	}
+	kept := *stored
+	if requested != nil && requested.ImmutabilityPolicy != nil {
+		kept.ImmutabilityPolicy = requested.ImmutabilityPolicy
+	}
+	return &kept
+}
+
 // blobContainerARM is the resource-provider record of a data-plane container.
 func blobContainerARM(account, container string) (BlobContainer, bool) {
 	acct, ok := azureStorageAccountByName(account)
@@ -63,14 +112,28 @@ func blobContainerARM(account, container string) (BlobContainer, bool) {
 	return azBlobContainers.Get(armChildID(acct.ID, "blobServices", "default", "containers", container))
 }
 
+// blobContainerVersionLevelSupport is the immutableStorageWithVersioning a
+// container created in account starts with: every container of an account
+// with version-level immutability supports it.
+func blobContainerVersionLevelSupport(account string) *ImmutableStorageWithVersioning {
+	acct, ok := azureStorageAccountByName(account)
+	if !ok || !storageAccountVersionLevelWorm(acct) {
+		return nil
+	}
+	return &ImmutableStorageWithVersioning{Enabled: true, TimeStamp: time.Now().UTC().Format(time.RFC3339)}
+}
+
 // blobContainerWorm is what a container's immutability settings impose.
 type blobContainerWorm struct {
 	versionLevel bool
 	legalHold    bool
 	hasPolicy    bool
-	days         int
-	locked       bool
-	appendWrites bool
+	// accountDefault marks days, locked and appendWrites as the account's
+	// default policy, which a container without its own passes on.
+	accountDefault bool
+	days           int
+	locked         bool
+	appendWrites   bool
 }
 
 func blobContainerWormOf(account, container string) blobContainerWorm {
@@ -83,11 +146,11 @@ func blobContainerWormOf(account, container string) blobContainerWorm {
 		legalHold:    c.Properties.HasLegalHold,
 	}
 	if azImmutabilityPolicies == nil {
-		return worm
+		return blobAccountDefaultWorm(account, worm)
 	}
 	policy, ok := azImmutabilityPolicies.Get(containerImmutabilityPolicyID(c.ID))
 	if !ok {
-		return worm
+		return blobAccountDefaultWorm(account, worm)
 	}
 	worm.hasPolicy = true
 	worm.days = armIntProperty(policy.Properties["immutabilityPeriodSinceCreationInDays"])
@@ -95,6 +158,44 @@ func blobContainerWormOf(account, container string) blobContainerWorm {
 	worm.appendWrites = policy.Properties["allowProtectedAppendWrites"] == true ||
 		policy.Properties["allowProtectedAppendWritesAll"] == true
 	return worm
+}
+
+// blobAccountDefaultWorm adds to worm the default policy of an account with
+// version-level immutability, unless that policy is Disabled.
+func blobAccountDefaultWorm(account string, worm blobContainerWorm) blobContainerWorm {
+	acct, ok := azureStorageAccountByName(account)
+	if !ok || !storageAccountVersionLevelWorm(acct) {
+		return worm
+	}
+	worm.versionLevel = true
+	policy := acct.Properties.ImmutableStorageWithVersioning.ImmutabilityPolicy
+	if policy == nil || policy.ImmutabilityPeriodSinceCreationInDays <= 0 || strings.EqualFold(policy.State, "Disabled") {
+		return worm
+	}
+	worm.accountDefault = true
+	worm.days = int(policy.ImmutabilityPeriodSinceCreationInDays)
+	worm.locked = strings.EqualFold(policy.State, "Locked")
+	worm.appendWrites = policy.AllowProtectedAppendWrites != nil && *policy.AllowProtectedAppendWrites
+	return worm
+}
+
+// armFlexInt is an integer Azure Resource Manager accepts as a number or a
+// quoted string; the Azure CLI quotes numHoursToExpiration and
+// immutabilityPeriodSinceCreationInDays.
+type armFlexInt int
+
+func (f *armFlexInt) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return err
+	}
+	*f = armFlexInt(n)
+	return nil
 }
 
 func armIntProperty(v any) int {
@@ -238,8 +339,8 @@ func blobImmutabilityModeOf(raw string) (string, bool) {
 
 // stampNewVersion gives the version a write creates its immutability: the
 // policy and legal hold the request names, else the default policy of a
-// container that supports version-level immutability, else none. The version
-// it replaced keeps its own.
+// container that supports version-level immutability, else its account's,
+// else none. The version it replaced keeps its own.
 func (req blobRequestedImmutability) stampNewVersion(b *BlobObject) {
 	b.ImmutabilityPolicyExpiry, b.ImmutabilityPolicyMode, b.LegalHold = "", "", req.legalHold
 	if req.until != "" {
@@ -247,7 +348,7 @@ func (req blobRequestedImmutability) stampNewVersion(b *BlobObject) {
 		return
 	}
 	worm := blobContainerWormOf(b.Account, b.Container)
-	if !worm.versionLevel || !worm.hasPolicy {
+	if !worm.versionLevel || !worm.hasPolicy && !worm.accountDefault {
 		return
 	}
 	b.ImmutabilityPolicyExpiry = time.Now().UTC().AddDate(0, 0, worm.days).Format(http.TimeFormat)
