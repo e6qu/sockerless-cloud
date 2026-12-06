@@ -179,7 +179,7 @@ func TestSimulatorErrorsSpellTheMessageAsEachServiceModels(t *testing.T) {
 			if _, both := body[other]; both {
 				t.Fatalf("message also under %q, which the model does not declare: %s", other, recorder.Body.String())
 			}
-			if _, carries := awsErrorCodeMembers[awsModelsBySigningName[c.signingName][0]][c.code]; carries && body["ErrorCode"] != c.code {
+			if _, carries := awsErrorCodeMembers[awsErrorModelForRequest(request)][c.code]; carries && body["ErrorCode"] != c.code {
 				t.Fatalf("ErrorCode = %v, want %s: %s", body["ErrorCode"], c.code, recorder.Body.String())
 			}
 		})

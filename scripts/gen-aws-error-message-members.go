@@ -39,6 +39,9 @@ type service struct {
 	// errorCodeShapes lists the error shapes that carry their code in an
 	// ErrorCode member, as Amazon EFS's do.
 	errorCodeShapes []string
+	// targeted: the model speaks only awsJson, so every request names its
+	// service in X-Amz-Target and needs no signing-name lookup.
+	targeted bool
 }
 
 func main() {
@@ -76,7 +79,7 @@ func main() {
 	bySigning := map[string][]string{}
 	for _, svc := range services {
 		fmt.Fprintf(&byShape, "\t%q: %q,\n", svc.shape, svc.model)
-		if svc.signingName != "" {
+		if svc.signingName != "" && !svc.targeted {
 			bySigning[svc.signingName] = append(bySigning[svc.signingName], svc.model)
 		}
 	}
@@ -116,7 +119,7 @@ func main() {
 		"// prefixes the X-Amz-Target of an awsJson request, to its model.\n" +
 		"var awsModelByServiceShape = map[string]string{\n" + byShape.String() + "}\n\n" +
 		"// awsModelsBySigningName maps each SigV4 signing name to the vendored models\n" +
-		"// signed under it.\n" +
+		"// signed under it whose requests can arrive without an X-Amz-Target.\n" +
 		"var awsModelsBySigningName = map[string][]string{\n" + bySigningSrc.String() + "}\n\n" +
 		"// awsErrorCodeMembers is, per vendored model, the error shapes that carry\n" +
 		"// their error code in an ErrorCode member as well as in the error type.\n" +
@@ -173,6 +176,7 @@ func readModel(path string) (map[string]string, service, error) {
 			svc.signingName = trait.Name
 		}
 		_, restJSON = s.Traits["aws.protocols#restJson1"]
+		svc.targeted = awsJsonOnly(s.Traits)
 	}
 	if svc.shape == "" {
 		return nil, service{}, fmt.Errorf("no service shape")
@@ -205,4 +209,18 @@ func readModel(path string) (map[string]string, service, error) {
 func fail(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "gen-aws-error-message-members: "+format+"\n", args...)
 	os.Exit(1)
+}
+
+func awsJsonOnly(traits map[string]json.RawMessage) bool {
+	protocols := 0
+	for name := range traits {
+		if !strings.HasPrefix(name, "aws.protocols#") {
+			continue
+		}
+		if name != "aws.protocols#awsJson1_0" && name != "aws.protocols#awsJson1_1" {
+			return false
+		}
+		protocols++
+	}
+	return protocols > 0
 }

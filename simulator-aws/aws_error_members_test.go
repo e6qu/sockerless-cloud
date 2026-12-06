@@ -56,7 +56,16 @@ func TestAWSErrorMessageMembersMatchTheVendoredModels(t *testing.T) {
 			var sigv4 struct {
 				Name string `json:"name"`
 			}
-			if raw, ok := shape.Traits["aws.auth#sigv4"]; ok && json.Unmarshal(raw, &sigv4) == nil && sigv4.Name != "" {
+			jsonOnly := false
+			for trait := range shape.Traits {
+				if protocol, ok := strings.CutPrefix(trait, "aws.protocols#"); ok {
+					jsonOnly = protocol == "awsJson1_0" || protocol == "awsJson1_1"
+					if !jsonOnly {
+						break
+					}
+				}
+			}
+			if raw, ok := shape.Traits["aws.auth#sigv4"]; ok && !jsonOnly && json.Unmarshal(raw, &sigv4) == nil && sigv4.Name != "" {
 				wantBySigning[sigv4.Name] = append(wantBySigning[sigv4.Name], modelName)
 			}
 		}

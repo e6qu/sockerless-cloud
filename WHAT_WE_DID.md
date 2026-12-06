@@ -61,6 +61,12 @@ mapping over a table's stream was stored and never polled.
   `AWSServiceRoleForDynamoDBKinesisDataStreamsReplication` the record
   writes go through (`ddb-kds-iam.md.gz`); disabling leaves the destination
   listed as `DISABLED`. BUG-4038 holds what no vendored page fixes.
+- **An error's model comes from X-Amz-Target where every request has one.**
+  DynamoDB Streams signs as `dynamodb`, like DynamoDB. The generated
+  `awsModelsBySigningName` lists only models whose requests can arrive
+  without an `X-Amz-Target`, so two awsJson-only models may share a signing
+  name with no path rule, and the error writer reads their model from the
+  target.
 
 ## A crashed AWS Lambda runtime resets its execution environment
 
