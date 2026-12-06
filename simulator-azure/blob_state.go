@@ -329,7 +329,7 @@ const (
 // completes when its break period elapses.
 func blobLeaseState(l BlobLease, now time.Time) string {
 	switch {
-	case l.ID == "" && l.Broken:
+	case l.Broken:
 		return blobLeaseStateBroken
 	case l.ID == "":
 		return blobLeaseStateAvailable
@@ -387,8 +387,9 @@ func writeBlobLeaseHeaders(w http.ResponseWriter, l BlobLease, now time.Time) {
 //
 // The rules are Azure's: a locked resource needs the matching x-ms-lease-id
 // (absent → LeaseIdMissing, wrong → LeaseIdMismatchWith…Operation), and an
-// unlocked resource rejects a lease ID that names no lease
-// (LeaseNotPresentWith…Operation). Every failure is a 412.
+// unlocked resource rejects a lease ID, as LeaseLost when its lease expired or
+// broke and LeaseNotPresentWith…Operation when it has none. Every failure is a
+// 412.
 func blobLeaseAccessOK(w http.ResponseWriter, r *http.Request, l BlobLease, resource string) bool {
 	now := time.Now()
 	requested := r.Header.Get("x-ms-lease-id")
@@ -402,6 +403,11 @@ func blobLeaseAccessOK(w http.ResponseWriter, r *http.Request, l BlobLease, reso
 	case held && !strings.EqualFold(requested, l.ID):
 		writeStorageError(w, blobLeaseMismatchCode(resource),
 			"The lease ID specified did not match the lease ID for the "+resource+".",
+			http.StatusPreconditionFailed)
+		return false
+	case !held && requested != "" && l.ID != "":
+		writeStorageError(w, "LeaseLost",
+			"A lease ID was specified, but the lease for the "+resource+" has expired.",
 			http.StatusPreconditionFailed)
 		return false
 	case !held && requested != "":
@@ -498,6 +504,11 @@ func applyBlobLeaseAction(refuse storageRefuse, req blobLeaseActionRequest, cur 
 	now := time.Now()
 	state := blobLeaseState(cur, now)
 	headers = map[string]string{}
+	if state == blobLeaseStateAvailable && req.action != "acquire" {
+		refuse("LeaseNotPresentWithLeaseOperation",
+			"There is currently no lease on the "+resource+".", http.StatusConflict)
+		return cur, 0, nil, false
+	}
 
 	switch req.action {
 	case "acquire":
@@ -534,15 +545,15 @@ func applyBlobLeaseAction(refuse storageRefuse, req blobLeaseActionRequest, cur 
 		return next, http.StatusCreated, headers, true
 
 	case "renew":
-		if state == blobLeaseStateBroken {
-			refuse("LeaseIsBrokenAndCannotBeRenewed",
-				"The lease ID matched, but the lease has been broken explicitly and cannot be renewed.",
+		if !strings.EqualFold(req.leaseID, cur.ID) {
+			refuse("LeaseIdMismatchWithLeaseOperation",
+				"The lease ID specified did not match the lease ID for the "+resource+".",
 				http.StatusConflict)
 			return cur, 0, nil, false
 		}
-		if cur.ID == "" || !strings.EqualFold(req.leaseID, cur.ID) {
-			refuse("LeaseIdMismatchWithLeaseOperation",
-				"The lease ID specified did not match the lease ID for the "+resource+".",
+		if state == blobLeaseStateBroken || state == blobLeaseStateBreaking {
+			refuse("LeaseIsBrokenAndCannotBeRenewed",
+				"The lease ID matched, but the lease has been broken explicitly and cannot be renewed.",
 				http.StatusConflict)
 			return cur, 0, nil, false
 		}
@@ -556,7 +567,7 @@ func applyBlobLeaseAction(refuse storageRefuse, req blobLeaseActionRequest, cur 
 		return next, http.StatusOK, headers, true
 
 	case "change":
-		if cur.ID == "" || !strings.EqualFold(req.leaseID, cur.ID) {
+		if !strings.EqualFold(req.leaseID, cur.ID) && !strings.EqualFold(req.proposedID, cur.ID) {
 			refuse("LeaseIdMismatchWithLeaseOperation",
 				"The lease ID specified did not match the lease ID for the "+resource+".",
 				http.StatusConflict)
@@ -566,6 +577,11 @@ func applyBlobLeaseAction(refuse storageRefuse, req blobLeaseActionRequest, cur 
 			refuse("LeaseIsBreakingAndCannotBeChanged",
 				"The lease ID matched, but the lease is currently in breaking state and cannot be changed.",
 				http.StatusConflict)
+			return cur, 0, nil, false
+		}
+		if state != blobLeaseStateLeased {
+			refuse("LeaseNotPresentWithLeaseOperation",
+				"There is currently no lease on the "+resource+".", http.StatusConflict)
 			return cur, 0, nil, false
 		}
 		if req.proposedID == "" {
@@ -589,12 +605,12 @@ func applyBlobLeaseAction(refuse storageRefuse, req blobLeaseActionRequest, cur 
 		return BlobLease{}, http.StatusOK, headers, true
 
 	case "break":
-		if state == blobLeaseStateAvailable {
-			refuse("LeaseNotPresentWith"+blobLeaseResourceSuffix(resource)+"Operation",
-				"There is currently no lease on the "+resource+".", http.StatusConflict)
-			return cur, 0, nil, false
-		}
 		next = cur
+		if state == blobLeaseStateBroken || state == blobLeaseStateExpired {
+			next.Broken, next.BreakAt = true, time.Time{}
+			headers["x-ms-lease-time"] = "0"
+			return next, http.StatusAccepted, headers, true
+		}
 		remaining := int32(0)
 		if req.hasBreakPer {
 			remaining = req.breakPeriod
@@ -612,7 +628,7 @@ func applyBlobLeaseAction(refuse storageRefuse, req blobLeaseActionRequest, cur 
 			}
 		}
 		if remaining <= 0 {
-			next = BlobLease{Broken: true}
+			next.Broken, next.BreakAt = true, time.Time{}
 			remaining = 0
 		} else {
 			next.BreakAt = now.Add(time.Duration(remaining) * time.Second)

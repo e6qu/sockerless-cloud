@@ -1042,7 +1042,7 @@ func handleStorageFileShareUpdate(w http.ResponseWriter, r *http.Request) {
 		AzureError(w, "InternalError", err.Error(), http.StatusInternalServerError)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, updated)
+	sim.WriteJSON(w, http.StatusOK, armFileShareLeaseNow(sim.PathParam(r, "accountName"), updated, ""))
 }
 
 // writeARMFilesRefusal answers err through the resource provider.
@@ -1082,32 +1082,71 @@ func handleStorageFileShareRestore(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
+// handleStorageFileShareLease is FileShares_Lease: Lease Share through the
+// resource provider, on the share or on the snapshot x-ms-snapshot names.
 func handleStorageFileShareLease(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireFileShare(w, r); !ok {
+	share, ok := requireFileShare(w, r)
+	if !ok {
 		return
 	}
-	var req struct {
+	var body struct {
 		Action          string `json:"action"`
-		ProposedLeaseID string `json:"proposedLeaseId"`
 		LeaseID         string `json:"leaseId"`
+		BreakPeriod     *int32 `json:"breakPeriod"`
+		LeaseDuration   *int32 `json:"leaseDuration"`
+		ProposedLeaseID string `json:"proposedLeaseId"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
+	if err := sim.ReadJSON(r, &body); err != nil {
 		AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	resp := map[string]any{}
-	if req.Action == "Break" {
-		resp["leaseTimeSeconds"] = "0"
-	} else {
-		leaseID := req.ProposedLeaseID
-		if leaseID == "" {
-			leaseID = req.LeaseID
-		}
-		if leaseID == "" {
-			leaseID = sim.NewUUID()
-		}
-		resp["leaseId"] = leaseID
+	req := filesLeaseRequest{
+		action:     strings.ToLower(body.Action),
+		leaseID:    body.LeaseID,
+		proposedID: body.ProposedLeaseID,
 	}
+	switch req.action {
+	case "acquire", "renew", "change", "release", "break":
+	default:
+		AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The lease action %q is not valid.", body.Action)
+		return
+	}
+	if d := body.LeaseDuration; d != nil {
+		if *d != -1 && (*d < 15 || *d > 60) {
+			AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The leaseDuration %d is not -1 or 15 to 60 seconds.", *d)
+			return
+		}
+		req.duration, req.hasDuration = int(*d), true
+	}
+	if p := body.BreakPeriod; p != nil {
+		if *p < 0 || *p > 60 {
+			AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The breakPeriod %d is not 0 to 60 seconds.", *p)
+			return
+		}
+		req.breakPeriod, req.hasBreakPeriod = int(*p), true
+	}
+	account := sim.PathParam(r, "accountName")
+	leasePath := ""
+	if snapshot := r.Header.Get("x-ms-snapshot"); snapshot != "" {
+		if _, ok := fileShareSnapshots.Get(fileShareSnapshotKey(account, share.Name, snapshot)); !ok {
+			AzureErrorf(w, "ShareNotFound", http.StatusNotFound, "The specified share snapshot %q does not exist.", snapshot)
+			return
+		}
+		leasePath = filesSnapshotLeasePath(snapshot)
+	}
+	id, seconds, _, err := applyFilesLeaseAction(account, share.Name, leasePath, "share", req)
+	if err != nil {
+		writeARMFilesRefusal(w, err)
+		return
+	}
+	resp := map[string]any{}
+	if id != "" {
+		resp["leaseId"] = id
+	}
+	if req.action == "break" {
+		resp["leaseTimeSeconds"] = strconv.Itoa(seconds)
+	}
+	w.Header().Set("ETag", share.Etag)
 	sim.WriteJSON(w, http.StatusOK, resp)
 }
 

@@ -122,4 +122,10 @@ func TestStorageARMListsDeletedContainersAndSharesCLI(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, restoredSnapshots, "share-rm restore brings the share's snapshot back: %s", out)
+
+	failure := runStorageCLIExpectFailure(t, env.command("storage", "share-rm", "delete", "--storage-account", account, "-g", rg,
+		"-n", "dropped-share", "--include", "none", "--yes"))
+	assert.Contains(t, failure, "ShareHasSnapshots", "--include none refuses a share that has snapshots")
+	runCLI(t, env.command("storage", "share-rm", "delete", "--storage-account", account, "-g", rg,
+		"-n", "dropped-share", "--include", "snapshots", "--yes"))
 }

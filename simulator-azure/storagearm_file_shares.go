@@ -48,7 +48,7 @@ func registerFileSharesARM(srv *sim.Server, armBase string, storageAccounts sim.
 			existing.Properties.Metadata = snap.Metadata
 			existing.Properties.LastModifiedTime = storageARMTime(snap.Created)
 			existing.Properties.SnapshotTime = snap.Snapshot
-			sim.WriteJSON(w, http.StatusCreated, existing)
+			sim.WriteJSON(w, http.StatusCreated, armFileShareLeaseNow(account, existing, filesSnapshotLeasePath(snap.Snapshot)))
 			return
 		}
 
@@ -105,7 +105,7 @@ func registerFileSharesARM(srv *sim.Server, armBase string, storageAccounts sim.
 		fileShareData.Put(fileShareKey(account, shareName), data)
 
 		// go-azure-sdk expects 200 for sync creates
-		sim.WriteJSON(w, http.StatusOK, share)
+		sim.WriteJSON(w, http.StatusOK, armFileShareLeaseNow(account, share, ""))
 	})
 
 	// GET - Get file share
@@ -134,9 +134,11 @@ func registerFileSharesARM(srv *sim.Server, armBase string, storageAccounts sim.
 			share.Properties.Metadata = snap.Metadata
 			share.Properties.LastModifiedTime = storageARMTime(snap.Created)
 			share.Properties.SnapshotTime = snap.Snapshot
+			sim.WriteJSON(w, http.StatusOK, armFileShareLeaseNow(account, share, filesSnapshotLeasePath(snapshot)))
+			return
 		}
 
-		sim.WriteJSON(w, http.StatusOK, share)
+		sim.WriteJSON(w, http.StatusOK, armFileShareLeaseNow(account, share, ""))
 	})
 
 	// DELETE - Delete file share
@@ -149,12 +151,30 @@ func registerFileSharesARM(srv *sim.Server, armBase string, storageAccounts sim.
 		shareID := armResourceID(sub, rg, "Microsoft.Storage", "storageAccounts", account, "fileServices", "default", "shares", shareName)
 
 		if snapshot := r.Header.Get("x-ms-snapshot"); snapshot != "" {
-			if err := filesDeleteShareSnapshot(account, shareName, snapshot); err != nil {
+			if err := filesDeleteShareSnapshot(account, shareName, snapshot, ""); err != nil {
 				writeARMFilesRefusal(w, err)
 				return
 			}
 			w.WriteHeader(http.StatusOK)
 			return
+		}
+		var deleteSnapshots string
+		switch include := r.URL.Query().Get("$include"); include {
+		case "", "snapshots":
+			deleteSnapshots = "include"
+		case "leased-snapshots":
+			deleteSnapshots = "include-leased"
+		case "none":
+		default:
+			AzureErrorf(w, "InvalidQueryParameterValue", http.StatusBadRequest,
+				"The value %q of query parameter '$include' is not one of snapshots, leased-snapshots or none.", include)
+			return
+		}
+		if _, live := fileShareData.Get(fileShareKey(account, shareName)); live {
+			if err := filesShareDeletable(account, shareName, "", deleteSnapshots); err != nil {
+				writeARMFilesRefusal(w, err)
+				return
+			}
 		}
 		if fileShares.Delete(shareID) {
 			if err := deleteFileShareDataPlaneProjection(account, shareName); err != nil {
@@ -179,6 +199,9 @@ func registerFileSharesARM(srv *sim.Server, armBase string, storageAccounts sim.
 		all := fileShares.Filter(func(s FileShare) bool {
 			return strings.HasPrefix(s.ID, base+"/") && strings.HasPrefix(s.Name, namePrefix)
 		})
+		for i := range all {
+			all[i] = armFileShareLeaseNow(account, all[i], "")
+		}
 		if armExpands(r, "deleted") {
 			all = append(all, armDeletedFileShares(account, base, namePrefix, time.Now())...)
 		}
@@ -263,6 +286,7 @@ func armFileShareSnapshots(account, base, namePrefix string) []FileShare {
 				SnapshotTime:     snap.Snapshot,
 			},
 		})
+		out[len(out)-1] = armFileShareLeaseNow(account, out[len(out)-1], filesSnapshotLeasePath(snap.Snapshot))
 	}
 	return out
 }
@@ -282,6 +306,7 @@ type FileShareProperties struct {
 	LastModifiedTime  string                  `json:"lastModifiedTime,omitempty"`
 	LeaseStatus       string                  `json:"leaseStatus,omitempty"`
 	LeaseState        string                  `json:"leaseState,omitempty"`
+	LeaseDuration     string                  `json:"leaseDuration,omitempty"`
 	Metadata          map[string]string       `json:"metadata,omitempty"`
 	SignedIdentifiers []TableSignedIdentifier `json:"signedIdentifiers,omitempty"`
 
@@ -401,4 +426,19 @@ func updateFileShareARMAccessPolicies(account, share string, policies []TableSig
 	}
 	resource.Properties.SignedIdentifiers = policies
 	azFileShares.Put(resourceID, resource)
+}
+
+// armFileShareLeaseNow reports a share's or snapshot's lease as the Files data
+// plane holds it now, in the resource provider's LeaseStatus, LeaseState and
+// LeaseDuration spellings.
+func armFileShareLeaseNow(account string, s FileShare, leasePath string) FileShare {
+	lease, state := filesLease(account, s.Name, leasePath)
+	s.Properties.LeaseState = armLeaseWord(state)
+	s.Properties.LeaseStatus = "Unlocked"
+	s.Properties.LeaseDuration = ""
+	if filesLeaseLocks(state) {
+		s.Properties.LeaseStatus = "Locked"
+		s.Properties.LeaseDuration = armLeaseWord(filesLeaseDurationWord(lease))
+	}
+	return s
 }

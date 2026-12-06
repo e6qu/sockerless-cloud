@@ -97,6 +97,19 @@ KMS version destruction settled lazily when a read happened to look.
   restores; a write over a soft-deleted blob of another type deletes its
   soft-deleted data permanently (`storage-blob-soft-delete.md.gz`). Neither
   applies in a hierarchical namespace or with blob versioning on.
+- **A share lease is one lease on every plane.** Lease Share through the
+  resource provider, Lease Share and Lease File on the Files data plane, and
+  every read and write the lease guards run one engine that follows the
+  outcome tables of Microsoft's Lease Share and Lease File references: a lease
+  is available, leased, breaking, broken or expired, the record outlives its
+  clock so a holder can renew an expired lease, and each refusal carries the
+  Files error code (`LeaseIdMissingWithFileShareOperation`,
+  `LeaseNotPresentWithFileLeaseOperation`, …) rather than its Blob cousin. A
+  share snapshot holds its own lease, and Delete Share takes snapshots only as
+  `x-ms-delete-snapshots` or the resource provider's `$include` says. The Blob
+  lease engine keeps the same table: a breaking lease takes no renew, a broken
+  lease keeps its ID for its holder to release, and a write naming an ended
+  lease answers `LeaseLost`.
 - **A deleted vault keeps its name.** A create over a soft-deleted Key
   Vault's name is refused in the default mode, since the deleted vault still
   holds its keys, secrets and certificates under that name; `createMode:
