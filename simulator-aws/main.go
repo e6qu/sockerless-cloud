@@ -157,6 +157,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 
 	queryRouter := NewAWSQueryRouter()
 	registerEC2(queryRouter, srv)
+	registerRecycleBin(srv)
 	registerIAM(queryRouter, srv)
 	registerSTS(queryRouter, srv)
 	registerSNS(queryRouter, srv)

@@ -12,6 +12,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/iam v1.69.0
 	github.com/aws/aws-sdk-go-v2/service/kinesis v1.58.3
 	github.com/aws/aws-sdk-go-v2/service/organizations v1.63.3
+	github.com/aws/aws-sdk-go-v2/service/rbin v1.36.8
 	github.com/aws/aws-sdk-go-v2/service/rds v1.136.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.3

@@ -336,9 +336,8 @@ func handleDeregisterImage(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidAMIID.NotFound", fmt.Sprintf("The image id %q does not exist", imageID), http.StatusBadRequest)
 		return
 	}
-	ec2Images.Delete(imageID)
-	if img.ImageLocation == ec2CapturedImageReference(imageID) {
-		ec2RemoveCapturedImage(img.ImageLocation)
+	if ec2Images.Delete(imageID) {
+		ec2DiscardImage(img)
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DeregisterImageResponse %s><requestId>%s</requestId><return>true</return></DeregisterImageResponse>`, ec2Xmlns(), sim.NewUUID())

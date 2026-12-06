@@ -104,15 +104,6 @@ type EC2FastLaunch struct {
 	StateTransitionTime   string
 }
 
-// Empty unless an AMI was sent to the bin.
-type EC2RecycleBinImage struct {
-	ImageId             string
-	Name                string
-	Description         string
-	RecycleBinEnterTime string
-	RecycleBinExitTime  string
-}
-
 // EC2Image has no deprecation field.
 type EC2ImageDeprecation struct {
 	ImageId         string
@@ -125,7 +116,6 @@ var (
 	ec2ExportImageTasks  sim.Store[EC2ExportImageTask]
 	ec2ImportImageTasks  sim.Store[EC2ImportImageTask]
 	ec2FastLaunchImages  sim.Store[EC2FastLaunch]
-	ec2RecycleBinImages  sim.Store[EC2RecycleBinImage]
 	ec2ImageDeprecations sim.Store[EC2ImageDeprecation]
 )
 
@@ -138,7 +128,6 @@ func registerEC2ImageMgmt(r *AWSQueryRouter, srv *sim.Server) {
 	ec2ExportImageTasks = sim.MakeStore[EC2ExportImageTask](srv.DB(), "ec2_export_image_tasks")
 	ec2ImportImageTasks = sim.MakeStore[EC2ImportImageTask](srv.DB(), "ec2_import_image_tasks")
 	ec2FastLaunchImages = sim.MakeStore[EC2FastLaunch](srv.DB(), "ec2_fast_launch_images")
-	ec2RecycleBinImages = sim.MakeStore[EC2RecycleBinImage](srv.DB(), "ec2_recycle_bin_images")
 	ec2ImageDeprecations = sim.MakeStore[EC2ImageDeprecation](srv.DB(), "ec2_image_deprecations")
 
 	for action, h := range map[string]http.HandlerFunc{
@@ -158,7 +147,6 @@ func registerEC2ImageMgmt(r *AWSQueryRouter, srv *sim.Server) {
 		"GetImageAncestry":                handleGetImageAncestry,
 		"EnableImageDeprecation":          handleEnableImageDeprecation,
 		"DisableImageDeprecation":         handleDisableImageDeprecation,
-		"ListImagesInRecycleBin":          handleListImagesInRecycleBin,
 	} {
 		r.Register(action, h)
 	}
@@ -677,33 +665,6 @@ func handleDisableImageDeprecation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DisableImageDeprecationResponse %s><requestId>%s</requestId><return>true</return></DisableImageDeprecationResponse>`,
 		ec2Xmlns(), sim.NewUUID())
-}
-
-func handleListImagesInRecycleBin(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "ImageId")
-	results := make([]EC2RecycleBinImage, 0)
-	for _, img := range ec2RecycleBinImages.List() {
-		if len(ids) > 0 && !ec2StrInValues(img.ImageId, ids) {
-			continue
-		}
-		results = append(results, img)
-	}
-	results, nextToken, pageOK := awsKeyPage(w, ec2BadToken, results, func(it EC2RecycleBinImage) string { return it.ImageId }, r.FormValue("NextToken"), ec2AtoiOr(r.FormValue("MaxResults"), 0), 0)
-	if !pageOK {
-		return
-	}
-	var items strings.Builder
-	for _, img := range results {
-		desc := ""
-		if img.Description != "" {
-			desc = fmt.Sprintf("<description>%s</description>", xmlEscape(img.Description))
-		}
-		fmt.Fprintf(&items, "<item><imageId>%s</imageId><name>%s</name>%s<recycleBinEnterTime>%s</recycleBinEnterTime><recycleBinExitTime>%s</recycleBinExitTime></item>",
-			img.ImageId, xmlEscape(img.Name), desc, img.RecycleBinEnterTime, img.RecycleBinExitTime)
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ListImagesInRecycleBinResponse %s><requestId>%s</requestId><imageSet>%s</imageSet>%s</ListImagesInRecycleBinResponse>`,
-		ec2Xmlns(), sim.NewUUID(), items.String(), ec2NextTokenXML(nextToken))
 }
 
 // Omitted when empty.

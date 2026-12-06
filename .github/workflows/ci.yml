@@ -1143,7 +1143,7 @@ jobs:
             timeout: 1200s
             timeout_minutes: 15
           - suite: iam
-            run: '^Test(IAM|RDSCLI_OptionGroup)'
+            run: '^Test(IAM|RDSCLI_OptionGroup|RecycleBin)'
             timeout: 1200s
             timeout_minutes: 15
           # The EC2 shards and appdata2 split by measured cost, so each holds a
@@ -1526,7 +1526,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws AWS Lambda concurrency
             cloud: aws
-            tf_packages: "./lambda-concurrency ./cloudwatch-anomaly ./servicequotas"
+            tf_packages: "./lambda-concurrency ./cloudwatch-anomaly ./servicequotas ./rbin-rule"
             timeout_minutes: 12
           - suite: aws Amazon CloudWatch composite alarm
             cloud: aws

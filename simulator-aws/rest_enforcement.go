@@ -50,6 +50,7 @@ var awsRESTGates = map[string]awsRESTGate{
 	"batch.amazonaws.com":             {models: []string{"batch"}, service: "batch", deny: restWriteJSONDeny("batch"), refuse: restRefuseJSON("batch")},
 	"elasticfilesystem.amazonaws.com": {models: []string{"efs"}, service: "elasticfilesystem", deny: restWriteJSONDeny("efs"), refuse: restRefuseJSON("efs")},
 	"scheduler.amazonaws.com":         {models: []string{"scheduler"}, service: "scheduler", deny: restWriteJSONDeny("scheduler"), refuse: restRefuseJSON("scheduler")},
+	"rbin.amazonaws.com":              {models: []string{"rbin"}, service: "rbin", deny: restWriteJSONDeny("rbin"), refuse: restRefuseJSON("rbin")},
 	"cloudfront.amazonaws.com":        {models: []string{"cloudfront"}, service: "cloudfront", deny: cloudfrontWriteIAMDeny, refuse: cloudfrontRefuse, restXML: true},
 	"route53.amazonaws.com":           {models: []string{"route53"}, service: "route53", deny: route53WriteIAMDeny, refuse: route53Refuse, restXML: true},
 }
@@ -349,6 +350,9 @@ var iamRESTLabelAliases = map[string]map[string][]string{
 		"delegationset.Id":      {"Id", "DelegationSetId"},
 		"hostedzone.Id":         {"Id", "HostedZoneId"},
 		"queryloggingconfig.Id": {"Id"},
+	},
+	"rbin": {
+		"rule.ResourceName": {"Identifier"},
 	},
 	"scheduler": {
 		"schedule.ScheduleName":    {"Name"},

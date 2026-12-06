@@ -59,6 +59,7 @@ lives.
 | Amazon Simple Storage Service (S3) bucket subresources | [`aws-s3-bucket-subresources`](SIM_SURFACE_TABLES/aws-s3-bucket-subresources.md) | [`aws-s3-bucket-subresources`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon S3 multipart upload | [`aws-s3-multipart`](SIM_SURFACE_TABLES/aws-s3-multipart.md) | [`aws-s3-multipart`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon Simple Storage Service (S3) | [`aws-s3`](SIM_SURFACE_TABLES/aws-s3.md) | [`aws-s3`](SIM_TEST_COVERAGE_MATRIX.md) |
+| Recycle Bin | [`aws-rbin`](SIM_SURFACE_TABLES/aws-rbin.md) | [`aws-rbin`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Service Quotas | [`aws-servicequotas`](SIM_SURFACE_TABLES/aws-servicequotas.md) | [`aws-servicequotas`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon S3 Object Lambda | [`aws-s3_object_lambda`](SIM_SURFACE_TABLES/aws-s3_object_lambda.md) | [`aws-s3_object_lambda`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon S3 Access Grants | [`aws-s3control_access_grants`](SIM_SURFACE_TABLES/aws-s3control_access_grants.md) | [`aws-s3control_access_grants`](SIM_TEST_COVERAGE_MATRIX.md) |

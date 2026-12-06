@@ -228,6 +228,7 @@ every slice.
 | Storage | Amazon S3, with S3 Express One Zone and S3 Object Lambda | REST-XML | [s3](../specs/SIM_SURFACE_TABLES/aws-s3.md), [subresources](../specs/SIM_SURFACE_TABLES/aws-s3-bucket-subresources.md), [multipart](../specs/SIM_SURFACE_TABLES/aws-s3-multipart.md), [Object Lambda](../specs/SIM_SURFACE_TABLES/aws-s3_object_lambda.md) |
 | Storage | Amazon S3 Control | REST-XML | [jobs](../specs/SIM_SURFACE_TABLES/aws-s3control_jobs.md), [Storage Lens](../specs/SIM_SURFACE_TABLES/aws-s3control_storage_lens.md), [access grants](../specs/SIM_SURFACE_TABLES/aws-s3control_access_grants.md), [Multi-Region Access Points](../specs/SIM_SURFACE_TABLES/aws-s3control_mrap.md), [other](../specs/SIM_SURFACE_TABLES/aws-s3control_misc.md) |
 | Storage | Amazon EFS | REST-JSON | [efs](../specs/SIM_SURFACE_TABLES/aws-efs.md) |
+| Storage | Recycle Bin, for Amazon EBS snapshots and volumes and EBS-backed AMIs | REST-JSON | [rbin](../specs/SIM_SURFACE_TABLES/aws-rbin.md) |
 | Databases | Amazon Relational Database Service (Amazon RDS), with Amazon Aurora | AWS Query | [rds](../specs/SIM_SURFACE_TABLES/aws-rds.md) |
 | Databases | Amazon DynamoDB | AWS JSON 1.0 | [dynamodb](../specs/SIM_SURFACE_TABLES/aws-dynamodb.md) |
 | Databases | Amazon ElastiCache | AWS Query | [elasticache](../specs/SIM_SURFACE_TABLES/aws-elasticache.md) |

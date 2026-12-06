@@ -184,8 +184,8 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    BUG-3606 (medium–high, medium). A persisted queue of due times, one
    `sim/bg` timer armed for the earliest, settles each record when its window
    ends and re-arms from the store after a restart. Azure Blob, container and
-   Files soft delete expire on it too. The EC2 Recycle Bin joins it with the
-   Recycle Bin service (BUG-4005).
+   Files soft delete expire on it too, and so do the Recycle Bin's retention
+   periods and unlock delays.
 6. **Build runner** (medium–high, high). The step pipeline, workspace,
    registry credentials, push and cleanup shared by AWS CodeBuild, Cloud
    Build and Azure Container Registry Tasks (`codebuild.go`, `cloudbuild.go`,

@@ -122,9 +122,9 @@ func TestEC2CLI_ImageAndSnapshotAttributes(t *testing.T) {
 	}
 	// An import names at least one disk image to read.
 	runCLIExpectError(t, awsCLI("ec2", "import-image", "--architecture", "x86_64", "--description", "cli-import"))
-	if v := q("ec2", "restore-image-from-recycle-bin", "--image-id", ami,
-		"--query", "Return", "--output", "text"); v != "True" {
-		t.Fatalf("restore-image-from-recycle-bin: got %q", v)
+	// A live AMI is not in the Recycle Bin.
+	if out := runCLIExpectError(t, awsCLI("ec2", "restore-image-from-recycle-bin", "--image-id", ami)); !strings.Contains(out, "InvalidAMIID.NotFound") {
+		t.Fatalf("restore-image-from-recycle-bin of a live AMI: got %q", out)
 	}
 	cr := q("ec2", "create-restore-image-task", "--object-key", "ami-backup", "--bucket", "cli-bucket",
 		"--name", "cli-restored", "--query", "ImageId", "--output", "text")

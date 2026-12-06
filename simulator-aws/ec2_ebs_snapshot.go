@@ -68,12 +68,7 @@ var (
 	ec2VolAutoEnableIO sim.Store[bool]
 )
 
-// A deleted snapshot covered by a Recycle Bin retention rule lands here as
-// "recoverable"; RestoreSnapshotFromRecycleBin moves it back.
-var ec2RecycledSnapshots sim.Store[EC2Snapshot]
-
 func registerEC2EBSSnapshot(r *AWSQueryRouter, srv *sim.Server) {
-	ec2RecycledSnapshots = sim.MakeStore[EC2Snapshot](srv.DB(), "ec2_recycled_snapshots")
 	ec2EBSEncryption = sim.MakeStore[ebsEncryptionState](srv.DB(), "ec2_ebs_encryption")
 	ec2SnapshotBPA = sim.MakeStore[string](srv.DB(), "ec2_snapshot_block_public_access")
 	ec2FSR = sim.MakeStore[fastSnapshotRestore](srv.DB(), "ec2_fast_snapshot_restores")
@@ -93,8 +88,6 @@ func registerEC2EBSSnapshot(r *AWSQueryRouter, srv *sim.Server) {
 
 	r.Register("ModifySnapshotTier", handleModifySnapshotTier)
 	r.Register("RestoreSnapshotTier", handleRestoreSnapshotTier)
-
-	r.Register("RestoreSnapshotFromRecycleBin", handleRestoreSnapshotFromRecycleBin)
 
 	r.Register("EnableSnapshotBlockPublicAccess", handleEnableSnapshotBlockPublicAccess)
 	r.Register("DisableSnapshotBlockPublicAccess", handleDisableSnapshotBlockPublicAccess)
@@ -412,39 +405,6 @@ func handleRestoreSnapshotTier(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Fprintf(&b, "<isPermanentRestore>%t</isPermanentRestore></RestoreSnapshotTierResponse>", permanent)
 	_, _ = w.Write([]byte(b.String()))
-}
-
-func handleRestoreSnapshotFromRecycleBin(w http.ResponseWriter, r *http.Request) {
-	snapID := r.FormValue("SnapshotId")
-	if snapID == "" {
-		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter SnapshotId", http.StatusBadRequest)
-		return
-	}
-	// Only a recoverable snapshot restores, as "completed".
-	if snap, ok := ec2RecycledSnapshots.Get(snapID); ok {
-		snap.State = "completed"
-		snap.Progress = "100%"
-		ec2RecycledSnapshots.Delete(snapID)
-		ec2Snapshots.Put(snapID, snap)
-		writeRestoreSnapshotFromRecycleBinXML(w, snap)
-		return
-	}
-	if snap, ok := ec2Snapshots.Get(snapID); ok && snap.State == "recoverable" {
-		snap.State = "completed"
-		snap.Progress = "100%"
-		ec2Snapshots.Put(snapID, snap)
-		writeRestoreSnapshotFromRecycleBinXML(w, snap)
-		return
-	}
-	// A live or unknown snapshot is InvalidSnapshot.NotFound.
-	ec2ErrorXML(w, "InvalidSnapshot.NotFound", fmt.Sprintf("The snapshot %q is not in the Recycle Bin", snapID), http.StatusBadRequest)
-}
-
-func writeRestoreSnapshotFromRecycleBinXML(w http.ResponseWriter, snap EC2Snapshot) {
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<RestoreSnapshotFromRecycleBinResponse %s><requestId>%s</requestId><snapshotId>%s</snapshotId><description>%s</description><encrypted>%t</encrypted><ownerId>%s</ownerId><progress>%s</progress><startTime>%s</startTime><status>%s</status><volumeId>%s</volumeId><volumeSize>%d</volumeSize></RestoreSnapshotFromRecycleBinResponse>`,
-		ec2Xmlns(), sim.NewUUID(), snap.SnapshotId, xmlEscape(snap.Description), snap.Encrypted,
-		snap.OwnerId, snap.Progress, snap.StartTime, snap.State, snap.VolumeId, snap.VolumeSize)
 }
 
 func handleEnableSnapshotBlockPublicAccess(w http.ResponseWriter, r *http.Request) {

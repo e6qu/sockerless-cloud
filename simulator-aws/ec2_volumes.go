@@ -448,12 +448,9 @@ func handleDeleteVolume(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "VolumeInUse", "Volume is in-use", http.StatusBadRequest)
 		return
 	}
-	if vol.DockerVolumeName != "" {
-		ebsRemoveDockerVolume(vol.DockerVolumeName)
-	} else {
-		_ = os.RemoveAll(vol.HostPath)
+	if ec2Volumes.Delete(volID) {
+		ec2DiscardVolume(vol)
 	}
-	ec2Volumes.Delete(volID)
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DeleteVolumeResponse %s><requestId>%s</requestId><return>true</return></DeleteVolumeResponse>`, ec2Xmlns(), sim.NewUUID())
 }

@@ -73,6 +73,8 @@ func iamPopulateServiceResourceTags(r *http.Request, service string, ctx map[str
 		tags, ok = iamBatchResourceTags(r)
 	case "s3":
 		tags, ok = iamS3ResourceTags(r)
+	case "rbin":
+		tags, ok = iamRbinResourceTags(r)
 	default:
 		return false
 	}

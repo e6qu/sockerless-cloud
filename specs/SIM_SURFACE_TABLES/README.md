@@ -41,6 +41,7 @@ Re-run `bash scripts/seed-surface-tables.sh` after adding new `HandleFunc` regis
 - [`aws-lambda`](aws-lambda.md)
 - [`aws-organizations`](aws-organizations.md)
 - [`aws-pi`](aws-pi.md)
+- [`aws-rbin`](aws-rbin.md)
 - [`aws-rds`](aws-rds.md)
 - [`aws-route53`](aws-route53.md)
 - [`aws-s3-bucket-subresources`](aws-s3-bucket-subresources.md)

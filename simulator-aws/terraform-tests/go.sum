@@ -34,6 +34,8 @@ github.com/aws/aws-sdk-go-v2/service/kinesis v1.58.3 h1:FdyqFWq7YtPpZw1FBe/tZQ6E
 github.com/aws/aws-sdk-go-v2/service/kinesis v1.58.3/go.mod h1:Fwq+mAOuVt/2uUsgVYMyJChUCAtVgi2i+BuYmGwrJrg=
 github.com/aws/aws-sdk-go-v2/service/organizations v1.63.3 h1:v5FM9l+TNJgbNksX6scwyOdn8N9sn71V93zrto5fuZk=
 github.com/aws/aws-sdk-go-v2/service/organizations v1.63.3/go.mod h1:kdz89N6S0WmvGdTKKHBX3HRDulTEgBo0neQBVPMPTNk=
+github.com/aws/aws-sdk-go-v2/service/rbin v1.36.8 h1:mHEhNnCIz8CuuGLjaUibA+tsrd1POctkYIysHOnzTYc=
+github.com/aws/aws-sdk-go-v2/service/rbin v1.36.8/go.mod h1:/eUn2PSFy9gR208GScBmxgijZeTP6nii4sFARB1SL/s=
 github.com/aws/aws-sdk-go-v2/service/rds v1.136.0 h1:RwksDPSJ9gJI4l+FvdDc0YfsGR3plqIKheuyAphWyp0=
 github.com/aws/aws-sdk-go-v2/service/rds v1.136.0/go.mod h1:hc7jT+fVlBr6jYuOM1uDQwynlPavUJBOZFs/7GMm9wc=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.117.1 h1:fOeEIKMlgwKbMFSNMM+pLo2NPRJ1dSKbaAuZYGXUVR0=

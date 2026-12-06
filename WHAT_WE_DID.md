@@ -5,6 +5,32 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## The Recycle Bin keeps what EC2 deletes
+
+Amazon EC2's `ListSnapshotsInRecycleBin` and the restore operations answered
+from stores no retention rule fed, so a deleted snapshot either vanished or
+sat in a bin no rule had asked for. The `rbin` service holds the rules,
+and EC2's delete paths ask it what to keep.
+
+- **Deletion consults the rules, never the other way round.**
+  `DeleteSnapshot`, `DeleteVolume`, `DeregisterImage` and an instance's
+  delete-on-termination volumes hand the resource to `ec2Discard*`, which
+  keeps it for the longest retention period among the available rules that
+  match its tags (`ebs-recycle-bin-factors.md.gz`) or deletes its data at
+  once. A tag-level rule matches a resource carrying one of its tags; a
+  Region-level rule matches every resource carrying none of its exclusion
+  tags.
+- **Both clocks run on `sim/deadline`.** One queue ends each binned
+  resource's stay and removes its data; another ends a rule's unlock delay.
+  A rule in `pending_unlock` refuses update and delete like a locked one, and
+  re-locking it with the same delay cancels the pending unlock.
+- **The shared `/tags/{arn}` route belongs to the signer.** Several REST
+  services serve `GET /tags/{resourceArn}`; the Recycle Bin's handler claims a
+  request only when its SigV4 credential scope names `rbin`.
+- **The provider asks for the account.** `aws_rbin_rule` composes the rule's
+  ARN from the caller's account, so its Terraform stack reaches AWS STS
+  instead of skipping the account lookup.
+
 ## Field masks in sim/fieldmask and merge patch in sim/mergepatch
 
 Twenty-seven files of Google Cloud update handlers each split an

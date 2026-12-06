@@ -729,6 +729,7 @@ func registerEC2(r *AWSQueryRouter, srv *sim.Server) {
 	registerEC2ImageInstanceTypeSpec(r, srv)
 	registerEC2NetworkInsights(r, srv)
 	registerEC2EBSSnapshot(r, srv)
+	registerEC2RecycleBin(r, srv)
 	registerEC2VpcEndpointSvc(r, srv)
 	registerEC2InstanceMgmt(r, srv)
 	registerEC2ReservedCapacity(r, srv)

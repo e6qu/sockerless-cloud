@@ -175,7 +175,6 @@ func registerEC2HostsImagesVpc(r *AWSQueryRouter, srv *sim.Server) {
 	r.Register("ExportImage", handleExportImage)
 	r.Register("ImportImage", handleImportImage)
 	r.Register("CreateRestoreImageTask", handleCreateRestoreImageTask)
-	r.Register("RestoreImageFromRecycleBin", handleRestoreImageFromRecycleBin)
 
 	r.Register("DescribeSnapshotAttribute", handleDescribeSnapshotAttribute)
 	r.Register("ModifySnapshotAttribute", handleModifySnapshotAttribute)
@@ -1231,17 +1230,6 @@ func handleCreateRestoreImageTask(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<CreateRestoreImageTaskResponse %s><requestId>%s</requestId><imageId>%s</imageId></CreateRestoreImageTaskResponse>`,
 		ec2Xmlns(), sim.NewUUID(), img.ImageId)
-}
-
-func handleRestoreImageFromRecycleBin(w http.ResponseWriter, r *http.Request) {
-	imageID := r.FormValue("ImageId")
-	if img, ok := ec2Images.Get(imageID); ok {
-		img.State = "available"
-		ec2Images.Put(imageID, img)
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<RestoreImageFromRecycleBinResponse %s><requestId>%s</requestId><return>true</return></RestoreImageFromRecycleBinResponse>`,
-		ec2Xmlns(), sim.NewUUID())
 }
 
 func ec2Default(v, def string) string {

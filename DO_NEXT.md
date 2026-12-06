@@ -47,8 +47,8 @@
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
 - **M3: the next shared libraries in ranked order** — the build runner,
-  then registry ingest and the token service. Serve the Recycle Bin on
-  `sim/deadline` (BUG-4005), lifecycle management policies over blobs,
+  then registry ingest and the token service. Serve lifecycle management
+  policies over blobs,
   snapshots and versions (BUG-4014) and account-level version-level
   immutability (BUG-4015); capture the immutable storage refusals BUG-4016
   lists.

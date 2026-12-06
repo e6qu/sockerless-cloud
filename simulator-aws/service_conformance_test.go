@@ -359,6 +359,7 @@ var restConformanceSources = map[string]string{
 	"AWSChronosService":            "scheduler.amazonaws.com",         // EventBridge Scheduler
 	"AWSDnsV20130401":              "route53.amazonaws.com",           // Amazon Route 53
 	"MagnolioAPIService_v20150201": "elasticfilesystem.amazonaws.com", // Amazon EFS
+	"AmazonRecycleBin":             "rbin.amazonaws.com",              // Recycle Bin
 }
 
 // serviceImplementedCount returns how many of a model's operations the sim
@@ -410,6 +411,7 @@ var serviceCoverageFloor = map[string]int{
 	"Cloudfront2020_05_31":              167, // Amazon CloudFront (restXml)
 	"DynamoDB_20120810":                 58,  // Amazon DynamoDB (awsJson1.0, vector search included)
 	"AWSCognitoIdentityProviderService": 30,  // Amazon Cognito user pools
+	"AmazonRecycleBin":                  10,  // Recycle Bin
 }
 
 // TestServiceConformance_CoverageFloor locks the implemented-op count for the

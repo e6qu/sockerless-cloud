@@ -157,7 +157,10 @@ Shared mechanisms, one package each:
   Storage removes a soft-deleted object at its `hardDeleteTime`; Cloud KMS
   destroys a version at its `destroyTime`; Azure Storage deletes a
   soft-deleted blob, snapshot, blob version, container or file share when the
-  retention period in force at its deletion ends, and reports the days left.
+  retention period in force at its deletion ends, and reports the days left;
+  the Recycle Bin deletes a retained Amazon EBS snapshot, volume or AMI when
+  the longest matching rule's retention period ends, and ends a rule's unlock
+  delay.
 - **`lro`**: Google Cloud's long-running, Compute Engine and Cloud SQL
   operations and Azure Resource Manager's asynchronous operations end once, wake their
   waiters, and settle after a restart as each cloud does: Azure fails an
@@ -173,7 +176,7 @@ Shared mechanisms, one package each:
 
 ## What the simulators serve
 
-- **AWS**: the 42 vendored Smithy models are implemented or exempt in full.
+- **AWS**: every vendored Smithy model is implemented or exempt in full.
   Requests are SigV4-verified and authorized by an IAM gate that derives each
   operation's resources from the Service Reference's ARN formats, resolves
   its declared condition keys or classifies them with a reason

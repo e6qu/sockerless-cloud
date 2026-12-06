@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -427,11 +426,11 @@ func ec2UpdateVolumeAttachmentsForInstance(instanceID, attachmentState, volumeSt
 	}
 }
 
-// Read attachments inside Update for the same reason. Remove the backing
-// store outside the lock; the row is gone either way.
+// Read attachments inside Update for the same reason. Send the volume to the
+// Recycle Bin or delete its data outside the lock.
 func ec2DeleteOnTerminationVolumes(instanceID string) {
 	for _, listed := range ec2Volumes.List() {
-		var dockerVolume, hostPath string
+		var deleted EC2Volume
 		deleteVolume := false
 		ec2Volumes.Update(listed.VolumeId, func(vol *EC2Volume) {
 			keep := make([]EC2VolumeAttachment, 0, len(vol.Attachments))
@@ -443,7 +442,7 @@ func ec2DeleteOnTerminationVolumes(instanceID string) {
 				keep = append(keep, att)
 			}
 			if deleteVolume {
-				dockerVolume, hostPath = vol.DockerVolumeName, vol.HostPath
+				deleted = *vol
 				return
 			}
 			if len(keep) != len(vol.Attachments) {
@@ -456,12 +455,9 @@ func ec2DeleteOnTerminationVolumes(instanceID string) {
 		if !deleteVolume {
 			continue
 		}
-		if dockerVolume != "" {
-			ebsRemoveDockerVolume(dockerVolume)
-		} else {
-			_ = os.RemoveAll(hostPath)
+		if ec2Volumes.Delete(listed.VolumeId) {
+			ec2DiscardVolume(deleted)
 		}
-		ec2Volumes.Delete(listed.VolumeId)
 	}
 }
 
