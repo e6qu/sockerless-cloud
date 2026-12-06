@@ -1326,6 +1326,11 @@ func handlePutBlob(w http.ResponseWriter, r *http.Request, account, container, b
 		return
 	}
 	b.ContentMD5 = digests.MD5Base64()
+	if err := blobKeepOverwrittenState(account, container, blob, blobType); err != nil {
+		blobReleaseBody(b.Body)
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
 	putBlobObject(b)
 
 	w.Header().Set("ETag", b.ETag)
@@ -1444,6 +1449,11 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 		dst.AccessTierChangeTime = completion
 	}
 	blobTouch(&dst)
+	if err := blobKeepOverwrittenState(account, container, blob, dst.BlobType); err != nil {
+		blobReleaseBody(dst.Body)
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
 	putBlobObject(dst)
 	w.Header().Set("ETag", dst.ETag)
 	w.Header().Set("Last-Modified", dst.LastModified)
@@ -1724,6 +1734,11 @@ func handleCommitBlockList(w http.ResponseWriter, r *http.Request, account, cont
 		committedBlob.AccessTierChangeTime = blobNowHTTP()
 	}
 	blobTouch(&committedBlob)
+	if err := blobKeepOverwrittenState(account, container, blob, "BlockBlob"); err != nil {
+		blobReleaseBody(committedBlob.Body)
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
 	putBlobObject(committedBlob)
 	w.Header().Set("ETag", committedBlob.ETag)
 	w.Header().Set("Last-Modified", committedBlob.LastModified)

@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -167,5 +168,96 @@ func TestShareSoftDeleteThroughARMExpires(t *testing.T) {
 	storageDeletions.Settle(storageDueFor(t, storageExpireShare+key))
 	if _, ok := fileDeletedShares.Get(key); ok {
 		t.Fatal("the deleted share outlived its retention period")
+	}
+}
+
+func blobDeletedSnapshots(account, container, blob string) []BlobObject {
+	var out []BlobObject
+	for _, b := range blobRecords(account, container, blob) {
+		if b.Snapshot != "" && b.Deleted {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
+// An overwrite under blob soft delete keeps the blob's prior state as a
+// soft-deleted snapshot that Undelete Blob restores and the retention period
+// expires.
+func TestBlobOverwriteUnderSoftDeleteKeepsThePriorState(t *testing.T) {
+	srv := buildStorageSoftDeleteSimulator(t)
+	const account, container = "overwriteacct", "kept"
+	put := func(target string, body []byte, headers map[string]string, want int) {
+		t.Helper()
+		assertStatus(t, storagePlaneReq(t, srv, http.MethodPut, account, "blob", target, body, headers), want, "PUT "+target)
+	}
+	blockBlob := map[string]string{"x-ms-blob-type": "BlockBlob"}
+	put("/"+container+"?restype=container", nil, nil, http.StatusCreated)
+	put("/"+container+"/doc.txt", []byte("first"), blockBlob, http.StatusCreated)
+	put("/?restype=service&comp=properties",
+		[]byte(`<StorageServiceProperties><DeleteRetentionPolicy><Enabled>true</Enabled><Days>3</Days></DeleteRetentionPolicy></StorageServiceProperties>`),
+		nil, http.StatusAccepted)
+
+	put("/"+container+"/doc.txt", []byte("second"), blockBlob, http.StatusCreated)
+	kept := blobDeletedSnapshots(account, container, "doc.txt")
+	if len(kept) != 1 {
+		t.Fatalf("Put Blob left %d soft-deleted snapshots, want 1", len(kept))
+	}
+	deletedAt, err := time.Parse(http.TimeFormat, kept[0].DeletedTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if due := storageDueFor(t, storageExpireBlob+blobObjectKeyOf(kept[0])); !due.Equal(deletedAt.AddDate(0, 0, 3)) {
+		t.Fatalf("the snapshot expires %v, want 3 days after the overwrite", due)
+	}
+
+	put("/"+container+"/source.txt", []byte("third"), blockBlob, http.StatusCreated)
+	source := "http://" + account + ".blob.localhost/" + container + "/source.txt"
+	put("/"+container+"/doc.txt", nil, map[string]string{"x-ms-copy-source": source}, http.StatusAccepted)
+	if got := len(blobDeletedSnapshots(account, container, "doc.txt")); got != 2 {
+		t.Fatalf("Copy Blob left %d soft-deleted snapshots, want 2", got)
+	}
+
+	assertStatus(t, storagePlaneReq(t, srv, http.MethodPut, account, "blob", "/"+container+"/doc.txt?comp=undelete", nil, nil),
+		http.StatusOK, "UndeleteBlob")
+	if got := len(blobDeletedSnapshots(account, container, "doc.txt")); got != 0 {
+		t.Fatalf("Undelete Blob left %d snapshots deleted", got)
+	}
+	read := storagePlaneReq(t, srv, http.MethodGet, account, "blob", "/"+container+"/doc.txt?snapshot="+url.QueryEscape(kept[0].Snapshot), nil, nil)
+	assertStatus(t, read, http.StatusOK, "GetBlob snapshot")
+	if body := read.Body.String(); body != "first" {
+		t.Fatalf("the restored snapshot reads %q, want the state before the first overwrite", body)
+	}
+	if body := storagePlaneReq(t, srv, http.MethodGet, account, "blob", "/"+container+"/doc.txt", nil, nil).Body.String(); body != "third" {
+		t.Fatalf("the base blob reads %q, want the last write", body)
+	}
+}
+
+// Replacing a soft-deleted blob with one of another type deletes its
+// soft-deleted data permanently.
+func TestBlobOfAnotherTypeOverASoftDeletedBlobPurgesIt(t *testing.T) {
+	srv := buildStorageSoftDeleteSimulator(t)
+	const account, container = "retypeacct", "retyped"
+	put := func(target string, body []byte, headers map[string]string, want int) {
+		t.Helper()
+		assertStatus(t, storagePlaneReq(t, srv, http.MethodPut, account, "blob", target, body, headers), want, "PUT "+target)
+	}
+	put("/"+container+"?restype=container", nil, nil, http.StatusCreated)
+	put("/?restype=service&comp=properties",
+		[]byte(`<StorageServiceProperties><DeleteRetentionPolicy><Enabled>true</Enabled><Days>3</Days></DeleteRetentionPolicy></StorageServiceProperties>`),
+		nil, http.StatusAccepted)
+	put("/"+container+"/disk", []byte("block"), map[string]string{"x-ms-blob-type": "BlockBlob"}, http.StatusCreated)
+	put("/"+container+"/disk", []byte("block again"), map[string]string{"x-ms-blob-type": "BlockBlob"}, http.StatusCreated)
+	assertStatus(t, storagePlaneReq(t, srv, http.MethodDelete, account, "blob", "/"+container+"/disk",
+		nil, map[string]string{"x-ms-delete-snapshots": "include"}), http.StatusAccepted, "DeleteBlob")
+	if len(blobDeletedSnapshots(account, container, "disk")) == 0 {
+		t.Fatal("deleting the blob kept no soft-deleted snapshot")
+	}
+
+	put("/"+container+"/disk", nil, map[string]string{"x-ms-blob-type": "PageBlob", "x-ms-blob-content-length": "512"}, http.StatusCreated)
+	for _, b := range blobRecords(account, container, "disk") {
+		if b.Deleted {
+			t.Fatalf("soft-deleted record %q outlived its replacement by a page blob", b.Snapshot)
+		}
 	}
 }

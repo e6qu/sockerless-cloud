@@ -49,8 +49,8 @@
 - **M3: the next shared libraries in ranked order** — the build runner,
   then the simulated certificate authority; move Cloud SQL's operations onto
   `sim/lro`. Serve the Recycle Bin on
-  `sim/deadline` (BUG-4005) and the soft-delete details BUG-4006 to BUG-4008
-  list.
+  `sim/deadline` (BUG-4005), the soft-delete details BUG-4007 and BUG-4008
+  list, and blob versioning (BUG-4010).
 - **Key services.** Serve Managed HSM symmetric key operations (BUG-3999),
   the `aws-cn` partition for SM2 (BUG-3997), real multi-Region KMS replicas
   (BUG-4001), and Key Vault's soft-delete rules: `createMode: recover`

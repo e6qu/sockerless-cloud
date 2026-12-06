@@ -11,13 +11,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const cliStorageAccount = "listpropsacct"
+
 func azStorageContainer(args ...string) *exec.Cmd {
+	return azStorageContainerIn(cliStorageAccount, args...)
+}
+
+func azStorageContainerIn(account string, args ...string) *exec.Cmd {
 	baseArgs := append([]string{"storage", "container"}, args...)
 	baseArgs = append(baseArgs,
 		"--auth-mode", "key",
-		"--account-name", "listpropsacct",
-		"--account-key", cliStorageAccountKey("listpropsacct"),
-		"--blob-endpoint", baseURL+"/listpropsacct/",
+		"--account-name", account,
+		"--account-key", cliStorageAccountKey(account),
+		"--blob-endpoint", baseURL+"/"+account+"/",
 		"--only-show-errors",
 		"--output", "json",
 	)
@@ -73,12 +79,16 @@ func TestBlobListContainersPropertiesCLI(t *testing.T) {
 // path-style blob endpoint, with the same account + key coordinates the
 // container helper uses.
 func azStorageBlob(args ...string) *exec.Cmd {
+	return azStorageBlobIn(cliStorageAccount, args...)
+}
+
+func azStorageBlobIn(account string, args ...string) *exec.Cmd {
 	baseArgs := append([]string{"storage", "blob"}, args...)
 	baseArgs = append(baseArgs,
 		"--auth-mode", "key",
-		"--account-name", "listpropsacct",
-		"--account-key", cliStorageAccountKey("listpropsacct"),
-		"--blob-endpoint", baseURL+"/listpropsacct/",
+		"--account-name", account,
+		"--account-key", cliStorageAccountKey(account),
+		"--blob-endpoint", baseURL+"/"+account+"/",
 		"--only-show-errors",
 		"--output", "json",
 	)
@@ -106,17 +116,27 @@ func runStorageCLIExpectFailure(t *testing.T, cmd *exec.Cmd) string {
 // uploadCLIBlob writes a local file and uploads it as a blob through the CLI.
 func uploadCLIBlob(t *testing.T, container, name, payload string) {
 	t.Helper()
+	uploadCLIBlobIn(t, cliStorageAccount, container, name, payload)
+}
+
+func uploadCLIBlobIn(t *testing.T, account, container, name, payload string) {
+	t.Helper()
 	src := filepath.Join(t.TempDir(), filepath.Base(name))
 	require.NoError(t, os.WriteFile(src, []byte(payload), 0o600))
-	runCLI(t, azStorageBlob("upload", "--container-name", container, "--name", name,
+	runCLI(t, azStorageBlobIn(account, "upload", "--container-name", container, "--name", name,
 		"--file", src, "--overwrite"))
 }
 
 // downloadCLIBlob reads a blob back through the CLI.
 func downloadCLIBlob(t *testing.T, container, name string) string {
 	t.Helper()
+	return downloadCLIBlobIn(t, cliStorageAccount, container, name)
+}
+
+func downloadCLIBlobIn(t *testing.T, account, container, name string) string {
+	t.Helper()
 	dst := filepath.Join(t.TempDir(), "downloaded")
-	runCLI(t, azStorageBlob("download", "--container-name", container, "--name", name, "--file", dst))
+	runCLI(t, azStorageBlobIn(account, "download", "--container-name", container, "--name", name, "--file", dst))
 	got, err := os.ReadFile(dst)
 	require.NoError(t, err)
 	return string(got)
@@ -256,34 +276,34 @@ func TestBlobContainerLeaseAndPolicyCLI(t *testing.T) {
 // blob service delete-retention policy, and Undelete Blob through the CLI.
 func TestBlobSnapshotSoftDeleteAndUndeleteCLI(t *testing.T) {
 	t.Parallel()
-	container := "cli-snapshot-container"
+	account, container := "clisoftdelacct", "cli-snapshot-container"
 	blobName := "versioned.txt"
 
-	runCLI(t, azStorageContainer("create", "--name", container))
-	t.Cleanup(func() { _ = azStorageContainer("delete", "--name", container).Run() })
-	uploadCLIBlob(t, container, blobName, "v1")
+	runCLI(t, azStorageContainerIn(account, "create", "--name", container))
+	t.Cleanup(func() { _ = azStorageContainerIn(account, "delete", "--name", container).Run() })
+	uploadCLIBlobIn(t, account, container, blobName, "v1")
 
-	out := runCLI(t, azStorageBlob("snapshot", "--container-name", container, "--name", blobName))
+	out := runCLI(t, azStorageBlobIn(account, "snapshot", "--container-name", container, "--name", blobName))
 	var snapshot struct {
 		Snapshot string `json:"snapshot"`
 	}
 	parseJSON(t, out, &snapshot)
 	require.NotEmpty(t, snapshot.Snapshot)
 
-	uploadCLIBlob(t, container, blobName, "v2")
-	assert.Equal(t, "v2", downloadCLIBlob(t, container, blobName))
+	uploadCLIBlobIn(t, account, container, blobName, "v2")
+	assert.Equal(t, "v2", downloadCLIBlobIn(t, account, container, blobName))
 
 	dst := filepath.Join(t.TempDir(), "snapshot.txt")
-	runCLI(t, azStorageBlob("download", "--container-name", container, "--name", blobName,
+	runCLI(t, azStorageBlobIn(account, "download", "--container-name", container, "--name", blobName,
 		"--snapshot", snapshot.Snapshot, "--file", dst))
 	got, err := os.ReadFile(dst)
 	require.NoError(t, err)
 	assert.Equal(t, "v1", string(got), "the snapshot must keep the bytes it was taken from")
 
 	// Turn on the delete-retention policy, then delete and undelete.
-	runCLI(t, azStorageBlob("service-properties", "delete-policy", "update",
+	runCLI(t, azStorageBlobIn(account, "service-properties", "delete-policy", "update",
 		"--enable", "true", "--days-retained", "3"))
-	out = runCLI(t, azStorageBlob("service-properties", "show"))
+	out = runCLI(t, azStorageBlobIn(account, "service-properties", "show"))
 	var props struct {
 		DeleteRetentionPolicy struct {
 			Enabled bool `json:"enabled"`
@@ -294,15 +314,15 @@ func TestBlobSnapshotSoftDeleteAndUndeleteCLI(t *testing.T) {
 	require.True(t, props.DeleteRetentionPolicy.Enabled)
 	assert.Equal(t, 3, props.DeleteRetentionPolicy.Days)
 
-	runCLI(t, azStorageBlob("delete", "--container-name", container, "--name", blobName,
+	runCLI(t, azStorageBlobIn(account, "delete", "--container-name", container, "--name", blobName,
 		"--delete-snapshots", "include"))
 	failure := runStorageCLIExpectFailure(t,
-		azStorageBlob("download", "--container-name", container, "--name", blobName,
+		azStorageBlobIn(account, "download", "--container-name", container, "--name", blobName,
 			"--file", filepath.Join(t.TempDir(), "gone.txt")))
 	assert.Contains(t, failure, "BlobNotFound")
 
 	// The deleted blob lists with the days left of the period set at its deletion.
-	out = runCLI(t, azStorageBlob("list", "--container-name", container, "--include", "d"))
+	out = runCLI(t, azStorageBlobIn(account, "list", "--container-name", container, "--include", "d"))
 	var listed []struct {
 		Name       string `json:"name"`
 		Deleted    bool   `json:"deleted"`
@@ -322,12 +342,58 @@ func TestBlobSnapshotSoftDeleteAndUndeleteCLI(t *testing.T) {
 	}
 	require.True(t, found, "list --include d must show the deleted blob: %s", out)
 
-	runCLI(t, azStorageBlob("undelete", "--container-name", container, "--name", blobName))
-	assert.Equal(t, "v2", downloadCLIBlob(t, container, blobName),
+	runCLI(t, azStorageBlobIn(account, "undelete", "--container-name", container, "--name", blobName))
+	assert.Equal(t, "v2", downloadCLIBlobIn(t, account, container, blobName),
 		"undelete must restore the retained bytes")
+}
 
-	// Turn the policy back off so the rest of the suite deletes permanently.
-	runCLI(t, azStorageBlob("service-properties", "delete-policy", "update", "--enable", "false"))
+// An overwrite under blob soft delete keeps the blob's prior state as a
+// soft-deleted snapshot that `az storage blob undelete` restores.
+func TestBlobOverwriteUnderSoftDeleteKeepsThePriorStateCLI(t *testing.T) {
+	t.Parallel()
+	account, container, blobName := "clioverwriteacct", "cli-overwrite-container", "overwritten.txt"
+	runCLI(t, azStorageContainerIn(account, "create", "--name", container))
+	t.Cleanup(func() { _ = azStorageContainerIn(account, "delete", "--name", container).Run() })
+	runCLI(t, azStorageBlobIn(account, "service-properties", "delete-policy", "update",
+		"--enable", "true", "--days-retained", "3"))
+	uploadCLIBlobIn(t, account, container, blobName, "first")
+	uploadCLIBlobIn(t, account, container, blobName, "second")
+
+	type listedBlob struct {
+		Name       string `json:"name"`
+		Snapshot   string `json:"snapshot"`
+		Deleted    bool   `json:"deleted"`
+		Properties struct {
+			RemainingRetentionDays int `json:"remainingRetentionDays"`
+		} `json:"properties"`
+	}
+	snapshots := func(include string) []listedBlob {
+		t.Helper()
+		var listed, out []listedBlob
+		parseJSON(t, runCLI(t, azStorageBlobIn(account, "list", "--container-name", container, "--include", include)), &listed)
+		for _, b := range listed {
+			if b.Name == blobName && b.Snapshot != "" {
+				out = append(out, b)
+			}
+		}
+		return out
+	}
+	assert.Empty(t, snapshots("s"), "a soft-deleted snapshot stays out of a listing without deleted blobs")
+	kept := snapshots("sd")
+	require.Len(t, kept, 1, "the overwrite must keep one soft-deleted snapshot")
+	assert.True(t, kept[0].Deleted)
+	assert.Equal(t, 3, kept[0].Properties.RemainingRetentionDays)
+
+	runCLI(t, azStorageBlobIn(account, "undelete", "--container-name", container, "--name", blobName))
+	restored := snapshots("s")
+	require.Len(t, restored, 1, "undelete must restore the soft-deleted snapshot")
+	dst := filepath.Join(t.TempDir(), "snapshot.txt")
+	runCLI(t, azStorageBlobIn(account, "download", "--container-name", container, "--name", blobName,
+		"--snapshot", restored[0].Snapshot, "--file", dst))
+	got, err := os.ReadFile(dst)
+	require.NoError(t, err)
+	assert.Equal(t, "first", string(got), "the snapshot holds the state before the overwrite")
+	assert.Equal(t, "second", downloadCLIBlobIn(t, account, container, blobName))
 }
 
 // TestBlobLegalHoldAndImmutabilityCLI drives Set Blob Legal Hold and the blob

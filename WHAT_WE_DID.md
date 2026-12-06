@@ -67,6 +67,12 @@ KMS version destruction settled lazily when a read happened to look.
   soft-deleted container files its blobs under its own version, apart from a
   new container of its name, and Restore Container moves them back; deletes
   through Azure Resource Manager honour the same policies as the data plane.
+- **An overwrite keeps the prior state.** Under blob soft delete, Put Blob,
+  Put Block List and Copy Blob over a blob keep its state before the write as
+  a soft-deleted snapshot with the period in force, which Undelete Blob
+  restores; a write over a soft-deleted blob of another type deletes its
+  soft-deleted data permanently (`storage-blob-soft-delete.md.gz`). Neither
+  applies in a hierarchical namespace or with blob versioning on.
 - **Coordinates in the environment.** Python reads `no_proxy` before
   `NO_PROXY`, so a gcloud command routed to a regional host through
   `HTTP_PROXY` clears both, or an inherited `no_proxy` naming loopback sends

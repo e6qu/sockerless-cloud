@@ -184,3 +184,68 @@ func filesSettleShareExpiry(deletedKey string, due time.Time) {
 	}
 	fileDeletedShares.Delete(deletedKey)
 }
+
+// blobKeepOverwrittenState keeps what an overwrite replaces while blob soft
+// delete is on (storage-blob-soft-delete.md.gz): Put Blob, Put Block List and
+// Copy Blob over an active blob, or over a soft-deleted one of the same type,
+// file its prior state as a soft-deleted snapshot that Undelete Blob restores
+// and the retention period expires; over a soft-deleted blob of another type
+// they delete the blob's soft-deleted data permanently.
+func blobKeepOverwrittenState(account, container, blob, blobType string) error {
+	days, soft := blobSoftDeleteDays(account)
+	if !soft || !blobOverwriteKeepsSnapshots(account) {
+		return nil
+	}
+	prior, ok := blobObjects.Get(blobObjectKey(account, container, blob))
+	if !ok {
+		return nil
+	}
+	storageDeletions.Cancel(storageExpireBlob + blobObjectKeyOf(prior))
+	if prior.Deleted && prior.BlobType != blobType {
+		for _, b := range blobRecords(account, container, blob) {
+			if b.Deleted {
+				storageDeletions.Cancel(storageExpireBlob + blobObjectKeyOf(b))
+				deleteBlobSnapshot(b.Account, b.Container, b.Name, b.Snapshot)
+			}
+		}
+		return nil
+	}
+	snap := prior
+	snap.Snapshot = blobSnapshotStamp(time.Now())
+	_, copied, digests, err := blobCopyContents(prior)
+	if err != nil {
+		return err
+	}
+	snap.Body, snap.Size = copied, digests.Size
+	snap.PageRanges = append([]BlobPageRange(nil), prior.PageRanges...)
+	snap.Metadata = cloneBlobMetadata(prior.Metadata)
+	snap.Tags = cloneBlobMetadata(prior.Tags)
+	snap.Lease = BlobLease{}
+	if !prior.Deleted {
+		snap.Deleted = true
+		snap.DeletedTime = blobNowHTTP()
+		snap.RetentionDays = days
+	}
+	putBlobObject(snap)
+	blobScheduleExpiry(snap)
+	return nil
+}
+
+// blobOverwriteKeepsSnapshots: Azure keeps an overwritten blob's prior state as
+// a soft-deleted snapshot only in a flat namespace without blob versioning; with
+// versioning on, the prior state becomes a version instead.
+func blobOverwriteKeepsSnapshots(account string) bool {
+	acct, ok := azureStorageAccountByName(account)
+	if !ok {
+		return true
+	}
+	if acct.Properties.IsHnsEnabled != nil && *acct.Properties.IsHnsEnabled {
+		return false
+	}
+	if blobARMServiceProps == nil {
+		return true
+	}
+	props, _ := blobARMServiceProps.Get(acct.ID)
+	versioning, _ := props["isVersioningEnabled"].(bool)
+	return !versioning
+}
