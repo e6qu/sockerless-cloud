@@ -34,6 +34,25 @@ fetch() {
   curl -fsSL --speed-limit 1024 --speed-time 30 --retry 4 --retry-all-errors --retry-max-time 120 "$@"
 }
 
+# upstream_commit prints the newest commit of a path. gh prints a refusal's
+# JSON body on stdout, so only a commit ID counts as an answer. The GitHub API
+# refuses a request now and then under load, as the documentation hosts do, so
+# ask a refused query again, later each time; a path that never answers with a
+# commit ID prints nothing.
+upstream_commit() {
+  local query="$1" sha attempt
+  for ((attempt = 1; attempt <= 4; attempt++)); do
+    sha="$(gh api "$query" --jq '.[0].sha' 2>/dev/null)" || sha=""
+    if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+      echo "$sha"
+      return
+    fi
+    if [ "$attempt" -lt 4 ]; then
+      sleep "$((attempt * 3))"
+    fi
+  done
+}
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib/learn-commit.sh
@@ -110,9 +129,7 @@ check_repo_pinned() {
     # an archived AWS user guide's default branch deletes its pages.
     branch=""
     case "$repo" in *@*) branch="&sha=${repo#*@}" repo="${repo%@*}" ;; esac
-    # gh prints a refusal's JSON body on stdout, so only a commit ID counts as
-    # an answer; anything else is an upstream the check could not read.
-    latest="$(gh api "repos/$repo/commits?path=$srcpath$branch&per_page=1" --jq '.[0].sha' 2>/dev/null)" || latest=""
+    latest="$(upstream_commit "repos/$repo/commits?path=$srcpath$branch&per_page=1")"
     if ! [[ "$latest" =~ ^[0-9a-f]{40}$ ]]; then
       echo "?     $file: cannot query upstream ($repo $srcpath)"
       fail=1
