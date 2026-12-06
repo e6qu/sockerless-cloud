@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -153,4 +154,18 @@ func kvPurgeVaultContents(vault string) {
 	for _, keyed := range keyVaultCertIssuers.ListPrefix(prefix) {
 		keyVaultCertIssuers.Delete(keyed.ID)
 	}
+}
+
+// kvPurgeRefused refuses a data-plane purge in a purge-protected vault, whose
+// deleted objects only the service's own purge at the end of the retention
+// period removes.
+func kvPurgeRefused(w http.ResponseWriter, vault string) bool {
+	v, ok := keyVaultByName(vault)
+	if !ok || !v.Properties.EnablePurgeProtection {
+		return false
+	}
+	AzureErrorf(w, "Forbidden", http.StatusForbidden,
+		"Operation \"purge\" is not allowed because purge protection is enabled for this vault. Key Vault service will automatically purge it after the retention period has passed.\r\nVault: %s;location=%s",
+		vault, v.Location)
+	return true
 }

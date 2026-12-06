@@ -8,7 +8,7 @@ terraform {
 }
 
 # Run by TestTerraformKeyVaultRecoversASoftDeletedVault. A destroy leaves the
-# vault soft-deleted, so the next apply recovers it.
+# purge-protected vault soft-deleted, so the next apply recovers it.
 
 variable "endpoint" {
   description = "Simulator endpoint URL"
@@ -45,7 +45,7 @@ resource "azurerm_key_vault" "kvrecover" {
   tenant_id                  = "11111111-1111-1111-1111-111111111111"
   sku_name                   = "standard"
   rbac_authorization_enabled = false
-  purge_protection_enabled   = false
+  purge_protection_enabled   = true
   soft_delete_retention_days = 7
 
   tags = {
@@ -55,4 +55,12 @@ resource "azurerm_key_vault" "kvrecover" {
 
 output "vault_id" {
   value = azurerm_key_vault.kvrecover.id
+}
+
+output "purge_protection" {
+  value = tostring(azurerm_key_vault.kvrecover.purge_protection_enabled)
+}
+
+output "soft_delete_retention_days" {
+  value = tostring(azurerm_key_vault.kvrecover.soft_delete_retention_days)
 }

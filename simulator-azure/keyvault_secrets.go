@@ -494,6 +494,9 @@ func handleKVPurgeDeletedSecret(w http.ResponseWriter, r *http.Request, vault, n
 			"Deleted secret %q was not found.", name)
 		return
 	}
+	if kvPurgeRefused(w, vault) {
+		return
+	}
 	keyVaultData.Delete(key)
 	kvCancelPurge(kvPurgeSecret, key)
 	w.WriteHeader(http.StatusNoContent)

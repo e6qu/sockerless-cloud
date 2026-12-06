@@ -59,7 +59,7 @@ type KeyVaultProperties struct {
 	EnabledForDeployment         bool                   `json:"enabledForDeployment,omitempty"`
 	EnabledForDiskEncryption     bool                   `json:"enabledForDiskEncryption,omitempty"`
 	EnabledForTemplateDeployment bool                   `json:"enabledForTemplateDeployment,omitempty"`
-	EnableSoftDelete             bool                   `json:"enableSoftDelete,omitempty"`
+	EnableSoftDelete             *bool                  `json:"enableSoftDelete,omitempty"`
 	EnablePurgeProtection        bool                   `json:"enablePurgeProtection,omitempty"`
 	EnableRbacAuthorization      bool                   `json:"enableRbacAuthorization,omitempty"`
 	SoftDeleteRetentionInDays    int                    `json:"softDeleteRetentionInDays,omitempty"`

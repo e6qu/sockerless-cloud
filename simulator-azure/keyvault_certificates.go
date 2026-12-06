@@ -641,6 +641,9 @@ func handleKVPurgeDeletedCertificate(w http.ResponseWriter, r *http.Request, vau
 			"Deleted certificate %q was not found.", name)
 		return
 	}
+	if kvPurgeRefused(w, vault) {
+		return
+	}
 	keyVaultCertificates.Delete(keyVaultCertKey(vault, name))
 	kvCancelPurge(kvPurgeCertificate, keyVaultCertKey(vault, name))
 	w.WriteHeader(http.StatusNoContent)

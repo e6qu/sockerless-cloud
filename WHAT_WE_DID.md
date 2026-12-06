@@ -97,6 +97,15 @@ KMS version destruction settled lazily when a read happened to look.
   restores; a write over a soft-deleted blob of another type deletes its
   soft-deleted data permanently (`storage-blob-soft-delete.md.gz`). Neither
   applies in a hierarchical namespace or with blob versioning on.
+- **A vault's protections only tighten.** Key Vault refuses, with the
+  `BadRequest` messages public captures quote, any request that sets
+  `enablePurgeProtection` to false, turns soft delete off on an existing
+  vault, or moves `softDeleteRetentionInDays` once set; a create that names
+  no soft-delete setting turns soft delete on at 90 days, and a PUT that names
+  none keeps the vault's. Purge protection refuses every purge: the deleted
+  vault's with `MethodNotAllowed`, and each deleted key's, secret's and
+  certificate's with the data plane's 403 `Forbidden`, whose message ends in
+  the vault's name and location.
 - **A share lease is one lease on every plane.** Lease Share through the
   resource provider, Lease Share and Lease File on the Files data plane, and
   every read and write the lease guards run one engine that follows the

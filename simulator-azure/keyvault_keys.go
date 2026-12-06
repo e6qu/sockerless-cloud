@@ -444,6 +444,9 @@ func handleKVPurgeDeletedKey(w http.ResponseWriter, r *http.Request, vault, name
 			"Deleted key %q was not found.", name)
 		return
 	}
+	if kvPurgeRefused(w, vault) {
+		return
+	}
 	keyVaultKeys.Delete(keyVaultKeyKey(vault, name))
 	kvCancelPurge(kvPurgeKey, keyVaultKeyKey(vault, name))
 	w.WriteHeader(http.StatusNoContent)
