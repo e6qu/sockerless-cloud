@@ -57,12 +57,20 @@ jobs:
     # The lint step keeps its own limit; the job's leaves room for the setup
     # before it and the cache save after it, which a missed build cache slows.
     timeout-minutes: 15
+    # One shard per simulator: linting all three on one runner takes about
+    # ten minutes on a cold cache, the AWS simulator alone nearly seven.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - shard: simulators
-            modules: simulator-aws simulator-gcp simulator-azure
+          - shard: aws
+            modules: simulator-aws
+            timeout_minutes: 10
+          - shard: gcp
+            modules: simulator-gcp
+            timeout_minutes: 10
+          - shard: azure
+            modules: simulator-azure
             timeout_minutes: 10
           - shard: support
             modules: sim testutil ui-auth
@@ -84,6 +92,7 @@ jobs:
           key: lint-go-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.work', '**/go.sum', '.golangci.yml') }}
           restore-keys: |
             lint-go-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-
+            sim-go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-
             sim-go-${{ runner.os }}-${{ runner.arch }}-aws-
       - name: Install golangci-lint
         # Built from source through the Go module proxy rather than fetched
@@ -100,6 +109,21 @@ jobs:
             make "$module/lint"
           done
         timeout-minutes: ${{ matrix.timeout_minutes }}
+
+  # The required check `lint (simulators)` reports the three simulator lint
+  # shards as one verdict.
+  lint-simulators:
+    needs: [verified-on-pr, lint-go]
+    if: ${{ !cancelled() && needs.verified-on-pr.outputs.verified != 'true' }}
+    name: lint (simulators)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.lint-go.result }}
+        run: |
+          echo "the lint shards ended: $RESULT"
+          [[ $RESULT == success ]]
 
   check-deps:
     needs: verified-on-pr

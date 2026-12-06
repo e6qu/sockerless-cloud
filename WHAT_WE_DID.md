@@ -3605,6 +3605,9 @@ that also runs the module unit tests ran out of budget in setup. Suites are shar
 test in exactly one shard; a matrix entry with a `placement:` is a deliberate
 second run. A push to `main` whose tree passed on its pull request skips the
 suites, because re-running every job per merge starved the account's runners.
+Lint runs one shard per simulator, because linting all three on one runner
+took ten minutes on a cold cache; the job `lint (simulators)` keeps the
+required check's name and passes when the three shards do.
 
 Nothing CI builds or runs pulls from Docker Hub: Docker's official images come
 from `mirror.gcr.io`, which serves them anonymously without Docker Hub's rate
