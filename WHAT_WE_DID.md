@@ -24,6 +24,30 @@ REST only.
   once per transport, and `TestCrossDoor_CloudTasks` writes through one door
   and reads through the other.
 
+## Cloud Build and ACR Tasks run their step graphs on `sim/buildrun`
+
+Cloud Build ran its steps one after another, ignored `waitFor`, step
+timeouts, tolerated failures, `script`, volumes and most of the substitution
+rules, reported no `results` and pushed `images` without their digests;
+ACR Tasks ran its own copy of a step graph.
+
+- **One graph runner.** `buildrun.Run` starts each step once the steps it
+  depends on succeed and cancels the rest with the first failure as the
+  cause, so a service reads why a step stopped from `context.Cause`. Cloud
+  Build maps `waitFor` onto it (empty for every earlier step, `-` for none),
+  ACR Tasks map `when`.
+- **Every documented rule, before the build queues.** `cbAdmitBuild` holds
+  the steps, volumes, timeouts and substitutions to the vendored pages and
+  answers INVALID_ARGUMENT, so a build the real service refuses never
+  starts. A step's own shell variable is `$$NAME`; a bare `$NAME` is a
+  substitution and must be defined.
+- **Clients spell enums two ways.** The Go client's REST transport sends
+  `substitutionOption` as its number and gcloud sends its name; the build
+  reads both.
+- **The digest comes from the engine's status line.** The containerd image
+  store sends no aux push result, only the `<tag>: digest: <digest> size:
+  <n>` status both image stores print, so `buildrun.Push` reads that.
+
 ## DynamoDB export and import move their data through Amazon S3
 
 `ExportTableToPointInTime` answered `COMPLETED` at once and wrote nothing to

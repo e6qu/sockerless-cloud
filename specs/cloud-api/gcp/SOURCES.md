@@ -227,3 +227,9 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `firestore-data-types.md.gz` | `docs.cloud.google.com` | `firestore/native/docs/concepts/data-types` | CC-BY-4.0 | `modified2026-11-07` | 2026-11-08T11:55:57Z |
 | `cloudrun-healthchecks.md.gz` | `docs.cloud.google.com` | `run/docs/configuring/healthchecks` | CC-BY-4.0 | `modified2026-12-05` | 2026-12-06T10:05:52Z |
 | `cloud-nat-ports-and-addresses.md.gz` | `docs.cloud.google.com` | `nat/docs/ports-and-addresses` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T12:24:58Z |
+| `cloudbuild-step-order.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/configure-build-step-order` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:39:57Z |
+| `cloudbuild-substitutions.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/substitute-variable-values` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:39:58Z |
+| `cloudbuild-config-schema.md.gz` | `docs.cloud.google.com` | `build/docs/build-config-file-schema` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:40:00Z |
+| `cloudbuild-store-images.md.gz` | `docs.cloud.google.com` | `build/docs/building/store-artifacts-in-artifact-registry` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:40:00Z |
+| `cloudbuild-run-bash-scripts.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/run-bash-scripts` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:40:21Z |
+| `cloudbuild-bash-substitutions.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/use-bash-and-bindings-in-substitutions` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:49:44Z |

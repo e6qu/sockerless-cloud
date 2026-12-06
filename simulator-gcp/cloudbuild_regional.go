@@ -275,15 +275,15 @@ func registerCloudBuildRegional(srv *sim.Server) {
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid build body: %v", err)
 			return
 		}
-		if err := cbValidateSecretEnv(build); err != nil {
-			writeAPIError(w, err)
-			return
-		}
 		build.ID = sim.NewUUID()
 		build.ProjectID = project
 		build.Status = "QUEUED"
 		build.CreateTime = time.Now().UTC().Format(time.RFC3339)
 		build.Name = fmt.Sprintf("projects/%s/locations/%s/builds/%s", project, location, build.ID)
+		if err := cbAdmitBuild(build); err != nil {
+			writeAPIError(w, err)
+			return
+		}
 		cbBuilds.Put(build.ID, build)
 		cbWriteBuildOperation(w, project, startCloudBuild(build))
 	})

@@ -188,10 +188,18 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    Files soft delete expire on it too, and so do the Recycle Bin's retention
    periods and unlock delays, Azure Storage's daily lifecycle management
    runs and Azure Blob rehydration from the archive tier.
-6. **Build runner** (medium–high, high). The step pipeline, workspace,
-   registry credentials, push and cleanup shared by AWS CodeBuild, Cloud
-   Build and Azure Container Registry Tasks (`codebuild.go`, `cloudbuild.go`,
-   `acr_tasks*.go`). Narrows BUG-3225, BUG-3343, BUG-3570.
+6. **Build runner** — *landed* as `sim/buildrun` for Cloud Build and Azure
+   Container Registry Tasks (medium–high, high). `Run` starts each step once
+   the steps it depends on succeed, as many at once as the graph allows, and
+   cancels the rest with the first failure as the cause; `Push` sends an
+   image to its registry and returns the digest the registry stored. Cloud
+   Build runs its `waitFor` graph, step timeouts, tolerated failures,
+   scripts, volumes and substitutions on it and reports `results.images`;
+   ACR Tasks run their `when` graph on it and report each output image's
+   digest. AWS CodeBuild runs phases in order inside one container and has
+   no step graph to share. BUG-3225, BUG-3343 and BUG-3570 stay open on
+   their own causes: the workspace as an engine volume with the engine's
+   socket, and CodeBuild's fleets and artifacts.
 7. **Simulated certificate authority `sim/simca`** — *landed* (medium,
    low). Serials of the width each cloud uses, signing under an authority
    or self-signed, the authority template, and PEM certificates and PKCS #8

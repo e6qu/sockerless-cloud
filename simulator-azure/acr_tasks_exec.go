@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
-	"iter"
 	"math/big"
 	"net/netip"
 	"os"
@@ -18,10 +16,10 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/buildrun"
 	"github.com/e6qu/sockerless-cloud/sim/workload"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -33,25 +31,22 @@ import (
 // where each answers to its step ID, and push steps push with the run's
 // credentials.
 type acrTaskRun struct {
+	acrRunPush
 	runID     string
 	log       io.Writer
-	engine    *client.Client
 	dockerEnv []string
 	platform  string
 	network   string
 	// dns is the network sidecar, every step's resolver.
 	dns    netip.Addr
 	volume string
-	// registryAuth is the engine API credential the run holds for registryHost.
-	registryHost string
-	registryAuth string
 
 	mu          sync.Mutex
 	workDir     string
 	volumeReady bool
 	containers  []acrStepContainer
 	built       []string
-	pushed      []string
+	pushed      []acrImageDescriptor
 }
 
 type acrStepContainer struct {
@@ -63,8 +58,16 @@ func (x *acrTaskRun) logf(format string, args ...any) {
 	_, _ = fmt.Fprintf(x.log, time.Now().UTC().Format("2006/01/02 15:04:05 ")+format+"\n", args...)
 }
 
+// acrRunPush is the engine a run pushes from and the engine API credential
+// it holds for its own registry.
+type acrRunPush struct {
+	engine       *client.Client
+	registryHost string
+	registryAuth string
+}
+
 // credentialFor presents the run's credential only to its own registry.
-func (x *acrTaskRun) credentialFor(image string) string {
+func (x acrRunPush) credentialFor(image string) string {
 	if acrBareHost(acrImageDomain(image)) == x.registryHost {
 		return x.registryAuth
 	}
@@ -79,29 +82,6 @@ func acrImageDomain(image string) string {
 		return first
 	}
 	return "docker.io"
-}
-
-// writeProgress prints an engine progress stream as the docker CLI does to a
-// non-terminal and returns the stream's terminal error.
-func (x *acrTaskRun) writeProgress(messages iter.Seq2[jsonstream.Message, error]) error {
-	for m, err := range messages {
-		if err != nil {
-			return err
-		}
-		if m.Error != nil {
-			return m.Error
-		}
-		switch {
-		case m.Stream != "":
-			_, _ = io.WriteString(x.log, m.Stream)
-		case m.Status == "" || m.Progress != nil:
-		case m.ID != "":
-			_, _ = fmt.Fprintf(x.log, "%s: %s\n", m.ID, m.Status)
-		default:
-			_, _ = fmt.Fprintln(x.log, m.Status)
-		}
-	}
-	return nil
 }
 
 // acrRunTaskFile runs each step once its `when` dependencies have succeeded. A
@@ -128,55 +108,25 @@ func acrRunTaskFile(ctx context.Context, task *acrTaskFile, x *acrTaskRun) error
 	}
 	defer x.cleanup()
 
-	done := map[string]chan struct{}{}
-	failed := map[string]error{}
-	var failedMu sync.Mutex
-	for _, s := range task.Steps {
-		done[s.ID] = make(chan struct{})
+	index := make(map[string]int, len(task.Steps))
+	for i, s := range task.Steps {
+		index[s.ID] = i
 	}
-	var wg sync.WaitGroup
-	for _, s := range task.Steps {
-		wg.Add(1)
-		go func(s *acrTaskStep) {
-			defer wg.Done()
-			defer close(done[s.ID])
-			for _, dep := range s.deps {
-				select {
-				case <-done[dep]:
-				case <-ctx.Done():
-					return
-				}
-				failedMu.Lock()
-				depErr := failed[dep]
-				failedMu.Unlock()
-				if depErr != nil {
-					failedMu.Lock()
-					failed[s.ID] = fmt.Errorf("step %s did not run: step %s failed", s.ID, dep)
-					failedMu.Unlock()
-					return
-				}
-			}
-			if ctx.Err() != nil {
-				return
-			}
-			err := x.runStep(ctx, s)
-			if err != nil && s.IgnoreErrors {
-				x.logf("Step ID: %s encountered an error: %v, but is set to ignore errors. Continuing...", s.ID, err)
-				err = nil
-			}
-			if err != nil {
-				failedMu.Lock()
-				failed[s.ID] = err
-				failedMu.Unlock()
-				cancel(err)
-			}
-		}(s)
+	deps := make([][]int, len(task.Steps))
+	for i, s := range task.Steps {
+		for _, dep := range s.deps {
+			deps[i] = append(deps[i], index[dep])
+		}
 	}
-	wg.Wait()
-	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, context.Canceled) {
-		return cause
-	}
-	return ctx.Err()
+	return buildrun.Run(ctx, deps, func(ctx context.Context, i int) error {
+		s := task.Steps[i]
+		err := x.runStep(ctx, s)
+		if err != nil && s.IgnoreErrors {
+			x.logf("Step ID: %s encountered an error: %v, but is set to ignore errors. Continuing...", s.ID, err)
+			return nil
+		}
+		return err
+	})
 }
 
 func (x *acrTaskRun) runStep(ctx context.Context, s *acrTaskStep) error {
@@ -379,7 +329,7 @@ func (x *acrTaskRun) pullStepImage(ctx context.Context, image string, always boo
 		return fmt.Errorf("pull image %s: %w", image, err)
 	}
 	defer func() { _ = pull.Close() }()
-	if err := x.writeProgress(pull.JSONMessages(ctx)); err != nil {
+	if err := buildrun.WriteProgress(x.log, pull.JSONMessages(ctx), nil); err != nil {
 		return fmt.Errorf("pull image %s: %w", image, err)
 	}
 	return nil
@@ -631,17 +581,14 @@ func acrBuildTags(words []string) []string {
 func (x *acrTaskRun) runPushStep(ctx context.Context, s *acrTaskStep) error {
 	for _, img := range s.Push {
 		x.logf("Pushing image: %s, attempt 1", img)
-		push, err := x.engine.ImagePush(ctx, img, client.ImagePushOptions{RegistryAuth: x.credentialFor(img)})
+		digest, err := buildrun.Push(ctx, x.engine, img, x.credentialFor(img), x.log)
 		if err != nil {
 			return fmt.Errorf("failed to push image %s: %w", img, err)
 		}
-		err = x.writeProgress(push.JSONMessages(ctx))
-		_ = push.Close()
-		if err != nil {
-			return fmt.Errorf("failed to push image %s: %w", img, err)
-		}
+		pushed := parseACRImage(img)
+		pushed.Digest = digest
 		x.mu.Lock()
-		x.pushed = append(x.pushed, img)
+		x.pushed = append(x.pushed, pushed)
 		x.mu.Unlock()
 	}
 	return nil

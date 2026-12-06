@@ -46,8 +46,10 @@
   tag-set helpers; placement for the sites BUG-3609 names; clearing the 39
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
-- **M3: the next shared libraries in ranked order** — the build runner,
-  then registry ingest and the token service. Capture the immutable storage
+- **M3: the next shared library** — registry ingest and the token service.
+  Back Cloud Build's `/workspace` with an engine volume and give the steps
+  the engine's socket (BUG-3343), and capture the Cloud Build facts
+  BUG-4040 lists. Capture the immutable storage
   refusals BUG-4016, the lifecycle management facts BUG-4018 and the archive
   tier facts BUG-4020 list.
 - **Key services.** Serve `CKM_AES_KEY_WRAP_PAD` and capture the symmetric key refusals (BUG-3999),

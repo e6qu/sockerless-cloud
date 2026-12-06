@@ -203,6 +203,10 @@ func TestTerraformApplyDestroy(t *testing.T) {
 	require.Contains(t, cloudBuildTriggerID, "projects/test-project/locations/us-central1/triggers/",
 		"Cloud Build trigger id must include the regional trigger path; got %s", cloudBuildTriggerID)
 
+	// The empty re-plan above shows the trigger's inline build keeps its steps'
+	// waitFor, volumes, timeouts, tolerated failures and script as written.
+	require.NotEmpty(t, outputs.must(t, "cloudbuild_step_graph_trigger_id"))
+
 	bucketURL := outputs.must(t, "storage_bucket_url")
 	require.True(t, strings.HasPrefix(bucketURL, "gs://tf-test-bucket-"),
 		"GCS bucket url must be a gs:// URL; got %s", bucketURL)

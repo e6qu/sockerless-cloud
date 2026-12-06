@@ -73,6 +73,7 @@ under [What stays with the cloud](#what-stays-with-the-cloud).
 | `simca/` | X.509 issuance: `Serial` of the caller's width, `Sign` under an authority or `SelfSign`, `AuthorityTemplate`, and PEM certificates and PKCS #8 keys |
 | `fieldmask/` | `google.protobuf.FieldMask` as Google Cloud's update methods read it: `Parse` an `updateMask` or `FromPaths` of a gRPC mask into lowerCamelCase paths, `Has` a field or a path below it, top-level `Fields`, and `Apply` the masked paths of one JSON object onto another |
 | `mergepatch/` | RFC 7396 JSON Merge Patch: `Apply` to bytes, `Into` a decoded value |
+| `buildrun/` | a build service's steps: `Run` starts each step once the steps it depends on succeed, as many at once as the graph allows, refuses an unknown or cyclic dependency, and cancels the steps still running with the first failure as the cause; `Push` pushes an image through the engine and returns the digest the registry stored; `WriteProgress` prints an engine progress stream as the docker CLI does to a non-terminal |
 | `ipam/`, `netrules/` | address ledgers and the parsers of security group, firewall and network security group rules |
 | `procimage/` | a process's mapping table and an ELF core read from `/proc` |
 | `dbengine/pgwire/`, `dbengine/mysqlwire/` | the front half of each wire protocol: startup and SSLRequest upgrade, cleartext-password exchange and `FATAL 28P01` refusal; the MySQL connection phase with `mysql_clear_password` on the front and a native or `caching_sha2_password` login to the engine |

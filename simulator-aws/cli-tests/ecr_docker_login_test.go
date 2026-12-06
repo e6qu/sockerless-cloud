@@ -300,7 +300,9 @@ func buildECRTestImage(t *testing.T, reference string) {
 	if exec.Command("docker", "buildx", "version").Run() == nil {
 		// A docker-container buildx driver keeps a plain `docker build` result only in
 		// its build cache; the push needs the tag in the engine's image store.
-		args = []string{"buildx", "build", "--load"}
+		// Without attestations the engine pushes one manifest whichever image
+		// store it runs, where the containerd store would push an index too.
+		args = []string{"buildx", "build", "--load", "--provenance=false", "--sbom=false"}
 	}
 	args = append(args, "--platform", scratchimage.NativePlatform(), "-t", reference, buildDir)
 	out, err := dockerCLI(t, "", args...)

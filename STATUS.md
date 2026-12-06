@@ -183,6 +183,14 @@ Shared mechanisms, one package each:
   `updateMask` through `fieldmask`, in snake_case or lowerCamelCase and with
   nested paths; Azure Container Apps applies PATCH bodies as RFC 7396 merge
   patches.
+- **`buildrun`**: Cloud Build runs its steps under `waitFor`, as many at
+  once as the graph allows, with step timeouts, `allowFailure` and
+  `allowExitCodes`, `script`, named volumes, `options.env` and the
+  substitution rules (MUST_MATCH and ALLOW_LOOSE, dynamic substitutions with
+  bash expansions, automapped substitutions), refuses an invalid build before
+  it queues, pushes `images` and reports their digests in `results` with a
+  `failureInfo` on failure; ACR Tasks run their `when` graph on it and report
+  each output image's digest.
 
 ## What the simulators serve
 
