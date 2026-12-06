@@ -295,6 +295,14 @@ now holds the asymmetric primitives once, and the three services call it.
   and SLH-DSA signatures circl made, and decred the secp256k1 signatures
   `crypto/ecdsa` made, so a bug in the signer cannot pass its own check. SM2
   has gmsm alone.
+- **Symmetric Key Vault keys.** An oct or oct-HSM key encrypts, decrypts,
+  wraps and unwraps with AES-GCM, AES-CBC (with or without PKCS #7 padding)
+  and AES Key Wrap, and signs with HS256, HS384 and HS512
+  (`keyvault-about-keys-details.md.gz`). An algorithm whose name fixes a key
+  size refuses another; `CKM_AES_KEY_WRAP` takes any. Key Vault chooses the
+  AES-GCM nonce and answers it with the tag, which the Azure SDK for Python
+  documents and whose remote encrypt sends no IV, and an AES-CBC encrypt
+  without an IV gets a fresh one.
 - **SM2DSA.** A RAW message is hashed as SM3(Z_A || M) under the default
   distinguishing ID `1234567812345678`; a DIGEST is signed as given, so a
   caller may use its own ID (`kms-offline-operations.md.gz`).

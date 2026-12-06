@@ -124,6 +124,10 @@ func handleKVCryptoKey(w http.ResponseWriter, r *http.Request, vault, name, vers
 			"Version %q of key %q was not found.", version, name)
 		return
 	}
+	if key, ok := kvSymmetricKey(keyVersion); ok {
+		handleKVSymmetricKey(w, r, keyVersion, key, operation)
+		return
+	}
 	if ecKey, err := kvECPrivateKeyFromPEM(keyVersion.PrivateKeyPEM); err == nil {
 		switch operation {
 		case "sign":

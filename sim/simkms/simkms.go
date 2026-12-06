@@ -13,6 +13,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -127,8 +128,78 @@ func EnsureKey[T any](store sim.Store[T], id string, keyOf func(T) []byte, withK
 	return key, err
 }
 
+// kwIV is RFC 3394's default initial value.
+var kwIV = [8]byte{0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6}
+
 // kwpPrefix is the RFC 5649 alternative initial value's constant half.
 var kwpPrefix = [4]byte{0xa6, 0x59, 0x59, 0xa6}
+
+// Wrap wraps key under kek with AES Key Wrap (RFC 3394), whose input is two
+// or more 64-bit blocks.
+func Wrap(kek, key []byte) ([]byte, error) {
+	block, err := aes.NewCipher(kek)
+	if err != nil {
+		return nil, err
+	}
+	if len(key) < 16 || len(key)%8 != 0 {
+		return nil, fmt.Errorf("key length must be a multiple of 8 and at least 16 bytes")
+	}
+	return wrapRounds(block, kwIV[:], key), nil
+}
+
+// Unwrap reverses Wrap, checking the integrity value.
+func Unwrap(kek, wrapped []byte) ([]byte, error) {
+	block, err := aes.NewCipher(kek)
+	if err != nil {
+		return nil, err
+	}
+	if len(wrapped) < 24 || len(wrapped)%8 != 0 {
+		return nil, fmt.Errorf("wrapped key length must be a multiple of 8 and at least 24 bytes")
+	}
+	a, key := unwrapRounds(block, wrapped)
+	if subtle.ConstantTimeCompare(a, kwIV[:]) != 1 {
+		return nil, fmt.Errorf("integrity check failed")
+	}
+	return key, nil
+}
+
+// wrapRounds is RFC 3394's wrapping process over the 64-bit blocks of
+// plaintext with initial value iv.
+func wrapRounds(block cipher.Block, iv, plaintext []byte) []byte {
+	n := len(plaintext) / 8
+	a := append([]byte(nil), iv...)
+	r := append([]byte(nil), plaintext...)
+	b := make([]byte, 16)
+	for j := 0; j < 6; j++ {
+		for i := 1; i <= n; i++ {
+			copy(b[:8], a)
+			copy(b[8:], r[(i-1)*8:i*8])
+			block.Encrypt(b, b)
+			binary.BigEndian.PutUint64(a, binary.BigEndian.Uint64(b[:8])^uint64(n*j+i))
+			copy(r[(i-1)*8:i*8], b[8:])
+		}
+	}
+	return append(a, r...)
+}
+
+// unwrapRounds reverses wrapRounds, answering the recovered initial value and
+// plaintext.
+func unwrapRounds(block cipher.Block, wrapped []byte) (iv, plaintext []byte) {
+	n := len(wrapped)/8 - 1
+	a := append([]byte(nil), wrapped[:8]...)
+	r := append([]byte(nil), wrapped[8:]...)
+	b := make([]byte, 16)
+	for j := 5; j >= 0; j-- {
+		for i := n; i >= 1; i-- {
+			binary.BigEndian.PutUint64(b[:8], binary.BigEndian.Uint64(a)^uint64(n*j+i))
+			copy(b[8:], r[(i-1)*8:i*8])
+			block.Decrypt(b, b)
+			copy(a, b[:8])
+			copy(r[(i-1)*8:i*8], b[8:])
+		}
+	}
+	return a, r
+}
 
 // WrapWithPadding wraps key under kek with AES Key Wrap with Padding (RFC
 // 5649), the scheme Cloud KMS import and AWS KMS RSA_AES_KEY_WRAP use.
@@ -151,17 +222,7 @@ func WrapWithPadding(kek, key []byte) ([]byte, error) {
 		block.Encrypt(out, append(a, padded...))
 		return out, nil
 	}
-	b := make([]byte, 16)
-	for j := 0; j < 6; j++ {
-		for i := 1; i <= n; i++ {
-			copy(b[:8], a)
-			copy(b[8:], padded[(i-1)*8:i*8])
-			block.Encrypt(b, b)
-			binary.BigEndian.PutUint64(a, binary.BigEndian.Uint64(b[:8])^uint64(n*j+i))
-			copy(padded[(i-1)*8:i*8], b[8:])
-		}
-	}
-	return append(a, padded...), nil
+	return wrapRounds(block, a, padded), nil
 }
 
 // UnwrapWithPadding reverses WrapWithPadding, checking the integrity value,
@@ -181,18 +242,7 @@ func UnwrapWithPadding(kek, wrapped []byte) ([]byte, error) {
 		block.Decrypt(decrypted, wrapped)
 		a, padded = decrypted[:8], decrypted[8:]
 	} else {
-		a = append([]byte(nil), wrapped[:8]...)
-		padded = append([]byte(nil), wrapped[8:]...)
-		b := make([]byte, 16)
-		for j := 5; j >= 0; j-- {
-			for i := n; i >= 1; i-- {
-				binary.BigEndian.PutUint64(b[:8], binary.BigEndian.Uint64(a)^uint64(n*j+i))
-				copy(b[8:], padded[(i-1)*8:i*8])
-				block.Decrypt(b, b)
-				copy(a, b[:8])
-				copy(padded[(i-1)*8:i*8], b[8:])
-			}
-		}
+		a, padded = unwrapRounds(block, wrapped)
 	}
 	if !bytes.Equal(a[:4], kwpPrefix[:]) {
 		return nil, fmt.Errorf("integrity check failed")

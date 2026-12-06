@@ -210,3 +210,9 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `storage-rest-get-blob.md.gz` | `learn.microsoft.com` | `en-us/rest/api/storageservices/get-blob` | CC-BY-4.0 | `commit0eb2e907f98f5307eb3d70d85bca0144643b3536` | 2026-12-06T09:00:47Z |
 | `storage-blob-access-tiers-overview.md.gz` | `learn.microsoft.com` | `en-us/azure/storage/blobs/access-tiers-overview` | CC-BY-4.0 | `commit39af200e7221fa86aaab5997ffc4496c72ea4632` | 2026-12-06T09:00:47Z |
 | `storage-rest-blob-service-error-codes.md.gz` | `learn.microsoft.com` | `en-us/rest/api/storageservices/blob-service-error-codes` | CC-BY-4.0 | `commit73da3c4c8e320ec0097168c335707da920c789d2` | 2026-12-06T09:01:01Z |
+| `keyvault-about-keys-details.md.gz` | `learn.microsoft.com` | `en-us/azure/key-vault/keys/about-keys-details` | CC-BY-4.0 | `commit5d1472bebca289ef436c9e23404b29da73e31d03` | 2026-12-06T09:46:07Z |
+| `managedhsm-about-keys-details.md.gz` | `learn.microsoft.com` | `en-us/azure/key-vault/managed-hsm/about-keys-details` | CC-BY-4.0 | `commitcc9ac0f545a688e4f2016a1541f565f136e23129` | 2026-12-06T09:46:10Z |
+| `keyvault-rest-keys-encrypt.md.gz` | `learn.microsoft.com` | `en-us/rest/api/keyvault/keys/encrypt/encrypt` | CC-BY-4.0 | `commitda4d11192107312ecb4f2a92f4ebc0e9fc45cb48` | 2026-12-06T09:46:16Z |
+| `keyvault-rest-keys-decrypt.md.gz` | `learn.microsoft.com` | `en-us/rest/api/keyvault/keys/decrypt/decrypt` | CC-BY-4.0 | `commitda4d11192107312ecb4f2a92f4ebc0e9fc45cb48` | 2026-12-06T09:46:17Z |
+| `keyvault-rest-keys-sign.md.gz` | `learn.microsoft.com` | `en-us/rest/api/keyvault/keys/sign/sign` | CC-BY-4.0 | `commitda4d11192107312ecb4f2a92f4ebc0e9fc45cb48` | 2026-12-06T09:46:18Z |
+| `keyvault-rest-keys-wrap-key.md.gz` | `learn.microsoft.com` | `en-us/rest/api/keyvault/keys/wrap-key/wrap-key` | CC-BY-4.0 | `commitda4d11192107312ecb4f2a92f4ebc0e9fc45cb48` | 2026-12-06T09:46:19Z |

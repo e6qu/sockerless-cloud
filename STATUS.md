@@ -147,7 +147,8 @@ Shared mechanisms, one package each:
   KMS binds an encryption context into symmetric ciphertext and serves
   RSAES-OAEP and SM2PKE encryption; Cloud KMS signs low-S on secp256k1;
   Key Vault keys on every JsonWebKeyCurveName sign with ES256, ES384, ES512
-  and ES256K.
+  and ES256K, and its oct-HSM keys run AES-GCM, AES-CBC, AES Key Wrap
+  (RFC 3394, which `simkms` serves beside RFC 5649) and HMAC.
 - **`deadline`**: Azure Key Vault purges a deleted vault, Managed HSM, key,
   secret or certificate at its `scheduledPurgeDate`, which follows the
   vault's `softDeleteRetentionInDays`; AWS KMS deletes a key at its

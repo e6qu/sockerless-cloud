@@ -261,6 +261,14 @@ func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name strin
 		}
 		privateKeyPEM = pemText
 	}
+	if kty, _ := body.Key["kty"].(string); kty == "oct" || kty == "oct-HSM" {
+		material, ok := jwkBytes(body.Key, "k")
+		if !ok || len(material) == 0 {
+			AzureError(w, "BadParameter", "invalid symmetric key: the JSON web key has no k member", http.StatusBadRequest)
+			return
+		}
+		privateKeyPEM = base64.RawURLEncoding.EncodeToString(material)
+	}
 	publicKey := publicJWK(body.Key)
 	now := time.Now().Unix()
 	key := KeyVaultKey{
