@@ -158,8 +158,8 @@ Shared mechanisms, one package each:
   destroys a version at its `destroyTime`; Azure Storage deletes a
   soft-deleted blob, snapshot, container or file share when the retention
   period in force at its deletion ends, and reports the days left.
-- **`lro`**: Google Cloud's long-running and Compute Engine operations and
-  Azure Resource Manager's asynchronous operations end once, wake their
+- **`lro`**: Google Cloud's long-running, Compute Engine and Cloud SQL
+  operations and Azure Resource Manager's asynchronous operations end once, wake their
   waiters, and settle after a restart as each cloud does: Azure fails an
   operation its process lost, Google Cloud resumes from the resource.
 - **`simca`**: AWS Certificate Manager and its ACME endpoint, AWS Private CA,

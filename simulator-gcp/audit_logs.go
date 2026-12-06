@@ -245,7 +245,10 @@ func auditLocation(resourceName string) string {
 
 // auditOperation is the long-running operation a call started.
 type auditOperation struct {
-	id   string
+	id string
+	// wake is the key gcpOperationDone announces when the operation ends, when
+	// its store keys it other than by id.
+	wake string
 	done bool
 	// settled reads the operation's outcome: the response and status its last
 	// entry records, and whether it is done.
@@ -280,9 +283,13 @@ func emitAuditCall(rec auditRecord) {
 		end.operation = &LogEntryOperation{ID: op.id, Producer: rec.serviceName, Last: true}
 		emitAuditLog(end)
 	}
-	signal := gcpOperationDone.Changed(op.id)
+	wake := op.id
+	if op.wake != "" {
+		wake = op.wake
+	}
+	signal := gcpOperationDone.Changed(wake)
 	if _, _, done := op.settled(); done {
-		gcpOperationDone.Announce(op.id)
+		gcpOperationDone.Announce(wake)
 		last()
 		return
 	}

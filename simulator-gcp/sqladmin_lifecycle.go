@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -82,12 +83,9 @@ func sqlBeginInstanceOperation(w http.ResponseWriter, project, instance, opType 
 // a RUNNING operation left behind would refuse every later one on its
 // instance.
 func sqlRecoverOperations() {
-	for _, op := range sqlOperations.List() {
-		if op.Status != "DONE" {
-			sqlSettleOperation(op.TargetProject, op.Name,
-				fmt.Errorf("the operation did not finish before the Cloud SQL control plane restarted"))
-		}
-	}
+	sqlOps().Recover(func(_ string, op *SQLOperation) {
+		sqlEndOperation(op, errors.New("the operation did not finish before the Cloud SQL control plane restarted"))
+	})
 }
 
 // sqlLifecycleTarget loads the addressed instance, answering NOT_FOUND when

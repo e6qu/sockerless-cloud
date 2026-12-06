@@ -14,6 +14,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/lro"
 )
 
 // SQLInstance is a Cloud SQL Admin instance, served on both the /v1 and
@@ -607,6 +608,11 @@ func sqlOperationKey(project, operation string) string {
 	return project + "/" + operation
 }
 
+// sqlOps tracks the operations in sqlOperations under sqlOperationKey.
+func sqlOps() *lro.Tracker[SQLOperation] {
+	return lro.New(sqlOperations, func(op SQLOperation) bool { return op.Status != "DONE" }, gcpOperationDone)
+}
+
 func sqlAPIPrefix(r *http.Request) string {
 	if strings.HasPrefix(r.URL.Path, "/sql/v1beta4/") {
 		return "/sql/v1beta4"
@@ -638,7 +644,7 @@ func newSQLOperation(project, opType, targetID string) SQLOperation {
 		EndTime:       now,
 	}
 	if sqlOperations != nil {
-		sqlOperations.Put(sqlOperationKey(project, op.Name), op)
+		sqlOps().Record(sqlOperationKey(project, op.Name), op)
 	}
 	return op
 }
@@ -669,26 +675,27 @@ func newSQLOperationRunning(project, opType, targetID string) SQLOperation {
 		TargetID:      targetID,
 		InsertTime:    nowTimestamp(),
 	}
-	sqlOperations.Put(sqlOperationKey(project, op.Name), op)
+	sqlOps().Record(sqlOperationKey(project, op.Name), op)
 	return op
 }
 
 // sqlSettleOperation completes a RUNNING operation, recording a failure in the
 // sql#operationErrors shape.
 func sqlSettleOperation(project, name string, workErr error) {
-	defer gcpOperationDone.Announce(name)
-	sqlOperations.Update(sqlOperationKey(project, name), func(op *SQLOperation) {
-		op.Status = "DONE"
-		op.EndTime = nowTimestamp()
-		if workErr != nil {
-			op.Error = &SQLOperationErrorList{
-				Kind: "sql#operationErrors",
-				Errors: []SQLOperationError{{
-					Kind: "sql#operationError", Code: "INTERNAL_ERROR", Message: workErr.Error(),
-				}},
-			}
+	sqlOps().Finish(sqlOperationKey(project, name), func(op *SQLOperation) { sqlEndOperation(op, workErr) })
+}
+
+func sqlEndOperation(op *SQLOperation, workErr error) {
+	op.Status = "DONE"
+	op.EndTime = nowTimestamp()
+	if workErr != nil {
+		op.Error = &SQLOperationErrorList{
+			Kind: "sql#operationErrors",
+			Errors: []SQLOperationError{{
+				Kind: "sql#operationError", Code: "INTERNAL_ERROR", Message: workErr.Error(),
+			}},
 		}
-	})
+	}
 }
 
 func handleSQLGetOperation(w http.ResponseWriter, r *http.Request) {
@@ -1587,14 +1594,13 @@ func handleSQLCancelOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sqlCancelTransfer(project, name)
-	sqlOperations.Update(sqlOperationKey(project, name), func(o *SQLOperation) {
+	sqlOps().Finish(sqlOperationKey(project, name), func(o *SQLOperation) {
 		o.Status = "DONE"
 		o.EndTime = nowTimestamp()
 		o.Error = &SQLOperationErrorList{Kind: "sql#operationErrors", Errors: []SQLOperationError{{
 			Kind: "sql#operationError", Code: "CANCEL_SUCCESSFUL", Message: "Operation successfully cancelled",
 		}}}
 	})
-	gcpOperationDone.Announce(name)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 

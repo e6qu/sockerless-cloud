@@ -101,8 +101,7 @@ func sqlSettleTransfer(project, operation string, workErr error) {
 	delete(sqlTransfers.byOperation, sqlOperationKey(project, operation))
 	delete(sqlTransfers.byInstance, running.instanceKey)
 	running.cancel()
-	defer gcpOperationDone.Announce(operation)
-	sqlOperations.Update(sqlOperationKey(project, operation), func(op *SQLOperation) {
+	sqlOps().Finish(sqlOperationKey(project, operation), func(op *SQLOperation) {
 		op.Status = "DONE"
 		op.EndTime = nowTimestamp()
 		if workErr == nil {
@@ -223,7 +222,7 @@ func sqlStartTransfer(w http.ResponseWriter, inst SQLInstance, opType string, re
 	} else {
 		op.ImportContext = requestContext
 	}
-	sqlOperations.Put(sqlOperationKey(inst.Project, op.Name), op)
+	sqlOps().Record(sqlOperationKey(inst.Project, op.Name), op)
 	ctx, cancel := context.WithCancel(gcpServer.RequestContext(context.Background()))
 	sqlTransfers.byInstance[instanceKey] = op.Name
 	sqlTransfers.byOperation[sqlOperationKey(inst.Project, op.Name)] = sqlRunningTransfer{instanceKey: instanceKey, cancel: cancel}

@@ -37,3 +37,24 @@ func TestSQLRecoverOperationsSettlesInterruptedOperations(t *testing.T) {
 		t.Fatalf("a restart once the instance is idle answered %d", code)
 	}
 }
+
+// The audit record of a Cloud SQL call waits on the key the operation's end
+// announces, so its closing entry follows the operation's end.
+func TestSQLOperationEndWakesItsAuditRecord(t *testing.T) {
+	buildOperationsTestSimulator(t)
+	op := newSQLOperationRunning("audit-sql-p", "RESTART", "orders")
+	audited := auditCloudSQLOperation("audit-sql-p", op.Name, op.Status)
+	if _, _, done := audited.settled(); done || audited.done {
+		t.Fatal("the audit record reads a running operation as done")
+	}
+	woken := gcpOperationDone.Changed(audited.wake)
+	sqlSettleOperation("audit-sql-p", op.Name, nil)
+	select {
+	case <-woken:
+	default:
+		t.Fatalf("the operation's end did not wake %q, the key its audit record waits on", audited.wake)
+	}
+	if _, status, done := audited.settled(); !done || len(status) != 0 {
+		t.Fatalf("settled = %v %v, want done with an OK status", status, done)
+	}
+}

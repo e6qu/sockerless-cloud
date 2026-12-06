@@ -159,9 +159,9 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    medium). Running → done with a result or error, work on `sim/bg`, a done
    signal, `Await` bounded by the caller, and restart recovery as a hook
    (Azure fails, Google Cloud resumes). Google Cloud's long-running and
-   Compute Engine operations and Azure Resource Manager's asynchronous
-   operations, the virtual machine operations among them, run on it; Cloud
-   SQL's operations, keyed by project, keep their own store and join it next.
+   Compute Engine operations, Cloud SQL's `sql#operation` records and Azure
+   Resource Manager's asynchronous operations, the virtual machine
+   operations among them, run on it.
 3. **Asymmetric cryptography in `sim/simkms`** — *landed* (high, low–medium).
    EC keys on P-256, P-384, P-521, secp256k1 and SM2 with their PKCS #8 and
    SubjectPublicKeyInfo forms; ECDSA in DER or JWS r || s with optional low-S;

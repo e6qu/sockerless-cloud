@@ -28,8 +28,8 @@ documents in its own template.
 
 ## Long-running operations in sim/lro
 
-Google Cloud's long-running and Compute Engine operations and Azure Resource
-Manager's asynchronous operations each kept their own running-to-done
+Google Cloud's long-running, Compute Engine and Cloud SQL operations and Azure
+Resource Manager's asynchronous operations each kept their own running-to-done
 bookkeeping, wake-ups and restart handling. `sim/lro` now holds it.
 
 - **The cloud keeps its record.** A tracker wraps a `sim.Store` of the
@@ -52,6 +52,9 @@ bookkeeping, wake-ups and restart handling. `sim/lro` now holds it.
   `OperationInterrupted`, and Google Cloud's operations resume from the
   resources whose state drives them. Trackers over several stores share one
   ended signal, so `WaitOperation` serves every Google Cloud operation store.
+- **A tracker announces its store key.** Cloud SQL keys an operation by
+  project and name, so the audit record of a Cloud SQL call waits on that key
+  rather than the operation's name before it writes the closing entry.
 
 ## Time-bounded deletions in sim/deadline
 
