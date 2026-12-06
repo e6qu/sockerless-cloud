@@ -26,6 +26,7 @@ Re-run `bash scripts/seed-surface-tables.sh` after adding new `HandleFunc` regis
 - [`aws-codebuild`](aws-codebuild.md)
 - [`aws-cognito_idp`](aws-cognito_idp.md)
 - [`aws-dynamodb`](aws-dynamodb.md)
+- [`aws-dynamodb_streams`](aws-dynamodb_streams.md)
 - [`aws-ec2`](aws-ec2.md)
 - [`aws-ecr`](aws-ecr.md)
 - [`aws-ecs`](aws-ecs.md)

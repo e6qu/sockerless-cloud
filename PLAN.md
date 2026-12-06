@@ -98,7 +98,8 @@ change:
    Cloud Run services, whose instances `sim/replicas` already scales by
    request concurrency, minimum and maximum instances and idle scale-in, and
    whose event triggers are Eventarc on `sim/eventbus`. Closed BUG-3602;
-   narrowed BUG-3603 to the sources whose services do not exist.
+   DynamoDB Streams joined Amazon SQS and Amazon Kinesis as a polled
+   source, closing BUG-3603.
 
 The same pull request landed M3 items 1, 2, 3, 4, 5, 7, 9 and 13 and most of M4 (marked
 below), and rebuilt the AWS, Google Cloud and Azure consoles on their real

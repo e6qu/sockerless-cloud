@@ -1144,6 +1144,7 @@ var awsEventSourceByTargetPrefix = []struct{ prefix, source string }{
 	{"ACMPrivateCA", "acm-pca.amazonaws.com"},
 	{"CodeBuild_", "codebuild.amazonaws.com"},
 	{"DynamoDB_", "dynamodb.amazonaws.com"},
+	{"DynamoDBStreams_", "dynamodbstreams.amazonaws.com"},
 	{"Firehose_", "firehose.amazonaws.com"},
 	{"GraniteServiceVersion", "monitoring.amazonaws.com"},
 	{"Kinesis_", "kinesis.amazonaws.com"},

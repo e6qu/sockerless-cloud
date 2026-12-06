@@ -23,10 +23,11 @@ provider "aws" {
   skip_requesting_account_id  = true
 
   endpoints {
-    iam     = var.endpoint
-    kinesis = var.endpoint
-    lambda  = var.endpoint
-    sts     = var.endpoint
+    dynamodb = var.endpoint
+    iam      = var.endpoint
+    kinesis  = var.endpoint
+    lambda   = var.endpoint
+    sts      = var.endpoint
   }
 }
 
@@ -52,6 +53,10 @@ resource "aws_iam_role_policy" "stream_reader" {
       Effect   = "Allow"
       Action   = ["kinesis:GetShardIterator", "kinesis:GetRecords", "kinesis:DescribeStream", "kinesis:ListShards", "kinesis:SubscribeToShard"]
       Resource = [aws_kinesis_stream.records.arn, "${aws_kinesis_stream.records.arn}/consumer/*"]
+      }, {
+      Effect   = "Allow"
+      Action   = ["dynamodb:DescribeStream", "dynamodb:GetShardIterator", "dynamodb:GetRecords", "dynamodb:ListStreams"]
+      Resource = aws_dynamodb_table.changes.stream_arn
     }]
   })
 }
@@ -125,6 +130,45 @@ resource "aws_lambda_event_source_mapping" "fan_out" {
   starting_position = "LATEST"
 
   depends_on = [aws_iam_role_policy.stream_reader]
+}
+
+# A third mapping reads a table's item modifications from its stream.
+resource "aws_dynamodb_table" "changes" {
+  name             = "tf-lambda-concurrency"
+  billing_mode     = "PAY_PER_REQUEST"
+  hash_key         = "pk"
+  stream_enabled   = true
+  stream_view_type = "NEW_AND_OLD_IMAGES"
+
+  attribute {
+    name = "pk"
+    type = "S"
+  }
+}
+
+resource "aws_lambda_event_source_mapping" "changes" {
+  function_name          = aws_lambda_function.counter.arn
+  event_source_arn       = aws_dynamodb_table.changes.stream_arn
+  starting_position      = "LATEST"
+  maximum_retry_attempts = 2
+
+  depends_on = [aws_iam_role_policy.stream_reader]
+}
+
+output "table_stream_arn" {
+  value = aws_dynamodb_table.changes.stream_arn
+}
+
+output "table_stream_label" {
+  value = aws_dynamodb_table.changes.stream_label
+}
+
+output "changes_mapping_source" {
+  value = aws_lambda_event_source_mapping.changes.event_source_arn
+}
+
+output "changes_mapping_state" {
+  value = aws_lambda_event_source_mapping.changes.state
 }
 
 output "consumer_arn" {

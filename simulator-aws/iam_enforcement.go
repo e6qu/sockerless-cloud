@@ -616,8 +616,14 @@ func iamActionForRequest(r *http.Request) (string, bool) {
 	// Amazon CloudWatch records monitoring.amazonaws.com as its CloudTrail
 	// event source, but its IAM service prefix is cloudwatch. CloudTrail source
 	// names and IAM namespaces are separate AWS contracts.
-	if service == "monitoring" {
+	switch service {
+	case "monitoring":
 		service = "cloudwatch"
+	case "dynamodbstreams":
+		// DynamoDB Streams records dynamodbstreams.amazonaws.com and
+		// authorizes its actions under dynamodb (dynamodb-streams.smithy.json.gz,
+		// the AWS Service Reference's dynamodb:GetRecords).
+		service = "dynamodb"
 	}
 	op := iamRequestWireOperation(r)
 	if service == "" || op == "" {
@@ -658,6 +664,12 @@ func iamResourceARNsForRequest(r *http.Request, action string) []string {
 	one := func(s string) []string { return []string{s} }
 	switch service {
 	case "dynamodb":
+		// A shard iterator leads with its stream's ARN.
+		if iterator := iamJSONBodyField(r, "ShardIterator"); iterator != "" {
+			if streamARN, _, ok := strings.Cut(iterator, "|"); ok && strings.HasPrefix(streamARN, "arn:") {
+				return one(streamARN)
+			}
+		}
 		// A transaction carries its tables per item, and the AWS Service Reference lists
 		// neither TransactWriteItems nor TransactGetItems, so the table-driven derivation
 		// never sees them. AWS authorizes every table a transaction touches; read them

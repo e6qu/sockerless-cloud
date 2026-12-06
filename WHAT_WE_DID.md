@@ -5,6 +5,35 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## DynamoDB Streams feeds AWS Lambda through its own API
+
+The simulator served no DynamoDB Streams API, so an AWS Lambda event source
+mapping over a table's stream was stored and never polled.
+
+- **A table's change capture is a `kvstore.ChangeLog`.** `PutItem`,
+  `UpdateItem`, `DeleteItem` and the Time to Live sweeper append a record
+  to the open stream's log, and a write that changes nothing appends none,
+  as `ddb-streams.md.gz` says. `ChangeLog.Trim` drops records past the
+  24-hour retention, and a disabled stream expires 24 hours after it
+  closed. Re-enabling a stream opens a new one with a new label.
+- **Iterators carry their position.** A shard iterator encodes the stream,
+  the shard, the position and its issue time, so `GetRecords` needs no
+  server-side cursor, and refuses an iterator older than 15 minutes with
+  `ExpiredIteratorException`.
+- **AWS Lambda reads a stream as a client does.** The poller calls
+  `GetShardIterator` and `GetRecords` as the function's execution role,
+  through the same engine (`lambda_stream_batch.go`) that reads Amazon
+  Kinesis shards: batching, retries, bisection, the on-failure destination
+  (`DDBStreamBatchInfo`), tumbling windows and the parallelization factor,
+  which keeps each item's records on one poller. Only the read and the
+  event shape differ per source.
+- **IAM and AWS CloudTrail name the stream's service.** The actions are
+  `dynamodb:*` on the stream ARN, which the authorizer reads from the
+  iterator for `GetRecords`; CloudTrail records the calls from
+  `dynamodbstreams.amazonaws.com`, `GetRecords` and `GetShardIterator` as
+  data events. BUG-4035 holds what no vendored page fixes, BUG-4036 and
+  BUG-4037 the DynamoDB features that still move no data.
+
 ## A crashed AWS Lambda runtime resets its execution environment
 
 A function that crashed or timed out during the Invoke phase lost its

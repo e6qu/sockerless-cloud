@@ -39,6 +39,7 @@ lives.
 | Amazon Cognito user pools | [`aws-cognito_idp`](SIM_SURFACE_TABLES/aws-cognito_idp.md) | [`aws-cognito_idp`](SIM_TEST_COVERAGE_MATRIX.md) |
 | AWS CodeBuild | [`aws-codebuild`](SIM_SURFACE_TABLES/aws-codebuild.md) | [`aws-codebuild`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon DynamoDB | [`aws-dynamodb`](SIM_SURFACE_TABLES/aws-dynamodb.md) | [`aws-dynamodb`](SIM_TEST_COVERAGE_MATRIX.md) |
+| Amazon DynamoDB Streams | [`aws-dynamodb_streams`](SIM_SURFACE_TABLES/aws-dynamodb_streams.md) | [`aws-dynamodb_streams`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon Elastic Compute Cloud (EC2) | [`aws-ec2`](SIM_SURFACE_TABLES/aws-ec2.md) | [`aws-ec2`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon Elastic Container Registry (ECR) | [`aws-ecr`](SIM_SURFACE_TABLES/aws-ecr.md) | [`aws-ecr`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon Elastic Container Service (ECS) | [`aws-ecs`](SIM_SURFACE_TABLES/aws-ecs.md) | [`aws-ecs`](SIM_TEST_COVERAGE_MATRIX.md) |

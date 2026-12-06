@@ -43,6 +43,11 @@ type DDBTable struct {
 	// VectorIndexes are the table's vector indexes, which DescribeTable
 	// reports and SearchVectors searches.
 	VectorIndexes []DDBVectorIndexDescription `json:"VectorIndexes,omitempty"`
+	// StreamSpecification is present while a stream is enabled; the latest
+	// stream's label and ARN stay after it is disabled.
+	StreamSpecification *DDBStreamSpecification `json:"StreamSpecification,omitempty"`
+	LatestStreamLabel   string                  `json:"LatestStreamLabel,omitempty"`
+	LatestStreamArn     string                  `json:"LatestStreamArn,omitempty"`
 }
 
 // Keep state DynamoDB exposes outside DescribeTable (TTL, point-in-time
@@ -242,6 +247,7 @@ func registerDynamoDB(r *AWSRouter, srv *sim.Server, startBackgroundEvaluators b
 	reg("DynamoDB_20120810.DescribeLimits", handleDDBDescribeLimits)
 	registerDDBPartiQL(r)
 	registerDynamoDBExtended(r, srv)
+	registerDynamoDBStreams(r, srv)
 }
 
 func handleDDBDescribeLimits(w http.ResponseWriter, r *http.Request) {
@@ -506,10 +512,15 @@ func handleDDBCreateTable(w http.ResponseWriter, r *http.Request) {
 			SSEType        string `json:"SSEType"`
 			KMSMasterKeyId string `json:"KMSMasterKeyId"`
 		} `json:"SSESpecification"`
-		Tags []SMTag `json:"Tags"`
+		Tags                []SMTag                 `json:"Tags"`
+		StreamSpecification *DDBStreamSpecification `json:"StreamSpecification"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	if msg := ddbValidateStreamSpecification(req.StreamSpecification); msg != "" {
+		AWSError(w, "ValidationException", msg, http.StatusBadRequest)
 		return
 	}
 	if req.TableName == "" {
@@ -641,6 +652,9 @@ func handleDDBCreateTable(w http.ResponseWriter, r *http.Request) {
 		}
 		table.VectorIndexes = append(table.VectorIndexes, idx)
 	}
+	if req.StreamSpecification != nil && req.StreamSpecification.StreamEnabled {
+		ddbOpenStream(&table, req.StreamSpecification.StreamViewType, time.Now())
+	}
 	ddbTables.Put(req.TableName, table)
 	// Store create-time tags; dropping them makes every plan re-add them.
 	ddbTableSettings.Put(req.TableName, DDBTableSettings{Tags: req.Tags})
@@ -709,6 +723,8 @@ func handleDDBUpdateTable(w http.ResponseWriter, r *http.Request) {
 
 		VectorIndexUpdates []map[string]any `json:"VectorIndexUpdates"`
 
+		StreamSpecification *DDBStreamSpecification `json:"StreamSpecification"`
+
 		GlobalSecondaryIndexUpdates []struct {
 			Create *DDBGlobalSecondaryIndex `json:"Create"`
 			Update *struct {
@@ -729,6 +745,25 @@ func handleDDBUpdateTable(w http.ResponseWriter, r *http.Request) {
 		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
 			"Requested resource not found: Table: %s not found", req.TableName)
 		return
+	}
+	if msg := ddbValidateStreamSpecification(req.StreamSpecification); msg != "" {
+		AWSError(w, "ValidationException", msg, http.StatusBadRequest)
+		return
+	}
+	// "You receive a ValidationException if you try to enable a stream on a
+	// table that already has a stream. You also receive a ValidationException
+	// if you try to disable a stream on a table that doesn't have a stream."
+	if spec := req.StreamSpecification; spec != nil {
+		switch {
+		case spec.StreamEnabled && ddbStreamEnabled(t):
+			AWSErrorf(w, "ValidationException", http.StatusBadRequest,
+				"Table already has an enabled stream: TableName: %s, StreamLabel: %s", t.TableName, t.LatestStreamLabel)
+			return
+		case !spec.StreamEnabled && !ddbStreamEnabled(t):
+			AWSErrorf(w, "ValidationException", http.StatusBadRequest,
+				"Table does not have an enabled stream: TableName: %s", t.TableName)
+			return
+		}
 	}
 	if len(req.VectorIndexUpdates) > 0 {
 		if err := ddbApplyVectorIndexUpdates(&t, req.VectorIndexUpdates); err != nil {
@@ -773,6 +808,15 @@ func handleDDBUpdateTable(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if spec := req.StreamSpecification; spec != nil {
+		now := time.Now()
+		if spec.StreamEnabled {
+			ddbOpenStream(&t, spec.StreamViewType, now)
+		} else {
+			ddbCloseStream(t.LatestStreamArn, now)
+			t.StreamSpecification = nil
+		}
+	}
 	ddbTables.Put(req.TableName, t)
 	if len(req.GlobalSecondaryIndexUpdates) > 0 {
 		func() {
@@ -798,6 +842,9 @@ func handleDDBDeleteTable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ddbTables.Delete(req.TableName)
+	if ddbStreamEnabled(t) {
+		ddbCloseStream(t.LatestStreamArn, time.Now())
+	}
 	ddbForgetBuckets(req.TableName)
 	ddbForgetUsage(req.TableName)
 	ddbTableSettings.Delete(req.TableName)

@@ -27,6 +27,7 @@ Legend:
 | `aws-cloudwatch` | direct | direct | direct | `simulator-aws/sdk-tests/cloudwatch_test.go`; `simulator-aws/cli-tests/cloudwatch_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-cognito_idp` | direct | direct | direct | `simulator-aws/sdk-tests/cognito_test.go`; `simulator-aws/cli-tests/cognito_test.go`; `simulator-aws/terraform-tests/cognito-user-pool/main.tf` |
 | `aws-dynamodb` | direct | direct | direct | `simulator-aws/sdk-tests/dynamodb_test.go`; `simulator-aws/cli-tests/dynamodb_test.go`; `simulator-aws/terraform-tests/main.tf` |
+| `aws-dynamodb_streams` | direct | direct | direct | `simulator-aws/sdk-tests/dynamodb_streams_test.go`; `simulator-aws/cli-tests/dynamodb_streams_test.go`; `simulator-aws/terraform-tests/lambda-concurrency/main.tf` |
 | `aws-ec2` | direct | direct | direct | `simulator-aws/sdk-tests/ec2_test.go`; `simulator-aws/cli-tests/ec2_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-ecr` | direct | direct | direct | `simulator-aws/sdk-tests/ecr_test.go`; `simulator-aws/cli-tests/ecr_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-ecs` | direct | direct | direct | `simulator-aws/sdk-tests/ecs_test.go`; `simulator-aws/sdk-tests/ecs_gateway_test.go`; `simulator-aws/cli-tests/ecs_test.go`; `simulator-aws/cli-tests/ecs_gateway_test.go`; `simulator-aws/terraform-tests/main.tf`; gateways have no Terraform resource in hashicorp/aws 6.69.1 (BUGS.md) |

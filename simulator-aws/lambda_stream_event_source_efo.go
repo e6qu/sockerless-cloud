@@ -87,23 +87,23 @@ type lambdaKinesisFrame struct {
 	err   error
 }
 
-// lambdaKinesisRead is what one poll reads of a slot's shard.
-type lambdaKinesisRead struct {
+// lambdaStreamRead is what one poll reads of a slot's shard.
+type lambdaStreamRead struct {
 	ctx       context.Context
 	actor     awsActor
 	mapping   LambdaEventSourceMapping
 	shardID   string
-	poller    lambdaKinesisPoller
-	start     lambdaKinesisStart
+	poller    lambdaStreamPoller
+	start     lambdaStreamStart
 	batchSize int
 	// window closes once the batching window ends, windowOver once the open
 	// tumbling window is over; either is nil when there is none.
 	window, windowOver <-chan time.Time
 }
 
-// lambdaKinesisStart is where a slot resumes reading: after its checkpoint,
+// lambdaStreamStart is where a slot resumes reading: after its checkpoint,
 // or at the mapping's starting position.
-type lambdaKinesisStart struct {
+type lambdaStreamStart struct {
 	kind      string
 	sequence  string
 	timestamp float64
@@ -112,7 +112,7 @@ type lambdaKinesisStart struct {
 // readConsumer subscribes to the shard through the mapping's consumer, as the
 // function's execution role, and gathers the slot's records the way the
 // iterator read does. drained reports a closed shard the slot read to its end.
-func (rd lambdaKinesisRead) readConsumer() (records []kinesisGetRecordsRecord, drained bool, outcome funcrt.Outcome) {
+func (rd lambdaStreamRead) readConsumer() (records []kinesisGetRecordsRecord, drained bool, outcome funcrt.Outcome) {
 	lock := lambdaKinesisSubscriptionLock(rd.mapping.UUID + "\x00" + rd.shardID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -143,7 +143,7 @@ func (rd lambdaKinesisRead) readConsumer() (records []kinesisGetRecordsRecord, d
 		_ = pipe.Close()
 	}()
 	frames := make(chan lambdaKinesisFrame)
-	go lambdaKinesisReadFrames(ctx, w, reader, frames)
+	go lambdaStreamReadFrames(ctx, w, reader, frames)
 	defer func() {
 		cancel()
 		_ = reader.Close()
@@ -171,11 +171,11 @@ reading:
 				if len(records) > 0 {
 					break reading
 				}
-				return nil, false, lambdaKinesisRefused(rd.ctx)
+				return nil, false, lambdaStreamRefused(rd.ctx)
 			}
 			start, end, found := lambdaKinesisShardHashRange(rd.mapping.EventSourceArn, rd.shardID)
 			if !found {
-				return nil, false, lambdaKinesisRefused(rd.ctx)
+				return nil, false, lambdaStreamRefused(rd.ctx)
 			}
 			event := lambdaKinesisDeaggregate(frame.event.Records, start, end)
 			mine := rd.poller.mine(event)
@@ -198,9 +198,9 @@ reading:
 	return records, false, funcrt.Polled
 }
 
-// lambdaKinesisReadFrames decodes the subscription's answer into frames until
+// lambdaStreamReadFrames decodes the subscription's answer into frames until
 // it ends: an error answer, an exception frame, or the stream's close.
-func lambdaKinesisReadFrames(ctx context.Context, w *lambdaStreamWriter, body io.Reader, frames chan<- lambdaKinesisFrame) {
+func lambdaStreamReadFrames(ctx context.Context, w *lambdaStreamWriter, body io.Reader, frames chan<- lambdaKinesisFrame) {
 	defer close(frames)
 	send := func(frame lambdaKinesisFrame) bool {
 		select {

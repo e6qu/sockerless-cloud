@@ -22,14 +22,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// kinesisEvent is the event AWS Lambda hands a function for a Kinesis batch.
-type kinesisEvent struct {
+// streamEvent is the event AWS Lambda hands a function for a batch of an
+// Amazon Kinesis data stream or an Amazon DynamoDB stream.
+type streamEvent struct {
 	Records []struct {
 		Kinesis struct {
 			Data           string `json:"data"`
 			SequenceNumber string `json:"sequenceNumber"`
 			PartitionKey   string `json:"partitionKey"`
 		} `json:"kinesis"`
+		DynamoDB     ddbStreamRecordBody `json:"dynamodb"`
+		EventName    string              `json:"eventName"`
+		UserIdentity *struct {
+			Type        string `json:"type"`
+			PrincipalID string `json:"principalId"`
+		} `json:"userIdentity"`
 		EventSource    string `json:"eventSource"`
 		EventSourceARN string `json:"eventSourceARN"`
 		EventID        string `json:"eventID"`
@@ -44,7 +51,7 @@ type kinesisEvent struct {
 	IsWindowTerminatedEarly bool            `json:"isWindowTerminatedEarly"`
 }
 
-func (e kinesisEvent) data(t *testing.T) []string {
+func (e streamEvent) data(t *testing.T) []string {
 	t.Helper()
 	var out []string
 	for _, record := range e.Records {
@@ -59,7 +66,7 @@ func (e kinesisEvent) data(t *testing.T) []string {
 // event to it and replies with what the test returns.
 type invocationCallback struct {
 	url    string
-	events chan kinesisEvent
+	events chan streamEvent
 	answer chan callbackAnswer
 }
 
@@ -73,10 +80,10 @@ func newInvocationCallback(t *testing.T) *invocationCallback {
 	t.Helper()
 	ln, err := net.Listen("tcp", "0.0.0.0:0")
 	require.NoError(t, err)
-	c := &invocationCallback{events: make(chan kinesisEvent), answer: make(chan callbackAnswer)}
+	c := &invocationCallback{events: make(chan streamEvent), answer: make(chan callbackAnswer)}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		var event kinesisEvent
+		var event streamEvent
 		if err := json.Unmarshal(body, &event); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -97,7 +104,7 @@ func newInvocationCallback(t *testing.T) *invocationCallback {
 }
 
 // next waits for the function's next event and answers it with status.
-func (c *invocationCallback) next(t *testing.T, status int) kinesisEvent {
+func (c *invocationCallback) next(t *testing.T, status int) streamEvent {
 	t.Helper()
 	event := c.receive(t)
 	c.reply(status)
@@ -106,14 +113,14 @@ func (c *invocationCallback) next(t *testing.T, status int) kinesisEvent {
 
 // receive waits for the function's next event and leaves it unanswered, the
 // invocation still running, until reply.
-func (c *invocationCallback) receive(t *testing.T) kinesisEvent {
+func (c *invocationCallback) receive(t *testing.T) streamEvent {
 	t.Helper()
 	select {
 	case event := <-c.events:
 		return event
 	case <-time.After(2 * time.Minute):
 		t.Fatal("the function never received the next batch")
-		return kinesisEvent{}
+		return streamEvent{}
 	}
 }
 

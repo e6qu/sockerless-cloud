@@ -84,9 +84,21 @@ func TestLambda_KinesisEventSourceMappingConsumer_CLI(t *testing.T) {
 // execution role allows actions; the function forwards each event it gets.
 func cliKinesisMappingFixture(t *testing.T, name string, actions ...string) (events chan []byte, streamARN string) {
 	t.Helper()
+	runCLI(t, awsCLI("kinesis", "create-stream", "--stream-name", name, "--shard-count", "1"))
+	t.Cleanup(func() { runCLI(t, awsCLI("kinesis", "delete-stream", "--stream-name", name)) })
+	runCLI(t, awsCLI("kinesis", "wait", "stream-exists", "--stream-name", name))
+	streamARN = strings.TrimSpace(runCLI(t, awsCLI("kinesis", "describe-stream-summary", "--stream-name", name,
+		"--query", "StreamDescriptionSummary.StreamARN", "--output", "text")))
+	return cliForwardingFunction(t, name, actions...), streamARN
+}
+
+// cliForwardingFunction creates a function whose execution role allows
+// actions and which forwards each event it gets to the returned channel.
+func cliForwardingFunction(t *testing.T, name string, actions ...string) chan []byte {
+	t.Helper()
 	ln, err := net.Listen("tcp", "0.0.0.0:0")
 	require.NoError(t, err)
-	events = make(chan []byte, 4)
+	events := make(chan []byte, 4)
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		events <- body
@@ -95,12 +107,6 @@ func cliKinesisMappingFixture(t *testing.T, name string, actions ...string) (eve
 	go func() { _ = server.Serve(ln) }()
 	t.Cleanup(func() { _ = server.Close() })
 	callbackURL := fmt.Sprintf("http://host.docker.internal:%d/invoke", ln.Addr().(*net.TCPAddr).Port)
-
-	runCLI(t, awsCLI("kinesis", "create-stream", "--stream-name", name, "--shard-count", "1"))
-	t.Cleanup(func() { runCLI(t, awsCLI("kinesis", "delete-stream", "--stream-name", name)) })
-	runCLI(t, awsCLI("kinesis", "wait", "stream-exists", "--stream-name", name))
-	streamARN = strings.TrimSpace(runCLI(t, awsCLI("kinesis", "describe-stream-summary", "--stream-name", name,
-		"--query", "StreamDescriptionSummary.StreamARN", "--output", "text")))
 
 	runCLI(t, awsCLI("lambda", "create-function",
 		"--function-name", name,
@@ -111,7 +117,7 @@ func cliKinesisMappingFixture(t *testing.T, name string, actions ...string) (eve
 		"--environment", "Variables={INVOCATION_CALLBACK_URL="+callbackURL+"}",
 	))
 	t.Cleanup(func() { runCLI(t, awsCLI("lambda", "delete-function", "--function-name", name)) })
-	return events, streamARN
+	return events
 }
 
 func cliPutKinesisRecords(t *testing.T, stream string, records ...string) {

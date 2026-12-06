@@ -217,6 +217,23 @@ func handleLambdaCreateEventSourceMapping(w http.ResponseWriter, r *http.Request
 		}
 	}
 
+	dynamoDB := lambdaDynamoDBStreamARN(req.EventSourceArn)
+	if dynamoDB {
+		if _, exists := ddbStreams.Get(req.EventSourceArn); !exists {
+			AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound,
+				"Event source does not exist: %s", req.EventSourceArn)
+			return
+		}
+		// "StartingPosition: TRIM_HORIZON or LATEST" (services-ddb-params.md.gz).
+		switch req.StartingPosition {
+		case "TRIM_HORIZON", "LATEST":
+		default:
+			AWSError(w, "InvalidParameterValueException",
+				"StartingPosition must be TRIM_HORIZON or LATEST for an Amazon DynamoDB Streams event source", http.StatusBadRequest)
+			return
+		}
+	}
+
 	uuid := sim.NewUUID()
 	state := "Enabled"
 	if req.Enabled != nil && !*req.Enabled {
@@ -241,7 +258,7 @@ func handleLambdaCreateEventSourceMapping(w http.ResponseWriter, r *http.Request
 		FilterCriteria:                 req.FilterCriteria,
 	}
 	req.apply(&esm)
-	if kinesis {
+	if kinesis || dynamoDB {
 		lambdaESMStreamDefaults(&esm)
 	}
 	if len(req.Tags) > 0 {
