@@ -5,6 +5,33 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Long-running operations in sim/lro
+
+Google Cloud's long-running and Compute Engine operations and Azure Resource
+Manager's asynchronous operations each kept their own running-to-done
+bookkeeping, wake-ups and restart handling. `sim/lro` now holds it.
+
+- **The cloud keeps its record.** A tracker wraps a `sim.Store` of the
+  cloud's own operation type, a google.longrunning `Operation`, a
+  `compute#operation` record or an `AsyncOperationStatus`, and a function
+  that says whether one still runs; the wire shapes stay where they were.
+- **Ending is once.** `Finish` applies a settle only while the operation
+  runs and announces the end to the waiters on its key, so a cancel and the
+  work it cancelled cannot both write an outcome; a settle may leave the
+  operation running to record progress, which wakes no one.
+- **Work runs on `sim/bg`.** `Run` records the running operation and settles
+  it with what its work returns; `Record` stores an operation its request
+  already finished.
+- **The caller bounds a wait.** `Await` returns once the operation ended or
+  the caller's context did; Compute Engine's two-minute `wait` and an Azure
+  resource-group delete waiting on a provider's operation set their own
+  limits.
+- **Restarts settle by cloud.** `Recover` hands each operation a previous
+  process left running to the cloud: Azure Resource Manager fails it with
+  `OperationInterrupted`, and Google Cloud's operations resume from the
+  resources whose state drives them. Trackers over several stores share one
+  ended signal, so `WaitOperation` serves every Google Cloud operation store.
+
 ## Time-bounded deletions in sim/deadline
 
 Azure Key Vault recorded a `scheduledPurgeDate` and never purged, an AWS KMS

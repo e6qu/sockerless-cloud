@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/lro"
 	"github.com/e6qu/sockerless-cloud/sim/netrules"
 )
 
@@ -128,16 +129,19 @@ type ComputeOperationRecord struct {
 // operation issued before a restart still resolves.
 var computeOpRegistry sim.Store[ComputeOperationRecord]
 
+func computeOps() *lro.Tracker[ComputeOperationRecord] {
+	return lro.New(computeOpRegistry, func(rec ComputeOperationRecord) bool { return rec.Status != "DONE" }, gcpOperationDone)
+}
+
 func recordComputeOp(rec ComputeOperationRecord) {
-	computeOpRegistry.Put(rec.Name, rec)
+	computeOps().Record(rec.Name, rec)
 }
 
 // computeOpFinish moves a running operation to DONE, with the error members
 // Compute Engine reports when err is non-nil: INTERNAL_ERROR, the type Compute
 // Engine gives an operation whose work did not complete.
 func computeOpFinish(name string, err error) {
-	defer gcpOperationDone.Announce(name)
-	computeOpRegistry.Update(name, func(rec *ComputeOperationRecord) {
+	computeOps().Finish(name, func(rec *ComputeOperationRecord) {
 		rec.Status = "DONE"
 		rec.Progress = 100
 		rec.EndTime = time.Now().UTC().Format(time.RFC3339)
@@ -216,30 +220,15 @@ const computeOperationWaitBudget = 2 * time.Minute
 // or the client goes away, then answers the operation's state.
 func computeWaitOperation(w http.ResponseWriter, r *http.Request, name string) {
 	sim.DeclareWait(r.Context(), computeOperationWaitBudget)
-	// Subscribe before reading, so a finish between the read and the wait still
-	// wakes it.
-	done := gcpOperationDone.Changed(name)
-	rec, ok := computeOpRegistry.Get(name)
-	if !ok {
-		gcpOperationDone.Announce(name)
-		GCPErrorf(w, http.StatusNotFound, "notFound", "operation %q not found", name)
+	ctx, cancel := context.WithTimeout(r.Context(), computeOperationWaitBudget)
+	defer cancel()
+	rec, ok := computeOps().Await(ctx, name)
+	if r.Context().Err() != nil {
 		return
 	}
-	if rec.Status == "DONE" {
-		gcpOperationDone.Announce(name)
-	} else {
-		budget := time.NewTimer(computeOperationWaitBudget)
-		defer budget.Stop()
-		select {
-		case <-r.Context().Done():
-			return
-		case <-done:
-		case <-budget.C:
-		}
-		if rec, ok = computeOpRegistry.Get(name); !ok {
-			GCPErrorf(w, http.StatusNotFound, "notFound", "operation %q not found", name)
-			return
-		}
+	if !ok {
+		GCPErrorf(w, http.StatusNotFound, "notFound", "operation %q not found", name)
+		return
 	}
 	sim.WriteJSON(w, http.StatusOK, computeOpJSON(rec))
 }

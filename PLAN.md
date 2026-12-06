@@ -100,7 +100,7 @@ change:
    whose event triggers are Eventarc on `sim/eventbus`. Closed BUG-3602;
    narrowed BUG-3603 to the sources whose services do not exist.
 
-The same pull request landed M3 items 1, 3, 4, 5 and 13 and most of M4 (marked
+The same pull request landed M3 items 1, 2, 3, 4, 5 and 13 and most of M4 (marked
 below), and rebuilt the AWS, Google Cloud and Azure consoles on their real
 consoles' patterns.
 
@@ -155,11 +155,13 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    `arm_lro.go` — as one `sim` primitive beside `Store.Generation`. Every
    one of them and the polling tickers over the simulators' own stores moved
    onto it; the Kudu log stream keeps Kudu's own watcher cadence.
-2. **Long-running operation tracker** (high, medium). Running → done with a
-   result or error, work on `sim/bg`, a done signal, `Await` bounded by the
-   caller, and restart recovery as a hook (Azure fails, Google Cloud
-   re-adopts). Unifies Google Cloud's `operations*.go` and Compute Engine's
-   zone operations with Azure's `arm_lro.go` and `compute_vm_lro.go`.
+2. **Long-running operation tracker** — *landed* as `sim/lro` (high,
+   medium). Running → done with a result or error, work on `sim/bg`, a done
+   signal, `Await` bounded by the caller, and restart recovery as a hook
+   (Azure fails, Google Cloud resumes). Google Cloud's long-running and
+   Compute Engine operations and Azure Resource Manager's asynchronous
+   operations, the virtual machine operations among them, run on it; Cloud
+   SQL's operations, keyed by project, keep their own store and join it next.
 3. **Asymmetric cryptography in `sim/simkms`** — *landed* (high, low–medium).
    EC keys on P-256, P-384, P-521, secp256k1 and SM2 with their PKCS #8 and
    SubjectPublicKeyInfo forms; ECDSA in DER or JWS r || s with optional low-S;

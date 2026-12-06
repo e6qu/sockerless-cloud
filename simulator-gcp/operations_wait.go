@@ -10,6 +10,7 @@ import (
 	"time"
 
 	sim "github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/lro"
 	"github.com/e6qu/sockerless-cloud/sim/signals"
 )
 
@@ -25,14 +26,10 @@ func gcpFinishOperation(name string, settle func(*Operation)) {
 	if crOperations == nil {
 		return
 	}
-	crOperations.Update(name, func(op *Operation) {
-		if op.Done {
-			return
-		}
+	lro.New(crOperations, func(op Operation) bool { return !op.Done }, gcpOperationDone).Finish(name, func(op *Operation) {
 		settle(op)
 		op.Done = true
 	})
-	gcpOperationDone.Announce(name)
 }
 
 // gcpAwaitOperation implements google.longrunning.Operations.WaitOperation: it

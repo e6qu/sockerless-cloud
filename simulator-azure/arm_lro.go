@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
-	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/lro"
 	"github.com/e6qu/sockerless-cloud/sim/signals"
 )
 
@@ -40,32 +40,30 @@ type AsyncOperationError struct {
 }
 
 var (
-	azureAsyncOps sim.Store[AsyncOperationStatus]
-	// azureAsyncOpChanges announces an operation's ID on every write of it.
+	azureAsyncOps *lro.Tracker[AsyncOperationStatus]
+	// azureAsyncOpChanges announces an operation's ID when it ends.
 	azureAsyncOpChanges = signals.New[string]()
 )
 
+func azureAsyncOperationRunning(op AsyncOperationStatus) bool { return op.Status == "InProgress" }
+
+func newAzureAsyncOperations(store sim.Store[AsyncOperationStatus]) *lro.Tracker[AsyncOperationStatus] {
+	return lro.New(store, azureAsyncOperationRunning, azureAsyncOpChanges)
+}
+
 func registerAzureAsyncOperations(srv *sim.Server) {
-	azureAsyncOps = sim.Announcing(sim.MakeStore[AsyncOperationStatus](srv.DB(), "azure_async_ops"), azureAsyncOpChanges)
+	azureAsyncOps = newAzureAsyncOperations(sim.MakeStore[AsyncOperationStatus](srv.DB(), "azure_async_ops"))
 	// Operations complete in in-process goroutines, so a row still InProgress
 	// after a restart lost its goroutine. Azure Resource Manager fails an
 	// operation its backend lost rather than leaving pollers hanging; do the same.
-	for _, op := range azureAsyncOps.List() {
-		if op.Status != "InProgress" {
-			continue
+	azureAsyncOps.Recover(func(_ string, stale *AsyncOperationStatus) {
+		stale.Status = "Failed"
+		stale.EndTime = time.Now().UTC().Format(time.RFC3339Nano)
+		stale.Error = &AsyncOperationError{
+			Code:    "OperationInterrupted",
+			Message: "The operation was interrupted by a service restart before it completed and cannot be resumed. Retry the request.",
 		}
-		azureAsyncOps.Update(op.Name, func(stale *AsyncOperationStatus) {
-			if stale.Status != "InProgress" {
-				return
-			}
-			stale.Status = "Failed"
-			stale.EndTime = time.Now().UTC().Format(time.RFC3339Nano)
-			stale.Error = &AsyncOperationError{
-				Code:    "OperationInterrupted",
-				Message: "The operation was interrupted by a service restart before it completed and cannot be resumed. Retry the request.",
-			}
-		})
-	}
+	})
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/{provider}/locations/{location}/operationStatuses/{opId}", handleAzureOperationStatuses)
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/{provider}/locations/{location}/operationResults/{opId}", handleAzureOperationResults)
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.Compute/locations/{location}/operations/{opId}", handleComputeOperation)
@@ -126,7 +124,7 @@ func issueAzureAsyncOperationResult(complete func() (json.RawMessage, *AsyncOper
 		result, opErr = complete()
 	}
 	settleAzureAsyncOperation(&op, result, opErr)
-	azureAsyncOps.Put(opID, op)
+	azureAsyncOps.Record(opID, op)
 	return opID
 }
 
@@ -142,16 +140,9 @@ func startAzureAsyncOperationOutcome(work func() *AsyncOperationError) string {
 // issueAzureAsyncOperationResult.
 func startAzureAsyncOperationResult(work func() (json.RawMessage, *AsyncOperationError)) string {
 	opID := sim.NewUUID()
-	azureAsyncOps.Put(opID, AsyncOperationStatus{
-		Name:      opID,
-		Status:    "InProgress",
-		StartTime: time.Now().UTC().Format(time.RFC3339Nano),
-	})
-	bg.Go(func() {
+	azureAsyncOps.Run(opID, azureRunningAsyncOperation(opID), func() func(*AsyncOperationStatus) {
 		result, opErr := work()
-		azureAsyncOps.Update(opID, func(op *AsyncOperationStatus) {
-			settleAzureAsyncOperation(op, result, opErr)
-		})
+		return func(op *AsyncOperationStatus) { settleAzureAsyncOperation(op, result, opErr) }
 	})
 	return opID
 }
@@ -159,10 +150,18 @@ func startAzureAsyncOperationResult(work func() (json.RawMessage, *AsyncOperatio
 // azureAwaitAsyncOperation returns once operation opID is no longer
 // InProgress, or is not one of azureAsyncOps' operations, or ctx ends.
 func azureAwaitAsyncOperation(ctx context.Context, opID string) error {
-	return azureAsyncOpChanges.Await(ctx, opID, func() bool {
-		op, ok := azureAsyncOps.Get(opID)
-		return !ok || op.Status != "InProgress"
-	})
+	if op, ok := azureAsyncOps.Await(ctx, opID); ok && azureAsyncOperationRunning(op) {
+		return ctx.Err()
+	}
+	return nil
+}
+
+func azureRunningAsyncOperation(opID string) AsyncOperationStatus {
+	return AsyncOperationStatus{
+		Name:      opID,
+		Status:    "InProgress",
+		StartTime: time.Now().UTC().Format(time.RFC3339Nano),
+	}
 }
 
 func settleAzureAsyncOperation(op *AsyncOperationStatus, result json.RawMessage, opErr *AsyncOperationError) {

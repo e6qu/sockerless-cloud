@@ -74,11 +74,7 @@ func eventGridNeedsValidation(es EventGridEventSubscription, prior *EventGridEve
 
 func startEventGridValidation(r *http.Request, es EventGridEventSubscription) string {
 	opID := sim.NewUUID()
-	azureAsyncOps.Put(opID, AsyncOperationStatus{
-		Name:      opID,
-		Status:    "InProgress",
-		StartTime: time.Now().UTC().Format(time.RFC3339Nano),
-	})
+	azureAsyncOps.Record(opID, azureRunningAsyncOperation(opID))
 	code := sim.NewUUID()
 	token := sim.NewUUID()
 	query := url.Values{"id": {code}, "t": {time.Now().UTC().Format(time.RFC3339Nano)}, "apiVersion": {r.URL.Query().Get("api-version")}, "token": {token}}
@@ -218,7 +214,7 @@ func eventGridSucceedValidation(subscriptionID, opID string) {
 	eventGridSubscriptions.Update(subscriptionID, func(sub *EventGridEventSubscription) {
 		sub.Properties["provisioningState"] = "Succeeded"
 	})
-	azureAsyncOps.Update(opID, func(op *AsyncOperationStatus) {
+	azureAsyncOps.Finish(opID, func(op *AsyncOperationStatus) {
 		settleAzureAsyncOperation(op, nil, nil)
 	})
 }
@@ -227,7 +223,7 @@ func eventGridFailValidation(subscriptionID, opID, message string) {
 	eventGridSubscriptions.Update(subscriptionID, func(sub *EventGridEventSubscription) {
 		sub.Properties["provisioningState"] = "Failed"
 	})
-	azureAsyncOps.Update(opID, func(op *AsyncOperationStatus) {
+	azureAsyncOps.Finish(opID, func(op *AsyncOperationStatus) {
 		settleAzureAsyncOperation(op, nil, &AsyncOperationError{Code: "Url validation", Message: message})
 	})
 }

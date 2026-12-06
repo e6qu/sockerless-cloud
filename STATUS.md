@@ -91,7 +91,7 @@ Shared mechanisms, one package each:
 | Runs and functions | `jobrun` (executions of N tasks with parallelism, retries, timeouts, cancellation and restart recovery), `funcrt` (execution-environment pools, concurrency limits, provisioned environments and event-source pollers) |
 | Storage and data | `blobstore`, `sparse`, `kvstore`, `listq` (offset, key and multi-column pages, filters, ordering), `logstore`, `dbengine` with `pgwire` and `mysqlwire` |
 | Identity and keys | `simjwt`, `oidcfed`, `simkms`, registry authentication (`ociauth.go`) |
-| Plumbing | `bg` (counted background work), `deadline` (persisted due times settled on one re-armed timer), `archive`, `Server.Call` (in-process calls through the whole request chain), `Wildcard` (the one `*` pattern matcher) |
+| Plumbing | `bg` (counted background work), `deadline` (persisted due times settled on one re-armed timer), `lro` (long-running operations: run, finish once, await, recover after a restart), `archive`, `Server.Call` (in-process calls through the whole request chain), `Wildcard` (the one `*` pattern matcher) |
 
 ## Services on the shared libraries
 
@@ -158,6 +158,10 @@ Shared mechanisms, one package each:
   destroys a version at its `destroyTime`; Azure Storage deletes a
   soft-deleted blob, snapshot, container or file share when the retention
   period in force at its deletion ends, and reports the days left.
+- **`lro`**: Google Cloud's long-running and Compute Engine operations and
+  Azure Resource Manager's asynchronous operations end once, wake their
+  waiters, and settle after a restart as each cloud does: Azure fails an
+  operation its process lost, Google Cloud resumes from the resource.
 
 ## What the simulators serve
 

@@ -46,8 +46,9 @@
   tag-set helpers; placement for the sites BUG-3609 names; clearing the 39
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
-- **M3: the next shared libraries in ranked order** — the long-running
-  operation tracker, then the build runner. Serve the Recycle Bin on
+- **M3: the next shared libraries in ranked order** — the build runner,
+  then the simulated certificate authority; move Cloud SQL's operations onto
+  `sim/lro`. Serve the Recycle Bin on
   `sim/deadline` (BUG-4005) and the soft-delete details BUG-4006 to BUG-4008
   list.
 - **Key services.** Serve Managed HSM symmetric key operations (BUG-3999),
