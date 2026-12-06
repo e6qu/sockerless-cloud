@@ -805,6 +805,9 @@ func blobRandomKeyMaterial() string {
 func blobTouch(b *BlobObject) {
 	b.LastModified = blobNowHTTP()
 	b.ETag = blobETagFor(b.LastModified + sim.NewUUID())
+	if b.BlobType == "BlockBlob" && blobAccessTracked(b.Account) {
+		b.LastAccessTime = b.LastModified
+	}
 }
 
 // List Blobs entry shape
@@ -841,6 +844,7 @@ type blobListProperties struct {
 	AccessTierChangeTime    string `xml:"AccessTierChangeTime,omitempty"`
 	ExpiresOn               string `xml:"Expiry-Time,omitempty"`
 	Sealed                  *bool  `xml:"Sealed,omitempty"`
+	LastAccessTime          string `xml:"LastAccessTime,omitempty"`
 	LegalHold               *bool  `xml:"LegalHold,omitempty"`
 	ImmutabilityPolicyUntil string `xml:"ImmutabilityPolicyUntilDate,omitempty"`
 	ImmutabilityPolicyMode  string `xml:"ImmutabilityPolicyMode,omitempty"`
@@ -897,6 +901,7 @@ func blobListEntryFor(b BlobObject, include map[string]bool) blobListEntry {
 			AccessTier:              b.AccessTier,
 			AccessTierChangeTime:    b.AccessTierChangeTime,
 			ExpiresOn:               b.ExpiresOn,
+			LastAccessTime:          b.LastAccessTime,
 			ImmutabilityPolicyUntil: b.ImmutabilityPolicyExpiry,
 			ImmutabilityPolicyMode:  strings.ToLower(b.ImmutabilityPolicyMode),
 		},

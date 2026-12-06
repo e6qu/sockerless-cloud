@@ -47,11 +47,10 @@
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
 - **M3: the next shared libraries in ranked order** — the build runner,
-  then registry ingest and the token service. Serve lifecycle management
-  policies over blobs,
-  snapshots and versions (BUG-4014) and account-level version-level
+  then registry ingest and the token service. Serve the archive tier's read
+  refusal and rehydration (BUG-4019) and account-level version-level
   immutability (BUG-4015); capture the immutable storage refusals BUG-4016
-  lists.
+  and the lifecycle management facts BUG-4018 list.
 - **Key services.** Serve Managed HSM symmetric key operations (BUG-3999),
   the `aws-cn` partition for SM2 (BUG-3997), real multi-Region KMS replicas
   (BUG-4001); capture the refusals BUG-3998 and BUG-4009 list.

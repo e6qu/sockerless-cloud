@@ -108,6 +108,15 @@ type BlobObject struct {
 	AccessTierChangeTime string
 	ExpiresOn            string
 
+	// LastAccessTime is when the blob was last read or written while its
+	// account tracked access time.
+	LastAccessTime string `json:"lastAccessTime,omitempty"`
+	// AutoTierToHot marks a blob a lifecycle rule with
+	// enableAutoTierToHotFromCool moved to the cool tier; the next read moves
+	// it back to hot, no more than once in 30 days (AutoTieredToHot).
+	AutoTierToHot   bool   `json:"autoTierToHot,omitempty"`
+	AutoTieredToHot string `json:"autoTieredToHot,omitempty"`
+
 	SequenceNumber      int64
 	CommittedBlockCount int32
 	Sealed              bool
@@ -1923,6 +1932,7 @@ func handleGetBlob(w http.ResponseWriter, r *http.Request, account, container, b
 	if !ok {
 		return // azureStorageReadRange has written the error.
 	}
+	blobRecordRead(b)
 	writeBlobHeaders(w, b)
 	azureStorageServeRead(w, r, body, b.Size, start, end, partial)
 }
@@ -2025,42 +2035,43 @@ func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container
 		}
 	}
 
-	days, soft := blobSoftDeleteDays(account)
-	removeOne := func(b BlobObject) (permanent bool) {
-		if soft {
-			b.Deleted = true
-			b.DeletedTime = blobNowHTTP()
-			b.RetentionDays = days
-			b.Lease = BlobLease{}
-			putBlobObject(b)
-			blobScheduleExpiry(b)
-			return false
-		}
-		deleteBlobRecord(b)
-		if b.isCurrent() {
-			blobDeleteBlocks(b)
-		}
-		return true
-	}
-
 	if existing.isCurrent() {
 		for _, s := range snapshots {
-			removeOne(s)
+			blobDiscardRecord(s)
 		}
 		if deleteSnapshots == "only" {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
 	}
-	permanent := false
-	if existing.isCurrent() && blobVersioningEnabled(account) {
-		blobRetireCurrentVersion(existing)
-		blobDeleteBlocks(existing)
-	} else {
-		permanent = removeOne(existing)
-	}
-	w.Header().Set("x-ms-delete-type-permanent", strconv.FormatBool(permanent))
+	w.Header().Set("x-ms-delete-type-permanent", strconv.FormatBool(blobDiscardRecord(existing)))
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// blobDiscardRecord deletes one record as Delete Blob does: a versioned
+// account's current version becomes a previous version, and anything else is
+// soft-deleted under the account's delete retention policy or removed. It
+// reports whether the delete was permanent.
+func blobDiscardRecord(b BlobObject) bool {
+	if b.isCurrent() && blobVersioningEnabled(b.Account) {
+		blobRetireCurrentVersion(b)
+		blobDeleteBlocks(b)
+		return false
+	}
+	if days, soft := blobSoftDeleteDays(b.Account); soft {
+		b.Deleted = true
+		b.DeletedTime = blobNowHTTP()
+		b.RetentionDays = days
+		b.Lease = BlobLease{}
+		putBlobObject(b)
+		blobScheduleExpiry(b)
+		return false
+	}
+	deleteBlobRecord(b)
+	if b.isCurrent() {
+		blobDeleteBlocks(b)
+	}
+	return true
 }
 
 // blobDeleteBlocks deletes the blocks staged and committed under a blob.
@@ -2126,6 +2137,9 @@ func writeBlobHeaders(w http.ResponseWriter, b BlobObject) {
 	}
 	if b.AccessTierChangeTime != "" {
 		w.Header().Set("x-ms-access-tier-change-time", b.AccessTierChangeTime)
+	}
+	if b.LastAccessTime != "" {
+		w.Header().Set("x-ms-last-access-time", b.LastAccessTime)
 	}
 	if b.ExpiresOn != "" {
 		w.Header().Set("x-ms-expiry-time", b.ExpiresOn)

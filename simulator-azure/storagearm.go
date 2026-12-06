@@ -127,14 +127,11 @@ func registerStorageAccounts(srv *sim.Server) {
 	srv.HandleFunc("POST "+acct+"/failover", handleStorageFailover)
 	srv.HandleFunc("POST "+acct+"/revokeUserDelegationKeys", handleStorageRevokeUserDelegationKeys)
 
-	srv.HandleFunc("PUT "+acct+"/managementPolicies/{managementPolicyName}",
-		storageChildPut(managementPolicies, "managementPolicies", "Microsoft.Storage/storageAccounts/managementPolicies", "managementPolicyName", func(p map[string]any) {
-			p["lastModifiedTime"] = storageNow()
-		}))
+	registerStorageLifecycle(srv, managementPolicies)
+	srv.HandleFunc("PUT "+acct+"/managementPolicies/{managementPolicyName}", handleStorageManagementPolicyPut)
 	srv.HandleFunc("GET "+acct+"/managementPolicies/{managementPolicyName}",
 		storageChildGet(managementPolicies, "managementPolicies", "managementPolicyName"))
-	srv.HandleFunc("DELETE "+acct+"/managementPolicies/{managementPolicyName}",
-		storageChildDelete(managementPolicies, "managementPolicies", "managementPolicyName"))
+	srv.HandleFunc("DELETE "+acct+"/managementPolicies/{managementPolicyName}", handleStorageManagementPolicyDelete)
 
 	srv.HandleFunc("PUT "+acct+"/inventoryPolicies/{blobInventoryPolicyName}",
 		storageChildPut(inventoryPolicies, "inventoryPolicies", "Microsoft.Storage/storageAccounts/inventoryPolicies", "blobInventoryPolicyName", func(p map[string]any) {

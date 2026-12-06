@@ -109,6 +109,7 @@ func registerStorageServiceProperties(srv *sim.Server, armBase string, storageAc
 			blobSetCors(account, rules)
 		}
 		delete(props, "cors")
+		blobSetAccessTracking(account, props)
 		blobServiceProps.Put(acctID, props)
 		sim.WriteJSON(w, http.StatusOK,
 			blobServiceResponse(resourceID, blobServiceARMProps(account, props)))

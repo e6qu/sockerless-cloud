@@ -160,7 +160,9 @@ Shared mechanisms, one package each:
   retention period in force at its deletion ends, and reports the days left;
   the Recycle Bin deletes a retained Amazon EBS snapshot, volume or AMI when
   the longest matching rule's retention period ends, and ends a rule's unlock
-  delay.
+  delay; Azure Storage runs each lifecycle management policy daily, tiering
+  and deleting blobs, previous versions and snapshots whose conditions have
+  passed, with last access time tracked on reads and writes.
 - **`lro`**: Google Cloud's long-running, Compute Engine and Cloud SQL
   operations and Azure Resource Manager's asynchronous operations end once, wake their
   waiters, and settle after a restart as each cloud does: Azure fails an

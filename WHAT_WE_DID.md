@@ -5,6 +5,34 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Azure Storage lifecycle management policies run
+
+`managementPolicies/default` was stored and read back, and no rule ever
+acted. Each policy runs on `sim/deadline`, once a day.
+
+- **The schedule takes both ends of the documented bound.** The overview
+  gives a written policy up to 24 hours before its first run and calls later
+  runs periodic; the simulator runs 24 hours after each write and daily after
+  each run, and a policy whose rules are all disabled has no run.
+- **A run is the data plane's own operations.** It deletes through the
+  function Delete Blob uses (versioning, soft delete and permanent delete
+  alike), skips what an immutability protection or a lease keeps, deletes a
+  current version only once its previous versions and snapshots are gone, and
+  tiers only block blobs.
+- **The cheapest due action wins.** Of all matching rules' due actions on an
+  object, delete beats archive, archive beats cold, cold beats cool.
+- **Each object reads its own clock.** A current version reads its last
+  modification, creation or last access; a previous version the time it was
+  written, which its version ID records; a snapshot its timestamp.
+- **Access time tracking is the blob service's.** Turning on
+  `lastAccessTimeTrackingPolicy` records when it was enabled, which a
+  never-read blob's access condition reads; writes and the first read in a day
+  set `LastAccessTime`, and a read returns a blob that a rule with
+  `enableAutoTierToHotFromCool` cooled to hot, no more than once in 30 days.
+- **Day-edge assertions sit a day away.** A run falls whole days after the
+  policy was written and the objects date from the same second, so a test
+  asserting an N-day condition checks days N−1 and N+1, never day N.
+
 ## The Recycle Bin keeps what EC2 deletes
 
 Amazon EC2's `ListSnapshotsInRecycleBin` and the restore operations answered

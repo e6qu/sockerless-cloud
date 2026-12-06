@@ -85,15 +85,41 @@ resource "azurerm_storage_account" "main" {
   account_replication_type = "LRS"
 
   # The Blob service enforces its CORS rules on a browser's cross-origin
-  # requests, and keeps every overwritten blob as a previous version.
+  # requests, keeps every overwritten blob as a previous version, and tracks
+  # each blob's last access for the lifecycle policy below.
   blob_properties {
-    versioning_enabled = true
+    versioning_enabled       = true
+    last_access_time_enabled = true
     cors_rule {
       allowed_origins    = ["https://console.example.com"]
       allowed_methods    = ["GET", "PUT"]
       allowed_headers    = ["x-ms-*"]
       exposed_headers    = ["x-ms-request-id"]
       max_age_in_seconds = 600
+    }
+  }
+}
+
+# The policy runs daily: it cools what nobody read for 30 days, returning it
+# to hot on its next read, and deletes old previous versions.
+resource "azurerm_storage_management_policy" "main" {
+  storage_account_id = azurerm_storage_account.main.id
+
+  rule {
+    name    = "cool-idle"
+    enabled = true
+    filters {
+      prefix_match = ["versioned/"]
+      blob_types   = ["blockBlob"]
+    }
+    actions {
+      base_blob {
+        tier_to_cool_after_days_since_last_access_time_greater_than = 30
+        auto_tier_to_hot_from_cool_enabled                          = true
+      }
+      version {
+        delete_after_days_since_creation = 90
+      }
     }
   }
 }
@@ -1612,6 +1638,14 @@ output "storage_account_id" {
 
 output "storage_account_versioning_enabled" {
   value = tostring(azurerm_storage_account.main.blob_properties[0].versioning_enabled)
+}
+
+output "storage_management_policy_rule" {
+  value = azurerm_storage_management_policy.main.rule[0].name
+}
+
+output "storage_account_last_access_time_enabled" {
+  value = tostring(azurerm_storage_account.main.blob_properties[0].last_access_time_enabled)
 }
 
 output "storage_account_versioned_listing_sas" {
