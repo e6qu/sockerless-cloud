@@ -160,6 +160,7 @@ func registerStorageDataPlane(srv *sim.Server) {
 	registerQueuesDataPlaneStores(srv)
 	startStorageDeletions(srv)
 	startStorageLifecycle()
+	startBlobRehydration()
 
 	srv.WrapHandler(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

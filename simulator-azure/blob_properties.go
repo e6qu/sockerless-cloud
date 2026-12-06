@@ -87,6 +87,10 @@ func handleSetBlobTier(w http.ResponseWriter, r *http.Request, account, containe
 	if !blobLeaseAccessOK(w, r, b.Lease, "blob") {
 		return
 	}
+	if b.AccessTier == "Archive" && b.BlobType == "BlockBlob" {
+		blobSetArchivedTier(w, r, b, tier)
+		return
+	}
 	b.AccessTier = tier
 	b.AccessTierInferred = false
 	b.AccessTierChangeTime = blobNowHTTP()
@@ -354,7 +358,7 @@ func blobForPropertyWrite(w http.ResponseWriter, r *http.Request, account, conta
 			"The specified blob does not exist.", http.StatusNotFound)
 		return BlobObject{}, false
 	}
-	if !blobWriteAllowed(w, r, b, true, blobstore.Modify, op) {
+	if !blobWriteAllowed(w, r, b, true, blobstore.Modify, op) || blobArchived(w, b) {
 		return BlobObject{}, false
 	}
 	return b, true

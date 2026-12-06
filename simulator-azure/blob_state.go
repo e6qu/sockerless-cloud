@@ -842,6 +842,8 @@ type blobListProperties struct {
 	AccessTier              string `xml:"AccessTier,omitempty"`
 	AccessTierInferred      *bool  `xml:"AccessTierInferred,omitempty"`
 	AccessTierChangeTime    string `xml:"AccessTierChangeTime,omitempty"`
+	ArchiveStatus           string `xml:"ArchiveStatus,omitempty"`
+	RehydratePriority       string `xml:"RehydratePriority,omitempty"`
 	ExpiresOn               string `xml:"Expiry-Time,omitempty"`
 	Sealed                  *bool  `xml:"Sealed,omitempty"`
 	LastAccessTime          string `xml:"LastAccessTime,omitempty"`
@@ -902,6 +904,8 @@ func blobListEntryFor(b BlobObject, include map[string]bool) blobListEntry {
 			AccessTierChangeTime:    b.AccessTierChangeTime,
 			ExpiresOn:               b.ExpiresOn,
 			LastAccessTime:          b.LastAccessTime,
+			ArchiveStatus:           b.ArchiveStatus,
+			RehydratePriority:       b.RehydratePriority,
 			ImmutabilityPolicyUntil: b.ImmutabilityPolicyExpiry,
 			ImmutabilityPolicyMode:  strings.ToLower(b.ImmutabilityPolicyMode),
 		},

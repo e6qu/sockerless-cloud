@@ -82,6 +82,7 @@ func blobAsPreviousVersion(b *BlobObject) {
 	}
 	b.PreviousVersion = true
 	b.Lease = BlobLease{}
+	b.ArchiveStatus, b.RehydratePriority = "", ""
 }
 
 // blobVersionWrite readies a write that replaces the blob's current version.

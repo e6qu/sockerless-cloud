@@ -136,6 +136,21 @@ resource "azurerm_storage_blob" "versioned" {
   source_content       = "written by terraform"
 }
 
+resource "azurerm_storage_container" "archive" {
+  name               = "archive"
+  storage_account_id = azurerm_storage_account.main.id
+}
+
+# An archived blob is offline; the provider reads its properties, never its
+# contents.
+resource "azurerm_storage_blob" "archived" {
+  name                 = "ledger.csv"
+  storage_container_id = azurerm_storage_container.archive.id
+  type                 = "Block"
+  source_content       = "2026,closed"
+  access_tier          = "Archive"
+}
+
 resource "azurerm_storage_container" "worm" {
   name               = "worm"
   storage_account_id = azurerm_storage_account.main.id
@@ -1638,6 +1653,10 @@ output "storage_account_id" {
 
 output "storage_account_versioning_enabled" {
   value = tostring(azurerm_storage_account.main.blob_properties[0].versioning_enabled)
+}
+
+output "storage_blob_archived_tier" {
+  value = azurerm_storage_blob.archived.access_tier
 }
 
 output "storage_management_policy_rule" {

@@ -387,7 +387,8 @@ func storageLifecycleTier(acct StorageAccount, b BlobObject, action storageLifec
 	if action == storageLifecycleArchive && acct.Sku != nil && strings.Contains(acct.Sku.Name, "ZRS") {
 		return
 	}
-	if b.AccessTier == tier {
+	// A policy rehydrates nothing: an archived blob stays archived.
+	if b.AccessTier == tier || b.AccessTier == "Archive" {
 		return
 	}
 	blobObjects.Update(blobObjectKeyOf(b), func(cur *BlobObject) {

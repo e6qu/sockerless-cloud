@@ -35,7 +35,7 @@ func handleCreateBlobSnapshot(w http.ResponseWriter, r *http.Request, account, c
 	if !blobLeaseAccessOK(w, r, base.Lease, "blob") {
 		return
 	}
-	if blobWormRefuses(w, base, blobWormProperties) {
+	if blobWormRefuses(w, base, blobWormProperties) || blobArchived(w, base) {
 		return
 	}
 

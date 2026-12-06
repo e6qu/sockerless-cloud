@@ -89,6 +89,7 @@ func TestTerraformApplyDestroy(t *testing.T) {
 	require.Equal(t, "true", outputs.must(t, "storage_account_versioning_enabled"))
 	require.Equal(t, "true", outputs.must(t, "storage_account_last_access_time_enabled"))
 	require.Equal(t, "cool-idle", outputs.must(t, "storage_management_policy_rule"))
+	require.Equal(t, "Archive", outputs.must(t, "storage_blob_archived_tier"))
 	assertBlobListedAsCurrentVersion(t, blobEndpoint, outputs.must(t, "storage_account_versioned_listing_sas"))
 	assertContainerHasImmutabilityPolicy(t, blobEndpoint, outputs.must(t, "storage_account_versioned_listing_sas"))
 

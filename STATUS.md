@@ -162,7 +162,9 @@ Shared mechanisms, one package each:
   the longest matching rule's retention period ends, and ends a rule's unlock
   delay; Azure Storage runs each lifecycle management policy daily, tiering
   and deleting blobs, previous versions and snapshots whose conditions have
-  passed, with last access time tracked on reads and writes.
+  passed, with last access time tracked on reads and writes; an archived blob
+  refuses reads and modification and comes back online when its rehydration,
+  by Set Blob Tier or by a copy, reaches its priority's bound.
 - **`lro`**: Google Cloud's long-running, Compute Engine and Cloud SQL
   operations and Azure Resource Manager's asynchronous operations end once, wake their
   waiters, and settle after a restart as each cloud does: Azure fails an

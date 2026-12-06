@@ -116,6 +116,10 @@ type BlobObject struct {
 	// it back to hot, no more than once in 30 days (AutoTieredToHot).
 	AutoTierToHot   bool   `json:"autoTierToHot,omitempty"`
 	AutoTieredToHot string `json:"autoTieredToHot,omitempty"`
+	// ArchiveStatus is rehydrate-pending-to-<tier> while an archived blob
+	// rehydrates, at RehydratePriority.
+	ArchiveStatus     string `json:"archiveStatus,omitempty"`
+	RehydratePriority string `json:"rehydratePriority,omitempty"`
 
 	SequenceNumber      int64
 	CommittedBlockCount int32
@@ -380,6 +384,7 @@ func registerBlobDataPlane(srv *sim.Server) {
 	blobServicePropsStore = sim.MakeStore[BlobServiceConfig](srv.DB(), "blob_dataplane_service_properties")
 	blobDelegationKeys = sim.MakeStore[BlobUserDelegationKey](srv.DB(), "blob_user_delegation_keys")
 	blobOpenBodies(srv)
+	registerBlobRehydration(srv)
 
 	// Rebuild the secondary indexes from any persisted store contents so a
 	// restart with a SQLite-backed store starts consistent.
@@ -1532,6 +1537,10 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 		dst.AccessTierInferred = false
 		dst.AccessTierChangeTime = completion
 	}
+	if source.AccessTier == "Archive" && !blobCopyArchivedSource(w, r, source, &dst, sync) {
+		blobReleaseBody(dst.Body)
+		return
+	}
 	blobTouch(&dst)
 	versionID, err := blobKeepOverwrittenState(account, container, blob, dst.BlobType)
 	if err != nil {
@@ -1546,7 +1555,7 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 	w.Header().Set("ETag", dst.ETag)
 	w.Header().Set("Last-Modified", dst.LastModified)
 	w.Header().Set("x-ms-copy-id", copyID)
-	w.Header().Set("x-ms-copy-status", "success")
+	w.Header().Set("x-ms-copy-status", dst.CopyStatus)
 	// Copy Blob From URL is the synchronous spelling: it carries
 	// x-ms-requires-sync and answers with the copied content's CRC64, and with
 	// its MD5 when the request stated the source's.
@@ -1919,6 +1928,9 @@ func handleGetBlob(w http.ResponseWriter, r *http.Request, account, container, b
 			"The specified blob does not exist.", http.StatusNotFound)
 		return
 	}
+	if blobArchived(w, b) {
+		return
+	}
 	b, body, err := blobOpen(b)
 	if err != nil {
 		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
@@ -2140,6 +2152,10 @@ func writeBlobHeaders(w http.ResponseWriter, b BlobObject) {
 	}
 	if b.LastAccessTime != "" {
 		w.Header().Set("x-ms-last-access-time", b.LastAccessTime)
+	}
+	if b.ArchiveStatus != "" {
+		w.Header().Set("x-ms-archive-status", b.ArchiveStatus)
+		w.Header().Set("x-ms-rehydrate-priority", b.RehydratePriority)
 	}
 	if b.ExpiresOn != "" {
 		w.Header().Set("x-ms-expiry-time", b.ExpiresOn)

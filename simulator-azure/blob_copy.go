@@ -64,6 +64,7 @@ func handleAbortCopyBlob(w http.ResponseWriter, r *http.Request, account, contai
 	b.CopyStatus = "aborted"
 	b.CopyStatusDescription = "The copy operation was aborted by the client."
 	putBlobObject(b)
+	blobRehydrations.Cancel(blobObjectKeyOf(b))
 	w.WriteHeader(http.StatusNoContent)
 }
 

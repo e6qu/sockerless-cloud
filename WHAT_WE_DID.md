@@ -5,6 +5,28 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Archived blobs are offline until they rehydrate
+
+Set Blob Tier to `Archive` changed a label: the blob still read, copied and
+took metadata like any other. An archived blob refuses Get Blob and every
+modification outside the access tiers page's list with `BlobArchived`, and
+comes back only through a rehydration on `sim/deadline`.
+
+- **The tier stays `Archive` until the rehydration ends.** Set Blob Tier to
+  an online tier answers 202, reports `x-ms-archive-status`
+  `rehydrate-pending-to-<tier>` and `x-ms-rehydrate-priority`, and refuses
+  another tier with `BlobBeingRehydrated`, as the Set Blob Tier reference's
+  table lays out. Repeating the same tier with `High` raises the priority;
+  nothing lowers it.
+- **Each priority ends at its documented bound.** Standard ends 15 hours on,
+  high one hour on.
+- **A copy rehydrates into a new blob.** Copying an archived blob to an
+  online tier creates the destination archived with a pending copy, and both
+  complete together; the source stays archived.
+- **A version or overwrite ends a rehydration.** A deleted current version
+  becomes an archived previous version with no pending status, and an
+  overwritten blob no longer awaits its rehydration's end.
+
 ## Azure Storage lifecycle management policies run
 
 `managementPolicies/default` was stored and read back, and no rule ever
