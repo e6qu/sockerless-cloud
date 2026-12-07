@@ -2304,6 +2304,25 @@ a secret version change the stored secret inside one store update, so two
 concurrent sets keep both versions. Key Vault secret versions carry no labels
 and no retention limit, so they have nothing to take from `sim/secretver`.
 
+A Key Vault certificate comes with an addressable key and secret of its name,
+whose versions share the certificate version's ID and are marked `managed`.
+Creating a certificate generates the key its policy's `key_props` describe
+and, for the `Self` issuer, signs the certificate its `x509_props` describe:
+subject, subject alternative names, key usage, extended key usage and
+validity. The certificate's `nbf` and `exp` are the X.509 validity. The
+managed secret serves the certificate as a base64 PFX or a PEM bundle, with
+the private key only when the policy makes it exportable; the managed key
+serves the operations its key usage maps to. An Unknown issuer leaves the
+operation in progress with a real PKCS #10 request from the pending key, and
+a merge takes only a certificate over that key. An import takes a PFX or a
+PEM bundle with its private key. A certificate refuses a name a key or
+secret of its own holds with 409 Conflict, the managed key and secret refuse
+every write, they mirror the certificate's `enabled`, a deleted certificate
+takes them out of sight until it is recovered, and a backup carries them. It
+had discarded the key it generated, answered a placeholder request and
+stored an imported PFX's bytes as the certificate. Creating or importing a
+key adds a version beside the key's others; it had replaced them.
+
 A Go client's REST transport sends a proto enum as its number, and the cloud
 answers the name to it as to gcloud. Cloud Build's `BuildOptions` decode
 every enum to its name as they are read, so the build reads back

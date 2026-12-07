@@ -27,6 +27,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	pkcs12 "software.sslmate.com/src/go-pkcs12"
 )
 
 // kvVaultURL returns the data-plane URL the Azure KV SDK clients
@@ -365,21 +366,21 @@ func TestKeyVault_SDK_Certificates_ChallengeRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, versionPage.Value)
 
-	certDER := testCertificateDER(t, "imported-cert")
 	imported, err := client.ImportCertificate(ctx, "imported-cert",
 		azcertificates.ImportCertificateParameters{
-			Base64EncodedCertificate: stringPtr(base64.StdEncoding.EncodeToString(certDER)),
+			Base64EncodedCertificate: stringPtr(testCertificatePFX(t, "imported-cert")),
 			CertificatePolicy:        selfSignedCertPolicy(),
 		}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, imported.ID)
 	assertCertificateRecoveryAttrs(t, imported.Attributes)
 
-	_, err = client.CreateCertificate(ctx, "merged-cert",
+	pending, err := client.CreateCertificate(ctx, "merged-cert",
 		azcertificates.CreateCertificateParameters{CertificatePolicy: unknownIssuerCertPolicy()}, nil)
 	require.NoError(t, err)
+	assert.Equal(t, "inProgress", *pending.Status)
 	merged, err := client.MergeCertificate(ctx, "merged-cert",
-		azcertificates.MergeCertificateParameters{X509Certificates: [][]byte{testCertificateDER(t, "merged-cert")}}, nil)
+		azcertificates.MergeCertificateParameters{X509Certificates: [][]byte{signCertificateRequest(t, pending.CSR)}}, nil)
 	require.NoError(t, err)
 	require.NotNil(t, merged.ID)
 	assertCertificateRecoveryAttrs(t, merged.Attributes)
@@ -497,7 +498,9 @@ func unknownIssuerCertPolicy() *azcertificates.CertificatePolicy {
 	return p
 }
 
-func testCertificateDER(t *testing.T, commonName string) []byte {
+// testCertificatePFX is a base64 PFX holding a self-signed certificate for
+// commonName and its private key, the form ImportCertificate takes.
+func testCertificatePFX(t *testing.T, commonName string) string {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -513,6 +516,43 @@ func testCertificateDER(t *testing.T, commonName string) []byte {
 		DNSNames:     []string{commonName},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	pfx, err := pkcs12.Modern.Encode(key, leaf, nil, "")
+	require.NoError(t, err)
+	return base64.StdEncoding.EncodeToString(pfx)
+}
+
+// signCertificateRequest signs a pending certificate's PKCS #10 request with
+// a throwaway authority, as the certificate authority a merge stands for.
+func signCertificateRequest(t *testing.T, csrDER []byte) []byte {
+	t.Helper()
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	require.NoError(t, err)
+	require.NoError(t, csr.CheckSignature(), "the pending key signs its request")
+	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	ca := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "merge test authority"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(48 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	require.NoError(t, err)
+	leaf := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      csr.Subject,
+		DNSNames:     csr.DNSNames,
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, ca, csr.PublicKey, caKey)
 	require.NoError(t, err)
 	return der
 }

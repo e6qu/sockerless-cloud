@@ -2,11 +2,9 @@ package main
 
 import (
 	"crypto/ecdsa"
-	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -16,7 +14,6 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
-	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 // KeyVaultCertificate is a certificate at /certificates/{name}.
@@ -122,9 +119,16 @@ type kvCertStored struct {
 	Name             string           `json:"name"`
 	Versions         []kvCertVersion  `json:"versions,omitempty"`
 	PendingOperation *kvCertOperation `json:"pendingOperation,omitempty"`
-	DeletedAt        int64            `json:"deletedAt,omitempty"`
-	ScheduledPurgeAt int64            `json:"scheduledPurgeAt,omitempty"`
-	RecoveryID       string           `json:"recoveryId,omitempty"`
+	// PendingKeyPEM is the key pair a pending operation's request carries,
+	// until a merge completes the version it signs.
+	PendingKeyPEM string `json:"pendingKeyPem,omitempty"`
+	// ParkedKey and ParkedSecret hold a deleted certificate's managed key and
+	// secret until it is recovered or purged.
+	ParkedKey        *kvKeyStored    `json:"parkedKey,omitempty"`
+	ParkedSecret     *kvSecretStored `json:"parkedSecret,omitempty"`
+	DeletedAt        int64           `json:"deletedAt,omitempty"`
+	ScheduledPurgeAt int64           `json:"scheduledPurgeAt,omitempty"`
+	RecoveryID       string          `json:"recoveryId,omitempty"`
 	KeyVaultCertificate
 }
 
@@ -333,49 +337,101 @@ func handleKVCreateCertificate(w http.ResponseWriter, r *http.Request, vault, na
 			"Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	if rec, exists := keyVaultCertificates.Get(keyVaultCertKey(vault, name)); exists && rec.isDeleted() {
-		AzureErrorf(w, "Conflict", http.StatusConflict,
-			"Certificate %q is currently in a deleted state and must be purged or recovered before re-creating.", name)
+	rec, exists := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
+	if kvCertificateNameRefused(w, vault, name, rec, exists) {
 		return
 	}
-	version := sim.NewUUID()
-	id := buildKVURL(r, vault, "certificates", name, version)
-	keyID := buildKVURL(r, vault, "keys", name, version)
-	secretID := buildKVURL(r, vault, "secrets", name, version)
-	now := time.Now().Unix()
-	certDER, thumbprint, err := makeSelfSignedCertificateDER(name)
+	policy := body.Policy
+	if policy == nil {
+		policy = rec.Policy
+	}
+	if policy == nil {
+		AzureError(w, "BadParameter", "A policy is required to create the first version of a certificate.", http.StatusBadRequest)
+		return
+	}
+	key, keyErr := kvCertKeyForPolicy(policy)
+	if keyErr != nil {
+		keyErr.write(w)
+		return
+	}
+	tmpl, err := kvCertTemplate(name, policy, time.Now())
 	if err != nil {
-		AzureError(w, "InternalServerError", err.Error(), http.StatusInternalServerError)
+		AzureError(w, "BadParameter", err.Error(), http.StatusBadRequest)
 		return
 	}
-	c := KeyVaultCertificate{
-		ID:                id,
-		KeyID:             keyID,
-		SecretID:          secretID,
-		CER:               certDER,
-		ContentType:       certificateContentType(body.Policy),
-		PreserveCertOrder: body.PreserveCertOrder,
-		X509Thumbprint:    thumbprint,
-		Policy:            body.Policy,
-		Attributes:        KeyVaultAttrs{Enabled: true, Created: now, Updated: now},
-		Tags:              body.Tags,
+	if kvCertIssuerName(policy) == "Self" {
+		leaf, err := kvSelfSignCertificate(tmpl, key.signer)
+		if err != nil {
+			AzureError(w, "BadParameter", "The certificate could not be signed: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		c, err := kvIssueCertificateVersion(r, vault, name, key, []*x509.Certificate{leaf}, policy,
+			kvEnabledOf(body.Attributes), body.Tags, body.PreserveCertOrder)
+		if err != nil {
+			AzureError(w, "InternalServerError", err.Error(), http.StatusInternalServerError)
+			return
+		}
+		op := certificateOperation(r, vault, name, c.ID, policy, "completed", nil)
+		putKVCertificate(vault, name, c, &op)
+		w.Header().Set("Location", op.ID)
+		sim.WriteJSON(w, http.StatusAccepted, op)
+		return
 	}
-	body.Attributes.apply(&c.Attributes)
-	op := certificateOperation(r, vault, name, c.ID, body.Policy, "completed")
-	keyVaultCertificates.Put(keyVaultCertKey(vault, name), kvCertStored{
-		Vault:               vault,
-		Name:                name,
-		Versions:            []kvCertVersion{{Version: version, KeyVaultCertificate: c}},
-		PendingOperation:    &op,
-		KeyVaultCertificate: c,
+	csr, err := kvCertificateSigningRequest(tmpl, key.signer)
+	if err != nil {
+		AzureError(w, "BadParameter", "The certificate signing request could not be built: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	op := certificateOperation(r, vault, name, "", policy, "inProgress", csr)
+	stored := *policy
+	keyVaultCertificates.Upsert(keyVaultCertKey(vault, name), func(rec *kvCertStored) {
+		rec.Vault, rec.Name = vault, name
+		rec.PendingOperation = &op
+		rec.PendingKeyPEM = key.privateKeyPEM
+		rec.Policy = &stored
+		if body.Tags != nil {
+			rec.Tags = body.Tags
+		}
 	})
 	w.Header().Set("Location", op.ID)
 	sim.WriteJSON(w, http.StatusAccepted, op)
 }
 
+// kvCertificateNameRefused refuses a certificate write whose name a deleted
+// certificate, or a key or secret of its own, holds.
+func kvCertificateNameRefused(w http.ResponseWriter, vault, name string, rec kvCertStored, exists bool) bool {
+	if exists && rec.isDeleted() {
+		AzureErrorf(w, "Conflict", http.StatusConflict,
+			"Certificate %q is currently in a deleted state and must be purged or recovered before re-creating.", name)
+		return true
+	}
+	if kvCertNameTaken(vault, name) {
+		AzureErrorf(w, "Conflict", http.StatusConflict,
+			"The name %q is in use by a key or secret that the certificate does not manage.", name)
+		return true
+	}
+	return false
+}
+
+// kvCertIssuerName is the policy's issuer, Unknown when it names none.
+func kvCertIssuerName(policy *kvCertPolicy) string {
+	if policy == nil || policy.Issuer == nil || policy.Issuer.Name == "" {
+		return "Unknown"
+	}
+	return policy.Issuer.Name
+}
+
+func kvEnabledOf(attrs *kvAttrsPatch) *bool {
+	if attrs == nil {
+		return nil
+	}
+	return attrs.Enabled
+}
+
 func handleKVImportCertificate(w http.ResponseWriter, r *http.Request, vault, name string) {
 	var body struct {
 		Base64EncodedCertificate string            `json:"value"`
+		Password                 string            `json:"pwd,omitempty"`
 		Policy                   *kvCertPolicy     `json:"policy,omitempty"`
 		Attributes               *kvAttrsPatch     `json:"attributes,omitempty"`
 		PreserveCertOrder        *bool             `json:"preserveCertOrder,omitempty"`
@@ -385,20 +441,34 @@ func handleKVImportCertificate(w http.ResponseWriter, r *http.Request, vault, na
 		AzureError(w, "InvalidRequest", err.Error(), http.StatusBadRequest)
 		return
 	}
-	if rec, exists := keyVaultCertificates.Get(keyVaultCertKey(vault, name)); exists && rec.isDeleted() {
-		AzureErrorf(w, "Conflict", http.StatusConflict,
-			"Certificate %q is currently in a deleted state and must be purged or recovered before re-creating.", name)
+	rec, exists := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
+	if kvCertificateNameRefused(w, vault, name, rec, exists) {
 		return
 	}
-	certDER, err := base64.StdEncoding.DecodeString(body.Base64EncodedCertificate)
+	signer, chain, err := kvParseImportedCertificate(body.Base64EncodedCertificate, body.Password)
 	if err != nil {
-		certDER, err = base64.RawStdEncoding.DecodeString(body.Base64EncodedCertificate)
-	}
-	if err != nil {
-		AzureError(w, "BadParameter", "invalid certificate value: "+err.Error(), http.StatusBadRequest)
+		AzureError(w, "BadParameter", err.Error(), http.StatusBadRequest)
 		return
 	}
-	c := newKVCertificate(r, vault, name, certDER, body.Policy, body.Attributes, body.Tags, body.PreserveCertOrder)
+	if !kvSamePublicKey(signer.Public(), chain[0].PublicKey) {
+		AzureError(w, "BadParameter", "The private key does not match the certificate's public key.", http.StatusBadRequest)
+		return
+	}
+	key, err := kvCertKeyFromSigner(signer)
+	if err != nil {
+		AzureError(w, "BadParameter", err.Error(), http.StatusBadRequest)
+		return
+	}
+	policy := body.Policy
+	if policy == nil {
+		policy = rec.Policy
+	}
+	c, err := kvIssueCertificateVersion(r, vault, name, key, chain, policy,
+		kvEnabledOf(body.Attributes), body.Tags, body.PreserveCertOrder)
+	if err != nil {
+		AzureError(w, "InternalServerError", err.Error(), http.StatusInternalServerError)
+		return
+	}
 	putKVCertificate(vault, name, c, nil)
 	sim.WriteJSON(w, http.StatusOK, c.inVault(vault))
 }
@@ -417,22 +487,56 @@ func handleKVMergeCertificate(w http.ResponseWriter, r *http.Request, vault, nam
 		AzureError(w, "BadParameter", "x5c must contain at least one certificate", http.StatusBadRequest)
 		return
 	}
-	certDER, err := base64.StdEncoding.DecodeString(body.X509Certificates[0])
-	if err != nil {
-		certDER, err = base64.RawStdEncoding.DecodeString(body.X509Certificates[0])
-	}
-	if err != nil {
-		AzureError(w, "BadParameter", "invalid x5c certificate: "+err.Error(), http.StatusBadRequest)
+	rec, ok := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
+	if !ok || rec.isDeleted() || rec.PendingOperation == nil || rec.PendingKeyPEM == "" {
+		AzureErrorf(w, "CertificateOperationNotFound", http.StatusNotFound,
+			"Pending certificate %q was not found.", name)
 		return
 	}
-	policy := &kvCertPolicy{Issuer: &kvCertIssuer{Name: "Unknown"}}
-	if rec, ok := keyVaultCertificates.Get(keyVaultCertKey(vault, name)); ok {
-		if v, ok := rec.latest(); ok && v.Policy != nil {
-			policy = v.Policy
-		}
+	if kvCertNameTaken(vault, name) {
+		AzureErrorf(w, "Conflict", http.StatusConflict,
+			"The name %q is in use by a key or secret that the certificate does not manage.", name)
+		return
 	}
-	c := newKVCertificate(r, vault, name, certDER, policy, body.Attributes, body.Tags, nil)
-	putKVCertificate(vault, name, c, nil)
+	chain := make([]*x509.Certificate, 0, len(body.X509Certificates))
+	for _, raw := range body.X509Certificates {
+		der, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil {
+			der, err = base64.RawStdEncoding.DecodeString(raw)
+		}
+		if err != nil {
+			AzureError(w, "BadParameter", "invalid x5c certificate: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		c, err := x509.ParseCertificate(der)
+		if err != nil {
+			AzureError(w, "BadParameter", "invalid x5c certificate: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		chain = append(chain, c)
+	}
+	signer, err := kvSignerFromPEM(rec.PendingKeyPEM)
+	if err != nil {
+		AzureError(w, "InternalServerError", err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if !kvSamePublicKey(signer.Public(), chain[0].PublicKey) {
+		AzureError(w, "BadParameter", "The certificate's public key does not match the pending certificate's key.", http.StatusBadRequest)
+		return
+	}
+	key, err := kvCertKeyFromSigner(signer)
+	if err != nil {
+		AzureError(w, "InternalServerError", err.Error(), http.StatusInternalServerError)
+		return
+	}
+	c, err := kvIssueCertificateVersion(r, vault, name, key, chain, rec.Policy, kvEnabledOf(body.Attributes), body.Tags, nil)
+	if err != nil {
+		AzureError(w, "InternalServerError", err.Error(), http.StatusInternalServerError)
+		return
+	}
+	op := *rec.PendingOperation
+	op.Status, op.StatusDetails, op.Target = "completed", "Certificate operation completed.", c.ID
+	putKVCertificate(vault, name, c, &op)
 	sim.WriteJSON(w, http.StatusCreated, c.inVault(vault))
 }
 
@@ -452,34 +556,28 @@ func handleKVGetCertificate(w http.ResponseWriter, r *http.Request, vault, name,
 	sim.WriteJSON(w, http.StatusOK, v.inVault(vault))
 }
 
+// kvCertListItem is a CertificateItem; key orders the list.
+type kvCertListItem struct {
+	ID             string            `json:"id"`
+	Attributes     KeyVaultAttrs     `json:"attributes,omitempty"`
+	Tags           map[string]string `json:"tags,omitempty"`
+	X509Thumbprint string            `json:"x5t,omitempty"`
+	key            string
+}
+
 func handleKVListCertificates(w http.ResponseWriter, r *http.Request, vault string) {
-	type certItem struct {
-		ID             string            `json:"id"`
-		Attributes     KeyVaultAttrs     `json:"attributes,omitempty"`
-		Tags           map[string]string `json:"tags,omitempty"`
-		X509Thumbprint string            `json:"x5t,omitempty"`
-		name           string
-	}
 	all := keyVaultCertificatesIn(vault)
-	items := make([]certItem, 0, len(all))
+	items := make([]kvCertListItem, 0, len(all))
 	for _, c := range all {
 		if !c.isDeleted() {
 			v, ok := c.latest()
 			if !ok {
 				continue
 			}
-			items = append(items, certItem{ID: buildKVURL(r, vault, "certificates", c.Name, ""), Attributes: v.Attributes.inVault(vault), Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, name: c.Name})
+			items = append(items, kvCertListItem{ID: buildKVURL(r, vault, "certificates", c.Name, ""), Attributes: v.Attributes.inVault(vault), Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, key: c.Name})
 		}
 	}
-	page, next, pageOK := kvPage(w, r, items, func(c certItem) string { return c.name })
-	if !pageOK {
-		return
-	}
-	out := map[string]any{"value": page}
-	if next != "" {
-		out["nextLink"] = kvNextLink(r, next)
-	}
-	sim.WriteJSON(w, http.StatusOK, out)
+	kvWritePage(w, r, items, func(c kvCertListItem) string { return c.key })
 }
 
 func handleKVListCertificateVersions(w http.ResponseWriter, r *http.Request, vault, name string) {
@@ -489,32 +587,11 @@ func handleKVListCertificateVersions(w http.ResponseWriter, r *http.Request, vau
 			"A certificate with (name/id) %q was not found in this key vault.", name)
 		return
 	}
-	type certItem struct {
-		ID             string            `json:"id"`
-		Attributes     KeyVaultAttrs     `json:"attributes,omitempty"`
-		Tags           map[string]string `json:"tags,omitempty"`
-		X509Thumbprint string            `json:"x5t,omitempty"`
-		order          string
-	}
-	versions := rec.Versions
-	if len(versions) == 0 {
-		if v, ok := rec.latest(); ok {
-			versions = []kvCertVersion{v}
-		}
-	}
-	items := make([]certItem, 0, len(versions))
-	for i, v := range versions {
-		items = append(items, certItem{ID: v.ID, Attributes: v.Attributes.inVault(vault), Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, order: kvVersionOrder(v.Attributes.Created, i)})
-	}
-	page, next, pageOK := kvPage(w, r, items, func(c certItem) string { return c.order })
-	if !pageOK {
-		return
-	}
-	out := map[string]any{"value": page}
-	if next != "" {
-		out["nextLink"] = kvNextLink(r, next)
-	}
-	sim.WriteJSON(w, http.StatusOK, out)
+	items := kvVersionItems(rec.Versions, rec.latest, func(v kvCertVersion) int64 { return v.Attributes.Created },
+		func(v kvCertVersion, order string) kvCertListItem {
+			return kvCertListItem{ID: v.ID, Attributes: v.Attributes.inVault(vault), Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, key: order}
+		})
+	kvWritePage(w, r, items, func(c kvCertListItem) string { return c.key })
 }
 
 func handleKVUpdateCertificate(w http.ResponseWriter, r *http.Request, vault, name, version string) {
@@ -538,8 +615,11 @@ func handleKVUpdateCertificate(w http.ResponseWriter, r *http.Request, vault, na
 		}
 		updateCertificateFields(&v.KeyVaultCertificate, body.Attributes, body.Tags)
 		rec.Versions[i] = v
-		rec.KeyVaultCertificate = v.KeyVaultCertificate
+		if i == len(rec.Versions)-1 {
+			rec.KeyVaultCertificate = v.KeyVaultCertificate
+		}
 		keyVaultCertificates.Put(keyVaultCertKey(vault, name), rec)
+		kvMirrorCertificateAttributes(vault, name, v.Version, v.Attributes.Enabled)
 		sim.WriteJSON(w, http.StatusOK, v.inVault(vault))
 		return
 	}
@@ -597,6 +677,7 @@ func handleKVDeleteCertificateOperation(w http.ResponseWriter, r *http.Request, 
 	}
 	op := rec.PendingOperation
 	rec.PendingOperation = nil
+	rec.PendingKeyPEM = ""
 	keyVaultCertificates.Put(keyVaultCertKey(vault, name), rec)
 	sim.WriteJSON(w, http.StatusOK, op)
 }
@@ -612,6 +693,7 @@ func handleKVDeleteCertificate(w http.ResponseWriter, r *http.Request, vault, na
 	rec.DeletedAt = now
 	rec.ScheduledPurgeAt = kvScheduledPurgeAt(vault, now)
 	rec.RecoveryID = buildKVURL(r, vault, "deletedcertificates", name, "")
+	kvParkManagedObjects(&rec)
 	keyVaultCertificates.Put(keyVaultCertKey(vault, name), rec)
 	kvSchedulePurge(kvPurgeCertificate, keyVaultCertKey(vault, name), rec.ScheduledPurgeAt)
 	sim.WriteJSON(w, http.StatusOK, deletedCertificateBundle(rec))
@@ -670,6 +752,12 @@ func handleKVBackupCertificate(w http.ResponseWriter, r *http.Request, vault, na
 			"A certificate with (name/id) %q was not found in this key vault.", name)
 		return
 	}
+	if k, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name)); ok && kvKeyRecordManaged(k) {
+		rec.ParkedKey = &k
+	}
+	if s, ok := keyVaultData.Get(keyVaultSecretKey(vault, name)); ok && kvSecretRecordManaged(s) {
+		rec.ParkedSecret = &s
+	}
 	blob, err := json.Marshal(rec)
 	if err != nil {
 		AzureError(w, "InternalServerError", err.Error(), http.StatusInternalServerError)
@@ -698,7 +786,13 @@ func handleKVRestoreCertificate(w http.ResponseWriter, r *http.Request, vault st
 			"Certificate %q already exists in this key vault.", rec.Name)
 		return
 	}
+	if kvCertNameTaken(vault, rec.Name) {
+		AzureErrorf(w, "Conflict", http.StatusConflict,
+			"The name %q is in use by a key or secret that the certificate does not manage.", rec.Name)
+		return
+	}
 	rec.Vault = vault
+	kvRestoreManagedObjects(&rec)
 	keyVaultCertificates.Put(keyVaultCertKey(vault, rec.Name), rec)
 	if latest, ok := rec.latest(); ok {
 		sim.WriteJSON(w, http.StatusOK, latest.inVault(vault))
@@ -722,6 +816,7 @@ func handleKVRecoverDeletedCertificate(w http.ResponseWriter, r *http.Request, v
 	rec.DeletedAt = 0
 	rec.ScheduledPurgeAt = 0
 	rec.RecoveryID = ""
+	kvRestoreManagedObjects(&rec)
 	keyVaultCertificates.Put(key, rec)
 	kvCancelPurge(kvPurgeCertificate, key)
 	latest, ok := rec.latest()
@@ -1048,85 +1143,67 @@ func handleKVUpdateCertificatePolicy(w http.ResponseWriter, r *http.Request, vau
 	sim.WriteJSON(w, http.StatusOK, kvCertPolicyWire(r, vault, name, policy))
 }
 
-func makeSelfSignedCertificateDER(name string) ([]byte, string, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		return nil, "", err
-	}
-	tmpl := &x509.Certificate{
-		Subject:     pkix.Name{CommonName: name},
-		NotBefore:   time.Now().Add(-time.Hour),
-		NotAfter:    time.Now().Add(365 * 24 * time.Hour),
-		KeyUsage:    x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:    []string{name},
-	}
-	cert, err := simca.SelfSign(tmpl, key)
-	if err != nil {
-		return nil, "", err
-	}
-	sum := sha1.Sum(cert.DER)
-	return cert.DER, base64.RawURLEncoding.EncodeToString(sum[:]), nil
-}
-
 func certificateContentType(policy *kvCertPolicy) string {
 	if policy != nil && policy.SecretProps != nil && policy.SecretProps.ContentType != "" {
 		return policy.SecretProps.ContentType
 	}
-	return "application/x-pkcs12"
+	return kvContentTypePKCS12
 }
 
-func certificateOperation(r *http.Request, vault, name, target string, policy *kvCertPolicy, status string) kvCertOperation {
-	if status == "" {
-		status = "completed"
-	}
-	issuer := &kvCertIssuer{Name: "Self"}
-	if policy != nil && policy.Issuer != nil {
-		issuer = policy.Issuer
+func certificateOperation(r *http.Request, vault, name, target string, policy *kvCertPolicy, status string, csr []byte) kvCertOperation {
+	details := "Certificate operation completed."
+	if status == "inProgress" {
+		details = "Pending certificate created. Please Perform Merge to Complete the Request."
 	}
 	return kvCertOperation{
 		ID:                    buildKVURL(r, vault, "certificates", name, "pending"),
-		Issuer:                issuer,
-		CSR:                   []byte("sockerless-keyvault-csr-" + name),
+		Issuer:                &kvCertIssuer{Name: kvCertIssuerName(policy)},
+		CSR:                   csr,
 		CancellationRequested: false,
 		Status:                status,
-		StatusDetails:         "Certificate operation completed.",
+		StatusDetails:         details,
 		Target:                target,
 		RequestID:             sim.NewUUID(),
 	}
 }
 
-func newKVCertificate(r *http.Request, vault, name string, certDER []byte, policy *kvCertPolicy, attrs *kvAttrsPatch, tags map[string]string, preserve *bool) KeyVaultCertificate {
+// newKVCertificate is a certificate version over leaf, whose nbf and exp are
+// the X.509 certificate's validity.
+func newKVCertificate(r *http.Request, vault, name string, leaf *x509.Certificate, policy *kvCertPolicy, enabled *bool, tags map[string]string, preserve *bool) KeyVaultCertificate {
 	version := sim.NewUUID()
-	sum := sha1.Sum(certDER)
+	sum := sha1.Sum(leaf.Raw)
 	now := time.Now().Unix()
 	c := KeyVaultCertificate{
 		ID:                buildKVURL(r, vault, "certificates", name, version),
 		KeyID:             buildKVURL(r, vault, "keys", name, version),
 		SecretID:          buildKVURL(r, vault, "secrets", name, version),
-		CER:               certDER,
+		CER:               leaf.Raw,
 		ContentType:       certificateContentType(policy),
 		PreserveCertOrder: preserve,
 		X509Thumbprint:    base64.RawURLEncoding.EncodeToString(sum[:]),
 		Policy:            policy,
-		Attributes:        KeyVaultAttrs{Enabled: true, Created: now, Updated: now},
-		Tags:              tags,
+		Attributes: KeyVaultAttrs{Enabled: true, Created: now, Updated: now,
+			NotBefore: leaf.NotBefore.Unix(), Expires: leaf.NotAfter.Unix()},
+		Tags: tags,
 	}
-	attrs.apply(&c.Attributes)
+	if enabled != nil {
+		c.Attributes.Enabled = *enabled
+	}
 	return c
 }
 
 func putKVCertificate(vault, name string, cert KeyVaultCertificate, op *kvCertOperation) {
 	version := kvVersionFromID(cert.ID)
-	rec, _ := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
-	rec.Vault = vault
-	rec.Name = name
-	rec.Versions = append(rec.Versions, kvCertVersion{Version: version, KeyVaultCertificate: cert})
-	if op != nil {
-		rec.PendingOperation = op
-	}
-	rec.KeyVaultCertificate = cert
-	keyVaultCertificates.Put(keyVaultCertKey(vault, name), rec)
+	keyVaultCertificates.Upsert(keyVaultCertKey(vault, name), func(rec *kvCertStored) {
+		rec.Vault = vault
+		rec.Name = name
+		rec.Versions = append(rec.Versions, kvCertVersion{Version: version, KeyVaultCertificate: cert})
+		if op != nil {
+			rec.PendingOperation = op
+		}
+		rec.PendingKeyPEM = ""
+		rec.KeyVaultCertificate = cert
+	})
 }
 
 func updateCertificateFields(c *KeyVaultCertificate, attrs *kvAttrsPatch, tags map[string]string) {

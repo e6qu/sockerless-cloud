@@ -35,6 +35,10 @@ type kvSecretVersion struct {
 	Attributes  KeyVaultAttrs     `json:"attributes"`
 	Tags        map[string]string `json:"tags,omitempty"`
 	ContentType string            `json:"contentType,omitempty"`
+	// Managed marks the version of a certificate's addressable secret, whose
+	// KeyID names the certificate's key version.
+	Managed bool   `json:"managed,omitempty"`
+	KeyID   string `json:"kid,omitempty"`
 }
 
 // kvSecretStored is the persistence record for a Key Vault secret —
@@ -99,6 +103,8 @@ type kvSecretBundle struct {
 	Attributes  KeyVaultAttrs     `json:"attributes"`
 	Tags        map[string]string `json:"tags,omitempty"`
 	ContentType string            `json:"contentType,omitempty"`
+	KeyID       string            `json:"kid,omitempty"`
+	Managed     bool              `json:"managed,omitempty"`
 }
 
 func secretBundle(r *http.Request, vault, name string, v kvSecretVersion) kvSecretBundle {
@@ -108,6 +114,8 @@ func secretBundle(r *http.Request, vault, name string, v kvSecretVersion) kvSecr
 		Attributes:  v.Attributes.inVault(vault),
 		Tags:        v.Tags,
 		ContentType: v.ContentType,
+		KeyID:       v.KeyID,
+		Managed:     v.Managed,
 	}
 }
 
@@ -118,6 +126,7 @@ type kvSecretItem struct {
 	Attributes  KeyVaultAttrs     `json:"attributes"`
 	Tags        map[string]string `json:"tags,omitempty"`
 	ContentType string            `json:"contentType,omitempty"`
+	Managed     bool              `json:"managed,omitempty"`
 }
 
 // kvSecretListResult is the paged wrapper SDKs deserialise.
@@ -164,10 +173,19 @@ func handleKVSetSecret(w http.ResponseWriter, r *http.Request, vault, name strin
 		Tags:        body.Tags,
 		ContentType: body.ContentType,
 	}
-	deleted := false
+	if kvCertNameHeldByDeletedCertificate(vault, name) {
+		AzureErrorf(w, "Conflict", http.StatusConflict,
+			"The name %q belongs to a certificate in a deleted state.", name)
+		return
+	}
+	deleted, managed := false, false
 	keyVaultData.Upsert(keyVaultSecretKey(vault, name), func(rec *kvSecretStored) {
 		if rec.isDeleted() {
 			deleted = true
+			return
+		}
+		if kvSecretRecordManaged(*rec) {
+			managed = true
 			return
 		}
 		rec.Vault, rec.Name = vault, name
@@ -176,6 +194,10 @@ func handleKVSetSecret(w http.ResponseWriter, r *http.Request, vault, name strin
 	if deleted {
 		AzureErrorf(w, "Conflict", http.StatusConflict,
 			"Secret %q is currently in a deleted state and must be purged or recovered before re-creating.", name)
+		return
+	}
+	if managed {
+		kvManagedRefusal(w, "Secret", "set")
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, secretBundle(r, vault, name, newVersion))
@@ -238,6 +260,10 @@ func handleKVPatchSecret(w http.ResponseWriter, r *http.Request, vault, name, ve
 		secretFound  bool
 		versionFound bool
 	)
+	if rec, ok := keyVaultData.Get(keyVaultSecretKey(vault, name)); ok && !rec.isDeleted() && kvSecretRecordManaged(rec) {
+		kvManagedRefusal(w, "Secret", "update")
+		return
+	}
 	keyVaultData.Update(keyVaultSecretKey(vault, name), func(rec *kvSecretStored) {
 		if rec.isDeleted() {
 			return
@@ -281,6 +307,10 @@ func handleKVDeleteSecret(w http.ResponseWriter, r *http.Request, vault, name st
 			"A secret with (name/id) %q was not found in this key vault.", name)
 		return
 	}
+	if kvSecretRecordManaged(rec) {
+		kvManagedRefusal(w, "Secret", "delete")
+		return
+	}
 	now := time.Now().Unix()
 	rec.DeletedAt = now
 	rec.ScheduledPurgeAt = kvScheduledPurgeAt(vault, now)
@@ -321,6 +351,7 @@ func handleKVListSecrets(w http.ResponseWriter, r *http.Request, vault string) {
 			Attributes:  latest.Attributes.inVault(s.Vault),
 			Tags:        latest.Tags,
 			ContentType: latest.ContentType,
+			Managed:     latest.Managed,
 		})
 	}
 	out := kvSecretListResult{Value: page}
@@ -359,6 +390,7 @@ func handleKVListSecretVersions(w http.ResponseWriter, r *http.Request, vault, n
 			Attributes:  o.version.Attributes.inVault(vault),
 			Tags:        o.version.Tags,
 			ContentType: o.version.ContentType,
+			Managed:     o.version.Managed,
 		})
 	}
 	out := kvSecretListResult{Value: page}

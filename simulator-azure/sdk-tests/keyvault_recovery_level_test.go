@@ -1,7 +1,6 @@
 package azure_sdk_test
 
 import (
-	"encoding/base64"
 	"net/http"
 	"strings"
 	"testing"
@@ -60,8 +59,8 @@ func TestKeyVault_SDK_RecoveryAttributesFollowTheVault(t *testing.T) {
 	key, err := keys.CreateKey(ctx, "retained", azkeys.CreateKeyParameters{Kty: keyTypePtr(azkeys.KeyTypeRSA)}, nil)
 	require.NoError(t, err)
 	assertLevel(key.Attributes.RecoveryLevel, key.Attributes.RecoverableDays, "CustomizedRecoverable+Purgeable", 30)
-	cert, err := certs.ImportCertificate(ctx, "retained", azcertificates.ImportCertificateParameters{
-		Base64EncodedCertificate: stringPtr(base64.StdEncoding.EncodeToString(testCertificateDER(t, "retained.sockerless.local"))),
+	cert, err := certs.ImportCertificate(ctx, "retained-cert", azcertificates.ImportCertificateParameters{
+		Base64EncodedCertificate: stringPtr(testCertificatePFX(t, "retained.sockerless.local")),
 		CertificatePolicy:        selfSignedCertPolicy(),
 	}, nil)
 	require.NoError(t, err)
@@ -75,7 +74,7 @@ func TestKeyVault_SDK_RecoveryAttributesFollowTheVault(t *testing.T) {
 	gotKey, err := keys.GetKey(ctx, "retained", "", nil)
 	require.NoError(t, err)
 	assertLevel(gotKey.Attributes.RecoveryLevel, gotKey.Attributes.RecoverableDays, "CustomizedRecoverable", 30)
-	gotCert, err := certs.GetCertificate(ctx, "retained", "", nil)
+	gotCert, err := certs.GetCertificate(ctx, "retained-cert", "", nil)
 	require.NoError(t, err)
 	assertLevel(gotCert.Attributes.RecoveryLevel, gotCert.Attributes.RecoverableDays, "CustomizedRecoverable", 30)
 

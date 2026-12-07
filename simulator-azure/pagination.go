@@ -26,6 +26,34 @@ func kvPage[T any](w http.ResponseWriter, r *http.Request, items []T, key func(T
 	return azurePage(w, r, azureKeyAll(items, key), "maxresults", kvMaxResults, "BadParameter")
 }
 
+// kvWritePage answers one page of items as a Key Vault list result.
+func kvWritePage[T any](w http.ResponseWriter, r *http.Request, items []T, key func(T) string) {
+	page, next, pageOK := kvPage(w, r, items, key)
+	if !pageOK {
+		return
+	}
+	out := map[string]any{"value": page}
+	if next != "" {
+		out["nextLink"] = kvNextLink(r, next)
+	}
+	sim.WriteJSON(w, http.StatusOK, out)
+}
+
+// kvVersionItems lists a record's versions, or its latest alone for a record
+// that keeps a single version inline, each with its order in the list.
+func kvVersionItems[V, I any](versions []V, latest func() (V, bool), created func(V) int64, item func(V, string) I) []I {
+	if len(versions) == 0 {
+		if v, ok := latest(); ok {
+			versions = []V{v}
+		}
+	}
+	items := make([]I, 0, len(versions))
+	for i, v := range versions {
+		items = append(items, item(v, kvVersionOrder(created(v), i)))
+	}
+	return items
+}
+
 // Key Vault always emits https.
 func kvNextLink(r *http.Request, skipToken string) string {
 	q := r.URL.Query()

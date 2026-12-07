@@ -80,10 +80,11 @@ resource "azurerm_key_vault" "kv" {
 }
 
 resource "azurerm_key_vault_access_policy" "writer" {
-  key_vault_id       = azurerm_key_vault.kv.id
-  tenant_id          = data.azurerm_client_config.current.tenant_id
-  object_id          = data.azurerm_client_config.current.object_id
-  secret_permissions = ["Get", "List", "Set", "Delete", "Purge"]
+  key_vault_id            = azurerm_key_vault.kv.id
+  tenant_id               = data.azurerm_client_config.current.tenant_id
+  object_id               = data.azurerm_client_config.current.object_id
+  secret_permissions      = ["Get", "List", "Set", "Delete", "Purge"]
+  certificate_permissions = ["Get", "List", "Create", "Update", "Delete", "Purge"]
 }
 
 resource "azurerm_key_vault_access_policy" "app_service" {
@@ -285,4 +286,52 @@ output "access_policy_object_ids" {
 
 output "db_secret_window" {
   value = "${azurerm_key_vault_secret.db.not_before_date}/${azurerm_key_vault_secret.db.expiration_date}"
+}
+
+resource "azurerm_key_vault_certificate" "managed" {
+  name         = "managed-tls"
+  key_vault_id = azurerm_key_vault.kv.id
+
+  certificate_policy {
+    issuer_parameters {
+      name = "Self"
+    }
+
+    key_properties {
+      exportable = true
+      key_size   = 2048
+      key_type   = "RSA"
+      reuse_key  = false
+    }
+
+    secret_properties {
+      content_type = "application/x-pkcs12"
+    }
+
+    x509_certificate_properties {
+      subject            = "CN=managed.contoso.test"
+      validity_in_months = 12
+      key_usage          = ["digitalSignature", "keyEncipherment"]
+    }
+  }
+
+  depends_on = [azurerm_key_vault_access_policy.writer]
+}
+
+data "azurerm_key_vault_secret" "managed" {
+  name         = azurerm_key_vault_certificate.managed.name
+  key_vault_id = azurerm_key_vault.kv.id
+}
+
+output "managed_certificate_thumbprint" {
+  value = azurerm_key_vault_certificate.managed.thumbprint
+}
+
+output "managed_secret_pfx" {
+  value     = data.azurerm_key_vault_secret.managed.value
+  sensitive = true
+}
+
+output "managed_secret_content_type" {
+  value = data.azurerm_key_vault_secret.managed.content_type
 }
