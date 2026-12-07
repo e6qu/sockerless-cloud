@@ -197,6 +197,9 @@ func forwardToCloudRunContainer(w http.ResponseWriter, r *http.Request, address 
 		Header:        cloudRunForwardedHeader(r.Header),
 		RequestHeader: cloudRunRequestHeaders(r),
 		Timeout:       timeout,
+		// cloudrun-quotas.md.gz: the HTTP/1 response size limit spares a
+		// streamed or chunked response, which Cloud Run relays as it comes.
+		Stream: true,
 	}, lbplane.Answers{
 		Timeout: func(w http.ResponseWriter, _ error) {
 			cloudRunFrontEndError(w, http.StatusGatewayTimeout, "upstream request timeout")

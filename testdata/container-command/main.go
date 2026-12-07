@@ -75,7 +75,9 @@ func main() {
 	case "instance-http":
 		// An HTTP server that logs the host it serves as when it starts and
 		// answers every request with that host, holding a request for the
-		// milliseconds its hold query parameter names first.
+		// milliseconds its hold query parameter names first. hold=open sends
+		// the host and a newline at once and holds the request until the
+		// client hangs up, so a client knows the instance holds its request.
 		if len(os.Args) != 3 {
 			fmt.Fprintln(os.Stderr, "usage: container-command instance-http PORT")
 			os.Exit(2)
@@ -86,6 +88,12 @@ func main() {
 			os.Exit(1)
 		}
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("hold") == "open" {
+				_, _ = io.WriteString(w, hostname+"\n")
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+				return
+			}
 			if hold := r.URL.Query().Get("hold"); hold != "" {
 				ms, err := strconv.Atoi(hold)
 				if err != nil || ms < 0 {

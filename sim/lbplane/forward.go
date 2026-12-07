@@ -81,6 +81,10 @@ type Upstream struct {
 	// Decline, when set, may refuse the target's answer by status; Forward then
 	// discards it and returns ErrDeclined.
 	Decline func(status int) bool
+	// Stream relays each piece of the target's answer to the client as it
+	// arrives, as a front end that streams responses does, rather than as the
+	// client's connection buffers it.
+	Stream bool
 	// Admit, when set, decides whether the flow may reach the target at all —
 	// what the target's security group, network security group or firewall
 	// allows from the load balancer. Forward returns its error, wrapped in
@@ -220,7 +224,15 @@ func Forward(w http.ResponseWriter, r *http.Request, up Upstream) error {
 		}
 	}
 	w.WriteHeader(resp.StatusCode)
-	if _, err = io.Copy(w, idle.reader(resp.Body)); err != nil {
+	var dst io.Writer = w
+	if up.Stream {
+		flushing := flushWriter{w: w, rc: http.NewResponseController(w)}
+		if err := flushing.rc.Flush(); err != nil {
+			return fmt.Errorf("%w: %w", ErrAnswerStarted, err)
+		}
+		dst = flushing
+	}
+	if _, err = io.Copy(dst, idle.reader(resp.Body)); err != nil {
 		if errors.Is(context.Cause(ctx), ErrIdleTimeout) {
 			err = ErrIdleTimeout
 		}
@@ -256,4 +268,18 @@ func newUnverifiedTransport() *http.Transport {
 		ExpectContinueTimeout: time.Second,
 		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // the load balancers this serves do not validate target certificates
 	}
+}
+
+// flushWriter sends each write to the client at once.
+type flushWriter struct {
+	w  io.Writer
+	rc *http.ResponseController
+}
+
+func (f flushWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if err != nil {
+		return n, err
+	}
+	return n, f.rc.Flush()
 }

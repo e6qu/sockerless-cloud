@@ -1,13 +1,12 @@
 package gcp_sdk_test
 
 import (
+	"bufio"
 	"context"
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"cloud.google.com/go/run/apiv2/runpb"
@@ -35,39 +34,77 @@ type instanceAnswer struct {
 	err    error
 }
 
-// invokeConcurrently sends n requests to the service at once, each held by
-// the instance for holdMS milliseconds, and returns their answers.
-func invokeConcurrently(uri string, n, holdMS int) []instanceAnswer {
-	answers := make([]instanceAnswer, n)
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			answers[i] = invokeHeld(uri, holdMS)
-		}()
+func invokeInstance(uri string) instanceAnswer {
+	resp, cancel, err := sendHeld(uri, "")
+	if err != nil {
+		return instanceAnswer{err: err}
 	}
-	wg.Wait()
-	return answers
+	defer cancel()
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	return instanceAnswer{status: resp.StatusCode, body: string(body), err: err}
 }
 
-func invokeHeld(uri string, holdMS int) instanceAnswer {
+func sendHeld(uri, hold string) (*http.Response, context.CancelFunc, error) {
 	u, err := url.Parse(uri)
 	if err != nil {
-		return instanceAnswer{err: err}
+		return nil, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/?hold="+strconv.Itoa(holdMS), nil)
+	reqCtx, cancel := context.WithCancel(ctx)
+	target := baseURL + "/"
+	if hold != "" {
+		target += "?hold=" + hold
+	}
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, target, nil)
 	if err != nil {
-		return instanceAnswer{err: err}
+		cancel()
+		return nil, nil, err
 	}
 	req.Host = u.Host
 	resp, err := rawClient.Do(req)
 	if err != nil {
-		return instanceAnswer{err: err}
+		cancel()
+		return nil, nil, err
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	return instanceAnswer{status: resp.StatusCode, body: string(body), err: err}
+	return resp, cancel, nil
+}
+
+// heldRequest is a request an instance holds open: host is the instance's,
+// which it sends before it holds the request, and release hangs up.
+type heldRequest struct {
+	instanceAnswer
+	host    string
+	release func()
+}
+
+// holdOpen sends a request the instance answers with its host at once and
+// then holds until release; a request no instance takes returns its answer.
+func holdOpen(uri string) heldRequest {
+	resp, cancel, err := sendHeld(uri, "open")
+	if err != nil {
+		return heldRequest{instanceAnswer: instanceAnswer{err: err}, release: func() {}}
+	}
+	release := func() {
+		cancel()
+		_ = resp.Body.Close()
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer release()
+		body, err := io.ReadAll(resp.Body)
+		return heldRequest{instanceAnswer: instanceAnswer{status: resp.StatusCode, body: string(body), err: err}, release: func() {}}
+	}
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	return heldRequest{instanceAnswer: instanceAnswer{status: resp.StatusCode, err: err}, host: strings.TrimSuffix(line, "\n"), release: release}
+}
+
+func requireHeld(t *testing.T, uri string) heldRequest {
+	t.Helper()
+	held := holdOpen(uri)
+	t.Cleanup(held.release)
+	require.NoError(t, held.err)
+	require.Equal(t, http.StatusOK, held.status, "body=%q", held.body)
+	require.NotEmpty(t, held.host)
+	return held
 }
 
 // A revision starts an instance for a request no running instance has room
@@ -82,19 +119,18 @@ func TestSDK_CloudRunV2Services_InstancesScaleOnConcurrency(t *testing.T) {
 		Template:           instanceTemplate(&runpb.RevisionScaling{MaxInstanceCount: 2}, 1),
 	})
 
-	hosts := map[string]bool{}
-	for _, answer := range invokeConcurrently(svc.Uri, 2, 1500) {
-		require.NoError(t, answer.err)
-		require.Equal(t, http.StatusOK, answer.status, "body=%q", answer.body)
-		hosts[answer.body] = true
-	}
-	assert.Len(t, hosts, 2, "two requests held at once on instances that take one each run on two instances")
+	first := requireHeld(t, svc.Uri)
+	second := requireHeld(t, svc.Uri)
+	assert.NotEqual(t, first.host, second.host, "a request the held instance has no room for runs on another instance")
 
-	for _, answer := range invokeConcurrently(svc.Uri, 3, 1500) {
-		require.NoError(t, answer.err)
-		require.Equal(t, http.StatusOK, answer.status, "a request beyond the instances' room waits for a place: body=%q", answer.body)
-		assert.True(t, hosts[answer.body], "the revision runs no third instance beyond maxInstanceCount: %q", answer.body)
-	}
+	third := make(chan heldRequest, 1)
+	go func() { third <- holdOpen(svc.Uri) }()
+	first.release()
+	waited := <-third
+	t.Cleanup(waited.release)
+	require.NoError(t, waited.err)
+	require.Equal(t, http.StatusOK, waited.status, "a request beyond the instances' room waits for a place: body=%q", waited.body)
+	assert.Equal(t, first.host, waited.host, "the revision runs no third instance beyond maxInstanceCount")
 }
 
 // A request that finds every instance the revision may run busy for longer
@@ -106,25 +142,12 @@ func TestSDK_CloudRunV2Services_NoAvailableInstance(t *testing.T) {
 		InvokerIamDisabled: true,
 		Template:           instanceTemplate(&runpb.RevisionScaling{MaxInstanceCount: 1}, 1),
 	})
-	warm := invokeHeld(svc.Uri, 0)
-	require.NoError(t, warm.err)
-	require.Equal(t, http.StatusOK, warm.status, "body=%q", warm.body)
+	requireHeld(t, svc.Uri)
 
-	// The pending queue holds a request for at least 10 seconds, or 3.5 times the
-	// instances' average startup, so one held for 30 seconds keeps the only place
-	// past it unless the instance took more than 8.5 seconds to start.
-	answers := invokeConcurrently(svc.Uri, 2, 30000)
-	var statuses []int
-	var refused string
-	for _, answer := range answers {
-		require.NoError(t, answer.err)
-		statuses = append(statuses, answer.status)
-		if answer.status == http.StatusTooManyRequests {
-			refused = answer.body
-		}
-	}
-	assert.ElementsMatch(t, []int{http.StatusOK, http.StatusTooManyRequests}, statuses)
-	assert.Contains(t, refused, "The request was aborted because there was no available instance.")
+	refused := invokeInstance(svc.Uri)
+	require.NoError(t, refused.err)
+	assert.Equal(t, http.StatusTooManyRequests, refused.status, "body=%q", refused.body)
+	assert.Contains(t, refused.body, "The request was aborted because there was no available instance.")
 }
 
 // A revision with minInstanceCount starts that many instances when it

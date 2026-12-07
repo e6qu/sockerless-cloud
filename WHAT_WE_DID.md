@@ -5,6 +5,23 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Cloud Run streams a response as the instance sends it
+
+`sim/lbplane.Upstream.Stream` relays each piece of a target's answer as it
+arrives, and the Cloud Run front end sets it: `cloudrun-quotas.md.gz` spares
+a streamed or chunked response the HTTP/1 response size limit, so Cloud Run
+relays one as the container writes it. The front end had held a response in
+the client connection's buffer until the body ended.
+
+The concurrency tests rest on it. `container-command instance-http` with
+`hold=open` sends its host at once and holds the request until the client
+hangs up, so a test knows an instance holds its request when the host
+arrives, and frees the place by hanging up. Two held requests prove a second
+instance, a third that waits for a place lands on the instance a release
+freed, and a request beyond a full single-instance revision answers 429
+after the pending queue. They had held each request for a fixed time, which
+a loaded host outran.
+
 ## Cloud Tasks answers the Go client's default gRPC transport
 
 `cloudtasks.NewClient` speaks gRPC, and the simulator served Cloud Tasks over
