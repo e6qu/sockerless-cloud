@@ -2265,6 +2265,21 @@ the parameter's versions, so two writes cannot number the same version. It
 had kept every version, read no selector, let unknown filter keys match and
 checked only a label's length and first character.
 
+`PutParameter` holds a name to the reference: letters, numbers, `_ . -` and
+the `/` between at most 15 levels, no space, and no `aws` or `ssm` prefix. A
+create names its type; an update keeps the type, tier, data type and key it
+does not name and refuses a change of type with
+`HierarchyTypeMismatchException`; a value must match the `AllowedPattern`; and
+a `SecureString` without a key takes the account's default, `alias/aws/ssm`.
+`GetParameter`, `GetParameters` and `GetParameterHistory` take a parameter's
+ARN as well as its name. `DescribeParameters` evaluates every
+`ParameterFilters` key but `Label` with the options its reference admits,
+`Path` one level or recursive, `Name` with `Contains`, `tag:` keys against the
+parameter's tags, and the deprecated `Filters` by equality, and answers each
+parameter's ARN, key, allowed pattern and policies. It had listed every
+parameter whatever the filters, defaulted a missing type to `String` even on
+an update, and taken any name.
+
 A Go client's REST transport sends a proto enum as its number, and the cloud
 answers the name to it as to gcloud. Cloud Build's `BuildOptions` decode
 every enum to its name as they are read, so the build reads back

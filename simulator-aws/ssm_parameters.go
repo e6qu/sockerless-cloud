@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -109,6 +110,42 @@ func ensureLeadingSlash(s string) string {
 		return "/" + s
 	}
 	return s
+}
+
+var ssmNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
+
+const ssmMaxHierarchyLevels = 15
+
+// ssmNameRefusal holds a parameter name to the PutParameter reference: letters,
+// numbers, _ . - and the / between levels, no spaces, at most 15 levels, and
+// no "aws" or "ssm" prefix in any case.
+func ssmNameRefusal(name string) (code, message string) {
+	if strings.ContainsAny(name, " \t") {
+		return "ValidationException", "Parameter name: can't contain spaces."
+	}
+	bare := strings.ToLower(strings.TrimPrefix(name, "/"))
+	if !ssmNamePattern.MatchString(name) || strings.HasPrefix(bare, "aws") || strings.HasPrefix(bare, "ssm") {
+		return "ParameterPatternMismatchException", "The parameter name isn't valid."
+	}
+	if strings.Count(ensureLeadingSlash(name), "/") > ssmMaxHierarchyLevels {
+		return "HierarchyLevelLimitExceededException", "A hierarchy can have a maximum of 15 levels. For more information, " +
+			"see Requirements and constraints for parameter names in the Amazon Web Services Systems Manager User Guide."
+	}
+	return "", ""
+}
+
+// ssmResolveName returns the name of the parameter a name or ARN names. An
+// ARN's path keeps a leading slash whether or not the name has one, so it
+// names /name when that parameter exists and name otherwise.
+func ssmResolveName(nameOrARN string) string {
+	_, path, ok := strings.Cut(nameOrARN, ":parameter/")
+	if !ok || !strings.HasPrefix(nameOrARN, "arn:") {
+		return nameOrARN
+	}
+	if _, found := ssmParams.Get("/" + path); found {
+		return "/" + path
+	}
+	return path
 }
 
 func ssmParameterExists(resourceID string) bool {
@@ -257,9 +294,27 @@ func handleSSMPutParameter(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
 		return
 	}
+	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" || req.Value == "" {
 		AWSError(w, "ValidationException", "Name and Value are required", http.StatusBadRequest)
 		return
+	}
+	if code, message := ssmNameRefusal(req.Name); code != "" {
+		AWSError(w, code, message, http.StatusBadRequest)
+		return
+	}
+	switch req.Type {
+	case "", "String", "StringList", "SecureString":
+	default:
+		AWSError(w, "UnsupportedParameterType", "The parameter type isn't supported.", http.StatusBadRequest)
+		return
+	}
+	if req.AllowedPattern != "" {
+		pattern, err := regexp.Compile(req.AllowedPattern)
+		if err != nil || !pattern.MatchString(req.Value) {
+			AWSError(w, "InvalidAllowedPatternException", "The request doesn't meet the regular expression requirement.", http.StatusBadRequest)
+			return
+		}
 	}
 	// The PutParameter reference: Tags cannot be used with Overwrite, which
 	// changes a parameter whose tags only the tagging operations may change.
@@ -268,15 +323,6 @@ func handleSSMPutParameter(w http.ResponseWriter, r *http.Request) {
 			"To create a parameter with tags, please remove overwrite flag. To update tags for an existing "+
 			"parameter, please use AddTagsToResource or RemoveTagsFromResource.", http.StatusBadRequest)
 		return
-	}
-	if req.Type == "" {
-		req.Type = "String"
-	}
-	if req.Tier == "" {
-		req.Tier = "Standard"
-	}
-	if req.DataType == "" {
-		req.DataType = "text"
 	}
 	param := SSMParameter{
 		Name:             req.Name,
@@ -299,7 +345,7 @@ func handleSSMPutParameter(w http.ResponseWriter, r *http.Request) {
 
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"Version": param.Version,
-		"Tier":    req.Tier,
+		"Tier":    param.Tier,
 	})
 }
 
@@ -500,38 +546,140 @@ func ssmFilterByPath(p SSMParameter, filters []ssmParameterFilter) (SSMParameter
 
 func handleSSMDescribeParameters(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		NextToken  string `json:"NextToken"`
-		MaxResults int    `json:"MaxResults"`
+		Filters          []ssmParameterFilter `json:"Filters"`
+		ParameterFilters []ssmParameterFilter `json:"ParameterFilters"`
+		NextToken        string               `json:"NextToken"`
+		MaxResults       int                  `json:"MaxResults"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	all := ssmParams.List()
-	if all == nil {
-		all = []SSMParameter{}
+	if code, message := ssmDescribeFilterRefusal(req.ParameterFilters); code != "" {
+		AWSError(w, code, message, http.StatusBadRequest)
+		return
 	}
+	for _, f := range req.Filters {
+		if f.Key != "Name" && f.Key != "Type" && f.Key != "KeyId" {
+			AWSError(w, "InvalidFilterKey", "The specified key isn't valid.", http.StatusBadRequest)
+			return
+		}
+	}
+	all := ssmParams.Filter(func(p SSMParameter) bool {
+		for _, f := range req.Filters {
+			if !slices.Contains(f.Values, ssmFilterField(p, f.Key)) {
+				return false
+			}
+		}
+		for _, f := range req.ParameterFilters {
+			if !ssmDescribeFilterMatches(p, f) {
+				return false
+			}
+		}
+		return true
+	})
 	page, next, pageOK := awsKeyPage(w, ssmBadToken, all, func(it SSMParameter) string { return it.Name }, req.NextToken, req.MaxResults, 50)
 	if !pageOK {
 		return
 	}
 	out := make([]map[string]any, 0, len(page))
 	for _, p := range page {
-		out = append(out, map[string]any{
+		entry := map[string]any{
 			"Name":             p.Name,
+			"ARN":              p.ARN,
 			"Type":             p.Type,
 			"Version":          p.Version,
 			"LastModifiedDate": p.LastModifiedDate,
-			"Description":      p.Description,
 			"Tier":             p.Tier,
 			"DataType":         p.DataType,
-		})
+			"Policies":         []any{},
+		}
+		for field, value := range map[string]string{"Description": p.Description, "KeyId": p.KeyId, "AllowedPattern": p.AllowedPattern} {
+			if value != "" {
+				entry[field] = value
+			}
+		}
+		out = append(out, entry)
 	}
 	resp := map[string]any{"Parameters": out}
 	if next != "" {
 		resp["NextToken"] = next
 	}
 	sim.WriteJSON(w, http.StatusOK, resp)
+}
+
+func ssmFilterField(p SSMParameter, key string) string {
+	switch key {
+	case "Name":
+		return p.Name
+	case "Type":
+		return p.Type
+	case "KeyId":
+		return p.KeyId
+	case "Tier":
+		return p.Tier
+	case "DataType":
+		return p.DataType
+	}
+	return ""
+}
+
+// ssmDescribeFilterRefusal holds DescribeParameters to the filters its
+// reference admits: every key but Label, Equals and BeginsWith, Contains for
+// Name too, and Recursive or OneLevel for Path.
+func ssmDescribeFilterRefusal(filters []ssmParameterFilter) (string, string) {
+	for _, f := range filters {
+		options := []string{"", "Equals", "BeginsWith"}
+		switch {
+		case f.Key == "Name":
+			options = append(options, "Contains")
+		case f.Key == "Path":
+			options = []string{"", "Recursive", "OneLevel"}
+		case f.Key == "Type", f.Key == "KeyId", f.Key == "Tier", f.Key == "DataType":
+		case strings.HasPrefix(f.Key, "tag:") && len(f.Key) > len("tag:"):
+		default:
+			return "InvalidFilterKey", "The specified key isn't valid."
+		}
+		if !slices.Contains(options, f.Option) {
+			return "InvalidFilterOption", ssmInvalidFilterOptionMessage
+		}
+	}
+	return "", ""
+}
+
+func ssmDescribeFilterMatches(p SSMParameter, f ssmParameterFilter) bool {
+	if f.Key == "Path" {
+		name := ensureLeadingSlash(p.Name)
+		return slices.ContainsFunc(f.Values, func(path string) bool {
+			prefix := strings.TrimSuffix(ensureLeadingSlash(path), "/") + "/"
+			if !strings.HasPrefix(name, prefix) {
+				return false
+			}
+			return f.Option == "Recursive" || !strings.Contains(name[len(prefix):], "/")
+		})
+	}
+	var fields []string
+	if tagKey, isTag := strings.CutPrefix(f.Key, "tag:"); isTag {
+		tags, _ := ssmResourceTags.Get(ssmTagKey("Parameter", p.Name))
+		for _, tag := range tags {
+			if tag.Key == tagKey {
+				fields = append(fields, tag.Value)
+			}
+		}
+	} else {
+		fields = []string{ssmFilterField(p, f.Key)}
+	}
+	return slices.ContainsFunc(fields, func(field string) bool {
+		return slices.ContainsFunc(f.Values, func(v string) bool {
+			switch f.Option {
+			case "BeginsWith":
+				return strings.HasPrefix(field, v)
+			case "Contains":
+				return strings.Contains(field, v)
+			}
+			return field == v
+		})
+	})
 }
 
 func handleSSMDeleteParameter(w http.ResponseWriter, r *http.Request) {

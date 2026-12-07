@@ -461,6 +461,9 @@ func TestStackProductionShape(t *testing.T) {
 	require.Equal(t, "tf-test-config-value", outputs.must(t, "ssm_parameter_selected_value"),
 		"GetParameter must read the version a name:version selector names")
 	require.Equal(t, "1", fmt.Sprint(outputs["ssm_parameter_selected_version"].Value))
+	require.Equal(t, "alias/aws/ssm", outputs.must(t, "ssm_secure_parameter_key_id"),
+		"a SecureString created without a key takes the default key, which DescribeParameters reports")
+	require.Equal(t, "token the runner reads", outputs.must(t, "ssm_secure_parameter_description"))
 
 	// The provider reads each bucket subresource back after setting it; a
 	// missing or misshapen subresource leaves its output empty or wrong.

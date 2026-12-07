@@ -1754,6 +1754,13 @@ resource "aws_ssm_parameter" "tf_param" {
   value = "tf-test-config-value"
 }
 
+resource "aws_ssm_parameter" "tf_secure_param" {
+  name        = "/tf-test/runner/token"
+  type        = "SecureString"
+  value       = "tf-test-token-value"
+  description = "token the runner reads"
+}
+
 data "aws_ssm_parameter" "tf_param_v1" {
   name = "${aws_ssm_parameter.tf_param.name}:${aws_ssm_parameter.tf_param.version}"
 }
@@ -2041,6 +2048,12 @@ output "ssm_parameter_arn" {
 }
 output "ssm_parameter_selected_value" {
   value = data.aws_ssm_parameter.tf_param_v1.insecure_value
+}
+output "ssm_secure_parameter_key_id" {
+  value = aws_ssm_parameter.tf_secure_param.key_id
+}
+output "ssm_secure_parameter_description" {
+  value = aws_ssm_parameter.tf_secure_param.description
 }
 output "ssm_parameter_selected_version" {
   value = data.aws_ssm_parameter.tf_param_v1.version

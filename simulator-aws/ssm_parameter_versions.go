@@ -69,8 +69,8 @@ func ssmWriteParameterVersion(p *SSMParameter, overwrite bool) (code, message st
 				"The parameter already exists. To overwrite this value, set the overwrite option in the request to true."
 			return
 		}
-		if exists {
-			p.Version = existing.Version + 1
+		if code, message = ssmCarryForward(p, existing, exists); code != "" {
+			return
 		}
 		if len(*rows) >= ssmMaxParameterVersions && len((*rows)[0].Labels) > 0 {
 			code, message = "ParameterMaxVersionLimitExceeded", fmt.Sprintf("You attempted to create a new version of %s by "+
@@ -89,16 +89,64 @@ func ssmWriteParameterVersion(p *SSMParameter, overwrite bool) (code, message st
 	return code, message
 }
 
+// ssmCarryForward numbers p after the version it replaces and fills what the
+// request left out: an update keeps the parameter's type, tier, data type and
+// key, and refuses a change of type; a create must name its type, and a
+// SecureString without a key takes the account's default key alias/aws/ssm.
+func ssmCarryForward(p *SSMParameter, existing SSMParameter, exists bool) (code, message string) {
+	if exists {
+		p.Version = existing.Version + 1
+		if p.Type == "" {
+			p.Type = existing.Type
+		}
+		if p.Type != existing.Type {
+			return "HierarchyTypeMismatchException", "Parameter Store doesn't support changing a parameter type in a hierarchy. " +
+				"For example, you can't change a parameter from a String type to a SecureString type. You must create a new, unique parameter."
+		}
+		if p.Tier == "" {
+			p.Tier = existing.Tier
+		}
+		if p.DataType == "" {
+			p.DataType = existing.DataType
+		}
+		if p.KeyId == "" {
+			p.KeyId = existing.KeyId
+		}
+		return "", ""
+	}
+	if p.Type == "" {
+		return "ValidationException", "A parameter type is required when you create a parameter."
+	}
+	if p.Tier == "" {
+		p.Tier = "Standard"
+	}
+	if p.DataType == "" {
+		p.DataType = "text"
+	}
+	if p.Type == "SecureString" && p.KeyId == "" {
+		p.KeyId = "alias/aws/ssm"
+	}
+	return "", ""
+}
+
 // ssmSelectParameter resolves a parameter name, with an optional :version or
 // :label selector, to the version it names and the selector to report.
-// Parameter names cannot hold a colon, so the last colon starts the selector.
+// Parameter names cannot hold a colon, so the last colon after an ARN's
+// parameter/ starts the selector.
 func ssmSelectParameter(name string) (p SSMParameter, selector, code, message string) {
 	base, sel := name, ""
-	i := strings.LastIndex(name, ":")
+	from := 0
+	if strings.HasPrefix(name, "arn:") {
+		if at := strings.Index(name, ":parameter/"); at >= 0 {
+			from = at + len(":parameter/")
+		}
+	}
+	i := strings.LastIndex(name[from:], ":")
 	hasSelector := i >= 0
 	if hasSelector {
-		base, sel = name[:i], name[i+1:]
+		base, sel = name[:from+i], name[from+i+1:]
 	}
+	base = ssmResolveName(base)
 	latest, ok := ssmParams.Get(base)
 	if !ok {
 		return p, "", "ParameterNotFound", fmt.Sprintf("Parameter %s not found.", name)
@@ -143,11 +191,12 @@ func handleSSMGetParameterHistory(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "ValidationException", "Name is required", http.StatusBadRequest)
 		return
 	}
-	if _, ok := ssmParams.Get(req.Name); !ok {
+	name := ssmResolveName(req.Name)
+	if _, ok := ssmParams.Get(name); !ok {
 		AWSErrorf(w, "ParameterNotFound", http.StatusBadRequest, "Parameter %s not found.", req.Name)
 		return
 	}
-	rows, _ := ssmParamVersions.Get(req.Name)
+	rows, _ := ssmParamVersions.Get(name)
 	page, next, pageOK := awsKeyPage(w, ssmBadToken, rows, func(it SSMParameterVersionRow) string { return listq.IntKey(it.Version) }, req.NextToken, req.MaxResults, 50)
 	if !pageOK {
 		return
