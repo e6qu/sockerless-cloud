@@ -112,8 +112,8 @@ Shared mechanisms, one package each:
   wake on the write. The Kudu log stream keeps the 1.5-second cadence of
   Kudu's own Linux file watcher, because the site's container writes those
   files.
-- **`eventbus`**: Amazon EventBridge rules, scheduled rules, archives and
-  replays; Amazon SNS, every protocol through one dispatcher with the
+- **`eventbus`**: Amazon EventBridge rules, scheduled rules, persisted
+  archives and background replays; Amazon SNS, every protocol through one dispatcher with the
   per-protocol retry policy and the subscription's dead-letter queue; Azure
   Event Grid subscriptions; Pub/Sub topic fan-out and Eventarc Cloud Audit
   Logs triggers, both into queues that own their retries.

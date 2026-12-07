@@ -308,6 +308,9 @@ func TestEventBridgeCLI_UpdateArchiveCancelReplay(t *testing.T) {
 		"--event-start-time", "2026-05-27T00:00:00Z",
 		"--event-end-time", "2026-05-29T00:00:00Z",
 		"--destination", `{"Arn":"`+bus.EventBusArn+`"}`))
+	var replay struct{ State string }
+	parseJSON(t, waitForEBReplayCLI(t, "eb-cli-uacr-replay"), &replay)
+	require.Equal(t, "COMPLETED", replay.State)
 
 	errOut := runCLIExpectError(t, awsCLI("events", "cancel-replay", "--replay-name", "eb-cli-uacr-replay"))
 	assert.Contains(t, errOut, "IllegalStatusException")

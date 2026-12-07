@@ -458,3 +458,4 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `firehose-retry.md.gz` | `docs.aws.amazon.com` | `firehose/latest/dev/retry.md` | CC-BY-SA-4.0 | `sha256f383c7472b7476e94bebc49af0484f2218953993a7a7b39e34af821dd25d45c7` | 2026-12-07T19:21:05Z |
 | `firehose-s3-object-name.md.gz` | `docs.aws.amazon.com` | `firehose/latest/dev/s3-object-name.md` | CC-BY-SA-4.0 | `sha25636bce323978e56e62ba203b13e3c55bdc779debf728e3442839d11fe1773fcfb` | 2026-12-07T19:21:05Z |
 | `organizations-cloudtrail.md.gz` | `docs.aws.amazon.com` | `organizations/latest/userguide/orgs_cloudtrail-integration.md` | CC-BY-SA-4.0 | `sha256d356c9ec2a0441e3a361bc5b248090b52dd2689a2563c82d7f1936bcbaed99dd` | 2026-12-07T19:38:43Z |
+| `eventbridge-archive.md.gz` | `docs.aws.amazon.com` | `eventbridge/latest/userguide/eb-archive.md` | CC-BY-SA-4.0 | `sha256456f6ae07dff8fc6b129f5489d8cf95008f975ffffb0d8d7c931b74c44433aed` | 2026-12-07T20:14:16Z |

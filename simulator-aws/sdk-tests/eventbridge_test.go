@@ -32,6 +32,24 @@ func assertEventBridgeSQSEnvelope(t *testing.T, body, source, detailType string,
 	assert.NotEmpty(t, delivered["time"])
 }
 
+// waitForEBReplay polls DescribeReplay until the replay leaves STARTING,
+// RUNNING and CANCELLING; EventBridge offers no waiter for it.
+func waitForEBReplay(t *testing.T, eb *eventbridge.Client, name string) *eventbridge.DescribeReplayOutput {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		out, err := eb.DescribeReplay(ctx, &eventbridge.DescribeReplayInput{ReplayName: aws.String(name)})
+		require.NoError(t, err)
+		switch out.State {
+		case ebtypes.ReplayStateStarting, ebtypes.ReplayStateRunning, ebtypes.ReplayStateCancelling:
+		default:
+			return out
+		}
+		require.True(t, time.Now().Before(deadline), "replay %s still %s", name, out.State)
+		time.Sleep(waiterMinDelay)
+	}
+}
+
 func TestEventBridge_BusArchiveReplaySDK(t *testing.T) {
 	t.Parallel()
 	eb := eventbridgeClient()
@@ -150,12 +168,14 @@ func TestEventBridge_BusArchiveReplaySDK(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	eventTime := time.Now().Add(-90 * time.Second).Truncate(time.Second)
 	_, err = eb.PutEvents(ctx, &eventbridge.PutEventsInput{
 		Entries: []ebtypes.PutEventsRequestEntry{{
 			EventBusName: aws.String(busName),
 			Source:       aws.String("sockerless.archive"),
 			DetailType:   aws.String("example"),
 			Detail:       aws.String(`{"replayed":true}`),
+			Time:         aws.Time(eventTime),
 		}},
 	})
 	require.NoError(t, err)
@@ -168,6 +188,7 @@ func TestEventBridge_BusArchiveReplaySDK(t *testing.T) {
 	require.Len(t, original.Messages, 1)
 	assertEventBridgeSQSEnvelope(t, aws.ToString(original.Messages[0].Body),
 		"sockerless.archive", "example", map[string]any{"replayed": true})
+	assert.NotContains(t, aws.ToString(original.Messages[0].Body), "replay-name")
 	_, err = sqsC.DeleteMessage(ctx, &sqs.DeleteMessageInput{
 		QueueUrl:      q.QueueUrl,
 		ReceiptHandle: original.Messages[0].ReceiptHandle,
@@ -187,10 +208,36 @@ func TestEventBridge_BusArchiveReplaySDK(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, aws.ToString(replay.ReplayArn))
+	assert.Equal(t, ebtypes.ReplayStateStarting, replay.State, "a replay runs after StartReplay answers")
 
-	describeReplay, err := eb.DescribeReplay(ctx, &eventbridge.DescribeReplayInput{ReplayName: aws.String("eb-sdk-replay")})
-	require.NoError(t, err)
+	describeReplay := waitForEBReplay(t, eb, "eb-sdk-replay")
 	assert.Equal(t, ebtypes.ReplayStateCompleted, describeReplay.State)
+	require.NotNil(t, describeReplay.Destination)
+	assert.Equal(t, aws.ToString(createBus.EventBusArn), aws.ToString(describeReplay.Destination.Arn))
+	require.NotNil(t, describeReplay.EventLastReplayedTime)
+	assert.True(t, eventTime.Equal(*describeReplay.EventLastReplayedTime),
+		"EventLastReplayedTime is the time of the last event replayed: %s", describeReplay.EventLastReplayedTime)
+	require.NotNil(t, describeReplay.ReplayEndTime)
+
+	_, err = eb.StartReplay(ctx, &eventbridge.StartReplayInput{
+		ReplayName:     aws.String("eb-sdk-replay"),
+		EventSourceArn: createArchive.ArchiveArn,
+		EventStartTime: aws.Time(start),
+		EventEndTime:   aws.Time(end),
+		Destination:    &ebtypes.ReplayDestination{Arn: createBus.EventBusArn},
+	})
+	var exists *ebtypes.ResourceAlreadyExistsException
+	require.ErrorAs(t, err, &exists, "a replay name is unique")
+	defaultBus, err := eb.DescribeEventBus(ctx, &eventbridge.DescribeEventBusInput{})
+	require.NoError(t, err)
+	_, err = eb.StartReplay(ctx, &eventbridge.StartReplayInput{
+		ReplayName:     aws.String("eb-sdk-replay-elsewhere"),
+		EventSourceArn: createArchive.ArchiveArn,
+		EventStartTime: aws.Time(start),
+		EventEndTime:   aws.Time(end),
+		Destination:    &ebtypes.ReplayDestination{Arn: defaultBus.Arn},
+	})
+	require.Error(t, err, "events replay only to the archive's own event bus")
 
 	replays, err := eb.ListReplays(ctx, &eventbridge.ListReplaysInput{EventSourceArn: createArchive.ArchiveArn})
 	require.NoError(t, err)
@@ -205,11 +252,19 @@ func TestEventBridge_BusArchiveReplaySDK(t *testing.T) {
 	received, err := sqsC.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
 		QueueUrl:            q.QueueUrl,
 		MaxNumberOfMessages: 1,
+		WaitTimeSeconds:     10,
 	})
 	require.NoError(t, err)
 	require.Len(t, received.Messages, 1)
-	assertEventBridgeSQSEnvelope(t, aws.ToString(received.Messages[0].Body),
-		"sockerless.archive", "example", map[string]any{"replayed": true})
+	body := aws.ToString(received.Messages[0].Body)
+	assertEventBridgeSQSEnvelope(t, body, "sockerless.archive", "example", map[string]any{"replayed": true})
+	var replayed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &replayed))
+	assert.Equal(t, "eb-sdk-replay", replayed["replay-name"], "a replayed event carries the replay's name")
+
+	archive, err = eb.DescribeArchive(ctx, &eventbridge.DescribeArchiveInput{ArchiveName: aws.String("eb-sdk-archive")})
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, archive.EventCount, "a replayed event does not reach the archive again")
 }
 
 func TestEventBridge_RuleTargetPutEventsSDK(t *testing.T) {

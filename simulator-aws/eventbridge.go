@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/bg"
 )
 
 // Amazon EventBridge speaks AWS-JSON with X-Amz-Target: AWSEvents.<Operation>.
@@ -67,38 +68,38 @@ type EBEventRecord struct {
 	Detail     string   `json:"detail,omitempty"`
 	Time       int64    `json:"time"`
 	Resources  []string `json:"resources,omitempty"`
+	ReplayName string   `json:"replay-name,omitempty"`
 }
 
 type EBArchive struct {
-	ArchiveName      string          `json:"ArchiveName"`
-	ArchiveArn       string          `json:"ArchiveArn"`
-	EventSourceArn   string          `json:"EventSourceArn"`
-	Description      string          `json:"Description,omitempty"`
-	EventPattern     string          `json:"EventPattern,omitempty"`
-	RetentionDays    *int32          `json:"RetentionDays,omitempty"`
-	State            string          `json:"State"`
-	StateReason      string          `json:"StateReason,omitempty"`
-	CreationTime     int64           `json:"CreationTime,omitempty"`
-	EventCount       int64           `json:"EventCount"`
-	SizeBytes        int64           `json:"SizeBytes"`
-	ArchivedEvents   []EBEventRecord `json:"-"`
-	KmsKeyIdentifier string          `json:"KmsKeyIdentifier,omitempty"`
+	ArchiveName      string `json:"ArchiveName"`
+	ArchiveArn       string `json:"ArchiveArn"`
+	EventSourceArn   string `json:"EventSourceArn"`
+	Description      string `json:"Description,omitempty"`
+	EventPattern     string `json:"EventPattern,omitempty"`
+	RetentionDays    *int32 `json:"RetentionDays,omitempty"`
+	State            string `json:"State"`
+	StateReason      string `json:"StateReason,omitempty"`
+	CreationTime     int64  `json:"CreationTime,omitempty"`
+	EventCount       int64  `json:"EventCount"`
+	SizeBytes        int64  `json:"SizeBytes"`
+	KmsKeyIdentifier string `json:"KmsKeyIdentifier,omitempty"`
+	OldestEventTime  int64  `json:"OldestEventTime,omitempty"`
 }
 
 type EBReplay struct {
-	ReplayName              string         `json:"ReplayName"`
-	ReplayArn               string         `json:"ReplayArn"`
-	Description             string         `json:"Description,omitempty"`
-	EventSourceArn          string         `json:"EventSourceArn"`
-	EventStartTime          int64          `json:"EventStartTime,omitempty"`
-	EventEndTime            int64          `json:"EventEndTime,omitempty"`
-	EventLastReplayedTime   int64          `json:"EventLastReplayedTime,omitempty"`
-	ReplayStartTime         int64          `json:"ReplayStartTime,omitempty"`
-	ReplayEndTime           int64          `json:"ReplayEndTime,omitempty"`
-	State                   string         `json:"State"`
-	StateReason             string         `json:"StateReason,omitempty"`
-	Destination             map[string]any `json:"-"`
-	ReplayDestinationString string         `json:"-"`
+	ReplayName            string         `json:"ReplayName"`
+	ReplayArn             string         `json:"ReplayArn"`
+	Description           string         `json:"Description,omitempty"`
+	EventSourceArn        string         `json:"EventSourceArn"`
+	EventStartTime        int64          `json:"EventStartTime,omitempty"`
+	EventEndTime          int64          `json:"EventEndTime,omitempty"`
+	EventLastReplayedTime int64          `json:"EventLastReplayedTime,omitempty"`
+	ReplayStartTime       int64          `json:"ReplayStartTime,omitempty"`
+	ReplayEndTime         int64          `json:"ReplayEndTime,omitempty"`
+	State                 string         `json:"State"`
+	StateReason           string         `json:"StateReason,omitempty"`
+	Destination           map[string]any `json:"Destination,omitempty"`
 }
 
 var (
@@ -108,6 +109,9 @@ var (
 	ebEvents   sim.Store[[]EBEventRecord]
 	ebArchives sim.Store[EBArchive]
 	ebReplays  sim.Store[EBReplay]
+	// Keyed by archive, the event's time and its ID, so an archive's events
+	// list in time order.
+	ebArchivedEvents sim.PrefixStore[EBEventRecord]
 )
 
 func registerEventBridge(r *AWSRouter, srv *sim.Server) {
@@ -117,6 +121,7 @@ func registerEventBridge(r *AWSRouter, srv *sim.Server) {
 	ebEvents = sim.MakeStore[[]EBEventRecord](srv.DB(), "eventbridge_events")
 	ebArchives = sim.MakeStore[EBArchive](srv.DB(), "eventbridge_archives")
 	ebReplays = sim.MakeStore[EBReplay](srv.DB(), "eventbridge_replays")
+	ebArchivedEvents = sim.MakeStore[EBEventRecord](srv.DB(), "eventbridge_archived_events")
 
 	r.Register("AWSEvents.CreateEventBus", handleEBCreateEventBus)
 	r.Register("AWSEvents.DescribeEventBus", handleEBDescribeEventBus)
@@ -152,6 +157,14 @@ func registerEventBridge(r *AWSRouter, srv *sim.Server) {
 
 	registerEventBridgeConnectivity(r, srv)
 	registerEventBridgeDelivery(srv)
+
+	for _, replay := range ebReplays.List() {
+		switch replay.State {
+		case "STARTING", "RUNNING", "CANCELLING":
+			name := replay.ReplayName
+			bg.Go(func() { ebRunReplay(name) })
+		}
+	}
 }
 
 func ebRuleArn(name string) string {
@@ -946,12 +959,13 @@ func ebPutServiceEvent(source, detailType, detail string, resources []string) {
 	ebAcceptEvent(ebBusName(""), source, detailType, detail, resources, time.Now())
 }
 
-// An archive without finite RetentionDays (0 is indefinite) keeps at most this
-// many of its newest events, so a long-lived simulator does not grow without
-// bound; replay covers the retained window.
-const ebMaxArchivedEvents = 10000
-
+// An archive keeps its events indefinitely unless RetentionDays bounds it, and
+// a replayed event, which carries replay-name, never reaches an archive: the
+// rule EventBridge manages for each archive matches only events without it.
 func archiveEBEvent(bus string, record EBEventRecord) {
+	if record.ReplayName != "" {
+		return
+	}
 	sourceArn := ebBusArn(bus)
 	for _, archive := range ebArchives.List() {
 		if archive.EventSourceArn != sourceArn || archive.State != "ENABLED" {
@@ -960,35 +974,51 @@ func archiveEBEvent(bus string, record EBEventRecord) {
 		if archive.EventPattern != "" && !ebEventPatternMatches(archive.EventPattern, ebBuildEvent(record)) {
 			continue
 		}
-		archive.ArchivedEvents = append(archive.ArchivedEvents, record)
-		archive.ArchivedEvents = ebApplyRetention(archive.ArchivedEvents, archive.RetentionDays)
-		// Recompute from the retained slice so they stay consistent.
-		archive.EventCount = int64(len(archive.ArchivedEvents))
-		archive.SizeBytes = 0
-		for _, e := range archive.ArchivedEvents {
-			archive.SizeBytes += int64(len(e.Detail))
-		}
-		ebArchives.Put(archive.ArchiveName, archive)
+		ebArchivedEvents.Put(ebArchivedEventKey(archive.ArchiveName, record), record)
+		ebArchives.Update(archive.ArchiveName, func(a *EBArchive) {
+			a.EventCount++
+			a.SizeBytes += int64(len(record.Detail))
+			if a.OldestEventTime == 0 || record.Time < a.OldestEventTime {
+				a.OldestEventTime = record.Time
+			}
+		})
+		ebPruneArchive(archive.ArchiveName)
 	}
 }
 
-// With RetentionDays set, older events age out; with 0 the newest
-// ebMaxArchivedEvents are kept. The newest event always survives.
-func ebApplyRetention(events []EBEventRecord, retentionDays *int32) []EBEventRecord {
-	if retentionDays != nil && *retentionDays > 0 {
-		cutoff := time.Now().Unix() - int64(*retentionDays)*86400
-		kept := events[:0]
-		for _, e := range events {
-			if e.Time >= cutoff {
-				kept = append(kept, e)
-			}
+func ebArchivedEventKey(archive string, record EBEventRecord) string {
+	return fmt.Sprintf("%s/%020d/%s", archive, record.Time, record.ID)
+}
+
+func ebArchiveEvents(archive string) []sim.Keyed[EBEventRecord] {
+	return ebArchivedEvents.ListPrefix(archive + "/")
+}
+
+// ebPruneArchive drops the events an archive's RetentionDays has aged out.
+func ebPruneArchive(name string) {
+	archive, ok := ebArchives.Get(name)
+	if !ok || archive.RetentionDays == nil || *archive.RetentionDays <= 0 {
+		return
+	}
+	cutoff := time.Now().Unix() - int64(*archive.RetentionDays)*86400
+	if archive.OldestEventTime == 0 || archive.OldestEventTime >= cutoff {
+		return
+	}
+	var count, size, oldest int64
+	for _, kept := range ebArchiveEvents(name) {
+		if kept.Item.Time < cutoff {
+			ebArchivedEvents.Delete(kept.ID)
+			continue
 		}
-		return kept
+		count++
+		size += int64(len(kept.Item.Detail))
+		if oldest == 0 || kept.Item.Time < oldest {
+			oldest = kept.Item.Time
+		}
 	}
-	if len(events) > ebMaxArchivedEvents {
-		return events[len(events)-ebMaxArchivedEvents:]
-	}
-	return events
+	ebArchives.Update(name, func(a *EBArchive) {
+		a.EventCount, a.SizeBytes, a.OldestEventTime = count, size, oldest
+	})
 }
 
 // The event object patterns match and InputPath / InputTransformer resolve
@@ -1002,7 +1032,7 @@ func ebBuildEvent(record EBEventRecord) map[string]any {
 	for _, r := range record.Resources {
 		resources = append(resources, r)
 	}
-	return map[string]any{
+	event := map[string]any{
 		"version":     "0",
 		"id":          record.ID,
 		"detail-type": record.DetailType,
@@ -1013,6 +1043,10 @@ func ebBuildEvent(record EBEventRecord) map[string]any {
 		"resources":   resources,
 		"detail":      detailObj,
 	}
+	if record.ReplayName != "" {
+		event["replay-name"] = record.ReplayName
+	}
+	return event
 }
 
 // Simple paths such as $.a.b and $.a[0].b.
@@ -1181,12 +1215,24 @@ func handleEBDescribeArchive(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
+	ebPruneArchive(req.ArchiveName)
 	archive, ok := ebArchives.Get(req.ArchiveName)
 	if !ok {
 		AWSError(w, "ResourceNotFoundException", "Archive does not exist", http.StatusNotFound)
 		return
 	}
-	writeEBJSON(w, http.StatusOK, archive)
+	out := ebArchiveSummary(archive)
+	out["ArchiveArn"] = archive.ArchiveArn
+	for k, v := range map[string]string{
+		"Description":      archive.Description,
+		"EventPattern":     archive.EventPattern,
+		"KmsKeyIdentifier": archive.KmsKeyIdentifier,
+	} {
+		if v != "" {
+			out[k] = v
+		}
+	}
+	writeEBJSON(w, http.StatusOK, out)
 }
 
 func handleEBListArchives(w http.ResponseWriter, r *http.Request) {
@@ -1228,6 +1274,9 @@ func handleEBDeleteArchive(w http.ResponseWriter, r *http.Request) {
 	if !ebArchives.Delete(req.ArchiveName) {
 		AWSError(w, "ResourceNotFoundException", "Archive does not exist", http.StatusNotFound)
 		return
+	}
+	for _, event := range ebArchiveEvents(req.ArchiveName) {
+		ebArchivedEvents.Delete(event.ID)
 	}
 	writeEBJSON(w, http.StatusOK, map[string]any{})
 }
@@ -1317,24 +1366,32 @@ func handleEBStartReplay(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "ValidationException", "EventEndTime is invalid", http.StatusBadRequest)
 		return
 	}
-	now := time.Now().Unix()
-	replay := EBReplay{
-		ReplayName:            req.ReplayName,
-		ReplayArn:             ebReplayArn(req.ReplayName),
-		Description:           req.Description,
-		EventSourceArn:        req.EventSourceArn,
-		EventStartTime:        startTime,
-		EventEndTime:          endTime,
-		ReplayStartTime:       now,
-		ReplayEndTime:         now,
-		EventLastReplayedTime: endTime,
-		State:                 "COMPLETED",
-		Destination:           req.Destination,
+	if arn, _ := req.Destination["Arn"].(string); arn != archive.EventSourceArn {
+		AWSError(w, "ValidationException", "Parameter Destination.Arn is not valid. Reason: Cross event bus replay is not permitted.", http.StatusBadRequest)
+		return
 	}
-	if arn, _ := req.Destination["Arn"].(string); arn != "" {
-		replayArchivedEvents(archive, replay)
+	ebPruneReplays()
+	if _, ok := ebReplays.Get(req.ReplayName); ok {
+		AWSError(w, "ResourceAlreadyExistsException", fmt.Sprintf("Replay %s already exists.", req.ReplayName), http.StatusBadRequest)
+		return
+	}
+	if len(ebReplays.Filter(ebReplayActive)) >= ebMaxActiveReplays {
+		AWSError(w, "LimitExceededException", "The requested resource exceeds the maximum number allowed.", http.StatusBadRequest)
+		return
+	}
+	replay := EBReplay{
+		ReplayName:      req.ReplayName,
+		ReplayArn:       ebReplayArn(req.ReplayName),
+		Description:     req.Description,
+		EventSourceArn:  req.EventSourceArn,
+		EventStartTime:  startTime,
+		EventEndTime:    endTime,
+		ReplayStartTime: time.Now().Unix(),
+		State:           "STARTING",
+		Destination:     req.Destination,
 	}
 	ebReplays.Put(replay.ReplayName, replay)
+	bg.Go(func() { ebRunReplay(replay.ReplayName) })
 	writeEBJSON(w, http.StatusOK, map[string]any{
 		"ReplayArn":       replay.ReplayArn,
 		"ReplayStartTime": replay.ReplayStartTime,
@@ -1350,6 +1407,7 @@ func handleEBDescribeReplay(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
+	ebPruneReplays()
 	replay, ok := ebReplays.Get(req.ReplayName)
 	if !ok {
 		AWSError(w, "ResourceNotFoundException", "Replay does not exist", http.StatusNotFound)
@@ -1359,6 +1417,7 @@ func handleEBDescribeReplay(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleEBListReplays(w http.ResponseWriter, r *http.Request) {
+	ebPruneReplays()
 	ebListBySource(w, r, "Replays", ebReplays.List(), func(rp EBReplay) (string, string, string) {
 		return rp.ReplayName, rp.EventSourceArn, rp.State
 	}, ebReplaySummary)
@@ -1408,9 +1467,9 @@ func ebListBySource[T any](w http.ResponseWriter, r *http.Request, member string
 	writeEBJSON(w, http.StatusOK, out)
 }
 
-// STARTING or RUNNING moves to CANCELLED; AWS reports CANCELLING while it
-// drains, but the in-process replay has nothing to drain. A terminal replay is
-// an IllegalStatusException.
+// A STARTING or RUNNING replay moves to CANCELLING, and to CANCELLED once
+// ebRunReplay stops at its next minute. Any other state is an
+// IllegalStatusException.
 func handleEBCancelReplay(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ReplayName string `json:"ReplayName"`
@@ -1419,27 +1478,28 @@ func handleEBCancelReplay(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	replay, ok := ebReplays.Get(req.ReplayName)
-	if !ok {
+	var replay EBReplay
+	cancelled := false
+	if !ebReplays.Update(req.ReplayName, func(rp *EBReplay) {
+		if rp.State == "STARTING" || rp.State == "RUNNING" {
+			rp.State = "CANCELLING"
+			cancelled = true
+		}
+		replay = *rp
+	}) {
 		AWSError(w, "ResourceNotFoundException", "Replay does not exist", http.StatusNotFound)
 		return
 	}
-	switch replay.State {
-	case "STARTING", "RUNNING":
-		replay.State = "CANCELLED"
-		replay.StateReason = "Replay was cancelled."
-		replay.ReplayEndTime = time.Now().Unix()
-		ebReplays.Put(replay.ReplayName, replay)
-		writeEBJSON(w, http.StatusOK, map[string]any{
-			"ReplayArn":   replay.ReplayArn,
-			"State":       replay.State,
-			"StateReason": replay.StateReason,
-		})
-	default:
+	if !cancelled {
 		AWSError(w, "IllegalStatusException",
 			fmt.Sprintf("Replay %s is not in a state from which it can be cancelled.", replay.ReplayName),
 			http.StatusBadRequest)
+		return
 	}
+	writeEBJSON(w, http.StatusOK, map[string]any{
+		"ReplayArn": replay.ReplayArn,
+		"State":     replay.State,
+	})
 }
 
 // ReplayArn and Description are describe-only.
@@ -1503,31 +1563,115 @@ func ebArchiveByARN(arn string) (EBArchive, bool) {
 	return EBArchive{}, false
 }
 
-// To the destination bus's rules, or the rules FilterArns names.
-func replayArchivedEvents(archive EBArchive, replay EBReplay) {
-	arn, _ := replay.Destination["Arn"].(string)
-	bus, ok := ebBusByARN(arn)
+// eventbridge-archive.md.gz sets ten active replays per account and Region
+// and deletes a replay 90 days on.
+const (
+	ebMaxActiveReplays = 10
+	ebReplayLifetime   = 90 * 24 * time.Hour
+)
+
+func ebReplayActive(r EBReplay) bool {
+	return r.State == "STARTING" || r.State == "RUNNING" || r.State == "CANCELLING"
+}
+
+func ebPruneReplays() {
+	cutoff := time.Now().Add(-ebReplayLifetime).Unix()
+	ebReplays.Prune(func(r EBReplay) bool { return !ebReplayActive(r) && r.ReplayStartTime < cutoff })
+}
+
+// ebRunReplay sends an archive's events back to its event bus by the time in
+// each event, one minute of event time after another, each carrying the
+// replay's name in replay-name and EventLastReplayedTime following the last
+// minute sent. It stops at the next minute once CancelReplay asks, and a
+// replay a restart interrupted resumes after the last minute it sent.
+func ebRunReplay(name string) {
+	replay, ok := ebReplays.Get(name)
 	if !ok {
 		return
 	}
+	archive, archiveOK := ebArchiveByARN(replay.EventSourceArn)
+	bus, busOK := ebBusByARN(archive.EventSourceArn)
+	if !archiveOK || !busOK {
+		ebFinishReplay(name, "FAILED", "The archive or its event bus no longer exists.")
+		return
+	}
+	if !ebReplayAdvance(name, func(r *EBReplay) { r.State = "RUNNING" }) {
+		return
+	}
+	resumeAfter := int64(-1)
+	if replay.EventLastReplayedTime != 0 {
+		resumeAfter = replay.EventLastReplayedTime / 60
+	}
 	var events []EBEventRecord
-	for _, event := range archive.ArchivedEvents {
-		if event.Time >= replay.EventStartTime && event.Time <= replay.EventEndTime {
+	for _, kept := range ebArchiveEvents(archive.ArchiveName) {
+		event := kept.Item
+		if event.Time >= replay.EventStartTime && event.Time <= replay.EventEndTime && event.Time/60 > resumeAfter {
 			events = append(events, event)
 		}
 	}
+	only := ebReplayFilter(replay.Destination)
+	for len(events) > 0 {
+		minute := events[0].Time / 60
+		n := 1
+		for n < len(events) && events[n].Time/60 == minute {
+			n++
+		}
+		batch := make([]EBEventRecord, n)
+		for i, event := range events[:n] {
+			event.ReplayName = name
+			batch[i] = event
+		}
+		events = events[n:]
+		ebBus.Replay(bus.Name, batch, only)
+		last := batch[n-1].Time
+		if !ebReplayAdvance(name, func(r *EBReplay) { r.EventLastReplayedTime = last }) {
+			return
+		}
+	}
+	ebFinishReplay(name, "COMPLETED", "")
+}
+
+// The rules FilterArns names, or every rule of the bus.
+func ebReplayFilter(destination map[string]any) func(ebRoute) bool {
 	rules := map[string]bool{}
-	filterArns, _ := replay.Destination["FilterArns"].([]any)
+	filterArns, _ := destination["FilterArns"].([]any)
 	for _, filterArn := range filterArns {
 		if s, ok := filterArn.(string); ok {
 			rules[s] = true
 		}
 	}
-	var only func(ebRoute) bool
-	if len(rules) > 0 {
-		only = func(route ebRoute) bool { return rules[route.Rule.Arn] }
+	if len(rules) == 0 {
+		return nil
 	}
-	ebBus.Replay(bus.Name, events, only)
+	return func(route ebRoute) bool { return rules[route.Rule.Arn] }
+}
+
+// ebReplayAdvance applies change to a replay still under way and reports
+// whether it goes on; a replay CancelReplay asked to stop ends CANCELLED.
+func ebReplayAdvance(name string, change func(*EBReplay)) bool {
+	going := false
+	ebReplays.Update(name, func(r *EBReplay) {
+		switch r.State {
+		case "STARTING", "RUNNING":
+			change(r)
+			going = true
+		case "CANCELLING":
+			r.State = "CANCELLED"
+			r.ReplayEndTime = time.Now().Unix()
+		}
+	})
+	return going
+}
+
+func ebFinishReplay(name, state, reason string) {
+	ebReplays.Update(name, func(r *EBReplay) {
+		if r.State == "CANCELLING" {
+			state, reason = "CANCELLED", ""
+		}
+		r.State = state
+		r.StateReason = reason
+		r.ReplayEndTime = time.Now().Unix()
+	})
 }
 
 func handleEBTagResource(w http.ResponseWriter, r *http.Request) {

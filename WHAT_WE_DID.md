@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon EventBridge replays run in the background
+
+`StartReplay` had replayed every event before it answered and reported the
+replay `COMPLETED`, with `EventLastReplayedTime` set to the window's end. The
+replay answers `STARTING` and a background step sends the archive's events
+back to its event bus one minute of event time after another, each event
+carrying `replay-name`, as `eventbridge-archive.md.gz` describes;
+`EventLastReplayedTime` follows the last event sent, `CancelReplay` moves the
+replay to `CANCELLING` until the step stops at its next minute, and a restart
+resumes a replay after the last minute it sent. `DescribeReplay` returns the
+`Destination`, which the store had dropped. `StartReplay` refuses a name in
+use, a replay to another event bus and an eleventh active replay, and a
+replay is deleted 90 days on. An archive had kept its events only in
+memory, outside the persisted row, and at most the newest ten thousand of an
+archive without `RetentionDays`, a bound EventBridge does not have: each
+archived event is a row keyed by the archive and the event's time, kept
+until `RetentionDays` ages it out or the archive is deleted. A replayed event
+never reaches an archive, as the rule EventBridge manages per archive
+refuses events with `replay-name`.
+
 ## AWS Organizations closes accounts in the background
 
 `CloseAccount` had suspended the account inside the request. Its reference
