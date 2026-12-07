@@ -66,6 +66,9 @@ func main() {
 			// console, application monitoring, the OCI registry). The
 			// outermost wrap, so it sees the final handler chain. Inside it,
 			// IAM policy decides every authenticated call.
+			// A retried Compute Engine write under its requestId answers the
+			// original operation, once IAM has decided the call.
+			srv.WrapHandler(gcpRequestIDMiddleware(srv))
 			srv.WrapHandler(iamGateMiddleware(srv))
 			// A body field sent under its proto name reaches the gate and the
 			// handler under its JSON name, as Google's front end parses it.

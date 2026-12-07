@@ -45,6 +45,8 @@ type gateDiscoveryMethod struct {
 	templates  []gateDiscoveryTemplate
 	// request is the schema the method's request body takes, if any.
 	request string
+	// requestID marks a method that takes a requestId query parameter.
+	requestID bool
 }
 
 // gateDiscoveryMatch is a call resolved to a Discovery method: the path
@@ -71,6 +73,9 @@ var gateDiscoveryMethods = sync.OnceValues(func() ([]*gateDiscoveryMethod, error
 		Request                 *struct {
 			Ref string `json:"$ref"`
 		} `json:"request"`
+		Parameters map[string]struct {
+			Location string `json:"location"`
+		} `json:"parameters"`
 		MediaUpload *struct {
 			Protocols map[string]struct {
 				Path string `json:"path"`
@@ -114,6 +119,7 @@ var gateDiscoveryMethods = sync.OnceValues(func() ([]*gateDiscoveryMethod, error
 			if m.Request != nil {
 				dm.request = m.Request.Ref
 			}
+			dm.requestID = m.Parameters["requestId"].Location == "query"
 			seen := map[string]bool{}
 			addTemplate := func(path string) {
 				if path == "" || seen[path] {

@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A Compute Engine retry under its `requestId` answers the original operation
+
+Compute Engine's Discovery document describes `requestId` on every write that
+takes it: a retry under an ID the server has seen is ignored, and the ID is a
+UUID other than the zero UUID. `gcpRequestIDMiddleware` reads which methods
+take it from the vendored Discovery methods, so no route list repeats it, and
+sits inside the IAM gate so a denied retry stays denied. A request whose answer
+is a `compute#operation` records the operation's path on a `sim/idem` ledger
+keyed by project and ID; a retry answers that operation as it stands now, read
+through the same mux a client's poll reaches. A refused or failed request
+records nothing, so its retry runs. The other Google Cloud APIs that take
+`requestId` answer `google.longrunning.Operation` and stay outside it
+(BUG-4044).
+
 ## Secrets Manager rotates in the window its schedule opens
 
 `RotateSecret` takes a `ScheduleExpression`, `cron()` or `rate()`, and a
