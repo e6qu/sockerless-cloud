@@ -25,7 +25,7 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   the consoles' OpenID Connect layer and the `GET /monitoring/observation`
   endpoint; `testutil/` holds test-only helpers (`simready`, `heldports`,
   `baseimage`, `scratchimage`, `uniquename`, `httpsgateway`, `registrytrust`,
-  `samlidp`, `githttp`), which the nine suites share instead of copying. The
+  `samlidp`, `githttp`, `tfplugincache`), which the nine suites share instead of copying. The
   simulators pin `sim` and `ui-auth` by pseudo-version and resolve them
   locally through the root `go.work`.
 - **Test modules.** `simulator-<cloud>/{sdk,cli,terraform}-tests` are separate
@@ -415,7 +415,9 @@ golangci-lint cache and restores the newest older entry when its exact key
 misses. A `warm-base-images` job fetches each base image set once per run
 into a cache the other jobs restore, and every suite
 takes base images through `testutil/baseimage.Ensure`; Docker's official
-images come from `mirror.gcr.io`. A push to `main` whose tree already passed
+images come from `mirror.gcr.io`. The Terraform suites share a provider
+plugin cache per cloud and take `testutil/tfplugincache`'s lock for each
+`terraform init`. A push to `main` whose tree already passed
 on its pull request skips the suites (`scripts/ci-verified-on-pr.sh`).
 Separate workflows refresh the vendored specifications daily, check
 dependency freshness, publish per-commit container images and prune them.

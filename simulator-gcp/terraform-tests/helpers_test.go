@@ -27,6 +27,7 @@ import (
 	"github.com/e6qu/sockerless-cloud/testutil/httpsgateway"
 	"github.com/e6qu/sockerless-cloud/testutil/loopbacktls"
 	"github.com/e6qu/sockerless-cloud/testutil/simready"
+	"github.com/e6qu/sockerless-cloud/testutil/tfplugincache"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2/google"
@@ -422,6 +423,11 @@ func bigtableEnv() []string {
 // returns a clean error with captured output.
 func runTimed(t *testing.T, label string, cmd *exec.Cmd) ([]byte, error) {
 	t.Helper()
+	if len(cmd.Args) > 1 && cmd.Args[1] == "init" {
+		unlock, err := tfplugincache.Lock()
+		require.NoError(t, err)
+		defer unlock()
+	}
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/e6qu/sockerless-cloud/testutil/tfplugincache"
 	"github.com/stretchr/testify/require"
 )
 
@@ -522,6 +523,11 @@ func TestStackProductionShape(t *testing.T) {
 // starve later ones.
 func runTimed(t *testing.T, label string, cmd *exec.Cmd) ([]byte, error) {
 	t.Helper()
+	if len(cmd.Args) > 1 && cmd.Args[1] == "init" {
+		unlock, err := tfplugincache.Lock()
+		require.NoError(t, err)
+		defer unlock()
+	}
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
