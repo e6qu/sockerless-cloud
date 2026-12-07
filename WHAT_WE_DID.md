@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A Cloud Scheduler job fires the occurrence it reported
+
+A job's schedule starts from the instant it was set, its `userUpdateTime`,
+rather than from the first tick of `sim/cron`'s ticker that sees the job,
+and `scheduleTime` reads the ticker's persisted next occurrence. A job
+created a moment before a minute boundary had reported that boundary and
+then fired a minute later, whenever the ticker's next tick came after it,
+which a loaded host made likely.
+
 ## Cloud Run streams a response as the instance sends it
 
 `sim/lbplane.Upstream.Stream` relays each piece of a target's answer as it

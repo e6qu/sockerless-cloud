@@ -315,11 +315,30 @@ func csView(job CSJob) CSJob {
 		return job
 	}
 	if schedule, err := csParseSchedule(job); err == nil {
-		if next, ok := schedule.Next(time.Now()); ok {
+		next, ok := schedule.Next(csScheduleAnchor(job))
+		if rec, seen := csSchedules.Get(job.Name); seen && rec.Spec == csScheduleSpec(job) {
+			next, ok = rec.Next, !rec.Done
+		}
+		if ok {
 			job.ScheduleTime = protoJSONTimestamp(next)
 		}
 	}
 	return job
+}
+
+// csScheduleSpec identifies the schedule a job's occurrences derive from; an
+// update starts it afresh.
+func csScheduleSpec(job CSJob) string {
+	return job.Schedule + "|" + job.TimeZone + "|" + job.UserUpdateTime
+}
+
+// csScheduleAnchor is the instant a job's schedule was set, which its first
+// occurrence follows, however late the ticker first sees the job.
+func csScheduleAnchor(job CSJob) time.Time {
+	if at, err := time.Parse(time.RFC3339Nano, job.UserUpdateTime); err == nil {
+		return at
+	}
+	return time.Now()
 }
 
 func csReadJob(r *http.Request, job *CSJob) error {
@@ -525,11 +544,12 @@ func csScheduleEntries() []cron.Entry {
 		if err != nil {
 			continue
 		}
-		name := job.Name
+		name, anchor := job.Name, csScheduleAnchor(job)
 		entries = append(entries, cron.Entry{
 			Key:    name,
-			Spec:   job.Schedule + "|" + job.TimeZone + "|" + job.UserUpdateTime,
+			Spec:   csScheduleSpec(job),
 			Paused: job.State != "ENABLED",
+			First:  func(time.Time) (time.Time, bool) { return schedule.Next(anchor) },
 			Next:   schedule.Next,
 			Fire:   func(scheduled time.Time) { csStartExecution(name, scheduled, true) },
 		})
