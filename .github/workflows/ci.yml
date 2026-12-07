@@ -1841,12 +1841,16 @@ jobs:
           - part: configuration
             cloud: aws
             run: TestDocs/docs/configuration.md
+          # Building every binary and vendoring specifications start no
+          # container either.
           - part: maintaining
             cloud: aws
             run: TestDocs/docs/maintaining.md
+            base_images: none
           - part: specifications
             cloud: aws
             run: TestDocs/docs/specifications.md
+            base_images: none
           - part: aws sdk-tests readme
             cloud: aws
             run: TestDocs/simulator-aws/sdk-tests/README.md

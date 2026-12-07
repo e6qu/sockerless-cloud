@@ -23,6 +23,12 @@ its millisecond instead would have broken the other edge: a write just after
 point-in-time recovery was enabled, in the millisecond
 `EarliestRestorableDateTime` names, would have joined a restore to that time.
 
+The `maintaining` and `specifications` documentation jobs restored and loaded
+every AWS base image, 2.7 GB, though building every binary and vendoring
+specifications start no container; on a runner whose cache downloads ran at
+7 MB/s that alone overran the job's fifteen minutes. Both jobs take
+`base_images: none`, as the install and image parts of the READMEs do.
+
 ## An Azure machine's route follows the last change to its interface
 
 A change to a subnet, a virtual network or a route table reroutes every
