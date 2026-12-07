@@ -3,19 +3,22 @@ package gcp_tf_test
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-// TestTerraformCloudSchedulerJobs creates a Pub/Sub job and a paused HTTP
-// job through google_cloud_scheduler_job: the provider reads both back
-// without drift, and the jobs Cloud Scheduler holds carry the configuration.
+// TestTerraformCloudSchedulerJobs creates two Pub/Sub jobs, one on an
+// English-like schedule, and a paused HTTP job through
+// google_cloud_scheduler_job: the provider reads them back without drift,
+// and the jobs Cloud Scheduler holds carry the configuration.
 func TestTerraformCloudSchedulerJobs(t *testing.T) {
 	outputs := applyFixture(t, "cloud-scheduler")
 	require.Equal(t, "projects/test-project/locations/us-central1/jobs/tf-scheduler-publish", outputs.must(t, "publish_id"))
 	require.Equal(t, "ENABLED", outputs.must(t, "publish_state"))
 	require.Equal(t, "PAUSED", outputs.must(t, "call_state"))
 	require.Equal(t, "60s", outputs.must(t, "call_deadline"))
+	require.Equal(t, "1st,third monday of month 04:00", outputs.must(t, "report_schedule"))
 	requireNoDrift(t, "cloud-scheduler")
 
 	var job struct {
@@ -35,4 +38,16 @@ func TestTerraformCloudSchedulerJobs(t *testing.T) {
 	require.Equal(t, "terraform", job.PubsubTarget.Attributes["origin"])
 	require.Equal(t, 3, job.RetryConfig.RetryCount)
 	require.Equal(t, 2, job.RetryConfig.MaxDoublings)
+
+	var report struct {
+		ScheduleTime time.Time `json:"scheduleTime"`
+	}
+	require.NoError(t, json.Unmarshal(simCall(t, "GET", "/v1/projects/test-project/locations/us-central1/jobs/tf-scheduler-report", ""), &report))
+	sydney, err := time.LoadLocation("Australia/Sydney")
+	require.NoError(t, err)
+	next := report.ScheduleTime.In(sydney)
+	require.Equal(t, time.Monday, next.Weekday(), "next run %v", next)
+	require.Contains(t, []int{1, 3}, (next.Day()-1)/7+1, "next run %v is the month's first or third Monday", next)
+	require.Equal(t, []int{4, 0, 0}, []int{next.Hour(), next.Minute(), next.Second()}, "next run %v", next)
+	require.True(t, next.After(time.Now()) && next.Before(time.Now().AddDate(0, 0, 22)), "next run %v", next)
 }

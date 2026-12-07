@@ -71,6 +71,18 @@ resource "google_cloud_scheduler_job" "call" {
   }
 }
 
+resource "google_cloud_scheduler_job" "report" {
+  name      = "tf-scheduler-report"
+  schedule  = "1st,third monday of month 04:00"
+  time_zone = "Australia/Sydney"
+  region    = "us-central1"
+
+  pubsub_target {
+    topic_name = google_pubsub_topic.ticks.id
+    data       = base64encode("report")
+  }
+}
+
 output "publish_id" {
   value = google_cloud_scheduler_job.publish.id
 }
@@ -85,4 +97,8 @@ output "call_state" {
 
 output "call_deadline" {
   value = google_cloud_scheduler_job.call.attempt_deadline
+}
+
+output "report_schedule" {
+  value = google_cloud_scheduler_job.report.schedule
 }

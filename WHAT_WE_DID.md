@@ -5,6 +5,22 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Cloud Scheduler reads English-like schedules
+
+Cloud Scheduler had answered a declared 501 for a schedule in the
+English-like (groc) format. The simulator parses the grammar of the vendored
+App Engine cron reference, `appengine-cronref.md.gz`, and the examples of
+`scheduler-cron-job-schedules.md.gz`: an end-time interval ("every 5
+minutes") counts its interval from the end of the job's last scheduled
+execution, or from when the schedule was set; a start-time interval ("every 5
+minutes from 10:00 to 14:00", "every 2 hours synchronized") starts on its
+fixed times; a custom interval ("1st,third monday of month 04:00", "1 of
+jan,april,july,oct 00:00", "second,4th tue of 3rd month of quarter 18:30")
+runs once on each day it names. The page's interval types sit in tabs, and
+`scripts/fetch-gcp-doc.sh` had cut every tabbed page at the first tab's
+closing `</article>`; it ends the article at the tag that balances its
+opening one.
+
 ## AWS Lambda writes failed invocation records to Amazon S3
 
 An asynchronous invocation whose `OnFailure` destination is an Amazon S3

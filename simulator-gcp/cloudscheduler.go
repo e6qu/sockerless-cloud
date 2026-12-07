@@ -22,15 +22,17 @@ import (
 	_ "cloud.google.com/go/scheduler/apiv1/schedulerpb"
 )
 
-// Cloud Scheduler fires each job on its unix-cron schedule, read in the job's
-// time zone, through sim/cron, and delivers each execution through
+// Cloud Scheduler fires each job on its unix-cron or English-like schedule,
+// read in the job's time zone, through sim/cron, and delivers each execution through
 // sim/delivery under the job's RetryConfig: an HTTP request to an HTTP
 // target, or a publish to a Pub/Sub target as the project's Cloud Scheduler
 // service agent. An execution delays the next scheduled one until it ends;
 // jobs:run dispatches one whatever is running.
 
-// CSJob is a Cloud Scheduler job. Outstanding and Deferred are the
-// bookkeeping of its scheduled executions, which the API does not show.
+// CSJob is a Cloud Scheduler job. Outstanding, Deferred and IntervalEnd are
+// the bookkeeping of its scheduled executions, which the API does not show:
+// IntervalEnd is when the last scheduled execution of an end-time interval
+// ended, which the interval's next run counts from.
 type CSJob struct {
 	Name                string                `json:"name"`
 	Description         string                `json:"description,omitempty"`
@@ -49,6 +51,7 @@ type CSJob struct {
 
 	Outstanding string    `json:"-"`
 	Deferred    time.Time `json:"-"`
+	IntervalEnd time.Time `json:"-"`
 }
 
 type CSPubsub struct {
@@ -117,7 +120,6 @@ const (
 	csMaxHTTPDeadline       = 30 * time.Minute
 	csCmekUnservedWhy       = "the simulator encrypts no Cloud Scheduler job with a customer-managed Cloud KMS key"
 	csAppEngineUnservedWhy  = "the simulator serves no App Engine application for an appEngineHttpTarget to reach"
-	csGrocUnservedWhy       = "the simulator reads unix-cron schedules, not the English-like (groc) format"
 	csJobNotFoundStatusText = "NOT_FOUND"
 )
 
@@ -166,10 +168,13 @@ func csLocation(tz string) (*time.Location, error) {
 	return time.LoadLocation(tz)
 }
 
-func csParseSchedule(job CSJob) (cron.Schedule, error) {
+func csParseSchedule(job CSJob) (csSchedule, error) {
 	loc, err := csLocation(job.TimeZone)
 	if err != nil {
-		return cron.Schedule{}, fmt.Errorf("timeZone %q is not a tz database name", job.TimeZone)
+		return nil, fmt.Errorf("timeZone %q is not a tz database name", job.TimeZone)
+	}
+	if !csScheduleIsCron(job.Schedule) {
+		return parseGroc(job.Schedule, loc)
 	}
 	return cron.Parse(job.Schedule, cron.Vixie, loc)
 }
@@ -209,9 +214,6 @@ func csValidate(job *CSJob) (int, string) {
 		return http.StatusBadRequest, "schedule is required"
 	case utf8.RuneCountInString(job.Description) > 500:
 		return http.StatusBadRequest, "description must not contain more than 500 characters"
-	}
-	if !csScheduleIsCron(job.Schedule) {
-		return http.StatusNotImplemented, csGrocUnservedWhy
 	}
 	if _, err := csParseSchedule(*job); err != nil {
 		return http.StatusBadRequest, fmt.Sprintf("schedule %q is invalid: %v", job.Schedule, err)
@@ -329,12 +331,20 @@ func csView(job CSJob) CSJob {
 // csScheduleSpec identifies the schedule a job's occurrences derive from; an
 // update starts it afresh.
 func csScheduleSpec(job CSJob) string {
-	return job.Schedule + "|" + job.TimeZone + "|" + job.UserUpdateTime
+	spec := job.Schedule + "|" + job.TimeZone + "|" + job.UserUpdateTime
+	if !job.IntervalEnd.IsZero() {
+		spec += "|" + job.IntervalEnd.Format(time.RFC3339Nano)
+	}
+	return spec
 }
 
-// csScheduleAnchor is the instant a job's schedule was set, which its first
-// occurrence follows, however late the ticker first sees the job.
+// csScheduleAnchor is the instant a job's schedule was set, or its end-time
+// interval's last scheduled execution ended, which its next occurrence
+// follows, however late the ticker first sees the job.
 func csScheduleAnchor(job CSJob) time.Time {
+	if !job.IntervalEnd.IsZero() {
+		return job.IntervalEnd
+	}
 	if at, err := time.Parse(time.RFC3339Nano, job.UserUpdateTime); err == nil {
 		return at
 	}
@@ -480,7 +490,7 @@ func handleCSPatchJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	csWithDefaults(&updated)
-	updated.UserUpdateTime = nowTimestamp()
+	updated.UserUpdateTime, updated.IntervalEnd = nowTimestamp(), time.Time{}
 	if !csJobs.Update(name, func(job *CSJob) {
 		outstanding, deferred, state, status, last := job.Outstanding, job.Deferred, job.State, job.Status, job.LastAttemptTime
 		*job = updated
@@ -545,14 +555,20 @@ func csScheduleEntries() []cron.Entry {
 			continue
 		}
 		name, anchor := job.Name, csScheduleAnchor(job)
-		entries = append(entries, cron.Entry{
+		entry := cron.Entry{
 			Key:    name,
 			Spec:   csScheduleSpec(job),
 			Paused: job.State != "ENABLED",
 			First:  func(time.Time) (time.Time, bool) { return schedule.Next(anchor) },
 			Next:   schedule.Next,
 			Fire:   func(scheduled time.Time) { csStartExecution(name, scheduled, true) },
-		})
+		}
+		if _, endTime := schedule.(grocEndInterval); endTime {
+			// The execution's end sets IntervalEnd, which changes the spec and
+			// starts the next run's count.
+			entry.Next = nil
+		}
+		entries = append(entries, entry)
 	}
 	return entries
 }
@@ -728,8 +744,8 @@ var csHTTPClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-// csFinishExecution ends a scheduled execution and starts the occurrence it
-// delayed, if any.
+// csFinishExecution ends a scheduled execution, starts the occurrence it
+// delayed, if any, and starts an end-time interval's count to its next run.
 func csFinishExecution(item delivery.Item[csExecution], _ delivery.Reason) {
 	if !item.Payload.Scheduled {
 		return
@@ -741,6 +757,11 @@ func csFinishExecution(item delivery.Item[csExecution], _ delivery.Reason) {
 		}
 		deferred = job.Deferred
 		job.Outstanding, job.Deferred = "", time.Time{}
+		if schedule, err := csParseSchedule(*job); err == nil {
+			if _, endTime := schedule.(grocEndInterval); endTime {
+				job.IntervalEnd = time.Now()
+			}
+		}
 	})
 	if !deferred.IsZero() {
 		csStartExecution(item.Payload.Job, deferred, true)

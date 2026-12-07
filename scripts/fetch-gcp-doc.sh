@@ -49,11 +49,22 @@ python3 -I - "$work/page.html" "$work/article.html" <<'PY'
 import re, sys
 
 html = open(sys.argv[1], encoding='utf-8').read()
-article = re.search(r'<article[^>]*>(.*?)</article>', html, re.S)
-if not article:
-    sys.exit('the page has no <article> element; the layout changed')
-title = re.search(r'<h1[^>]*>(.*?)</h1>', article.group(1), re.S)
-body = re.search(r'(<div class="devsite-article-body[^"]*">.*)', article.group(1), re.S)
+start = html.find('<article class="devsite-article"')
+if start < 0:
+    sys.exit('the page has no devsite-article element; the layout changed')
+# A tabbed section nests an <article> per tab, so the page's article ends at
+# the </article> that balances its opening tag, not at the first one.
+depth, end = 0, -1
+for tag in re.finditer(r'<article\b|</article>', html[start:]):
+    depth += -1 if tag.group(0) == '</article>' else 1
+    if depth == 0:
+        end = start + tag.start()
+        break
+if end < 0:
+    sys.exit('the devsite-article element is never closed; the layout changed')
+article = html[start:end]
+title = re.search(r'<h1[^>]*>(.*?)</h1>', article, re.S)
+body = re.search(r'(<div class="devsite-article-body[^"]*">.*)', article, re.S)
 if not title or not body:
     sys.exit('the article has no <h1> or no devsite-article-body; the layout changed')
 # The popout spans inside the title are site chrome, not the page's name.

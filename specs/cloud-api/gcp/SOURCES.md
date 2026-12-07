@@ -234,3 +234,4 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `cloudbuild-run-bash-scripts.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/run-bash-scripts` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:40:21Z |
 | `cloudbuild-bash-substitutions.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/use-bash-and-bindings-in-substitutions` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:49:44Z |
 | `secretmanager-version-aliases.md.gz` | `docs.cloud.google.com` | `secret-manager/docs/assign-alias-to-secret-version` | CC-BY-4.0 | `modified2026-12-05` | 2026-12-07T04:07:48Z |
+| `appengine-cronref.md.gz` | `docs.cloud.google.com` | `appengine/docs/legacy/standard/python/config/cronref` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-07T20:55:08Z |
