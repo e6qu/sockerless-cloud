@@ -43,7 +43,7 @@ a modeled exception by the shape in `__type` and report the query code from
 `X-Amzn-Query-Error`. The CBOR and awsJson error writers had sent the query
 code in `__type` and no header (one SQS refusal set it by hand), so their
 refusals reached the SDK as generic API errors.
-`scripts/gen-aws-error-message-members.go` now emits each query-compatible
+`scripts/gen-aws-error-message-members.go` emits each query-compatible
 model's `awsQueryError` codes, and both writers resolve a query code to its
 shape and set the header; the one code two CloudWatch shapes share,
 `ResourceNotFound`, resolves to the shape of that name, so the dashboard
@@ -53,6 +53,17 @@ in-process callers read a failed call as the SDKs do: `awsCall`,
 `awsJSONError` and CloudTrail's `errorCode` take the header's query code, so
 EventBridge, Scheduler and Lambda dead letters and Step Functions task
 errors still name `AWS.SimpleQueueService.NonExistentQueue`.
+
+`PutMetricData` honours `StorageResolution` over CBOR, JSON and Query, and
+Embedded Metric Format honours it per metric definition: a regular datum,
+the default, is stored at its minute and a high-resolution one at its
+second; any other value is refused. `GetMetricStatistics` and
+`GetMetricData` round a query's start down as the model documents it — to
+the minute under 15 days, five minutes under 63, the hour beyond, or a
+division of the minute for a period of 5 to 30 seconds — and return no data
+for a period too short for the start's age. A single-metric alarm's window
+starts on a period boundary, as a Metrics-array alarm's already did, so a
+datum stored at its minute stays in the window that covers it.
 
 ## Azure Container Registry refuses the cache rules the overview forbids
 

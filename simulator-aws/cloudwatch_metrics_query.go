@@ -136,6 +136,13 @@ func cwQueryMetricInputs(r *http.Request, prefix string) ([]cwMetricInput, *cwPu
 		if it.Counts, perr = numbers(base + ".Counts"); perr != nil {
 			return nil, perr
 		}
+		if v := r.FormValue(base + ".StorageResolution"); v != "" {
+			n, err := strconv.ParseInt(v, 10, 32)
+			if err != nil {
+				return nil, &cwPutError{"InvalidParameterValue", fmt.Sprintf("The parameter %s.StorageResolution is not a valid integer.", base)}
+			}
+			it.StorageResolution = &n
+		}
 		items = append(items, it)
 	}
 }

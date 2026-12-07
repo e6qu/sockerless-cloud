@@ -172,6 +172,40 @@ func cwPeriods(data []CWMetricDatum, start, end, period int64) map[int64]*metric
 	return out
 }
 
+// cwRoundQueryStart rounds a query's start down as CloudWatch does, by its
+// age when the request arrives: to the minute under 15 days, to five minutes
+// under 63 days and to the hour beyond; a period under a minute rounds to a
+// multiple of the period instead.
+func cwRoundQueryStart(start time.Time, period int64, now time.Time) time.Time {
+	age := now.Sub(start)
+	switch {
+	case period > 0 && period < 60:
+		return start.Truncate(time.Duration(period) * time.Second)
+	case age < 15*24*time.Hour:
+		return start.Truncate(time.Minute)
+	case age < 63*24*time.Hour:
+		return start.Truncate(5 * time.Minute)
+	default:
+		return start.Truncate(time.Hour)
+	}
+}
+
+// cwPeriodReachesStart reports whether a period returns data from a start of
+// that age: beyond three hours it must be a multiple of a minute, beyond 15
+// days of five minutes, beyond 63 days of an hour.
+func cwPeriodReachesStart(period int64, start, now time.Time) bool {
+	age := now.Sub(start)
+	switch {
+	case age > 63*24*time.Hour:
+		return period%3600 == 0
+	case age > 15*24*time.Hour:
+		return period%300 == 0
+	case age > 3*time.Hour:
+		return period%60 == 0
+	}
+	return true
+}
+
 // cwDatapointValueLimit is 2^360, the magnitude MetricDatum's documentation
 // bounds a value by.
 var cwDatapointValueLimit = math.Ldexp(1, 360)
@@ -190,6 +224,9 @@ type cwMetricInput struct {
 	StatisticValues *cwStatisticSetInput
 	Values          []float64
 	Counts          []float64
+	// StorageResolution is 1 for a high-resolution datum and 60, the default,
+	// for one CloudWatch stores at one-minute resolution.
+	StorageResolution *int64
 }
 
 type cwStatisticSetInput struct {
@@ -229,6 +266,12 @@ func cwIngestMetricData(namespace string, items []cwMetricInput) *cwPutError {
 		ts := it.Timestamp
 		if ts.IsZero() {
 			ts = now
+		}
+		switch {
+		case it.StorageResolution == nil || *it.StorageResolution == 60:
+			ts = ts.Truncate(time.Minute)
+		case *it.StorageResolution != 1:
+			return &cwPutError{"InvalidParameterValue", fmt.Sprintf("The value %d for parameter %s.StorageResolution is not valid. Valid values are 1 and 60.", *it.StorageResolution, field)}
 		}
 		base := CWMetricDatum{Namespace: namespace, MetricName: it.MetricName, Dimensions: it.Dimensions,
 			Timestamp: float64(ts.Unix()), Unit: it.Unit}
@@ -351,6 +394,11 @@ func cwMetricStatistics(req cwStatsRequest) ([]cwStatsDatapoint, *cwPutError) {
 	if req.End != 0 {
 		end = int64(req.End)
 	}
+	now := time.Now()
+	start := cwRoundQueryStart(time.Unix(int64(req.Start), 0), period, now)
+	if !cwPeriodReachesStart(period, start, now) {
+		return []cwStatsDatapoint{}, nil
+	}
 	data, _ := cwMetrics.Get(metricsKey(req.Namespace, req.MetricName, req.Dimensions))
 	units := map[int64]string{}
 	var kept []CWMetricDatum
@@ -365,7 +413,7 @@ func cwMetricStatistics(req cwStatsRequest) ([]cwStatsDatapoint, *cwPutError) {
 		kept = append(kept, d)
 		units[int64(d.Timestamp)/period*period] = unit
 	}
-	periods := cwPeriods(kept, int64(req.Start), end, period)
+	periods := cwPeriods(kept, start.Unix(), end, period)
 	keys := make([]int64, 0, len(periods))
 	for k := range periods {
 		keys = append(keys, k)

@@ -15,8 +15,9 @@ type emfMetricDirective struct {
 	Namespace  string     `json:"Namespace"`
 	Dimensions [][]string `json:"Dimensions"`
 	Metrics    []struct {
-		Name string `json:"Name"`
-		Unit string `json:"Unit"`
+		Name              string `json:"Name"`
+		Unit              string `json:"Unit"`
+		StorageResolution int    `json:"StorageResolution"`
 	} `json:"Metrics"`
 }
 
@@ -95,6 +96,14 @@ func extractEMFMetrics(message string, fallbackTSMillis int64) []CWMetricDatum {
 			if len(values) == 0 {
 				continue
 			}
+			stamp := tsSec
+			switch m.StorageResolution {
+			case 0, 60:
+				stamp = float64(tsMillis / 60000 * 60)
+			case 1:
+			default:
+				continue
+			}
 			for _, dimKeys := range dimSets {
 				dims := make([]CWDimension, 0, len(dimKeys))
 				complete := true
@@ -116,7 +125,7 @@ func extractEMFMetrics(message string, fallbackTSMillis int64) []CWMetricDatum {
 						MetricName: m.Name,
 						Dimensions: dims,
 						Value:      v,
-						Timestamp:  tsSec,
+						Timestamp:  stamp,
 						Unit:       m.Unit,
 					})
 				}

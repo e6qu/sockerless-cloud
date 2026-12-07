@@ -56,3 +56,34 @@ func TestCloudWatchCLI_ValuesCountsAndExtendedStatistics(t *testing.T) {
 		"--metric-name", "Latency", "--statistics", "Sum", "--extended-statistics", "p50"}, window...)...))
 	require.Contains(t, out, "InvalidParameterCombination")
 }
+
+// TestCloudWatchCLI_StorageResolution publishes a high-resolution and a
+// regular datum through put-metric-data --storage-resolution and reads them
+// back at a ten-second period.
+func TestCloudWatchCLI_StorageResolution(t *testing.T) {
+	t.Parallel()
+	const ns = "Custom/ResolutionCLI"
+	start := time.Now().UTC().Truncate(time.Minute).Add(-5 * time.Minute)
+	stamp := start.Add(25 * time.Second).Format(time.RFC3339)
+	for _, m := range []struct{ name, resolution string }{{"High", "1"}, {"Regular", "60"}} {
+		runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns, "--metric-name", m.name,
+			"--timestamp", stamp, "--value", "4", "--storage-resolution", m.resolution))
+	}
+	stamps := func(metric string) string {
+		return strings.TrimSpace(runCLI(t, awsCLI("cloudwatch", "get-metric-statistics", "--namespace", ns,
+			"--metric-name", metric, "--statistics", "Sum", "--period", "10",
+			"--start-time", start.Format(time.RFC3339), "--end-time", start.Add(time.Minute).Format(time.RFC3339),
+			"--query", "Datapoints[].Timestamp", "--output", "text")))
+	}
+	parse := func(s string) time.Time {
+		ts, err := time.Parse(time.RFC3339, s)
+		require.NoError(t, err, s)
+		return ts.UTC()
+	}
+	require.Equal(t, start.Add(20*time.Second), parse(stamps("High")))
+	require.Equal(t, start, parse(stamps("Regular")))
+
+	out := runCLIExpectError(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns, "--metric-name", "Refused",
+		"--value", "1", "--storage-resolution", "30"))
+	require.Contains(t, out, "InvalidParameterValue")
+}

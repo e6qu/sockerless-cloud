@@ -3,6 +3,7 @@ package aws_cli_test
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func createCLICloudWatchMetricStreamDestination(t *testing.T, suffix string) (string, string) {
@@ -255,20 +256,19 @@ func TestCloudWatchCLI_GetMetricData(t *testing.T) {
 	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns,
 		"--metric-data", `[{"MetricName":"Hits","Value":3},{"MetricName":"Hits","Value":5}]`))
 
+	window := []string{"--start-time", time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), "--end-time", time.Now().UTC().Add(time.Minute).Format(time.RFC3339)}
 	q := `[{"Id":"q1","MetricStat":{"Metric":{"Namespace":"` + ns + `","MetricName":"Hits"},"Period":60,"Stat":"Sum"}}]`
-	got := strings.TrimSpace(runCLI(t, awsCLI("cloudwatch", "get-metric-data",
+	got := strings.TrimSpace(runCLI(t, awsCLI(append([]string{"cloudwatch", "get-metric-data",
 		"--metric-data-queries", q,
-		"--start-time", "2000-01-01T00:00:00Z", "--end-time", "2100-01-01T00:00:00Z",
-		"--query", "MetricDataResults[0].Values[0]", "--output", "text")))
+		"--query", "MetricDataResults[0].Values[0]", "--output", "text"}, window...)...)))
 	if got != "8.0" && got != "8" {
 		t.Fatalf("get-metric-data Sum = %q, want 8", got)
 	}
 
 	qEmpty := `[{"Id":"q2","MetricStat":{"Metric":{"Namespace":"` + ns + `","MetricName":"NoData"},"Period":60,"Stat":"Sum"}}]`
-	count := strings.TrimSpace(runCLI(t, awsCLI("cloudwatch", "get-metric-data",
+	count := strings.TrimSpace(runCLI(t, awsCLI(append([]string{"cloudwatch", "get-metric-data",
 		"--metric-data-queries", qEmpty,
-		"--start-time", "2000-01-01T00:00:00Z", "--end-time", "2100-01-01T00:00:00Z",
-		"--query", "length(MetricDataResults[0].Values)", "--output", "text")))
+		"--query", "length(MetricDataResults[0].Values)", "--output", "text"}, window...)...)))
 	if count != "0" {
 		t.Fatalf("get-metric-data for empty metric Values length = %q, want 0", count)
 	}

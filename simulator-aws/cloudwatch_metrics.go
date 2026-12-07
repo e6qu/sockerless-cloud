@@ -181,18 +181,20 @@ func cwApplyStat(stat string, vals []float64) float64 {
 }
 
 type putMetricItem struct {
-	MetricName      string               `cbor:"MetricName" json:"MetricName"`
-	Dimensions      []CWDimension        `cbor:"Dimensions,omitempty" json:"Dimensions"`
-	Value           *float64             `cbor:"Value" json:"Value"`
-	StatisticValues *cwStatisticSetInput `cbor:"StatisticValues" json:"StatisticValues"`
-	Values          []float64            `cbor:"Values" json:"Values"`
-	Counts          []float64            `cbor:"Counts" json:"Counts"`
-	Unit            string               `cbor:"Unit,omitempty" json:"Unit"`
+	MetricName        string               `cbor:"MetricName" json:"MetricName"`
+	Dimensions        []CWDimension        `cbor:"Dimensions,omitempty" json:"Dimensions"`
+	Value             *float64             `cbor:"Value" json:"Value"`
+	StatisticValues   *cwStatisticSetInput `cbor:"StatisticValues" json:"StatisticValues"`
+	Values            []float64            `cbor:"Values" json:"Values"`
+	Counts            []float64            `cbor:"Counts" json:"Counts"`
+	Unit              string               `cbor:"Unit,omitempty" json:"Unit"`
+	StorageResolution *int64               `cbor:"StorageResolution" json:"StorageResolution"`
 }
 
 func (it putMetricItem) input(ts time.Time) cwMetricInput {
 	return cwMetricInput{MetricName: it.MetricName, Dimensions: it.Dimensions, Timestamp: ts, Unit: it.Unit,
-		Value: it.Value, StatisticValues: it.StatisticValues, Values: it.Values, Counts: it.Counts}
+		Value: it.Value, StatisticValues: it.StatisticValues, Values: it.Values, Counts: it.Counts,
+		StorageResolution: it.StorageResolution}
 }
 
 type putMetricItemCBOR struct {

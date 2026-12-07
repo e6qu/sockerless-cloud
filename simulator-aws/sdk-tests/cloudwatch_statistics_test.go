@@ -203,3 +203,93 @@ func TestCloudWatch_MetricDataAndStatisticRefusals(t *testing.T) {
 	})
 	require.ErrorAs(t, err, &combination)
 }
+
+// TestCloudWatch_StorageResolutionAndStartRounding publishes the same values
+// at high and at regular resolution: CloudWatch keeps the seconds of the
+// first and stores the second per minute, and rounds a query's start down.
+func TestCloudWatch_StorageResolutionAndStartRounding(t *testing.T) {
+	t.Parallel()
+	client := cloudwatchClient()
+	ns := uniquename.New("Custom/Resolution")
+	start := time.Now().UTC().Truncate(time.Minute).Add(-5 * time.Minute)
+	datum := func(name string, at time.Time, v float64, resolution *int32) cwtypes.MetricDatum {
+		return cwtypes.MetricDatum{MetricName: aws.String(name), Timestamp: aws.Time(at), Value: aws.Float64(v), StorageResolution: resolution}
+	}
+	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
+		Namespace: aws.String(ns),
+		MetricData: []cwtypes.MetricDatum{
+			datum("High", start.Add(12*time.Second), 1, aws.Int32(1)),
+			datum("High", start.Add(25*time.Second), 2, aws.Int32(1)),
+			datum("Regular", start.Add(12*time.Second), 1, nil),
+			datum("Regular", start.Add(25*time.Second), 2, aws.Int32(60)),
+		},
+	})
+	require.NoError(t, err)
+
+	sums := func(metric string, from time.Time, period int32) map[time.Time]float64 {
+		out, err := client.GetMetricStatistics(ctx, &cloudwatch.GetMetricStatisticsInput{
+			Namespace: aws.String(ns), MetricName: aws.String(metric),
+			StartTime: aws.Time(from), EndTime: aws.Time(start.Add(time.Minute)), Period: aws.Int32(period),
+			Statistics: []cwtypes.Statistic{cwtypes.StatisticSum},
+		})
+		require.NoError(t, err)
+		got := map[time.Time]float64{}
+		for _, dp := range out.Datapoints {
+			got[dp.Timestamp.UTC()] = aws.ToFloat64(dp.Sum)
+		}
+		return got
+	}
+	assert.Equal(t, map[time.Time]float64{start.Add(10 * time.Second): 1, start.Add(20 * time.Second): 2}, sums("High", start, 10))
+	assert.Equal(t, map[time.Time]float64{start: 3}, sums("Regular", start, 10))
+	assert.Equal(t, map[time.Time]float64{start: 3}, sums("High", start.Add(30*time.Second), 60), "a start rounds down to the minute")
+	assert.Equal(t, map[time.Time]float64{start.Add(20 * time.Second): 2}, sums("High", start.Add(25*time.Second), 10), "a start rounds down to the period")
+
+	data, err := client.GetMetricData(ctx, &cloudwatch.GetMetricDataInput{
+		StartTime: aws.Time(start.Add(15 * time.Second)), EndTime: aws.Time(start.Add(time.Minute)),
+		ScanBy: cwtypes.ScanByTimestampAscending,
+		MetricDataQueries: []cwtypes.MetricDataQuery{{
+			Id: aws.String("high"),
+			MetricStat: &cwtypes.MetricStat{
+				Metric: &cwtypes.Metric{Namespace: aws.String(ns), MetricName: aws.String("High")},
+				Period: aws.Int32(10), Stat: aws.String("Sum"),
+			},
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, data.MetricDataResults, 1)
+	var stamps []time.Time
+	for _, ts := range data.MetricDataResults[0].Timestamps {
+		stamps = append(stamps, ts.UTC())
+	}
+	assert.Equal(t, []time.Time{start.Add(10 * time.Second), start.Add(20 * time.Second)}, stamps)
+	assert.Equal(t, []float64{1, 2}, data.MetricDataResults[0].Values)
+
+	old := start.Add(-4 * time.Hour)
+	_, err = client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
+		Namespace:  aws.String(ns),
+		MetricData: []cwtypes.MetricDatum{datum("Old", old.Add(12*time.Second), 5, aws.Int32(1))},
+	})
+	require.NoError(t, err)
+	oldSums := func(period int32) map[time.Time]float64 {
+		out, err := client.GetMetricStatistics(ctx, &cloudwatch.GetMetricStatisticsInput{
+			Namespace: aws.String(ns), MetricName: aws.String("Old"),
+			StartTime: aws.Time(old), EndTime: aws.Time(old.Add(time.Minute)), Period: aws.Int32(period),
+			Statistics: []cwtypes.Statistic{cwtypes.StatisticSum},
+		})
+		require.NoError(t, err)
+		got := map[time.Time]float64{}
+		for _, dp := range out.Datapoints {
+			got[dp.Timestamp.UTC()] = aws.ToFloat64(dp.Sum)
+		}
+		return got
+	}
+	assert.Empty(t, oldSums(10), "a start over three hours old needs a period of whole minutes")
+	assert.Equal(t, map[time.Time]float64{old: 5}, oldSums(60))
+
+	var invalid *cwtypes.InvalidParameterValueException
+	_, err = client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
+		Namespace:  aws.String(ns),
+		MetricData: []cwtypes.MetricDatum{datum("Refused", start, 1, aws.Int32(30))},
+	})
+	require.ErrorAs(t, err, &invalid)
+}

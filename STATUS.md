@@ -217,7 +217,9 @@ Shared mechanisms, one package each:
   invitations and the migration to all features run through handshakes
   their parties answer.
   Amazon CloudWatch serves every statistic its definitions page names, over
-  `Values` with `Counts` and statistic sets on every protocol. CloudWatch's
+  `Values` with `Counts` and statistic sets on every protocol, stores each
+  datum at its `StorageResolution`, and rounds a query's start as the model
+  documents. CloudWatch's
   and Amazon SQS's refusals reach the SDKs as their modeled exceptions,
   carrying the query code in `X-Amzn-Query-Error`.
   Amazon CloudWatch evaluates every metric math function, `SERVICE_QUOTA`

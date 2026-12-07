@@ -122,7 +122,7 @@ func cwEvaluateAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
 		evalPeriods = 1
 	}
 	now := at.UTC().Unix()
-	windowStart := now - int64(evalPeriods)*int64(period)
+	windowStart := (now/int64(period))*int64(period) - int64(evalPeriods)*int64(period)
 
 	data, _ := cwMetrics.Get(metricsKey(a.Namespace, a.MetricName, a.Dimensions))
 	buckets := cwAlarmPeriods(a, data, windowStart, now+1, int64(period))

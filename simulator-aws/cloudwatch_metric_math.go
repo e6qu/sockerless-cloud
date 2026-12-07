@@ -229,6 +229,9 @@ type cwMathOptions struct {
 	ctx   context.Context
 	alarm bool
 	now   time.Time
+	// retention applies a GetMetricData request's rule that a period too
+	// short for the age of its start returns no data.
+	retention bool
 }
 
 type cwMetricEvaluator struct {
@@ -325,6 +328,16 @@ func (ev *cwMetricEvaluator) periodOf(q CWMetricDataQuery) int32 {
 	return 60
 }
 
+// statSeries aggregates a stored metric over the request's range, with no
+// points where the request's period is too short for the age of its start.
+func (ev *cwMetricEvaluator) statSeries(ref CWMetricRef, period int32, stat string) cwMetricSeries {
+	if ev.opts.retention && !cwPeriodReachesStart(int64(period), time.Unix(ev.start, 0), ev.opts.now) {
+		metric := ref
+		return cwMetricSeries{Label: ref.MetricName, Period: period, Points: map[int64]float64{}, Metric: &metric, Stat: stat}
+	}
+	return cwStatSeries(ref, period, stat, ev.start, ev.end)
+}
+
 // grid answers the period starts that cover the request's time range.
 func (ev *cwMetricEvaluator) grid(period int32) []int64 {
 	if period <= 0 {
@@ -355,7 +368,7 @@ func (ev *cwMetricEvaluator) value(id string) (cwMathValue, error) {
 	switch {
 	case q.MetricStat != nil:
 		ms := q.MetricStat
-		v = cwSeriesValue(cwStatSeries(ms.Metric, ms.Period, ms.Stat, ev.start, ev.end))
+		v = cwSeriesValue(ev.statSeries(ms.Metric, ms.Period, ms.Stat))
 	case cwIsMetricsInsightsQuery(q.Expression):
 		var err error
 		v, err = ev.metricsInsights(q)

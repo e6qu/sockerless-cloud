@@ -462,7 +462,7 @@ func (ev *cwMetricEvaluator) search(n *cwMathNode, q CWMetricDataQuery) (cwMathV
 	period := ev.periodOf(q)
 	series := make([]cwMetricSeries, 0, len(found))
 	for _, m := range found {
-		s := cwStatSeries(CWMetricRef{Namespace: m.namespace, MetricName: m.name, Dimensions: m.dimensions}, period, stat, ev.start, ev.end)
+		s := ev.statSeries(CWMetricRef{Namespace: m.namespace, MetricName: m.name, Dimensions: m.dimensions}, period, stat)
 		s.Label = cwDimensionedLabel(m.name, m.dimensions)
 		series = append(series, s)
 	}

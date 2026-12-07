@@ -85,7 +85,14 @@ func cwGetMetricData(ctx context.Context, in cwGetMetricDataInput) (cwMetricData
 		}
 	}
 	now := time.Now()
-	results, err := cwEvaluateMetricQueries(cwMathOptions{ctx: ctx, now: now}, in.Queries, in.Start.Unix(), in.End.Unix())
+	period := int64(60)
+	for _, q := range in.Queries {
+		if q.MetricStat != nil && q.MetricStat.Period > 0 && int64(q.MetricStat.Period) < period {
+			period = int64(q.MetricStat.Period)
+		}
+	}
+	start := cwRoundQueryStart(in.Start, period, now)
+	results, err := cwEvaluateMetricQueries(cwMathOptions{ctx: ctx, now: now, retention: true}, in.Queries, start.Unix(), in.End.Unix())
 	if err != nil {
 		return cwMetricDataPage{}, &cwMetricDataFailure{"ValidationError", err.Error()}
 	}
