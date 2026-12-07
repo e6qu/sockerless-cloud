@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	compute "google.golang.org/api/compute/v1"
 	"google.golang.org/api/googleapi"
+	redis "google.golang.org/api/redis/v1"
 )
 
 func TestCompute_RequestIDAnswersARetryWithTheOriginalOperation(t *testing.T) {
@@ -57,4 +58,33 @@ func TestCompute_RequestIDOfAFailedRequestRunsAgain(t *testing.T) {
 	require.NoError(t, err)
 	_, err = svc.GlobalAddresses.Get(project, "after-failure").Do()
 	require.NoError(t, err)
+}
+
+func TestMemorystoreRedis_RequestIDAnswersARetryWithTheOriginalOperation(t *testing.T) {
+	t.Parallel()
+	svc := redisService(t)
+	parent := "projects/test-project/locations/us-central1"
+	const id = "2c9d4e1f-6a3b-4d7e-8f01-9a2b3c4d5e6f"
+	cluster := &redis.Cluster{ShardCount: 1}
+
+	first, err := svc.Projects.Locations.Clusters.Create(parent, cluster).ClusterId("request-id-kept").RequestId(id).Do()
+	require.NoError(t, err)
+	awaitRedisLRO(t, svc, first)
+	retry, err := svc.Projects.Locations.Clusters.Create(parent, cluster).ClusterId("request-id-kept").RequestId(id).Do()
+	require.NoError(t, err, "a retry under the same requestId must not fail as a duplicate")
+	assert.Equal(t, first.Name, retry.Name)
+
+	name := parent + "/clusters/request-id-kept"
+	const deleteID = "2c9d4e1f-6a3b-4d7e-8f01-000000000002"
+	deleted, err := svc.Projects.Locations.Clusters.Delete(name).RequestId(deleteID).Do()
+	require.NoError(t, err)
+	awaitRedisLRO(t, svc, deleted)
+	again, err := svc.Projects.Locations.Clusters.Delete(name).RequestId(deleteID).Do()
+	require.NoError(t, err, "a retried delete must answer the original operation, not a missing cluster")
+	assert.Equal(t, deleted.Name, again.Name)
+
+	_, err = svc.Projects.Locations.Clusters.Delete(name).RequestId("2c9d4e1f-6a3b-4d7e-8f01-000000000003").Do()
+	var gerr *googleapi.Error
+	require.True(t, errors.As(err, &gerr), "a new requestId runs the delete again: %v", err)
+	assert.Equal(t, http.StatusNotFound, gerr.Code)
 }

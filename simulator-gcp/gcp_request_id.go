@@ -7,15 +7,17 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/idem"
 )
 
-// A Compute Engine write may carry a requestId. Its Discovery description says
-// that a retry under the same ID is ignored once the original request was
-// received, so the retry answers the original operation rather than running
-// again, and that the ID is a valid UUID other than the zero UUID.
+// A write to Compute Engine or Memorystore for Redis Cluster may carry a
+// requestId. Their Discovery descriptions say that a retry under the same ID is
+// ignored once the original request was received, so the retry answers the
+// original operation rather than running again, and that the ID is a valid UUID
+// other than the zero UUID.
 
 type gcpRequestIDRecord struct {
 	Operation string `json:"operation"`
@@ -55,7 +57,7 @@ func gcpRequestIDMiddleware(srv *sim.Server) func(http.Handler) http.Handler {
 			record, replayed, err := gcpRequestIDs.Do(scope, id, nil, func() (gcpRequestIDRecord, error) {
 				capture := &gcpCapturingWriter{ResponseWriter: w}
 				next.ServeHTTP(capture, r)
-				operation := capture.computeOperationPath()
+				operation := capture.operationPath(r.URL.Path)
 				if operation == "" {
 					return gcpRequestIDRecord{}, errGCPRequestNotRecorded
 				}
@@ -114,22 +116,35 @@ func (c *gcpCapturingWriter) Write(p []byte) (int, error) {
 
 func (c *gcpCapturingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
-// computeOperationPath is the path of the Compute Engine operation a
-// successful answer returned, or "".
-func (c *gcpCapturingWriter) computeOperationPath() string {
+var gcpLongRunningOperationName = regexp.MustCompile(`^projects/[^/]+/locations/[^/]+/operations/[^/]+$`)
+
+// operationPath is the path that reads the operation a successful answer to a
+// request for requestPath returned, or "": a Compute Engine operation's
+// selfLink, or a google.longrunning.Operation's name under the request's own
+// version prefix.
+func (c *gcpCapturingWriter) operationPath(requestPath string) string {
 	if c.status < 200 || c.status > 299 {
 		return ""
 	}
 	var op struct {
 		Kind     string `json:"kind"`
 		SelfLink string `json:"selfLink"`
+		Name     string `json:"name"`
+		Done     *bool  `json:"done"`
 	}
-	if json.Unmarshal(c.body.Bytes(), &op) != nil || op.Kind != "compute#operation" {
+	if json.Unmarshal(c.body.Bytes(), &op) != nil {
 		return ""
 	}
-	link, err := url.Parse(op.SelfLink)
-	if err != nil || link.Path == "" {
+	if op.Kind == "compute#operation" {
+		link, err := url.Parse(op.SelfLink)
+		if err != nil || link.Path == "" {
+			return ""
+		}
+		return link.Path
+	}
+	prefix, _, found := strings.Cut(requestPath, "/projects/")
+	if op.Kind != "" || op.Done == nil || !found || !gcpLongRunningOperationName.MatchString(op.Name) {
 		return ""
 	}
-	return link.Path
+	return prefix + "/" + op.Name
 }

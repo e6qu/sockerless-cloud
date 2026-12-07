@@ -71,7 +71,7 @@ point, not on a `sim/idem` ledger, because the answer is a refusal naming the
 resource rather than a replay of the first answer; deleting the access point
 frees it.
 
-## A Compute Engine retry under its `requestId` answers the original operation
+## A Compute Engine or Memorystore retry under its `requestId` answers the original operation
 
 Compute Engine's Discovery document describes `requestId` on every write that
 takes it: a retry under an ID the server has seen is ignored, and the ID is a
@@ -81,9 +81,12 @@ sits inside the IAM gate so a denied retry stays denied. A request whose answer
 is a `compute#operation` records the operation's path on a `sim/idem` ledger
 keyed by project and ID; a retry answers that operation as it stands now, read
 through the same mux a client's poll reaches. A refused or failed request
-records nothing, so its retry runs. The other Google Cloud APIs that take
-`requestId` answer `google.longrunning.Operation` and stay outside it
-(BUG-4044).
+records nothing, so its retry runs. Memorystore for Redis Cluster's create,
+update and delete take the same parameter and answer a
+`google.longrunning.Operation`; the middleware records its name under the
+request's version prefix, so a retried delete of a cluster already gone answers
+the delete's operation, not `NOT_FOUND`. Cloud DNS's outbound endpoints also
+take it, and the simulator does not serve them.
 
 ## Secrets Manager rotates in the window its schedule opens
 
