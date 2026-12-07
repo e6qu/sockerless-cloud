@@ -2250,6 +2250,9 @@ the next rotation. Without `RotateImmediately` only `testSecret` runs, on a
 version the rotation then removes. `AutomaticallyAfterDays` schedules the
 next rotation on `sim/deadline`, counted from the last. It had re-stored the
 current value as a new `AWSCURRENT` version and invoked no function.
+A fixture that rotates a secret grants `secretsmanager.amazonaws.com`
+`lambda:InvokeFunction` on its function, as AWS requires; the IAM
+condition-key coverage seed does.
 
 AWS Systems Manager Parameter Store keeps a parameter's versions and labels
 on `sim/secretver` too. `GetParameter` and `GetParameters` read a version by a

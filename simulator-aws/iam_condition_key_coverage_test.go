@@ -776,6 +776,8 @@ func iamSeedConditionKeyFixtures(t *testing.T, srv *sim.Server) map[string]map[s
 	call(http.MethodPost, "/2021-10-31/functions/probe/url", "application/json", `{"AuthType":"AWS_IAM"}`, nil)
 	call(http.MethodPost, "/2015-03-31/functions/probe/policy", "application/json",
 		`{"StatementId":"probe","Action":"lambda:InvokeFunction","Principal":"s3.amazonaws.com"}`, nil)
+	call(http.MethodPost, "/2015-03-31/functions/probe/policy", "application/json",
+		`{"StatementId":"rotation","Action":"lambda:InvokeFunction","Principal":"secretsmanager.amazonaws.com"}`, nil)
 	mapping := field(call(http.MethodPost, "/2015-03-31/event-source-mappings", "application/json",
 		`{"FunctionName":"probe","EventSourceArn":"arn:aws:sqs:us-east-1:`+iamProbeAccount+`:probe"}`, nil),
 		`"UUID":"([^"]+)"`)
