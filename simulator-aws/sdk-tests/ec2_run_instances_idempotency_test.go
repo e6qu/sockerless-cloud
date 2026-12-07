@@ -7,6 +7,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -14,7 +15,10 @@ import (
 // TestEC2_RunInstancesClientTokenIdempotency expects a RunInstances retried
 // with the same ClientToken to replay the original reservation. aws-sdk-go-v2
 // fills ClientToken (the Smithy idempotencyToken trait) and resends it on
-// every retry, so without deduplication a retry doubles the instances.
+// every retry, so without deduplication a retry doubles the instances. A
+// request naming a subnet is idempotent per Availability Zone: the token
+// launches anew in another zone, and a retry with other parameters in the
+// same zone is refused.
 func TestEC2_RunInstancesClientTokenIdempotency(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
@@ -23,6 +27,7 @@ func TestEC2_RunInstancesClientTokenIdempotency(t *testing.T) {
 	require.NoError(t, err)
 	subnet, err := c.CreateSubnet(ctx, &ec2.CreateSubnetInput{
 		VpcId: vpc.Vpc.VpcId, CidrBlock: aws.String("10.43.1.0/24"),
+		AvailabilityZone: aws.String("us-east-1a"),
 	})
 	require.NoError(t, err)
 
@@ -68,4 +73,24 @@ func TestEC2_RunInstancesClientTokenIdempotency(t *testing.T) {
 		n += len(res.Instances)
 	}
 	assert.Equal(t, 2, n, "retried RunInstances created no extra instances")
+
+	changed := *in
+	changed.MaxCount, changed.MinCount = aws.Int32(1), aws.Int32(1)
+	_, err = c.RunInstances(ctx, &changed)
+	var apiErr smithy.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, "IdempotentParameterMismatch", apiErr.ErrorCode())
+
+	otherZone, err := c.CreateSubnet(ctx, &ec2.CreateSubnetInput{
+		VpcId: vpc.Vpc.VpcId, CidrBlock: aws.String("10.43.2.0/24"),
+		AvailabilityZone: aws.String("us-east-1b"),
+	})
+	require.NoError(t, err)
+	elsewhere := changed
+	elsewhere.SubnetId = otherZone.Subnet.SubnetId
+	third, err := c.RunInstances(ctx, &elsewhere)
+	require.NoError(t, err)
+	terminateEC2InstancesOnCleanup(t, c, third)
+	assert.NotEqual(t, aws.ToString(first.ReservationId), aws.ToString(third.ReservationId),
+		"the token launches anew in another Availability Zone")
 }

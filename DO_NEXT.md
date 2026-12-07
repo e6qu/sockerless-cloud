@@ -46,9 +46,8 @@
   tag-set helpers; placement for the sites BUG-3609 names; clearing the 39
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
-- **M3: the next shared library** — the token service: one Docker token
-  flow for Artifact Registry and Azure Container Registry over
-  `sim/ociauth.go`.
+- **M3: the next shared library** — versioned secrets (PLAN M3 12), and the
+  client-token sites still outside `sim/idem` (BUG-4044).
   Back Cloud Build's `/workspace` with an engine volume and give the steps
   the engine's socket (BUG-3343), and capture the Cloud Build facts
   BUG-4040 lists, and the Amazon ECR lifecycle, archive and tag immutability

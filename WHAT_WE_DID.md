@@ -2208,6 +2208,16 @@ behind (Event Grid validation handshakes, Logic Apps runs, Container Apps
 revision provisioning). Google Cloud's builds and BigQuery jobs record
 PENDING or QUEUED, answer at once and run behind their operation.
 
+A client token makes a create safe to retry: the SDKs fill it and send it
+again on every retry, so a simulator that ignores it doubles the resources a
+slow response provokes. `sim/idem` holds one ledger entry per scope and token
+with the request's digest and the result, and serializes the requests carrying
+one token, so a retry that races its original waits for it and replays it. The
+scope is the cloud's: Amazon EC2's `RunInstances` is idempotent per
+Availability Zone when the request names one, directly or through its subnet,
+and per Region otherwise. A retry with other parameters is refused, and a
+failed create records nothing, so the client's next retry runs.
+
 Simulator code waits on the event a wait stands for: a workload's exit, the
 engine's removal of a container (`ContainerWait` with the `removed`
 condition, which `sim.WaitContainerRemoved` and `sim.RemoveVolumeSettled`

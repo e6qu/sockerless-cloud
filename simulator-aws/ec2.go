@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/idem"
 )
 
 type EC2Vpc struct {
@@ -397,9 +398,7 @@ type EC2Snapshot struct {
 // original response verbatim, including the "pending" state every instance
 // reported at launch.
 type EC2RunInstancesToken struct {
-	Token           string
 	ReservationId   string
-	InstanceIds     []string
 	LaunchInstances []EC2Instance
 }
 
@@ -420,7 +419,7 @@ var (
 	ec2Snapshots          sim.Store[EC2Snapshot]
 	// The SDK re-sends ClientToken on every retry, and Amazon EC2 replays the
 	// original instances instead of launching a duplicate batch.
-	ec2RunTokens sim.Store[EC2RunInstancesToken]
+	ec2RunIdempotency *idem.Ledger[EC2RunInstancesToken]
 	// Persist the cursor so a restarted simulator never hands out an address in
 	// use.
 	ec2SubnetIPCursor sim.Store[uint32]
@@ -614,7 +613,7 @@ func registerEC2(r *AWSQueryRouter, srv *sim.Server) {
 	ec2Volumes = sim.MakeStore[EC2Volume](srv.DB(), "ec2_volumes")
 	ec2VolumeMods = sim.MakeStore[EC2VolumeModification](srv.DB(), "ec2_volume_modifications")
 	ec2Snapshots = sim.MakeStore[EC2Snapshot](srv.DB(), "ec2_snapshots")
-	ec2RunTokens = sim.MakeStore[EC2RunInstancesToken](srv.DB(), "ec2_run_instances_tokens")
+	ec2RunIdempotency = idem.New[EC2RunInstancesToken](srv.DB(), "ec2_run_instances_idempotency", 0)
 	ec2SubnetIPCursor = sim.MakeStore[uint32](srv.DB(), "ec2_subnet_ip_cursors")
 
 	r.Register("DescribeAccountAttributes", handleDescribeAccountAttributes)

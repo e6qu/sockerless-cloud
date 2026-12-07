@@ -432,3 +432,4 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `ecr-restore-image.md.gz` | `docs.aws.amazon.com` | `AmazonECR/latest/userguide/restore-image.md` | CC-BY-SA-4.0 | `sha256657a77c5a6fe1711a184fde488733b0c7a325fcc67d876f44b217805116221b4` | 2026-12-06T22:44:54Z |
 | `ecr-lifecycle-policy-creation.md.gz` | `docs.aws.amazon.com` | `AmazonECR/latest/userguide/lp_creation.md` | CC-BY-SA-4.0 | `sha2566e420c2f91575a8bdda9380c87768385aa2fd71877b667f451898fcc991454f3` | 2026-12-06T22:44:54Z |
 | `ecr-image-tag-mutability.md.gz` | `docs.aws.amazon.com` | `AmazonECR/latest/userguide/image-tag-mutability.md` | CC-BY-SA-4.0 | `sha256488544fd3ea2749717eb1b73a5c3225b0cd2a190ae091ef3287b1e9397e88ccb` | 2026-12-06T23:38:32Z |
+| `ec2-api-idempotency.md.gz` | `docs.aws.amazon.com` | `ec2/latest/devguide/ec2-api-idempotency.md` | CC-BY-SA-4.0 | `sha2569abad0f567e4cebd99196f19a6fc55200484fa5beb227b06ba80e85d4e208b4c` | 2026-12-07T00:59:41Z |

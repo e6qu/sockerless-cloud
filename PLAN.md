@@ -208,12 +208,15 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    Key Vault, the Azure attested document, `sim/cacheengine` (Memorystore for
    Redis, Amazon ElastiCache and Azure Cache for Redis) and `sim/dbengine`
    issue through it.
-8. **Registry ingest and token service** (medium). The ingest *landed* as
-   `sim.OCIRegistry.IngestEngineImage`: Amazon ECR pull-through cache,
-   Artifact Registry remote repositories and Azure Container Registry cache
-   rules, with their documented wildcard mappings, cache an upstream image
-   through it on a manifest miss. Pending: one Docker token flow for Artifact
-   Registry and Azure Container Registry over `sim/ociauth.go`.
+8. **Registry ingest** — *landed* as `sim.OCIRegistry.IngestEngineImage`
+   (medium). Amazon ECR pull-through cache, Artifact Registry remote
+   repositories and Azure Container Registry cache rules, with their
+   documented wildcard mappings, cache an upstream image through it on a
+   manifest miss. The token services stay per cloud: Artifact Registry's token
+   is an envelope carrying an IAM access token, Azure Container Registry's a
+   JWT minted after a Microsoft Entra exchange, and what the two share — the
+   scope grammar, the challenges, the error envelope — already lives in
+   `sim/ociauth.go`.
 9. **Field masks and merge patch** — *landed* as `sim/fieldmask` and
    `sim/mergepatch` (medium, low). Every Google Cloud `updateMask` reader —
    Cloud Run, Cloud Functions, Cloud Build, Cloud Tasks, Cloud KMS, Cloud
@@ -238,9 +241,15 @@ unifies; this pull request carries those it lands, and the rest stay planned.
     Amazon EC2 filters run on it. AWS Batch `evaluateOnExit`, Amplify remote
     patterns, CodeBuild report globs and Cloud Storage `matchGlob` keep their
     own, because their syntaxes are segment-aware or richer than `*` and `?`.
-14. **Idempotency tokens** (low–medium). Client-token handling with request
-    digest and window, written ad hoc across about forty AWS files and
-    Google Cloud's `requestId`; `msgq.Dedup` is close.
+14. **Idempotency tokens** — *landed* as `sim/idem` (low–medium). A
+    `Ledger` records each token's request digest and result per scope,
+    serializes requests carrying one token, refuses a mismatched retry and
+    lets a windowed token lapse on a `sim/deadline` queue. Amazon EC2
+    `RunInstances` (zonal or Regional, as the request names a zone) and AWS
+    CodeBuild's build and batch starts and retries run on it; the other
+    client-token sites — Amazon DynamoDB imports and exports, Amazon ECS
+    gateways, Amazon EFS, AWS Glue, the other Amazon EC2 actions, Google
+    Cloud's `requestId` — move onto it as they are touched (BUG-4044).
 15. **Managed cache engine `sim/cacheengine`** — *landed* (high, medium).
     Memorystore for Redis, Amazon ElastiCache and Azure Cache for Redis run
     on it: snapshots, restores, migrations, import and export move the

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/idem"
 )
 
 // ok is false when the request supplies no LaunchTemplate.
@@ -129,19 +132,59 @@ func ec2InstanceLifecycleXML(inst EC2Instance) string {
 	return "\n    <instanceLifecycle>" + inst.InstanceLifecycle + "</instanceLifecycle><spotInstanceRequestId>" + inst.SpotInstanceRequestId + "</spotInstanceRequestId>"
 }
 
+// errEC2Answered marks a launch that wrote its own refusal.
+var errEC2Answered = errors.New("answered")
+
+// The SDK fills ClientToken (Smithy idempotencyToken trait) and re-sends it on
+// every retry: a retry with the same parameters replays the original
+// reservation, and one with other parameters is refused
+// (ec2-api-idempotency.md.gz).
 func handleRunInstances(w http.ResponseWriter, r *http.Request) {
-	// The SDK fills ClientToken (Smithy idempotencyToken trait) and re-sends it on
-	// every retry; a retry must replay the original reservation.
-	clientToken := r.FormValue("ClientToken")
-	if clientToken != "" {
-		if prev, ok := ec2RunTokens.Get(clientToken); ok {
-			writeRunInstancesReplay(w, prev)
-			return
-		}
+	if err := r.ParseForm(); err != nil {
+		ec2ErrorXML(w, "InvalidParameterValue", err.Error(), http.StatusBadRequest)
+		return
 	}
+	params := maps.Clone(r.Form)
+	delete(params, "ClientToken")
+	tok, replayed, err := ec2RunIdempotency.Do(ec2RunInstancesIdempotencyScope(r), r.FormValue("ClientToken"), params,
+		func() (EC2RunInstancesToken, error) {
+			if tok, ok := runInstances(w, r); ok {
+				return tok, nil
+			}
+			return EC2RunInstancesToken{}, errEC2Answered
+		})
+	switch {
+	case errors.Is(err, idem.ErrMismatch):
+		ec2ErrorXML(w, "IdempotentParameterMismatch", "The client token was already used with different parameters.", http.StatusBadRequest)
+	case err != nil:
+	case replayed:
+		writeRunInstancesReplay(w, tok)
+	default:
+		writeRunInstancesResponse(w, tok.ReservationId, tok.LaunchInstances)
+	}
+}
+
+// ec2RunInstancesIdempotencyScope is the Availability Zone a request names,
+// directly or through its subnet, where RunInstances is idempotent per zone,
+// and the Region otherwise.
+func ec2RunInstancesIdempotencyScope(r *http.Request) string {
+	if zone := r.FormValue("Placement.AvailabilityZone"); zone != "" {
+		return zone
+	}
+	subnetID := cmp.Or(r.FormValue("SubnetId"), r.FormValue("NetworkInterface.1.SubnetId"))
+	if subnetID == "" {
+		return awsRegion()
+	}
+	if subnet, ok := ec2Subnets.Get(subnetID); ok {
+		return subnet.AvailabilityZone
+	}
+	return subnetID
+}
+
+func runInstances(w http.ResponseWriter, r *http.Request) (EC2RunInstancesToken, bool) {
 	minCount, maxCount, ok := runInstancesCounts(w, r)
 	if !ok {
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	// The launch template supplies image and type unless the request overrides
 	// them, and DescribeInstances echoes it.
@@ -152,16 +195,16 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 	}
 	if imageID == "" {
 		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter ImageId", http.StatusBadRequest)
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	image, ok := ec2LookupImage(imageID)
 	if !ok {
 		ec2ErrorXML(w, "InvalidAMIID.NotFound", fmt.Sprintf("The image id '[%s]' does not exist", imageID), http.StatusBadRequest)
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	if _, err := ec2ImageRootFS(image); errors.Is(err, errEC2ImageNotBootable) {
 		ec2ErrorXML(w, "InvalidAMIID.Unavailable", fmt.Sprintf("The image id '[%s]' is not available", imageID), http.StatusBadRequest)
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	instanceType := r.FormValue("InstanceType")
 	if instanceType == "" {
@@ -174,7 +217,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidParameterValue",
 			fmt.Sprintf("The architecture '%s' of the specified instance type does not match the architecture '%s' of the specified AMI. Specify an instance type and an AMI that have matching architectures, and try again. You can use 'describe-instance-types' or 'describe-images' to discover the architecture of the instance type or AMI.", facts.Architectures[0], image.Architecture),
 			http.StatusBadRequest)
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	// The AMI's instance type specification decides whether this type may launch
 	// it.
@@ -182,7 +225,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidParameterCombination",
 			fmt.Sprintf("The instance type %q is not supported by the image %q", instanceType, imageID),
 			http.StatusBadRequest)
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	subnetID := r.FormValue("SubnetId")
 	if subnetID == "" {
@@ -195,7 +238,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 	subnet, ok := ec2Subnets.Get(subnetID)
 	if !ok {
 		ec2ErrorXML(w, "InvalidSubnetID.NotFound", fmt.Sprintf("The subnet ID '%s' does not exist", subnetID), http.StatusBadRequest)
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	// ec2LaunchInstance places the workload.
 	placement := EC2Placement{
@@ -219,7 +262,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 		var found bool
 		if host, found = ec2Hosts.Get(placement.HostId); !found {
 			ec2ErrorXML(w, "InvalidHostID.NotFound", fmt.Sprintf("The host ID %q does not exist", placement.HostId), http.StatusBadRequest)
-			return
+			return EC2RunInstancesToken{}, false
 		}
 		if placement.Tenancy == "" {
 			placement.Tenancy = "host"
@@ -244,7 +287,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 		shutdownBehavior = "stop"
 	}
 	if !ec2ValidShutdownBehavior(w, shutdownBehavior) {
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	var ltMetaTokens, ltMetaEndpoint, ltMetaHop, ltMetaTags, ltMetaIpv6 string
 	if m := ltData.MetadataOptions; m != nil {
@@ -276,7 +319,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 	metaTokens := firstSet(ec2FormOrLT(r, "MetadataOptions.HttpTokens", ltMetaTokens), account.MetadataHttpTokens, amiTokens, "optional")
 	if account.MetadataTokensEnforced == "enabled" && metaTokens != "required" {
 		ec2ErrorXML(w, "UnsupportedOperation", "You can't launch instances with IMDSv1 because httpTokensEnforced is enabled for this account. Either launch the instance with httpTokens=required or contact your account owner to disable httpTokensEnforced using the ModifyInstanceMetadataDefaults API or the account settings in the EC2 console.", http.StatusBadRequest)
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	metaEndpoint := firstSet(ec2FormOrLT(r, "MetadataOptions.HttpEndpoint", ltMetaEndpoint), account.MetadataHttpEndpoint, "enabled")
 	metaTags := firstSet(ec2FormOrLT(r, "MetadataOptions.InstanceMetadataTags", ltMetaTags), account.MetadataInstanceTags, "disabled")
@@ -328,7 +371,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 	targeting := ec2CapacityTargetingFrom(r)
 	if p := ec2CapacityTargetingProblem(targeting); p != nil {
 		ec2ErrorXML(w, p.code, p.message, http.StatusBadRequest)
-		return
+		return EC2RunInstancesToken{}, false
 	}
 	var instances []EC2Instance
 	for i := 0; i < maxCount; i++ {
@@ -336,7 +379,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 			if refusal := ec2HostRefusal(host, instanceType); refusal != "" {
 				if i < minCount {
 					ec2ErrorXML(w, "InsufficientHostCapacity", refusal, http.StatusBadRequest)
-					return
+					return EC2RunInstancesToken{}, false
 				}
 				break
 			}
@@ -346,7 +389,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 			ec2HostCapacityMu.Unlock()
 			if i < minCount {
 				ec2ErrorXML(w, "InsufficientInstanceCapacity", ec2InsufficientCapacity, http.StatusInternalServerError)
-				return
+				return EC2RunInstancesToken{}, false
 			}
 			break
 		}
@@ -363,7 +406,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 				ec2HostCapacityMu.Unlock()
 				if i < minCount {
 					ec2ErrorXML(w, "InsufficientFreeAddressesInSubnet", err.Error(), http.StatusBadRequest)
-					return
+					return EC2RunInstancesToken{}, false
 				}
 				break
 			}
@@ -379,7 +422,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 			ec2HostCapacityMu.Unlock()
 			if i < minCount {
 				ec2ErrorXML(w, capProblem.code, capProblem.message, http.StatusBadRequest)
-				return
+				return EC2RunInstancesToken{}, false
 			}
 			break
 		}
@@ -396,7 +439,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			if i < minCount {
 				ec2ErrorXML(w, "InsufficientFreeAddressesInSubnet", fmt.Sprintf("failed to attach real EC2 network interface: %v", err), http.StatusServiceUnavailable)
-				return
+				return EC2RunInstancesToken{}, false
 			}
 			break
 		}
@@ -420,19 +463,7 @@ func handleRunInstances(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// A retry with this ClientToken replays these instances.
-	if clientToken != "" && len(instances) > 0 {
-		ids := make([]string, 0, len(instances))
-		for _, inst := range instances {
-			ids = append(ids, inst.InstanceId)
-		}
-		ec2RunTokens.Put(clientToken, EC2RunInstancesToken{
-			Token: clientToken, ReservationId: reservationID, InstanceIds: ids,
-			LaunchInstances: instances,
-		})
-	}
-
-	writeRunInstancesResponse(w, reservationID, instances)
+	return EC2RunInstancesToken{ReservationId: reservationID, LaunchInstances: instances}, true
 }
 
 func writeRunInstancesResponse(w http.ResponseWriter, reservationID string, instances []EC2Instance) {
@@ -454,17 +485,7 @@ func writeRunInstancesResponse(w http.ResponseWriter, reservationID string, inst
 func writeRunInstancesReplay(w http.ResponseWriter, tok EC2RunInstancesToken) {
 	// Replay the original response, instances still "pending": re-reading live
 	// state would race the asynchronous pending → running transition.
-	instances := tok.LaunchInstances
-	if instances == nil {
-		// Older tokens hold only instance ids; replay them as "pending".
-		for _, id := range tok.InstanceIds {
-			if inst, ok := ec2Instances.Get(id); ok {
-				inst.State = "pending"
-				instances = append(instances, inst)
-			}
-		}
-	}
-	writeRunInstancesResponse(w, tok.ReservationId, instances)
+	writeRunInstancesResponse(w, tok.ReservationId, tok.LaunchInstances)
 }
 
 func runInstancesCounts(w http.ResponseWriter, r *http.Request) (int, int, bool) {

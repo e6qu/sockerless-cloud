@@ -669,28 +669,37 @@ func handleCBStartBuildBatch(w http.ResponseWriter, r *http.Request) {
 	if req.BuildBatchConfigOverride != nil && !cbCanAssumeBatchRole(w, effective.BuildBatchConfig, batchArn) {
 		return
 	}
-	token := req.IdempotencyToken
 	keyed := req
 	keyed.IdempotencyToken = ""
-	digest := cbRequestDigest(keyed)
 
 	cbBatchMu.Lock()
 	defer cbBatchMu.Unlock()
 
-	id, repeated, err := cbIdempotentID("StartBuildBatch", token, digest)
-	if err != nil {
-		cbWriteError(w, "InvalidInputException", err.Error())
+	id, ok := cbIdempotent(w, "StartBuildBatch", req.IdempotencyToken, keyed, func() (string, error) {
+		return cbStartBuildBatch(p.Name, batchID, batchArn, req, effective), nil
+	})
+	if ok {
+		cbWriteBuildBatch(w, id)
+	}
+}
+
+// cbWriteBuildBatch answers with the batch as it stands now: a retried request
+// reads the batch its first request started.
+func cbWriteBuildBatch(w http.ResponseWriter, id string) {
+	batch, found := cbBuildBatches.Get(id)
+	if !found {
+		cbWriteError(w, "ResourceNotFoundException", "Build batch not found: "+id)
 		return
 	}
-	if batch, found := cbBuildBatches.Get(id); repeated && found {
-		cbWriteJSON(w, http.StatusOK, map[string]any{"buildBatch": batch})
-		return
-	}
+	cbWriteJSON(w, http.StatusOK, map[string]any{"buildBatch": batch})
+}
+
+func cbStartBuildBatch(projectName, batchID, batchArn string, req cbStartBuildBatchInput, effective CBProject) string {
 	now := cbEpochNow()
 	batch := CBBuildBatch{
 		ID:                      batchID,
 		Arn:                     batchArn,
-		ProjectName:             p.Name,
+		ProjectName:             projectName,
 		BuildBatchStatus:        "IN_PROGRESS",
 		CurrentPhase:            "DOWNLOAD_BATCHSPEC",
 		StartTime:               now,
@@ -720,9 +729,8 @@ func handleCBStartBuildBatch(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	cbBuildBatches.Put(batchID, batch)
-	cbRecordIdempotencyToken("StartBuildBatch", token, digest, batchID)
 	go cbDownloadBatchspec(batchID)
-	cbWriteJSON(w, http.StatusOK, map[string]any{"buildBatch": batch})
+	return batchID
 }
 
 func handleCBStopBuildBatch(w http.ResponseWriter, r *http.Request) {
@@ -771,7 +779,6 @@ func handleCBRetryBuildBatch(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "retryType must be RETRY_ALL_BUILDS or RETRY_FAILED_BUILDS")
 		return
 	}
-	digest := cbRequestDigest([]string{req.ID, retryType})
 
 	cbBatchMu.Lock()
 	defer cbBatchMu.Unlock()
@@ -781,23 +788,23 @@ func handleCBRetryBuildBatch(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "ResourceNotFoundException", "Build batch not found: "+req.ID)
 		return
 	}
-	id, repeated, err := cbIdempotentID("RetryBuildBatch", req.IdempotencyToken, digest)
-	if err != nil {
-		cbWriteError(w, "InvalidInputException", err.Error())
-		return
+	id, ok := cbIdempotent(w, "RetryBuildBatch", req.IdempotencyToken, []string{batch.ID, retryType}, func() (string, error) {
+		return cbRetryBuildBatch(w, batch, retryType)
+	})
+	if ok {
+		cbWriteBuildBatch(w, id)
 	}
-	if repeated && id == batch.ID {
-		cbWriteJSON(w, http.StatusOK, map[string]any{"buildBatch": batch})
-		return
-	}
+}
+
+func cbRetryBuildBatch(w http.ResponseWriter, batch CBBuildBatch, retryType string) (string, error) {
 	// "Only batch builds that have failed can be retried."
 	if batch.BuildBatchStatus == "IN_PROGRESS" || batch.BuildBatchStatus == "SUCCEEDED" {
 		cbWriteError(w, "InvalidInputException", "build batch "+batch.ID+" is "+batch.BuildBatchStatus+"; only a batch build that failed can be retried")
-		return
+		return "", errCBAnswered
 	}
 	if len(batch.Tasks) == 0 {
 		cbWriteError(w, "InvalidInputException", "build batch "+batch.ID+" started no builds to retry")
-		return
+		return "", errCBAnswered
 	}
 	cbRefreshBuildGroups(&batch)
 	for i := range batch.BuildGroups {
@@ -818,9 +825,8 @@ func handleCBRetryBuildBatch(w http.ResponseWriter, r *http.Request) {
 	batch.CurrentPhase = "IN_PROGRESS"
 	batch.Phases = append(batch.Phases, CBPhase{PhaseType: "IN_PROGRESS", PhaseStatus: "IN_PROGRESS", StartTime: now})
 	cbBuildBatches.Put(batch.ID, batch)
-	cbRecordIdempotencyToken("RetryBuildBatch", req.IdempotencyToken, digest, batch.ID)
 	go cbAdvanceBuildBatch(batch.ID)
-	cbWriteJSON(w, http.StatusOK, map[string]any{"buildBatch": batch})
+	return batch.ID, nil
 }
 
 func handleCBDeleteBuildBatch(w http.ResponseWriter, r *http.Request) {

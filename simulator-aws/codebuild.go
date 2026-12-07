@@ -15,6 +15,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/idem"
 	"github.com/e6qu/sockerless-cloud/sim/listq"
 	"github.com/e6qu/sockerless-cloud/sim/signals"
 	"github.com/e6qu/sockerless-cloud/sim/workloadhost"
@@ -245,7 +246,7 @@ func registerCodeBuild(r *AWSRouter, srv *sim.Server) {
 	cbReportResults = sim.MakeStore[CBReportResults](srv.DB(), "codebuild_report_results")
 	cbSourceCreds = sim.MakeStore[CBSourceCredential](srv.DB(), "codebuild_source_credentials")
 	cbSourceCredSecrets = sim.MakeStore[cbSourceCredentialSecret](srv.DB(), "codebuild_source_credential_secrets")
-	cbIdempotencyTokens = sim.MakeStore[cbIdempotencyRecord](srv.DB(), "codebuild_idempotency_tokens")
+	cbIdempotency = idem.New[string](srv.DB(), "codebuild_idempotency_ledger", cbIdempotencyWindow)
 	cbRebuildBuildSequence()
 	cbBuildCancelMu.Lock()
 	cbBuildCancels = make(map[string]func())
@@ -633,26 +634,29 @@ func handleCBStartBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	batchArn := cbCallerBuildBatchArn(r, p.Name)
-	token := req.IdempotencyToken
 	keyed := req
 	keyed.IdempotencyToken = ""
-	digest := cbRequestDigest(keyed)
 
 	cbMu.Lock()
 	defer cbMu.Unlock()
 
-	id, repeated, err := cbIdempotentID("StartBuild", token, digest)
-	if err != nil {
-		cbWriteError(w, "InvalidInputException", err.Error())
+	id, ok := cbIdempotent(w, "StartBuild", req.IdempotencyToken, keyed, func() (string, error) {
+		return cbLaunchBuild(effective, plan, reportSpecs, req.SourceVersion, cbDebugSession(req.DebugSessionEnabled),
+			batchArn, cbNewAutoRetryConfig(effective, 0, "")).ID, nil
+	})
+	if ok {
+		cbWriteBuild(w, id)
+	}
+}
+
+// cbWriteBuild answers with the build as it stands now: a retried request
+// reads the build its first request started.
+func cbWriteBuild(w http.ResponseWriter, id string) {
+	build, found := cbBuilds.Get(id)
+	if !found {
+		cbWriteError(w, "ResourceNotFoundException", "Build not found: "+id)
 		return
 	}
-	if build, found := cbBuilds.Get(id); repeated && found {
-		cbWriteJSON(w, http.StatusOK, map[string]any{"build": build})
-		return
-	}
-	build := cbLaunchBuild(effective, plan, reportSpecs, req.SourceVersion, cbDebugSession(req.DebugSessionEnabled),
-		batchArn, cbNewAutoRetryConfig(effective, 0, ""))
-	cbRecordIdempotencyToken("StartBuild", token, digest, build.ID)
 	cbWriteJSON(w, http.StatusOK, map[string]any{"build": build})
 }
 
@@ -793,24 +797,17 @@ func handleCBRetryBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	batchArn := cbCallerBuildBatchArn(r, prior.ProjectName)
-	digest := cbRequestDigest(req.ID)
 
 	cbMu.Lock()
 	defer cbMu.Unlock()
 
-	id, repeated, err := cbIdempotentID("RetryBuild", req.IdempotencyToken, digest)
-	if err != nil {
-		cbWriteError(w, "InvalidInputException", err.Error())
-		return
+	id, ok := cbIdempotent(w, "RetryBuild", req.IdempotencyToken, req.ID, func() (string, error) {
+		return cbLaunchBuild(prior.Project, plan, prior.Reports, prior.SourceVersion, prior.DebugSession,
+			batchArn, cbNewAutoRetryConfig(prior.Project, 0, "")).ID, nil
+	})
+	if ok {
+		cbWriteBuild(w, id)
 	}
-	if build, found := cbBuilds.Get(id); repeated && found {
-		cbWriteJSON(w, http.StatusOK, map[string]any{"build": build})
-		return
-	}
-	build := cbLaunchBuild(prior.Project, plan, prior.Reports, prior.SourceVersion, prior.DebugSession,
-		batchArn, cbNewAutoRetryConfig(prior.Project, 0, ""))
-	cbRecordIdempotencyToken("RetryBuild", req.IdempotencyToken, digest, build.ID)
-	cbWriteJSON(w, http.StatusOK, map[string]any{"build": build})
 }
 
 type cbBuildspec struct {
