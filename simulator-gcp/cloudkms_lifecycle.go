@@ -40,6 +40,7 @@ func kmsRetireCryptoKey(name string) kmsRetiredResource {
 	}
 	kmsRetiredResources.Put(rr.Name, rr)
 	kmsCryptoKeys.Delete(name)
+	kmsRotations.Cancel(name)
 	kmsIamPolicies.Delete(name)
 	return rr
 }
@@ -199,7 +200,7 @@ func kmsCreateKeyHandle(projectRef, location, id, selector string) (kmsKeyHandle
 		return kmsKeyHandle{}, err
 	}
 	now := time.Now().UTC()
-	kmsCryptoKeys.Put(keyName, kmsStoredCryptoKey{
+	key := kmsStoredCryptoKey{
 		Name:                     keyName,
 		Purpose:                  kmsPurposeEncryptDecrypt,
 		CreateTime:               now.Format(time.RFC3339),
@@ -211,7 +212,9 @@ func kmsCreateKeyHandle(projectRef, location, id, selector string) (kmsKeyHandle
 		PrimaryVersionID:         versionID,
 		VersionSeq:               1,
 		Autokey:                  true,
-	})
+	}
+	kmsCryptoKeys.Put(keyName, key)
+	kmsScheduleRotation(key)
 	kh := kmsKeyHandle{Name: name, KmsKey: keyName, ResourceTypeSelector: selector}
 	kmsKeyHandles.Put(name, kh)
 	return kh, nil

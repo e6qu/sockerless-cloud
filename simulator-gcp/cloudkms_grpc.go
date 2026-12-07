@@ -311,6 +311,7 @@ func kmsCryptoKeyToProto(k kmsStoredCryptoKey) *kmspb.CryptoKey {
 		Purpose:    kmsPurposeFromString(k.Purpose),
 		CreateTime: kmsParseRFC3339(k.CreateTime),
 		Labels:     k.Labels,
+		ImportOnly: k.ImportOnly,
 		VersionTemplate: &kmspb.CryptoKeyVersionTemplate{
 			ProtectionLevel: kmsProtectionLevelFromString(k.ProtectionLevel),
 			Algorithm:       kmsAlgorithmFromString(k.Algorithm),
@@ -433,6 +434,7 @@ func (s *cloudKmsGRPC) CreateCryptoKey(ctx context.Context, req *kmspb.CreateCry
 		ProtectionLevel: protection,
 		Algorithm:       algorithm,
 		Labels:          ck.GetLabels(),
+		ImportOnly:      ck.GetImportOnly(),
 	}
 	if ck.GetNextRotationTime() != nil {
 		stored.NextRotationTime = formatTimestamp(ck.GetNextRotationTime())
@@ -441,6 +443,9 @@ func (s *cloudKmsGRPC) CreateCryptoKey(ctx context.Context, req *kmspb.CreateCry
 		stored.RotationPeriod = kmsDurationString(ck.GetRotationPeriod())
 	}
 	stored.DestroyScheduledDuration = kmsDestroyScheduledDuration(kmsDurationString(ck.GetDestroyScheduledDuration()))
+	if err := kmsCheckNewKey(stored, req.GetSkipInitialVersionCreation()); err != nil {
+		return nil, err
+	}
 
 	if !req.GetSkipInitialVersionCreation() {
 		ver, err := kmsCreateVersionForAlg(name, "1", protection, algorithm)
@@ -453,6 +458,7 @@ func (s *cloudKmsGRPC) CreateCryptoKey(ctx context.Context, req *kmspb.CreateCry
 		}
 	}
 	kmsCryptoKeys.Put(name, stored)
+	kmsScheduleRotation(stored)
 	return kmsCryptoKeyToProto(stored), nil
 }
 
@@ -475,16 +481,18 @@ func (s *cloudKmsGRPC) UpdateCryptoKey(ctx context.Context, req *kmspb.UpdateCry
 		case "labels":
 			k.Labels = ck.GetLabels()
 		case "nextRotationTime":
-			if ck.GetNextRotationTime() != nil {
-				k.NextRotationTime = formatTimestamp(ck.GetNextRotationTime())
-			}
+			k.NextRotationTime = formatTimestamp(ck.GetNextRotationTime())
 		case "rotationPeriod":
-			if ck.GetRotationPeriod() != nil {
-				k.RotationPeriod = kmsDurationString(ck.GetRotationPeriod())
-			}
+			k.RotationPeriod = kmsDurationString(ck.GetRotationPeriod())
+		case "importOnly":
+			return nil, kmsImmutableField(field)
 		}
 	}
+	if err := kmsCheckKeySchedule(k); err != nil {
+		return nil, err
+	}
 	kmsCryptoKeys.Put(name, k)
+	kmsScheduleRotation(k)
 	return kmsCryptoKeyToProto(k), nil
 }
 
@@ -529,15 +537,10 @@ func (s *cloudKmsGRPC) CreateCryptoKeyVersion(ctx context.Context, req *kmspb.Cr
 	if !ok {
 		return nil, status.Errorf(codes.NotFound, "CryptoKey %s not found", keyName)
 	}
-	var assigned int
-	kmsCryptoKeys.Update(keyName, func(k *kmsStoredCryptoKey) {
-		if k.VersionSeq < kmsHighestVersionID(keyName) {
-			k.VersionSeq = kmsHighestVersionID(keyName)
-		}
-		k.VersionSeq++
-		assigned = k.VersionSeq
-	})
-	next := fmt.Sprintf("%d", assigned)
+	if err := kmsCheckGeneratedVersion(key); err != nil {
+		return nil, err
+	}
+	next := kmsReserveVersionID(keyName)
 	protection := key.ProtectionLevel
 	algorithm := key.Algorithm
 	if ckv := req.GetCryptoKeyVersion(); ckv != nil {
@@ -1403,15 +1406,7 @@ func kmsRetiredResourceToProto(rr kmsRetiredResource) *kmspb.RetiredResource {
 // with the same algorithm.
 func kmsImportTargetVersion(keyName, requested, algorithm string) (string, error) {
 	if requested == "" {
-		var assigned int
-		kmsCryptoKeys.Update(keyName, func(k *kmsStoredCryptoKey) {
-			if k.VersionSeq < kmsHighestVersionID(keyName) {
-				k.VersionSeq = kmsHighestVersionID(keyName)
-			}
-			k.VersionSeq++
-			assigned = k.VersionSeq
-		})
-		return keyName + "/cryptoKeyVersions/" + strconv.Itoa(assigned), nil
+		return keyName + "/cryptoKeyVersions/" + kmsReserveVersionID(keyName), nil
 	}
 	if !strings.HasPrefix(requested, keyName+"/cryptoKeyVersions/") {
 		return "", status.Error(codes.InvalidArgument, "crypto_key_version must be a child of parent")

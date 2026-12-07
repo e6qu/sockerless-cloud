@@ -78,6 +78,7 @@ type kmsCryptoKey struct {
 	DestroyScheduledDuration string                       `json:"destroyScheduledDuration,omitempty"`
 	VersionTemplate          *kmsCryptoKeyVersionTemplate `json:"versionTemplate,omitempty"`
 	Labels                   map[string]string            `json:"labels,omitempty"`
+	ImportOnly               bool                         `json:"importOnly,omitempty"`
 }
 
 // kmsStoredCryptoKey is the persisted CryptoKey. Versions live in their own
@@ -92,6 +93,7 @@ type kmsStoredCryptoKey struct {
 	Algorithm        string            `json:"algorithm"`
 	Labels           map[string]string `json:"labels,omitempty"`
 	PrimaryVersionID string            `json:"primaryVersionId"`
+	ImportOnly       bool              `json:"importOnly,omitempty"`
 	// DestroyScheduledDuration is immutable and set at creation; it decides
 	// when a scheduled destroy completes.
 	DestroyScheduledDuration string `json:"destroyScheduledDuration,omitempty"`
@@ -279,6 +281,7 @@ func registerCloudKMS(srv *sim.Server) {
 	kmsHsmProposals = sim.MakeStore[kmsHsmProposal](srv.DB(), "kms_hsm_proposals")
 	kmsRetiredResources = sim.MakeStore[kmsRetiredResource](srv.DB(), "kms_retired_resources")
 	registerKMSDestructions(srv)
+	registerKMSRotations(srv)
 
 	srv.HandleFunc("POST /v1/projects/{project}/locations/{location}/keyRings", func(w http.ResponseWriter, r *http.Request) {
 		project := sim.PathParam(r, "project")
@@ -428,11 +431,17 @@ func registerCloudKMS(srv *sim.Server) {
 			ProtectionLevel: protection,
 			Algorithm:       algorithm,
 			Labels:          req.Labels,
+			ImportOnly:      req.ImportOnly,
+		}
+		skipInitial := gcpQueryBool(r, "skipInitialVersionCreation")
+		if err := kmsCheckNewKey(stored, skipInitial); err != nil {
+			GCPStatusError(w, err)
+			return
 		}
 		// Cloud KMS creates the first version of every purpose unless the caller opts
 		// out. Only (RAW_)ENCRYPT_DECRYPT keys use `primary`; asymmetric and MAC
 		// operations name a version.
-		if !gcpQueryBool(r, "skipInitialVersionCreation") {
+		if !skipInitial {
 			ver, err := kmsCreateVersionForAlg(name, "1", protection, algorithm)
 			if err != nil {
 				GCPStatusError(w, err)
@@ -450,6 +459,7 @@ func registerCloudKMS(srv *sim.Server) {
 			}
 		}
 		kmsCryptoKeys.Put(name, stored)
+		kmsScheduleRotation(stored)
 		sim.WriteJSON(w, http.StatusOK, kmsAssembleCryptoKey(stored))
 	})
 
@@ -517,9 +527,17 @@ func registerCloudKMS(srv *sim.Server) {
 				k.NextRotationTime = req.NextRotationTime
 			case "labels":
 				k.Labels = req.Labels
+			case "importOnly":
+				GCPStatusError(w, kmsImmutableField(field))
+				return
 			}
 		}
+		if err := kmsCheckKeySchedule(k); err != nil {
+			GCPStatusError(w, err)
+			return
+		}
 		kmsCryptoKeys.Put(name, k)
+		kmsScheduleRotation(k)
 		sim.WriteJSON(w, http.StatusOK, kmsAssembleCryptoKey(k))
 	})
 
@@ -606,18 +624,11 @@ func registerCloudKMS(srv *sim.Server) {
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 			return
 		}
-		// Reserve the next version ID under the store write lock so concurrent
-		// creates never collide.
-		var assigned int
-		kmsCryptoKeys.Update(keyName, func(k *kmsStoredCryptoKey) {
-			if k.VersionSeq < kmsHighestVersionID(keyName) {
-				k.VersionSeq = kmsHighestVersionID(keyName)
-			}
-			k.VersionSeq++
-			assigned = k.VersionSeq
-		})
-		next := fmt.Sprintf("%d", assigned)
-		versionID, err := kmsCreateVersion(keyName, next, key.ProtectionLevel, key.Algorithm)
+		if err := kmsCheckGeneratedVersion(key); err != nil {
+			GCPStatusError(w, err)
+			return
+		}
+		versionID, err := kmsCreateVersion(keyName, kmsReserveVersionID(keyName), key.ProtectionLevel, key.Algorithm)
 		if err != nil {
 			GCPStatusError(w, err)
 			return
@@ -2169,15 +2180,7 @@ func kmsHandleImportCryptoKeyVersion(w http.ResponseWriter, r *http.Request, key
 
 	versionName := req.CryptoKeyVersion
 	if versionName == "" {
-		var assigned int
-		kmsCryptoKeys.Update(keyName, func(k *kmsStoredCryptoKey) {
-			if k.VersionSeq < kmsHighestVersionID(keyName) {
-				k.VersionSeq = kmsHighestVersionID(keyName)
-			}
-			k.VersionSeq++
-			assigned = k.VersionSeq
-		})
-		versionName = keyName + "/cryptoKeyVersions/" + strconv.Itoa(assigned)
+		versionName = keyName + "/cryptoKeyVersions/" + kmsReserveVersionID(keyName)
 	} else {
 		if !strings.HasPrefix(versionName, keyName+"/cryptoKeyVersions/") {
 			GCPError(w, http.StatusBadRequest, "cryptoKeyVersion must be a child of parent", "INVALID_ARGUMENT")
@@ -2325,15 +2328,7 @@ func kmsHandleImportTrustedKeyWrappedCryptoKeyVersion(w http.ResponseWriter, r *
 
 	versionName := req.CryptoKeyVersion
 	if versionName == "" {
-		var assigned int
-		kmsCryptoKeys.Update(keyName, func(k *kmsStoredCryptoKey) {
-			if k.VersionSeq < kmsHighestVersionID(keyName) {
-				k.VersionSeq = kmsHighestVersionID(keyName)
-			}
-			k.VersionSeq++
-			assigned = k.VersionSeq
-		})
-		versionName = keyName + "/cryptoKeyVersions/" + strconv.Itoa(assigned)
+		versionName = keyName + "/cryptoKeyVersions/" + kmsReserveVersionID(keyName)
 	} else {
 		if !strings.HasPrefix(versionName, keyName+"/cryptoKeyVersions/") {
 			GCPError(w, http.StatusBadRequest, "cryptoKeyVersion must be a child of parent", "INVALID_ARGUMENT")
@@ -2630,6 +2625,7 @@ func kmsAssembleCryptoKey(k kmsStoredCryptoKey) kmsCryptoKey {
 		RotationPeriod:           k.RotationPeriod,
 		DestroyScheduledDuration: k.DestroyScheduledDuration,
 		Labels:                   k.Labels,
+		ImportOnly:               k.ImportOnly,
 		VersionTemplate: &kmsCryptoKeyVersionTemplate{
 			ProtectionLevel: k.ProtectionLevel,
 			Algorithm:       k.Algorithm,

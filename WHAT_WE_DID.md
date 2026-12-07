@@ -3711,6 +3711,16 @@ fails once the row closes or the operation is served.
   `outputVersionFormat`, and carry `createTime` and `updateTime`.
 - **Cloud KMS import jobs** expire three days after creation, and a key ring
   that still holds an unexpired import job refuses deletion.
+- **Cloud KMS automatic rotation and import-only keys.** At an
+  `ENCRYPT_DECRYPT` key's `nextRotationTime`, a `sim/deadline` queue creates
+  a version, makes it primary and advances `nextRotationTime` by
+  `rotationPeriod`, clearing it when the key has no period. A restarted
+  simulator re-arms from the keys it holds. Creates and updates hold the
+  rotation fields to the CryptoKey schema's rules: a period of 24 to 876,000
+  hours, `nextRotationTime` set whenever the period is, and neither on a key
+  of any other purpose. `importOnly` is stored and immutable, and an
+  import-only key takes no initial version, no generated version and no
+  rotation schedule.
 - **Compute Engine firewall policies.** Network firewall policies clone
   another policy's rules with `cloneRules`. Organization firewall policies
   take a numeric `name`, require `shortName` (gcloud's `displayName` stands
