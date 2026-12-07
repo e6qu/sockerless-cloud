@@ -326,6 +326,10 @@ func registerACR(srv *sim.Server) {
 			}
 
 			ruleID := fmt.Sprintf("%s/cacheRules/%s", regID, ruleName)
+			if refusal := acrCacheRuleRefusal(reg, regID, ruleID, req.Properties); refusal != "" {
+				AzureError(w, "BadRequest", refusal, http.StatusBadRequest)
+				return
+			}
 			if conflict, ok := acrCacheRuleConflict(regID, ruleID, req.Properties.TargetRepository); ok {
 				AzureErrorf(w, "BadRequest", http.StatusBadRequest,
 					"The target repository '%s' overlaps the target repository of the existing cache rule '%s'.",

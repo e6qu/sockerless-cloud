@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -75,4 +76,51 @@ func acrCacheRuleConflict(registryID, ruleID, target string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// acrMaxCacheRules is the most cache rules a registry holds
+// (container-registry-artifact-cache-overview).
+const acrMaxCacheRules = 1000
+
+// acrCacheUpstreamHosts and acrCacheUpstreamDomains are the registries the
+// overview's upstream support table names: a source repository starts with
+// one of the hosts, or with a host under one of the domains (a registry's own
+// azurecr.io name, a Google Artifact Registry location's pkg.dev host).
+var (
+	acrCacheUpstreamHosts = []string{
+		"docker.io", "dhi.io", "mcr.microsoft.com", "public.ecr.aws", "ghcr.io", "quay.io",
+		"registry.k8s.io", "gcr.io", "nvcr.io", "registry.redhat.io", "registry.access.redhat.com",
+	}
+	acrCacheUpstreamDomains = []string{".azurecr.io", ".pkg.dev"}
+)
+
+func acrCacheUpstreamSupported(source string) bool {
+	host, _, ok := strings.Cut(strings.ToLower(source), "/")
+	if !ok {
+		return false
+	}
+	return slices.Contains(acrCacheUpstreamHosts, host) ||
+		slices.ContainsFunc(acrCacheUpstreamDomains, func(domain string) bool { return strings.HasSuffix(host, domain) })
+}
+
+// acrCacheRuleRefusal names why the registry refuses a cache rule the
+// overview's rules forbid, or "": a new rule beyond the registry's 1,000, a
+// new static rule whose target repository the registry already holds, or a
+// source outside the upstream support table.
+func acrCacheRuleRefusal(reg *sim.OCIRegistry, registryID, ruleID string, properties ACRCacheRuleProperties) string {
+	if !acrCacheUpstreamSupported(properties.SourceRepository) {
+		return fmt.Sprintf("The source repository '%s' is not in an upstream registry artifact cache supports.",
+			properties.SourceRepository)
+	}
+	if _, exists := acrCacheRules.Get(ruleID); exists {
+		return ""
+	}
+	if len(acrCacheRules.ListPrefix(registryID+"/cacheRules/")) >= acrMaxCacheRules {
+		return fmt.Sprintf("The registry already holds the maximum of %d cache rules.", acrMaxCacheRules)
+	}
+	if !strings.HasSuffix(properties.TargetRepository, "*") &&
+		slices.Contains(acrRepositoriesOf(reg, registryID), properties.TargetRepository) {
+		return fmt.Sprintf("The target repository '%s' already exists in the registry.", properties.TargetRepository)
+	}
+	return ""
 }

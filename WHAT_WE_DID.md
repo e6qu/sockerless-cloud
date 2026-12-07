@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Azure Container Registry refuses the cache rules the overview forbids
+
+The artifact cache overview caps a registry at 1,000 cache rules, forbids a
+target repository the registry already holds, and lists the upstream
+registries artifact cache supports. `acrCacheRuleRefusal` applies all three
+before the overlap check: a source outside the support table is refused on
+every write, and the other two on a rule's creation, so an update of an
+existing rule whose target now holds cached images stands.
+
 ## Amazon ECS client tokens launch a task or create a service once
 
 Amazon ECS's idempotency page makes `RunTask`, `CreateService` and
