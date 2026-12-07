@@ -700,6 +700,7 @@ func registerECS(r *AWSRouter, srv *sim.Server) {
 	registerECSDaemons(r, srv)
 	registerECSServiceDeployments(r, srv)
 	registerECSStartTask(r, srv)
+	registerECSClientTokens(r, srv)
 	r.Register("AmazonEC2ContainerServiceV20141113.DeleteTaskDefinitions", handleECSDeleteTaskDefinitions)
 
 	srv.HandleFunc("GET /ecs-exec/{sessionId}", func(w http.ResponseWriter, r *http.Request) {

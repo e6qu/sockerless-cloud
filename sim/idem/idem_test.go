@@ -27,8 +27,8 @@ func TestLedgerReplaysARetryAndRefusesAMismatch(t *testing.T) {
 	if err != nil || !replayed || got != "i-1" || runs != 1 {
 		t.Fatalf("retry: %q, %v, %v after %d runs", got, replayed, err, runs)
 	}
-	if _, _, err := ledger.Do("us-east-1", "token", launch{"ami-1", 2}, create); !errors.Is(err, ErrMismatch) {
-		t.Fatalf("a retry with other parameters: %v, want ErrMismatch", err)
+	if recorded, _, err := ledger.Do("us-east-1", "token", launch{"ami-1", 2}, create); !errors.Is(err, ErrMismatch) || recorded != "i-1" {
+		t.Fatalf("a retry with other parameters: %q, %v, want the recorded result and ErrMismatch", recorded, err)
 	}
 	if _, replayed, err := ledger.Do("us-east-1b", "token", launch{"ami-1", 2}, create); err != nil || replayed {
 		t.Fatalf("another scope runs anew: %v, %v", replayed, err)
@@ -87,5 +87,28 @@ func TestLedgerLetsATokenLapseAfterItsWindow(t *testing.T) {
 	}
 	if got, replayed, err := ledger.Do("s", "token", launch{"ami-1", 2}, func() (string, error) { return "b-2", nil }); err != nil || replayed || got != "b-2" {
 		t.Fatalf("a lapsed token is new again: %q, %v, %v", got, replayed, err)
+	}
+}
+
+func TestLedgerLetsATokenLapseWhenItsResultSaysSo(t *testing.T) {
+	ledger := New[string](nil, "idem_lapse_when", 24*time.Hour)
+	stopped := map[string]bool{}
+	ledger.LapseWhen(func(task string, _ time.Time) bool { return stopped[task] })
+	runs := 0
+	create := func() (string, error) {
+		runs++
+		return "task-" + string(rune('0'+runs)), nil
+	}
+	first, _, err := ledger.Do("cluster", "token", launch{"web", 1}, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, replayed, err := ledger.Do("cluster", "token", launch{"web", 1}, create); err != nil || !replayed || got != first {
+		t.Fatalf("a retry while the task runs: %q, %v, %v", got, replayed, err)
+	}
+	stopped[first] = true
+	got, replayed, err := ledger.Do("cluster", "token", launch{"web", 2}, create)
+	if err != nil || replayed || got == first || runs != 2 {
+		t.Fatalf("a lapsed token runs anew with any parameters: %q, %v, %v after %d runs", got, replayed, err, runs)
 	}
 }

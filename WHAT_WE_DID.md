@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon ECS client tokens launch a task or create a service once
+
+Amazon ECS's idempotency page makes `RunTask`, `CreateService` and
+`CreateTaskSet` idempotent per cluster under a client token, and the simulator
+ignored the token, so a retry launched a second task. `RunTask` keeps what a
+token launched on a `sim/idem` ledger for the page's 24 hours, and lets the
+token lapse an hour after the last of its tasks stopped through the ledger's
+`LapseWhen` hook; a retry answers those tasks as they stand, a stopped one by
+its ARN and statuses alone, and other parameters answer `ConflictException`
+with the tasks in `resourceIds`, which `sim/idem` returns beside
+`ErrMismatch`. `CreateService`, `CreateTaskSet` and `CreateDaemon` share the
+JSON client-token wrapper AWS Glue uses (`awsJSONClientToken`), held per
+cluster.
+
 ## AWS Glue client tokens replay the first answer
 
 Fifteen served AWS Glue operations take a `ClientToken` that their Smithy

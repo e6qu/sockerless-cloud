@@ -38,6 +38,7 @@ type Ledger[T any] struct {
 	window time.Duration
 	expiry *deadline.Queue
 	locks  *sim.KeyedLocks
+	lapsed func(result T, now time.Time) bool
 }
 
 // New returns a ledger over the table named table. A window of zero keeps a
@@ -56,6 +57,13 @@ func New[T any](db *sql.DB, table string, window time.Duration) *Ledger[T] {
 	return l
 }
 
+// LapseWhen lets a token lapse before its window ends once lapsed reports
+// true of the result it recorded, as Amazon ECS lets a RunTask token lapse an
+// hour after its tasks stop. Call it before the ledger serves a request.
+func (l *Ledger[T]) LapseWhen(lapsed func(result T, now time.Time) bool) {
+	l.lapsed = lapsed
+}
+
 func (l *Ledger[T]) expire(key string, _ time.Time) {
 	unlock := l.locks.Lock(key)
 	defer unlock()
@@ -65,6 +73,9 @@ func (l *Ledger[T]) expire(key string, _ time.Time) {
 }
 
 func (l *Ledger[T]) inForce(e entry[T], now time.Time) bool {
+	if l.lapsed != nil && l.lapsed(e.Result, now) {
+		return false
+	}
 	return l.window == 0 || now.Sub(e.Created) < l.window
 }
 
@@ -82,7 +93,8 @@ func Digest(request any) string {
 
 // Do runs create at most once for scope and token while the token is in
 // force. A retry whose request has the same Digest returns the recorded result
-// with replayed true; one whose request differs returns ErrMismatch. An empty
+// with replayed true; one whose request differs returns ErrMismatch with the
+// recorded result, which some clouds name in the refusal. An empty
 // token runs create every time. A failed create records nothing, so the
 // client's retry runs again. Requests carrying one token serialize on it.
 func (l *Ledger[T]) Do(scope, token string, request any, create func() (T, error)) (result T, replayed bool, err error) {
@@ -97,7 +109,7 @@ func (l *Ledger[T]) Do(scope, token string, request any, create func() (T, error
 	now := time.Now()
 	if e, ok := l.store.Get(key); ok && l.inForce(e, now) {
 		if e.Digest != digest {
-			return result, false, ErrMismatch
+			return e.Result, false, ErrMismatch
 		}
 		return e.Result, true, nil
 	}
