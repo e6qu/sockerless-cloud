@@ -5,6 +5,14 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## DynamoDB Local takes the port the engine picks
+
+The DynamoDB differential test had probed a free port, closed it and
+published DynamoDB Local on it, which another process could take in between.
+It publishes container port 8000 on a port the engine picks as it binds and
+reads it back with `docker port`. The Cosmos DB and Firestore emulators cannot
+do the same (BUGS.md).
+
 ## Cloud Scheduler reads English-like schedules
 
 Cloud Scheduler had answered a declared 501 for a schedule in the

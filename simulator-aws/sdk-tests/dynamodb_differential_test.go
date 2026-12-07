@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"net"
+	"os"
 	"os/exec"
 	"sort"
 	"strings"
@@ -819,15 +819,8 @@ func startDynamoDBLocal(t *testing.T) (endpoint string, stop func()) {
 			image, trimNL(imageArch), trimNL(engineArch))
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("find free port: %v", err)
-	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-
 	// -inMemory keeps each run clean.
-	containerName := fmt.Sprintf("sockerless-dynamodb-local-%d", port)
+	containerName := fmt.Sprintf("sockerless-dynamodb-local-%d-%d", os.Getpid(), time.Now().UnixNano())
 	// A killed test binary leaves DynamoDB Local running with its port held, so
 	// each run first reaps labelled survivors; only this helper sets the label,
 	// one container per run.
@@ -837,7 +830,7 @@ func startDynamoDBLocal(t *testing.T) (endpoint string, stop func()) {
 	// log. stop removes it.
 	runOut, err := exec.CommandContext(runCtx, "docker", "run", "-d", "--name", containerName,
 		"--label", dynamoDBLocalLabel,
-		"-p", fmt.Sprintf("127.0.0.1:%d:8000", port),
+		"-p", "127.0.0.1::8000",
 		image, "-jar", "DynamoDBLocal.jar", "-inMemory").CombinedOutput()
 	cancelRun()
 	if err != nil {
@@ -870,7 +863,21 @@ func startDynamoDBLocal(t *testing.T) (endpoint string, stop func()) {
 		_ = exec.CommandContext(cleanupCtx, "docker", "rm", "-f", containerName).Run()
 	}
 
-	endpoint = fmt.Sprintf("http://127.0.0.1:%d", port)
+	// The engine picks the published port as it binds it, so no other process
+	// can take the port between the choice and the bind.
+	portCtx, cancelPort := context.WithTimeout(context.Background(), 30*time.Second)
+	published, err := exec.CommandContext(portCtx, "docker", "port", containerName, "8000/tcp").CombinedOutput()
+	cancelPort()
+	if err != nil {
+		stop()
+		t.Fatalf("read DynamoDB Local's published port: %v\n%s", err, published)
+	}
+	address := strings.Fields(string(published))
+	if len(address) == 0 {
+		stop()
+		t.Fatalf("DynamoDB Local publishes no port for 8000/tcp")
+	}
+	endpoint = "http://" + address[0]
 	probe := dynamodb.NewFromConfig(sdkConfig(), func(o *dynamodb.Options) {
 		o.BaseEndpoint = aws.String(endpoint)
 	})
