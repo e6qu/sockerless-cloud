@@ -1308,8 +1308,11 @@ func s3ServeObject(w http.ResponseWriter, r *http.Request, obj S3Object, key str
 	if r.Header.Get("Range") == "" {
 		s3WriteChecksumHeaders(w, r, obj.Checksum)
 	}
+	// S3 stores user-defined metadata keys in lowercase and returns them so;
+	// Set would canonicalize them, and clients that keep a header's case, such
+	// as botocore, would read the capitalized key.
 	for k, v := range obj.Metadata {
-		h.Set("x-amz-meta-"+k, v)
+		h["x-amz-meta-"+k] = []string{v}
 	}
 	s3SetObjectStateHeaders(w, obj)
 

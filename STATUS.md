@@ -285,7 +285,8 @@ Shared mechanisms, one package each:
   worker pools and functions, Cloud Build, Container Apps apps and jobs,
   Container Instances, App Service and Azure Functions — run their workloads
   as real containers or guests, stream output to the cloud's log service, and
-  honour the cloud's own timeouts and stop grace.
+  honour the cloud's own timeouts and stop grace. AWS CodeBuild uploads the
+  artifacts a buildspec declares to Amazon S3 as the project's service role.
 - A VPC, Compute Engine subnetwork or Azure virtual network prefix is an
   engine network over its own range; workloads on no cloud network join the
   platform network. Each network carries a sidecar at the address its cloud

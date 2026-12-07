@@ -815,7 +815,8 @@ type cbBuildspec struct {
 		Commands []string `yaml:"commands"`
 	} `yaml:"phases"`
 	// A build produces one Report per entry.
-	Reports map[string]cbReportSpec `yaml:"reports"`
+	Reports   map[string]cbReportSpec `yaml:"reports"`
+	Artifacts *cbArtifactSpec         `yaml:"artifacts"`
 }
 
 type cbBuildPlan struct {
@@ -823,6 +824,9 @@ type cbBuildPlan struct {
 	SourceVersion string
 	// Empty reads buildspec.yml.
 	BuildspecPath string
+	// The buildspec's artifacts section; a buildspec file sets it once the
+	// build has read the file.
+	Artifacts *cbArtifactSpec
 }
 
 // In report-group-key order.
@@ -865,19 +869,22 @@ func cbInlineBuildspec(buildspec string) (bool, error) {
 	return len(document.Content) == 1 && document.Content[0].Kind == yaml.MappingNode, nil
 }
 
-func cbBuildspecCommands(buildspec string) ([]string, error) {
+func cbBuildspecCommands(buildspec string) ([]string, *cbArtifactSpec, error) {
 	var spec cbBuildspec
 	if err := yaml.Unmarshal([]byte(buildspec), &spec); err != nil {
-		return nil, fmt.Errorf("invalid buildspec: %w", err)
+		return nil, nil, fmt.Errorf("invalid buildspec: %w", err)
 	}
 	var commands []string
 	for _, phase := range []string{"install", "pre_build", "build", "post_build"} {
 		commands = append(commands, spec.Phases[phase].Commands...)
 	}
 	if len(commands) == 0 {
-		return nil, fmt.Errorf("buildspec must contain at least one command")
+		return nil, nil, fmt.Errorf("buildspec must contain at least one command")
 	}
-	return commands, nil
+	if err := spec.Artifacts.validate(); err != nil {
+		return nil, nil, err
+	}
+	return commands, spec.Artifacts, nil
 }
 
 // Use an inline buildspec's commands, or the buildspec file in the source.
@@ -894,7 +901,7 @@ func cbBuildPlanForProject(project CBProject, sourceVersion string) (cbBuildPlan
 	noSource := strings.EqualFold(cbString(project.Source["type"]), "NO_SOURCE")
 	switch {
 	case inline:
-		plan.Commands, err = cbBuildspecCommands(buildspec)
+		plan.Commands, plan.Artifacts, err = cbBuildspecCommands(buildspec)
 		if err != nil {
 			return cbBuildPlan{}, err
 		}
@@ -939,10 +946,11 @@ func cbRunCommands(buildID string, project CBProject, plan cbBuildPlan, env map[
 		if err != nil {
 			return -1, fmt.Sprintf("read source %s: %v", path, err)
 		}
-		plan.Commands, err = cbBuildspecCommands(string(buildspec))
+		plan.Commands, plan.Artifacts, err = cbBuildspecCommands(string(buildspec))
 		if err != nil {
 			return -1, err.Error()
 		}
+		cbRecordBuildArtifacts(buildID, plan.Artifacts)
 	}
 	image := cbString(project.Environment["image"])
 	if image == "" {
@@ -980,6 +988,7 @@ func cbRunCommands(buildID string, project CBProject, plan cbBuildPlan, env map[
 		script.WriteString(command)
 		script.WriteByte('\n')
 	}
+	script.WriteString(cbArtifactNameScript(plan.Artifacts, env["CODEBUILD_SRC_DIR"]))
 	handle, err := services.place(context.Background(), cbEnvironmentBackend, sim.ContainerConfig{
 		Image:        image,
 		Architecture: architecture,
@@ -1142,6 +1151,16 @@ func cbSecretsManagerSourceCredential(resource, sourceType string) (cbDecryptedS
 	return cbDecryptedSourceCredential{Username: username, Password: value.Token}, true
 }
 
+func cbRecordBuildArtifacts(buildID string, artifacts *cbArtifactSpec) {
+	cbMu.Lock()
+	defer cbMu.Unlock()
+	cbBuilds.Update(buildID, func(build *CBBuild) {
+		if build.BuildPlan != nil {
+			build.BuildPlan.Artifacts = artifacts
+		}
+	})
+}
+
 func cbRecordBuildWorkspace(buildID, workspace string) {
 	cbMu.Lock()
 	defer cbMu.Unlock()
@@ -1176,6 +1195,13 @@ func cbCancelBuild(buildID string) {
 }
 
 func cbCompleteBuild(buildID string, exitCode int, reason string) {
+	buildEnd := cbEpochNow()
+	var upload cbArtifactUpload
+	uploaded := false
+	if build, ok := cbBuilds.Get(buildID); ok && build.BuildStatus == "IN_PROGRESS" && exitCode == 0 {
+		upload, uploaded = cbUploadBuildArtifacts(build)
+	}
+
 	cbMu.Lock()
 	defer cbMu.Unlock()
 
@@ -1195,9 +1221,7 @@ func cbCompleteBuild(buildID string, exitCode int, reason string) {
 	if exitCode != 0 {
 		status = "FAILED"
 	}
-	build.BuildStatus = status
-	build.EndTime = now
-	buildPhase := CBPhase{PhaseType: "BUILD", PhaseStatus: status, StartTime: build.StartTime, EndTime: now, DurationInSeconds: now - build.StartTime}
+	buildPhase := CBPhase{PhaseType: "BUILD", PhaseStatus: status, StartTime: build.StartTime, EndTime: buildEnd, DurationInSeconds: buildEnd - build.StartTime}
 	if reason != "" {
 		// Failure detail rides the phase's contexts; COMMAND_EXECUTION_ERROR is the
 		// service's code for a failed buildspec command.
@@ -1206,11 +1230,24 @@ func cbCompleteBuild(buildID string, exitCode int, reason string) {
 			Message:    reason,
 		}}
 	}
-	build.Phases = []CBPhase{
+	phases := []CBPhase{
 		{PhaseType: "SUBMITTED", PhaseStatus: "SUCCEEDED", StartTime: build.StartTime, EndTime: build.StartTime, DurationInSeconds: 0},
 		buildPhase,
-		{PhaseType: "COMPLETED", PhaseStatus: status, StartTime: now, EndTime: now, DurationInSeconds: 0},
 	}
+	if uploaded {
+		uploadPhase := CBPhase{PhaseType: "UPLOAD_ARTIFACTS", PhaseStatus: "SUCCEEDED", StartTime: buildEnd, EndTime: now, DurationInSeconds: now - buildEnd}
+		if upload.Failure != "" {
+			status = "FAILED"
+			uploadPhase.PhaseStatus = "FAILED"
+			uploadPhase.Contexts = []CBPhaseContext{{StatusCode: "CLIENT_ERROR", Message: upload.Failure}}
+		}
+		phases = append(phases, uploadPhase)
+		build.Artifacts = upload.Artifacts
+		build.SecondaryArtifacts = upload.SecondaryArtifacts
+	}
+	build.BuildStatus = status
+	build.EndTime = now
+	build.Phases = append(phases, CBPhase{PhaseType: "COMPLETED", PhaseStatus: status, StartTime: now, EndTime: now, DurationInSeconds: 0})
 
 	build = cbProduceBuildReports(build, now)
 	cbReleaseBuildWorkspace(&build)

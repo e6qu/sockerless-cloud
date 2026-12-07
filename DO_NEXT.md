@@ -69,8 +69,7 @@
 - **CI cost**: fold the simulator shards back from the parallel suites'
   measured durations (BUG-3437) and stop repeating builds and image loads
   per job (BUG-3151, BUG-3575, BUG-3515); watch the browser jobs, which
-  build a second simulator as the identity provider (BUG-3669); stop the
-  dependency-quarantine hook downloading a Go toolchain per run (BUG-3730).
+  build a second simulator as the identity provider (BUG-3669).
 
 ## Standing work
 

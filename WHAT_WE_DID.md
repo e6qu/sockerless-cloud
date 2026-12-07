@@ -5,6 +5,28 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS CodeBuild uploads build artifacts to Amazon S3
+
+A build had reported its `artifacts` settings and uploaded nothing. A
+succeeded build reads the buildspec's `artifacts` section, from an inline
+buildspec or the source's buildspec file, collects its `files` under each
+`base-directory` match less its `exclude-paths`, flattens them under
+`discard-paths`, and uploads them as the project's service role to the S3
+`location` at `path`, the build ID under `BUILD_ID`, and `name`: one ZIP with
+its SHA-256 and MD5 sums under `ZIP` packaging, a folder otherwise. Each object
+carries `x-amz-meta-codebuild-buildarn`. `secondary-artifacts` go to the
+`secondaryArtifacts` entry with the same identifier. The build's shell
+evaluates a buildspec `name` after the commands, as the reference says it
+"uses the Shell command language", and `overrideArtifactName` picks it. The
+upload runs as an UPLOAD_ARTIFACTS phase, whose failure, a refused PutObject
+or no matching file, fails the build. The workspace reader follows a symbolic
+link only within the source directory, for artifacts and reports alike, so a
+build cannot read the simulator host's files.
+
+Amazon S3 returns user-defined metadata keys in lowercase, as it stores them;
+the simulator had canonicalized them into `X-Amz-Meta-Codebuild-Buildarn`,
+which botocore reads back as `Codebuild-Buildarn`.
+
 ## IAM answers 403 through the `-` wildcard when a name gives it no project
 
 Only `undelete` had answered a missing service account named through the `-`
