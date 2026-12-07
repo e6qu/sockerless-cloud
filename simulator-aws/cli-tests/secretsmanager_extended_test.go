@@ -317,3 +317,40 @@ func TestSecretsManagerCLI_Replication(t *testing.T) {
 	assert.Contains(t, stop.ARN, ":secret:"+name+"-")
 	assert.Contains(t, stop.ARN, ":secretsmanager:eu-west-1:")
 }
+
+// TestSecretsManagerCLI_RotationWindow expects rotate-secret to store a rate()
+// schedule and its Duration, and to refuse a rotation more often than every
+// four hours.
+func TestSecretsManagerCLI_RotationWindow(t *testing.T) {
+	t.Parallel()
+	name := smCLIName("cli-rotation-window")
+	smCLICreate(t, name, "v1")
+	var queue struct {
+		QueueUrl string `json:"QueueUrl"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("sqs", "create-queue", "--queue-name", smCLIName("cli-window"), "--output", "json")), &queue)
+	t.Cleanup(func() { _ = awsCLI("sqs", "delete-queue", "--queue-url", queue.QueueUrl).Run() })
+	function := smCLIRotationFunction(t, queue.QueueUrl)
+
+	out, err := awsCLI("secretsmanager", "rotate-secret", "--secret-id", name, "--rotation-lambda-arn", function,
+		"--no-rotate-immediately", "--rotation-rules", `{"ScheduleExpression":"rate(2 hours)"}`).CombinedOutput()
+	require.Error(t, err, string(out))
+	assert.Contains(t, string(out), "InvalidParameterException")
+
+	runCLI(t, awsCLI("secretsmanager", "rotate-secret", "--secret-id", name, "--rotation-lambda-arn", function,
+		"--no-rotate-immediately", "--rotation-rules", `{"ScheduleExpression":"rate(4 hours)","Duration":"3h"}`, "--output", "json"))
+	var desc struct {
+		RotationRules struct {
+			ScheduleExpression string `json:"ScheduleExpression"`
+			Duration           string `json:"Duration"`
+		} `json:"RotationRules"`
+		NextRotationDate string `json:"NextRotationDate"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("secretsmanager", "describe-secret", "--secret-id", name, "--output", "json")), &desc)
+	assert.Equal(t, "rate(4 hours)", desc.RotationRules.ScheduleExpression)
+	assert.Equal(t, "3h", desc.RotationRules.Duration)
+	closes, err := time.Parse(time.RFC3339, desc.NextRotationDate)
+	require.NoError(t, err)
+	closes = closes.UTC()
+	assert.Equal(t, 3, closes.Hour()%4, "a four-hour window from midnight closes three hours after it opens: %v", closes)
+}

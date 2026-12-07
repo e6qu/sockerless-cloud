@@ -1299,6 +1299,10 @@ func handleSMRotateSecret(w http.ResponseWriter, r *http.Request) {
 			"You can't perform this operation on the secret because it was marked for deletion.")
 		return
 	}
+	if _, refusal := smParseRotationRules(req.RotationRules); refusal != "" {
+		AWSError(w, "InvalidParameterException", refusal, http.StatusBadRequest)
+		return
+	}
 	functionARN := req.RotationLambdaARN
 	if functionARN == "" {
 		functionARN = secret.RotationLambdaARN

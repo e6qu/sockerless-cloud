@@ -181,17 +181,30 @@ func smFinishRotation(key string, failure error) {
 }
 
 // smScheduleNextRotation sets NextRotationDate from the rotation rules and
-// arms the schedule, counted from the last rotation.
+// arms the schedule, counted from the last rotation: the end of the next
+// rotation window, the latest the rotation occurs, when a ScheduleExpression
+// opens windows, else AutomaticallyAfterDays after the last rotation.
 func smScheduleNextRotation(key string) {
 	var next time.Time
 	smUpdate(key, func(s *SMSecret) {
 		s.NextRotationDate = 0
-		if !s.RotationEnabled || s.RotationRules.AutomaticallyAfterDays <= 0 {
+		if !s.RotationEnabled {
 			return
 		}
 		from := time.Now()
 		if s.LastRotatedDate != 0 {
 			from = time.Unix(int64(s.LastRotatedDate), 0)
+		}
+		if schedule, _ := smParseRotationRules(s.RotationRules); schedule != nil {
+			start, end, ok := schedule.next(from)
+			if ok {
+				next = start
+				s.NextRotationDate = float64(end.Unix())
+			}
+			return
+		}
+		if s.RotationRules.AutomaticallyAfterDays <= 0 {
+			return
 		}
 		next = from.Add(time.Duration(s.RotationRules.AutomaticallyAfterDays) * 24 * time.Hour)
 		s.NextRotationDate = float64(next.Unix())

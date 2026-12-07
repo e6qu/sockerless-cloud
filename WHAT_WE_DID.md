@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Secrets Manager rotates in the window its schedule opens
+
+`RotateSecret` takes a `ScheduleExpression`, `cron()` or `rate()`, and a
+`Duration`, and holds them to `secretsmanager-rotation-schedule.md.gz` and
+the Smithy members: windows start on the hour in UTC, a `cron()` minute is 0
+and its year `*`, no rotation comes more often than every four hours or
+less often than every 999 days, a window in hours closes after an hour and
+one in days at the end of the UTC day unless `Duration` sets it, no window
+reaches into the next window or the next UTC day, and a rule names
+`AutomaticallyAfterDays` or `ScheduleExpression`, never both. The secret
+rotates when its next window opens, on the `sim/deadline` queue that already
+held `AutomaticallyAfterDays` rotations, and `NextRotationDate` reports the
+window's end, the latest the rotation occurs. A `ScheduleExpression` had been
+stored and ignored.
+
 ## A Cloud Scheduler job fires the occurrence it reported
 
 A job's schedule starts from the instant it was set, its `userUpdateTime`,

@@ -155,3 +155,38 @@ output "function_arn" {
 output "automatically_after_days" {
   value = tostring(aws_secretsmanager_secret_rotation.rotated.rotation_rules[0].automatically_after_days)
 }
+
+resource "aws_secretsmanager_secret" "scheduled" {
+  name                    = "tf-secrets-rotation-scheduled"
+  recovery_window_in_days = 0
+}
+
+resource "aws_secretsmanager_secret_version" "scheduled" {
+  secret_id     = aws_secretsmanager_secret.scheduled.id
+  secret_string = "initial"
+}
+
+resource "aws_secretsmanager_secret_rotation" "scheduled" {
+  secret_id           = aws_secretsmanager_secret.scheduled.id
+  rotation_lambda_arn = aws_lambda_function.rotation.arn
+  rotate_immediately  = false
+
+  rotation_rules {
+    schedule_expression = "cron(0 10 * * ? *)"
+    duration            = "2h"
+  }
+
+  depends_on = [
+    aws_lambda_permission.secrets_manager,
+    aws_iam_role_policy.rotation,
+    aws_secretsmanager_secret_version.scheduled,
+  ]
+}
+
+output "schedule_expression" {
+  value = aws_secretsmanager_secret_rotation.scheduled.rotation_rules[0].schedule_expression
+}
+
+output "duration" {
+  value = aws_secretsmanager_secret_rotation.scheduled.rotation_rules[0].duration
+}

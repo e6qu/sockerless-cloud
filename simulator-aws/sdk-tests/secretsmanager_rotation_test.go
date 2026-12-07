@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
@@ -177,4 +178,52 @@ func TestSecretsManager_RotateSecretRefusals(t *testing.T) {
 	current, err := c.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(name)})
 	require.NoError(t, err)
 	assert.Equal(t, "original", aws.ToString(current.SecretString))
+}
+
+// TestSecretsManager_RotationWindow expects a cron() ScheduleExpression and a
+// Duration to set the rotation window, so NextRotationDate is the end of the
+// next window, the latest the rotation occurs, and RotateSecret to refuse
+// rules the rotation schedule page rules out.
+func TestSecretsManager_RotationWindow(t *testing.T) {
+	t.Parallel()
+	c := smClient()
+	name := uniquename.New("sm-rotation-window")
+	smCreate(t, c, name, "original")
+	function := smRotationFunction(t, nil, true)
+
+	for _, refused := range []*smtypes.RotationRulesType{
+		{AutomaticallyAfterDays: aws.Int64(30), ScheduleExpression: aws.String("rate(10 days)")},
+		{ScheduleExpression: aws.String("rate(2 hours)")},
+		{ScheduleExpression: aws.String("cron(30 10 * * ? *)")},
+		{ScheduleExpression: aws.String("cron(0 22 * * ? *)"), Duration: aws.String("4h")},
+	} {
+		_, err := c.RotateSecret(ctx, &secretsmanager.RotateSecretInput{
+			SecretId: aws.String(name), RotationLambdaARN: aws.String(function), RotateImmediately: aws.Bool(false), RotationRules: refused,
+		})
+		assert.Equal(t, "InvalidParameterException", smErrorCode(t, err), "%s %s", aws.ToString(refused.ScheduleExpression), aws.ToString(refused.Duration))
+	}
+
+	closes := func(at time.Time) time.Time {
+		at = at.UTC()
+		opens := time.Date(at.Year(), at.Month(), at.Day(), 10, 0, 0, 0, time.UTC)
+		if !opens.After(at) {
+			opens = opens.AddDate(0, 0, 1)
+		}
+		return opens.Add(2 * time.Hour)
+	}
+	before := closes(time.Now())
+	_, err := c.RotateSecret(ctx, &secretsmanager.RotateSecretInput{
+		SecretId: aws.String(name), RotationLambdaARN: aws.String(function), RotateImmediately: aws.Bool(false),
+		RotationRules: &smtypes.RotationRulesType{ScheduleExpression: aws.String("cron(0 10 * * ? *)"), Duration: aws.String("2h")},
+	})
+	require.NoError(t, err)
+	after := closes(time.Now())
+	described, err := c.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{SecretId: aws.String(name)})
+	require.NoError(t, err)
+	require.NotNil(t, described.RotationRules)
+	assert.Equal(t, "cron(0 10 * * ? *)", aws.ToString(described.RotationRules.ScheduleExpression))
+	assert.Equal(t, "2h", aws.ToString(described.RotationRules.Duration))
+	require.NotNil(t, described.NextRotationDate)
+	next := described.NextRotationDate.UTC()
+	assert.True(t, next.Equal(before) || next.Equal(after), "NextRotationDate %v, want the next 10:00 UTC window to close at 12:00 (%v)", next, after)
 }
