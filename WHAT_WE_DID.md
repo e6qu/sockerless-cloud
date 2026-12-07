@@ -2494,6 +2494,10 @@ fails once the row closes or the operation is served.
   default listings, as the filter's documentation states, and the registry's
   `ServeManifest` hook refuses their pulls with 404. Image timestamps carry
   milliseconds, so count rules order images pushed in the same second.
+  Tag immutability, with its exclusion filters, refuses a tag move on
+  `PutImage` and on a registry push alike: the registry's `AdmitManifest`
+  hook runs under the manifest lock, and `PutManifestIf` gives `PutImage` the
+  same check-and-store step, so two pushes cannot both move one tag.
 - **Amazon ECS and AWS Cloud Map.** A Cloud Map DNS namespace owns a real
   Route 53 hosted zone and tasks resolve through the VPC resolver; the
   simulator writes no `/etc/hosts` block. Tests resolve the fully-qualified

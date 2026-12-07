@@ -210,3 +210,51 @@ func ecrMigrateImagesByDigest(db *sql.DB) error {
 		return nil
 	})
 }
+
+// ecrTagHeldImmutable reports whether a repository's tag mutability keeps tag
+// on the image it names. The exclusion filters make matching tags mutable in
+// an IMMUTABLE_WITH_EXCLUSION repository and immutable in a
+// MUTABLE_WITH_EXCLUSION one (ecr-image-tag-mutability.md.gz).
+func ecrTagHeldImmutable(repo ECRRepository, tag string) bool {
+	excluded := slices.ContainsFunc(repo.ImageTagMutabilityExclusionFilters, func(f ECRImageTagMutabilityExclusionFilter) bool {
+		return f.FilterType == "WILDCARD" && sim.Wildcard{}.Match(f.Filter, tag)
+	})
+	switch repo.ImageTagMutability {
+	case "IMMUTABLE":
+		return true
+	case "IMMUTABLE_WITH_EXCLUSION":
+		return !excluded
+	case "MUTABLE_WITH_EXCLUSION":
+		return excluded
+	}
+	return false
+}
+
+// ecrTagMoveRefused reports whether pushing digest under ref would move an
+// immutable tag off another image.
+func ecrTagMoveRefused(repoName, ref, digest string) bool {
+	if ecrIsDigest(ref) {
+		return false
+	}
+	repo, ok := ecrRepositories.Get(repoName)
+	if !ok || !ecrTagHeldImmutable(repo, ref) {
+		return false
+	}
+	img, tagged := ecrResolveImage(repoName, ref, "")
+	return tagged && img.ImageDigest != digest
+}
+
+// The refusal Docker prints as `tag invalid: The image tag 'tag' already exists
+// in the 'name' repository and cannot be overwritten because the repository is
+// immutable.` (Atlassian BCLOUD-20921).
+func ecrImmutableTagMessage(repo, tag string) string {
+	return fmt.Sprintf("The image tag '%s' already exists in the '%s' repository and cannot be overwritten because the repository is immutable.", tag, repo)
+}
+
+func ecrAdmitManifest(w http.ResponseWriter, _ *http.Request, _, repo, ref, digest string) bool {
+	if !ecrTagMoveRefused(repo, ref, digest) {
+		return true
+	}
+	sim.OCIError(w, "TAG_INVALID", ecrImmutableTagMessage(repo, ref), http.StatusBadRequest)
+	return false
+}

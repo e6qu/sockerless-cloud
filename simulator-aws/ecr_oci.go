@@ -38,6 +38,8 @@ func ecrNewRegistry(db *sql.DB) *sim.OCIRegistry {
 		AdmitRepository: ecrAdmitRepository,
 		// A pull a cache rule covers fetches and caches the upstream image.
 		HydrateManifest: ecrHydrateFromPullThroughCache,
+		// A push may not move a tag the repository holds immutable.
+		AdmitManifest: ecrAdmitManifest,
 		OnManifestPut: func(_ *http.Request, _, repo, ref, contentType string, data []byte) {
 			ecrRecordManifest(repo, ref, contentType, data)
 		},

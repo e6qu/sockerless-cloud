@@ -245,11 +245,12 @@ func handleECRDeletePullThroughCacheRule(w http.ResponseWriter, r *http.Request)
 
 func handleECRCreateRepository(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		RepositoryName             string                         `json:"repositoryName"`
-		ImageTagMutability         string                         `json:"imageTagMutability"`
-		EncryptionConfiguration    *ECREncryptionConfiguration    `json:"encryptionConfiguration"`
-		ImageScanningConfiguration *ECRImageScanningConfiguration `json:"imageScanningConfiguration"`
-		Tags                       []SMTag                        `json:"tags"`
+		RepositoryName             string                                 `json:"repositoryName"`
+		ImageTagMutability         string                                 `json:"imageTagMutability"`
+		ExclusionFilters           []ECRImageTagMutabilityExclusionFilter `json:"imageTagMutabilityExclusionFilters"`
+		EncryptionConfiguration    *ECREncryptionConfiguration            `json:"encryptionConfiguration"`
+		ImageScanningConfiguration *ECRImageScanningConfiguration         `json:"imageScanningConfiguration"`
+		Tags                       []SMTag                                `json:"tags"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
@@ -267,13 +268,14 @@ func handleECRCreateRepository(w http.ResponseWriter, r *http.Request) {
 	}
 
 	repo := ECRRepository{
-		RepositoryArn:              ecrArn("repository", req.RepositoryName),
-		RepositoryName:             req.RepositoryName,
-		RepositoryUri:              ecrRegistryId() + ".dkr.ecr." + awsRegion() + ".amazonaws.com/" + req.RepositoryName,
-		RegistryId:                 ecrRegistryId(),
-		CreatedAt:                  time.Now().Unix(),
-		ImageTagMutability:         req.ImageTagMutability,
-		ImageScanningConfiguration: ECRImageScanningConfiguration{},
+		RepositoryArn:                      ecrArn("repository", req.RepositoryName),
+		RepositoryName:                     req.RepositoryName,
+		RepositoryUri:                      ecrRegistryId() + ".dkr.ecr." + awsRegion() + ".amazonaws.com/" + req.RepositoryName,
+		RegistryId:                         ecrRegistryId(),
+		CreatedAt:                          time.Now().Unix(),
+		ImageTagMutability:                 req.ImageTagMutability,
+		ImageTagMutabilityExclusionFilters: req.ExclusionFilters,
+		ImageScanningConfiguration:         ECRImageScanningConfiguration{},
 		// Amazon ECR defaults to AES256 server-side encryption.
 		EncryptionConfiguration: ECREncryptionConfiguration{EncryptionType: "AES256"},
 	}
@@ -642,6 +644,7 @@ func handleECRPutImage(w http.ResponseWriter, r *http.Request) {
 		ImageManifest          string `json:"imageManifest"`
 		ImageManifestMediaType string `json:"imageManifestMediaType"`
 		ImageTag               string `json:"imageTag"`
+		ImageDigest            string `json:"imageDigest"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
@@ -660,6 +663,12 @@ func handleECRPutImage(w http.ResponseWriter, r *http.Request) {
 
 	sum := sha256.Sum256([]byte(req.ImageManifest))
 	digest := "sha256:" + hex.EncodeToString(sum[:])
+	if req.ImageDigest != "" && req.ImageDigest != digest {
+		AWSError(w, "ImageDigestDoesNotMatchException",
+			"The specified image digest does not match the digest that Amazon ECR calculated for the image.",
+			http.StatusBadRequest)
+		return
+	}
 	mediaType := req.ImageManifestMediaType
 	if mediaType == "" {
 		var manifest struct {
@@ -676,7 +685,30 @@ func handleECRPutImage(w http.ResponseWriter, r *http.Request) {
 	if ref == "" {
 		ref = digest
 	}
-	ecrRegistry.PutManifest("", req.RepositoryName, ref, mediaType, []byte(req.ImageManifest))
+	var refusal string
+	stored := ecrRegistry.PutManifestIf("", req.RepositoryName, ref, mediaType, []byte(req.ImageManifest), func(string) bool {
+		if ecrTagMoveRefused(req.RepositoryName, ref, digest) {
+			refusal = "ImageTagAlreadyExistsException"
+			return false
+		}
+		if img, ok := ecrImages.Get(ecrImageKey(req.RepositoryName, digest)); ok &&
+			img.status() == ecrImageActive && (req.ImageTag == "" || slices.Contains(img.ImageTags, req.ImageTag)) {
+			refusal = "ImageAlreadyExistsException"
+			return false
+		}
+		return true
+	})
+	if !stored {
+		switch refusal {
+		case "ImageTagAlreadyExistsException":
+			AWSError(w, refusal, ecrImmutableTagMessage(req.RepositoryName, req.ImageTag), http.StatusBadRequest)
+		default:
+			AWSError(w, refusal,
+				"The specified image has already been pushed, and there were no changes to the manifest or image tag after the last push.",
+				http.StatusBadRequest)
+		}
+		return
+	}
 
 	imageID := map[string]string{"imageDigest": digest}
 	if req.ImageTag != "" {

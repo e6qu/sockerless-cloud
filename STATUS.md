@@ -174,7 +174,9 @@ Shared mechanisms, one package each:
   runs each repository's lifecycle policy daily, expiring and archiving the
   images its rules mark in priority order, and its preview evaluates the
   same rules; an archived image refuses pulls until a restore or a push
-  brings it back, and a pull records `lastRecordedPullTime`.
+  brings it back, and a pull records `lastRecordedPullTime`. Its
+  repositories hold immutable tags, with their exclusion filters, against
+  `PutImage` and registry pushes.
 - **`lro`**: Google Cloud's long-running, Compute Engine and Cloud SQL
   operations and Azure Resource Manager's asynchronous operations end once, wake their
   waiters, and settle after a restart as each cloud does: Azure fails an
