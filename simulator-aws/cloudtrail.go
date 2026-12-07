@@ -63,6 +63,10 @@ type CloudTrailEvent struct {
 	Resources    []CloudTrailResource
 	ErrorCode    string
 	ErrorMessage string
+	// EventType is AwsServiceEvent for an event a service publishes on its
+	// own, with ServiceEventDetails; empty records an AwsApiCall.
+	EventType           string         `json:",omitempty"`
+	ServiceEventDetails map[string]any `json:",omitempty"`
 	// Seq breaks ties among events sharing a second-granularity EventTime so
 	// LookupEvents pages newest-first deterministically. It never reaches the
 	// wire.
@@ -1022,6 +1026,13 @@ func cloudTrailRecord(ev CloudTrailEvent) {
 	cloudTrailLakeIngest(ev)
 }
 
+// cloudTrailRecordServiceEvent records an event source publishes on its own,
+// as the AwsServiceEvent entries of organizations-cloudtrail.md.gz show it.
+func cloudTrailRecordServiceEvent(source, name string, details map[string]any) {
+	cloudTrailRecord(CloudTrailEvent{EventName: name, EventSource: source, InvokedBy: source,
+		EventType: "AwsServiceEvent", ServiceEventDetails: details})
+}
+
 // Empty for an unsigned request; CloudTrail omits AccessKeyId for anonymous
 // and service-invoked calls too.
 func cloudTrailAccessKeyID(r *http.Request) string {
@@ -1388,6 +1399,16 @@ func cloudTrailEventRecord(ev CloudTrailEvent) map[string]any {
 	}
 	if ev.InvokedBy != "" {
 		rec["sourceIPAddress"] = ev.InvokedBy
+	}
+	if ev.EventType == "AwsServiceEvent" {
+		rec["userIdentity"] = map[string]any{"accountId": awsAccountID(), "invokedBy": ev.InvokedBy}
+		rec["eventType"] = ev.EventType
+		rec["userAgent"] = ev.InvokedBy
+		rec["requestParameters"] = nil
+		rec["responseElements"] = nil
+		rec["managementEvent"] = true
+		rec["recipientAccountId"] = awsAccountID()
+		rec["serviceEventDetails"] = ev.ServiceEventDetails
 	}
 	// CloudTrail records a failed call's errorCode and errorMessage at the top
 	// level.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/bg"
 )
 
 // The organization id is stable per process (SOCKERLESS_AWS_ORG_ID overrides
@@ -53,6 +54,9 @@ type OrgAccount struct {
 	JoinedMethod    string `json:"JoinedMethod"`
 	JoinedTimestamp int64  `json:"JoinedTimestamp"`
 	ParentId        string `json:"-"`
+	// CloseRequestedTimestamp is when CloseAccount asked for the closure a
+	// PENDING_CLOSURE account is going through.
+	CloseRequestedTimestamp int64 `json:"CloseRequestedTimestamp,omitempty"`
 }
 
 type OrgRoot struct {
@@ -164,6 +168,12 @@ func registerOrganizations(r *AWSRouter, srv *sim.Server) {
 
 	orgEnsureDefault()
 	orgAttachFullAWSAccessToUncovered()
+	for _, a := range orgAccounts.List() {
+		if a.Status == "PENDING_CLOSURE" {
+			id := a.Id
+			bg.Go(func() { orgCompleteClosure(id) })
+		}
+	}
 
 	r.Register("AWSOrganizationsV20161128.CreateOrganization", handleOrgCreateOrganization)
 	r.Register("AWSOrganizationsV20161128.DeleteOrganization", handleOrgDeleteOrganization)
@@ -580,6 +590,13 @@ func orgCreateMemberAccount(w http.ResponseWriter, r *http.Request) (OrgCreateAc
 	}
 	orgCreateStatuses.Put(status.Id, status)
 	sqApplyTemplate(acctID)
+	at := orgServiceEventTime(time.Unix(now, 0))
+	cloudTrailRecordServiceEvent("organizations.amazonaws.com", "CreateAccountResult", map[string]any{
+		"createAccountStatus": map[string]any{
+			"id": status.Id, "state": status.State, "accountName": "****", "accountId": acctID,
+			"requestedTimestamp": at, "completedTimestamp": at,
+		},
+	})
 	return status, true
 }
 
@@ -813,9 +830,44 @@ func handleOrgCloseAccount(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "AccountAlreadyClosedException", "You attempted to close an account that is already closed.", http.StatusBadRequest)
 		return
 	}
-	a.Status = "SUSPENDED"
+	a.Status = "PENDING_CLOSURE"
+	a.CloseRequestedTimestamp = time.Now().Unix()
 	orgAccounts.Put(a.Id, a)
+	bg.Go(func() { orgCompleteClosure(a.Id) })
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
+}
+
+// orgCompleteClosure ends a closure CloseAccount started in the background:
+// the account moves from PENDING_CLOSURE to SUSPENDED and Organizations
+// publishes CloseAccountResult (organizations-cloudtrail.md.gz).
+func orgCompleteClosure(id string) {
+	var requested int64
+	closed := false
+	orgAccounts.Update(id, func(a *OrgAccount) {
+		if a.Status == "PENDING_CLOSURE" {
+			a.Status = "SUSPENDED"
+			requested = a.CloseRequestedTimestamp
+			a.CloseRequestedTimestamp = 0
+			closed = true
+		}
+	})
+	if !closed {
+		return
+	}
+	cloudTrailRecordServiceEvent("organizations.amazonaws.com", "CloseAccountResult", map[string]any{
+		"closeAccountStatus": map[string]any{
+			"accountId":          id,
+			"state":              "SUCCEEDED",
+			"requestedTimestamp": orgServiceEventTime(time.Unix(requested, 0)),
+			"completedTimestamp": orgServiceEventTime(time.Now()),
+		},
+	})
+}
+
+// orgServiceEventTime formats a time as Organizations' service events carry
+// it: "Mar 18, 2022 6:16:58 PM".
+func orgServiceEventTime(t time.Time) string {
+	return t.UTC().Format("Jan 2, 2006 3:04:05 PM")
 }
 
 func orgParentExists(id string) bool {

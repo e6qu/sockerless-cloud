@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Organizations closes accounts in the background
+
+`CloseAccount` had suspended the account inside the request. Its reference
+says the closure runs in the background, `DescribeAccount` reports
+`PENDING_CLOSURE` until it completes as `SUSPENDED`, and CloudTrail records
+`CloseAccountResult`: the handler marks the account `PENDING_CLOSURE`, a
+background step suspends it and publishes the event, and a restart resumes a
+closure in flight. CloudTrail records `AwsServiceEvent` entries with the
+fields `organizations-cloudtrail.md.gz` shows (`invokedBy`,
+`serviceEventDetails`, `recipientAccountId`), and `CreateAccount` publishes
+`CreateAccountResult` beside its `AwsApiCall`.
+
 ## Amazon Data Firehose holds what it cannot deliver
 
 `PutRecord` and `PutRecordBatch` flushed a full buffer inside the request

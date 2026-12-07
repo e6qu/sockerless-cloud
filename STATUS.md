@@ -213,8 +213,9 @@ Shared mechanisms, one package each:
   reached through `OrganizationAccountAccessRole`, the management account's
   root user signs with `root`/`root`, and service control
   policies govern their principals. AWS Organizations holds each operation
-  to the callers its model names, removed accounts run standalone, and
-  invitations and the migration to all features run through handshakes
+  to the callers its model names, removed accounts run standalone, closed
+  accounts pass through `PENDING_CLOSURE` with a `CloseAccountResult`
+  CloudTrail service event, and invitations and the migration to all features run through handshakes
   their parties answer.
   Amazon CloudWatch serves every statistic its definitions page names, over
   `Values` with `Counts` and statistic sets on every protocol, stores each

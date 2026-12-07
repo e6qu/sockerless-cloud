@@ -1,10 +1,14 @@
 package aws_sdk_test
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
+	cttypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	orgtypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
@@ -216,21 +220,66 @@ func TestOrganizations_ServiceControlPolicyImplicitDenial(t *testing.T) {
 	assert.Equal(t, "User: "+aws.ToString(identity.Arn)+" is not authorized to perform: sqs:ListQueues because no service control policy allows the sqs:ListQueues action", errMessageOf(err))
 }
 
-// TestOrganizations_CloseAccountState closes a member account, which reports
-// SUSPENDED in both Status and State, and refuses closing it again.
+// orgServiceEventDetails finds the Organizations service event name records
+// for account and answers its serviceEventDetails member.
+func orgServiceEventDetails(t *testing.T, name, member, account string) map[string]any {
+	t.Helper()
+	out, err := cloudTrailClient().LookupEvents(ctx, &cloudtrail.LookupEventsInput{
+		LookupAttributes: []cttypes.LookupAttribute{{AttributeKey: cttypes.LookupAttributeKeyEventName, AttributeValue: aws.String(name)}},
+	})
+	require.NoError(t, err)
+	for _, ev := range out.Events {
+		var record struct {
+			EventType           string                    `json:"eventType"`
+			EventSource         string                    `json:"eventSource"`
+			ServiceEventDetails map[string]map[string]any `json:"serviceEventDetails"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(aws.ToString(ev.CloudTrailEvent)), &record))
+		if details := record.ServiceEventDetails[member]; details["accountId"] == account {
+			assert.Equal(t, "AwsServiceEvent", record.EventType)
+			assert.Equal(t, "organizations.amazonaws.com", record.EventSource)
+			return details
+		}
+	}
+	t.Fatalf("no %s event for account %s", name, account)
+	return nil
+}
+
+// TestOrganizations_CloseAccountState closes a member account: CloseAccount
+// answers while the closure runs in the background, the account passes
+// through PENDING_CLOSURE to SUSPENDED in both Status and State, and
+// Organizations publishes CloseAccountResult, as the CloseAccount reference
+// and organizations-cloudtrail.md.gz describe.
 func TestOrganizations_CloseAccountState(t *testing.T) {
 	t.Parallel()
 	mgmt := orgClient()
 	member := createMemberAccount(t, "closing", "")
+	created := orgServiceEventDetails(t, "CreateAccountResult", "createAccountStatus", member)
+	assert.Equal(t, "SUCCEEDED", created["state"])
 	described, err := mgmt.DescribeAccount(ctx, &organizations.DescribeAccountInput{AccountId: aws.String(member)})
 	require.NoError(t, err)
 	assert.Equal(t, orgtypes.AccountStateActive, described.Account.State)
 	_, err = mgmt.CloseAccount(ctx, &organizations.CloseAccountInput{AccountId: aws.String(member)})
 	require.NoError(t, err)
-	described, err = mgmt.DescribeAccount(ctx, &organizations.DescribeAccountInput{AccountId: aws.String(member)})
-	require.NoError(t, err)
+
+	// DescribeAccount is where the reference says to watch the closure.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		described, err = mgmt.DescribeAccount(ctx, &organizations.DescribeAccountInput{AccountId: aws.String(member)})
+		require.NoError(t, err)
+		if described.Account.Status != orgtypes.AccountStatusPendingClosure {
+			break
+		}
+		assert.Equal(t, orgtypes.AccountStatePendingClosure, described.Account.State)
+		require.True(t, time.Now().Before(deadline), "the account is still PENDING_CLOSURE")
+		time.Sleep(100 * time.Millisecond)
+	}
 	assert.Equal(t, orgtypes.AccountStatusSuspended, described.Account.Status)
 	assert.Equal(t, orgtypes.AccountStateSuspended, described.Account.State)
+	closed := orgServiceEventDetails(t, "CloseAccountResult", "closeAccountStatus", member)
+	assert.Equal(t, "SUCCEEDED", closed["state"])
+	assert.NotEmpty(t, closed["completedTimestamp"])
+
 	_, err = mgmt.CloseAccount(ctx, &organizations.CloseAccountInput{AccountId: aws.String(member)})
 	assert.Equal(t, "AccountAlreadyClosedException", errCodeOf(err))
 	_, err = mgmt.CloseAccount(ctx, &organizations.CloseAccountInput{AccountId: aws.String("123456789012")})
