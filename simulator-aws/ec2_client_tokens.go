@@ -81,7 +81,7 @@ func ec2WithClientToken(action string, next http.HandlerFunc) http.HandlerFunc {
 		}
 		scope, params := ec2ClientTokenScope(action, r)
 		answer, replayed, err := ec2ClientTokens.Do(scope, token, params, func() (EC2ClientTokenAnswer, error) {
-			capture := &ec2CapturingWriter{ResponseWriter: w}
+			capture := &awsCapturingWriter{ResponseWriter: w}
 			next(capture, r)
 			if capture.status < 200 || capture.status > 299 {
 				return EC2ClientTokenAnswer{}, errEC2NotRecorded
@@ -118,21 +118,21 @@ func ec2ClientTokenScope(action string, r *http.Request) (string, map[string][]s
 	return scope, params
 }
 
-// ec2CapturingWriter passes an answer through and keeps its status and body.
-type ec2CapturingWriter struct {
+// awsCapturingWriter passes an answer through and keeps its status and body.
+type awsCapturingWriter struct {
 	http.ResponseWriter
 	status int
 	body   bytes.Buffer
 }
 
-func (c *ec2CapturingWriter) WriteHeader(status int) {
+func (c *awsCapturingWriter) WriteHeader(status int) {
 	if c.status == 0 {
 		c.status = status
 	}
 	c.ResponseWriter.WriteHeader(status)
 }
 
-func (c *ec2CapturingWriter) Write(p []byte) (int, error) {
+func (c *awsCapturingWriter) Write(p []byte) (int, error) {
 	if c.status == 0 {
 		c.status = http.StatusOK
 	}
@@ -140,4 +140,4 @@ func (c *ec2CapturingWriter) Write(p []byte) (int, error) {
 	return c.ResponseWriter.Write(p)
 }
 
-func (c *ec2CapturingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+func (c *awsCapturingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }

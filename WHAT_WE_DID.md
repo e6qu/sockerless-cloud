@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Glue client tokens replay the first answer
+
+Fifteen served AWS Glue operations take a `ClientToken` that their Smithy
+model marks with the `idempotencyToken` trait or documents as used for
+idempotency. Three checked it each their own way (`CreateGlossary` and
+`CreateGlossaryTerm` answered the resource as it stood, and
+`PublishDataQualityResultV2` kept a fingerprint on the result) and the rest
+ignored it, so a retried `UpdateGlossary` or `StartDataQualityRulesetEvaluationRun`
+ran again. `registerGlueClientTokens` wraps every one of them on a `sim/idem`
+ledger, as Amazon EC2's actions are: a retry with the same parameters answers
+the first answer, and one with other parameters answers
+`IdempotentParameterMismatchException`. A spec test holds the list to the
+served operations the model names.
+
 ## Two flakes the race and data shards found
 
 The Compute Engine health-check sweep started inside `registerCompute`,

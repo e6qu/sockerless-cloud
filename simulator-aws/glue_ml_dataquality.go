@@ -135,7 +135,6 @@ type GlueDataQualityResult struct {
 	Observations      []map[string]any  `json:"Observations,omitempty"`
 	AggregatedMetrics map[string]any    `json:"AggregatedMetrics,omitempty"`
 	ClientToken       string            `json:"ClientToken,omitempty"`
-	PublishRequest    string            `json:"PublishRequest,omitempty"`
 }
 
 // Keyed by database and table.

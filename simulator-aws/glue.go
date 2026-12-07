@@ -449,6 +449,7 @@ func registerGlue(r *AWSRouter, srv *sim.Server) {
 	registerGlueEntityCatalog2(r, srv)
 	registerGlueUnfilteredDQ(r, srv)
 	registerGlueBusinessContext(r, srv)
+	registerGlueClientTokens(r, srv)
 }
 
 func glueEpochNow() float64 {

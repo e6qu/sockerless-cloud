@@ -1,22 +1,10 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"net/http"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 )
-
-var glueResultsByClientToken sim.GenerationIndex[GlueDataQualityResult]
-
-func glueResultClientTokenKeys(result GlueDataQualityResult) []string {
-	if result.ClientToken == "" {
-		return nil
-	}
-	return []string{result.ClientToken}
-}
 
 type gluePublishDataQualityResultV2Request struct {
 	Dimensions                       map[string]string `json:"Dimensions"`
@@ -61,29 +49,8 @@ func handleGluePublishDataQualityResultV2(w http.ResponseWriter, r *http.Request
 		glueWriteError(w, "InvalidInputException", "EvaluationContext is required")
 		return
 	}
-	// A retried publish carries the same ClientToken and the same body; the
-	// token names the result the first attempt created.
-	canonical, err := json.Marshal(req)
-	if err != nil {
-		glueWriteError(w, "InternalServiceException", "encode request: "+err.Error())
-		return
-	}
-	digest := sha256.Sum256(canonical)
-	fingerprint := hex.EncodeToString(digest[:])
-
 	glueMu.Lock()
 	defer glueMu.Unlock()
-	if req.ClientToken != "" {
-		if prior, ok := glueResultsByClientToken.Lookup(glueDQResults, req.ClientToken, glueResultClientTokenKeys); ok {
-			if prior.PublishRequest != fingerprint {
-				glueWriteError(w, "IdempotentParameterMismatchException",
-					"ClientToken "+req.ClientToken+" was already used with different parameters")
-				return
-			}
-			glueWriteJSON(w, http.StatusOK, map[string]any{"ResultId": prior.ResultId})
-			return
-		}
-	}
 
 	now := glueEpochNow()
 	started, completed := now, now
@@ -110,7 +77,6 @@ func handleGluePublishDataQualityResultV2(w http.ResponseWriter, r *http.Request
 		Observations:      req.Observations,
 		AggregatedMetrics: req.AggregatedMetrics,
 		ClientToken:       req.ClientToken,
-		PublishRequest:    fingerprint,
 	})
 	glueWriteJSON(w, http.StatusOK, map[string]any{"ResultId": resID})
 }
