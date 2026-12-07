@@ -105,15 +105,6 @@ func TestDDBItemsAtUndoesLaterChanges(t *testing.T) {
 		t.Fatalf("items at %s:\n got %s\nwant %s", at, got, want)
 	}
 
-	// An export time names a millisecond: a change inside it is part of the
-	// table as it stood then.
-	within := at.Add(3*time.Millisecond + 400*time.Microsecond)
-	ddbPITRChanges.Append(table.TableId, ddbStreamChange{Seq: 4, Key: "at/d", At: within, Current: ptr(item("d", "1"))})
-	ddbItems.Put("at/d", item("d", "1"))
-	ddbItemNames.Put("at/d", "at/d")
-	if _, ok := ddbItemsAt(table, at.Add(3*time.Millisecond))["at/d"]; !ok {
-		t.Fatalf("a change %s into the export's millisecond was undone", within.Sub(at.Add(3*time.Millisecond)))
-	}
 }
 
 func ptr[T any](v T) *T { return &v }

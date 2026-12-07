@@ -14,11 +14,14 @@ now starts in `startGCPListeners` with the other clocks of the serving
 process, once every slice has registered, and a simulator built in-process
 for a test runs no sweep the test does not drive itself.
 
-A DynamoDB export without an `ExportTime` names the current instant in
-milliseconds, as the wire's epoch seconds do, but each change kept its time to
-the nanosecond: a write in the same millisecond as the export fell after the
-export time, and the export undid it. A change now counts at the millisecond
-it fell in.
+A DynamoDB export without an `ExportTime` reports the current instant in
+milliseconds, as the wire's epoch seconds do, but each change keeps its time to
+the nanosecond: reading the table at the reported millisecond undid a write
+made earlier in that same millisecond. The export now keeps the instant it
+took to the nanosecond and reads the table at that. Counting each change at
+its millisecond instead would have broken the other edge: a write just after
+point-in-time recovery was enabled, in the millisecond
+`EarliestRestorableDateTime` names, would have joined a restore to that time.
 
 ## An Azure machine's route follows the last change to its interface
 

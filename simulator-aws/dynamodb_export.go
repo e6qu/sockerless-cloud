@@ -56,6 +56,10 @@ type DDBExport struct {
 	IncrementalExportSpecification *DDBIncrementalExportSpec `json:"IncrementalExportSpecification,omitempty"`
 	FilterSpecification            *DDBExportFilter          `json:"FilterSpecification,omitempty"`
 	Requester                      ddbJobRequester           `json:"Requester"`
+	// ExportInstant is the export time to the nanosecond, as the change log
+	// keeps its changes: ExportTime holds the milliseconds the wire carries,
+	// and an export of now must not undo a write earlier in its millisecond.
+	ExportInstant time.Time `json:"ExportInstant"`
 }
 
 type DDBIncrementalExportSpec struct {
@@ -237,7 +241,7 @@ func ddbStartExport(w http.ResponseWriter, r *http.Request, req ddbExportRequest
 				at.Format(time.RFC3339), earliest.Format(time.RFC3339), latest.Format(time.RFC3339))
 			return "", errDDBAnswered
 		}
-		e.ExportTime = ddbEpochSeconds(at)
+		e.ExportTime, e.ExportInstant = ddbEpochSeconds(at), at
 	case "INCREMENTAL_EXPORT":
 		spec := req.IncrementalExportSpecification
 		if spec == nil || spec.ExportFromTime == 0 {
@@ -368,7 +372,11 @@ func ddbExportLines(e DDBExport) (lines [][]byte, items, billed int64, err error
 		return nil, 0, 0, fmt.Errorf("point in time recovery is no longer enabled for table '%s'", name)
 	}
 	if e.IncrementalExportSpecification == nil {
-		snapshot := ddbItemsAt(t, ddbTimeOfEpochSeconds(e.ExportTime))
+		at := e.ExportInstant
+		if at.IsZero() {
+			at = ddbTimeOfEpochSeconds(e.ExportTime)
+		}
+		snapshot := ddbItemsAt(t, at)
 		keys := make([]string, 0, len(snapshot))
 		for key := range snapshot {
 			keys = append(keys, key)
