@@ -108,3 +108,39 @@ func TestECS_CreateServiceClientTokenCreatesOnce(t *testing.T) {
 	var invalid *ecstypes.InvalidParameterException
 	require.True(t, errors.As(err, &invalid), "reusing a client token with other parameters was accepted: %v", err)
 }
+
+func TestECS_CreateGatewayIgnoresARetriedClientToken(t *testing.T) {
+	t.Parallel()
+	client := ecsClient()
+	name := uniquename.New("token-gw")
+	roleArn := createECSGatewayInfrastructureRole(t, name+"-infrastructure")
+	_, subnets := createECSTestVPCSubnets(t, name, 2)
+	create := func(token string, team string) (*ecs.CreateGatewayOutput, error) {
+		return client.CreateGateway(ctx, &ecs.CreateGatewayInput{
+			Name:                  aws.String(name),
+			InfrastructureRoleArn: aws.String(roleArn),
+			DeletionProtection:    aws.Bool(false),
+			Configuration: &ecstypes.GatewayConfigurationMemberHostSharedAlb{Value: ecstypes.HostSharedAlbConfiguration{
+				NetworkConfiguration: &ecstypes.GatewayElbNetworkConfiguration{
+					Subnets: subnets, IpAddressType: ecstypes.GatewayElbIpAddressTypeIpv4,
+				},
+			}},
+			Tags:        []ecstypes.Tag{{Key: aws.String("team"), Value: aws.String(team)}},
+			ClientToken: aws.String(token),
+		})
+	}
+	token := uniquename.New("gw-token")
+	first, err := create(token, "web")
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = client.DeleteGateway(ctx, &ecs.DeleteGatewayInput{Gateway: first.GatewayArn}) })
+
+	retry, err := create(token, "web")
+	require.NoError(t, err)
+	assert.Equal(t, aws.ToString(first.GatewayArn), aws.ToString(retry.GatewayArn))
+	changed, err := create(token, "data")
+	require.NoError(t, err, "a request whose token matches a previous one is ignored without an error")
+	assert.Equal(t, aws.ToString(first.GatewayArn), aws.ToString(changed.GatewayArn))
+
+	_, err = create(uniquename.New("gw-token"), "web")
+	requireECSAPIErrorCode(t, err, "InvalidParameterException")
+}

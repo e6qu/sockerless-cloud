@@ -26,7 +26,10 @@ its ARN and statuses alone, and other parameters answer `ConflictException`
 with the tasks in `resourceIds`, which `sim/idem` returns beside
 `ErrMismatch`. `CreateService`, `CreateTaskSet` and `CreateDaemon` share the
 JSON client-token wrapper AWS Glue uses (`awsJSONClientToken`), held per
-cluster.
+cluster. `CreateGateway` moved onto the same wrapper: its model says a request
+whose token matches a previous one is ignored without an error, so a reused
+token answers the first answer whatever the other parameters, and a gateway no
+longer carries its token.
 
 ## AWS Glue client tokens replay the first answer
 

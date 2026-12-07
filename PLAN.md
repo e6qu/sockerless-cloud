@@ -255,11 +255,13 @@ unifies; this pull request carries those it lands, and the rest stay planned.
     `Ledger` records each token's request digest and result per scope,
     serializes requests carrying one token, refuses a mismatched retry and
     lets a windowed token lapse on a `sim/deadline` queue. Amazon EC2
-    `RunInstances` (zonal or Regional, as the request names a zone) and AWS
-    CodeBuild's build and batch starts and retries run on it; the other
-    client-token sites — Amazon DynamoDB imports and exports, Amazon ECS
-    gateways, Amazon EFS, AWS Glue, the other Amazon EC2 actions, Google
-    Cloud's `requestId` — move onto it as they are touched (BUG-4044).
+    `RunInstances` (zonal or Regional, as the request names a zone), the
+    other Amazon EC2 actions the idempotency page lists, AWS CodeBuild's
+    build and batch starts, Amazon DynamoDB imports and exports, Amazon ECS's
+    `RunTask` (whose token lapses an hour after its tasks stop, through
+    `LapseWhen`), creates and gateways, AWS Glue, and Compute Engine's and
+    Memorystore's `requestId` run on it; the details no vendored source
+    fixes stay in BUG-4044.
 15. **Managed cache engine `sim/cacheengine`** — *landed* (high, medium).
     Memorystore for Redis, Amazon ElastiCache and Azure Cache for Redis run
     on it: snapshots, restores, migrations, import and export move the

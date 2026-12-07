@@ -54,6 +54,17 @@ func registerECSClientTokens(r *AWSRouter, srv *sim.Server) {
 			},
 		}.wrap)
 	}
+	// The model says CreateGateway ignores a request whose token matches a
+	// previous one, without an error.
+	r.Wrap(ecsTarget+"CreateGateway", awsJSONClientToken{
+		ledger:         creates,
+		member:         "clientToken",
+		scope:          func(map[string]any) string { return "CreateGateway" },
+		ignoreMismatch: true,
+		refuse: func(w http.ResponseWriter, problem string) {
+			AWSError(w, "InvalidParameterException", problem, http.StatusBadRequest)
+		},
+	}.wrap)
 }
 
 // ecsRunTaskTokenLapsed reports whether every task a token launched stopped

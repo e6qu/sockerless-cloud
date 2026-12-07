@@ -33,6 +33,9 @@ type awsJSONClientToken struct {
 	// refuse answers a token that is invalid or was used with other
 	// parameters.
 	refuse func(w http.ResponseWriter, problem string)
+	// ignoreMismatch answers a token used with other parameters with the
+	// first answer, for a service that ignores such a retry without an error.
+	ignoreMismatch bool
 }
 
 // wrap answers a retry that carries the same token and parameters with the
@@ -73,15 +76,17 @@ func (c awsJSONClientToken) wrap(next http.HandlerFunc) http.HandlerFunc {
 			return AWSClientTokenAnswer{ContentType: w.Header().Get("Content-Type"), Body: capture.body.String()}, nil
 		})
 		switch {
-		case errors.Is(err, idem.ErrMismatch):
+		case errors.Is(err, idem.ErrMismatch) && !c.ignoreMismatch:
 			c.refuse(w, c.member+" "+token+" was already used with different parameters")
+			return
+		case errors.Is(err, idem.ErrMismatch):
 		case err != nil || !replayed:
-		default:
-			if answer.ContentType != "" {
-				w.Header().Set("Content-Type", answer.ContentType)
-			}
-			_, _ = w.Write([]byte(answer.Body))
+			return
 		}
+		if answer.ContentType != "" {
+			w.Header().Set("Content-Type", answer.ContentType)
+		}
+		_, _ = w.Write([]byte(answer.Body))
 	}
 }
 
