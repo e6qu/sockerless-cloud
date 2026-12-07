@@ -57,9 +57,17 @@ func kvSecretsClient(t *testing.T, vault string) *azsecrets.Client {
 	return client
 }
 
-// requireKVForbidden asserts err is Key Vault's 403 Forbidden carrying the
-// inner error code and a message containing want.
+// requireKVForbidden asserts err is Key Vault's 403 Forbidden access refusal
+// carrying the inner error code and a message containing want and the caller.
 func requireKVForbidden(t *testing.T, err error, inner, want string) {
+	t.Helper()
+	message := requireKVRefused(t, err, inner, want)
+	assert.Contains(t, message, "oid="+simCallerObjectID, "the refusal names the caller")
+}
+
+// requireKVRefused asserts err is Key Vault's 403 Forbidden carrying the inner
+// error code and a message containing want, and returns the message.
+func requireKVRefused(t *testing.T, err error, inner, want string) string {
 	t.Helper()
 	require.Error(t, err)
 	var respErr *azcore.ResponseError
@@ -79,7 +87,7 @@ func requireKVForbidden(t *testing.T, err error, inner, want string) {
 	require.NoError(t, json.Unmarshal(body, &envelope), "%s", body)
 	assert.Equal(t, inner, envelope.Error.InnerError.Code, "%s", body)
 	assert.Contains(t, envelope.Error.Message, want)
-	assert.Contains(t, envelope.Error.Message, "oid="+simCallerObjectID, "the refusal names the caller")
+	return envelope.Error.Message
 }
 
 func kvDataPlaneRequest(t *testing.T, vault, bearer string) (*http.Response, map[string]any) {

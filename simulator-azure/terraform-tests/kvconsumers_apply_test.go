@@ -40,6 +40,8 @@ func TestTerraformWebAppKeyVaultCertificateAndContainerAppSecrets(t *testing.T) 
 	run("terraform plan", "plan", "-detailed-exitcode")
 
 	outputs := readOutputs(t, dir)
+	require.Equal(t, "2024-01-01T00:00:00Z/2035-01-01T00:00:00Z", outputs.must(t, "db_secret_window"),
+		"the secret keeps its nbf and exp")
 	require.Equal(t, thumbprint, outputs.must(t, "certificate_thumbprint"),
 		"App Service reads the certificate as the service principal the vault grants")
 

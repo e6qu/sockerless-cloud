@@ -242,8 +242,8 @@ unifies; this pull request carries those it lands, and the rest stay planned.
     are kept beside every one younger than a day. Systems Manager
     Parameter Store runs on it: 100 versions, ten labels a version, and
     `name:version` and `name:label` selectors. Secret Manager aliases keep the
-    secret's map the wire carries, held to the alias rules; Key Vault secret
-    versions keep their own handling (BUG-4045). `RotateSecret` runs the Lambda rotation
+    secret's map the wire carries, held to the alias rules. Key Vault secret
+    versions carry no labels and no retention, so they stay outside it. `RotateSecret` runs the Lambda rotation
     function's four steps over a version it stages `AWSPENDING`.
 13. **Glob matcher** — *landed* as `sim.Wildcard` (low–medium, trivial).
     The wildcard matchers of Elastic Load Balancing rules, the IAM policy

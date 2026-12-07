@@ -2292,6 +2292,18 @@ version by its alias and answer its number. The aliases stay in the secret's
 map, the shape the wire carries, rather than on `sim/secretver`, which keeps
 labels on versions. It had stored any alias and read none.
 
+Azure Key Vault holds a secret's and a key's attributes to its references. A
+create or update keeps every attribute it does not name, so a request that
+sends only `exp` leaves the object enabled; keys, certificates and issuers
+had read an omitted `enabled` as `false`, and key creation had dropped `nbf`
+and `exp`. A disabled secret version refuses its read with 403 Forbidden, and
+a read past `exp` or before `nbf` still serves the value. A disabled key
+serves no cryptographic operation, and a key outside its window serves only
+decrypt, unwrap and verify. A secret value holds 25 KB. Setting and updating
+a secret version change the stored secret inside one store update, so two
+concurrent sets keep both versions. Key Vault secret versions carry no labels
+and no retention limit, so they have nothing to take from `sim/secretver`.
+
 A Go client's REST transport sends a proto enum as its number, and the cloud
 answers the name to it as to gcloud. Cloud Build's `BuildOptions` decode
 every enum to its name as they are read, so the build reads back

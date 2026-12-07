@@ -324,7 +324,7 @@ func keyVaultCertKey(vault, name string) string { return vault + "/" + name }
 func handleKVCreateCertificate(w http.ResponseWriter, r *http.Request, vault, name string) {
 	var body struct {
 		Policy            *kvCertPolicy     `json:"policy,omitempty"`
-		Attributes        *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes        *kvAttrsPatch     `json:"attributes,omitempty"`
 		PreserveCertOrder *bool             `json:"preserveCertOrder,omitempty"`
 		Tags              map[string]string `json:"tags,omitempty"`
 	}
@@ -360,9 +360,7 @@ func handleKVCreateCertificate(w http.ResponseWriter, r *http.Request, vault, na
 		Attributes:        KeyVaultAttrs{Enabled: true, Created: now, Updated: now},
 		Tags:              body.Tags,
 	}
-	if body.Attributes != nil {
-		c.Attributes.Enabled = body.Attributes.Enabled
-	}
+	body.Attributes.apply(&c.Attributes)
 	op := certificateOperation(r, vault, name, c.ID, body.Policy, "completed")
 	keyVaultCertificates.Put(keyVaultCertKey(vault, name), kvCertStored{
 		Vault:               vault,
@@ -379,7 +377,7 @@ func handleKVImportCertificate(w http.ResponseWriter, r *http.Request, vault, na
 	var body struct {
 		Base64EncodedCertificate string            `json:"value"`
 		Policy                   *kvCertPolicy     `json:"policy,omitempty"`
-		Attributes               *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes               *kvAttrsPatch     `json:"attributes,omitempty"`
 		PreserveCertOrder        *bool             `json:"preserveCertOrder,omitempty"`
 		Tags                     map[string]string `json:"tags,omitempty"`
 	}
@@ -408,7 +406,7 @@ func handleKVImportCertificate(w http.ResponseWriter, r *http.Request, vault, na
 func handleKVMergeCertificate(w http.ResponseWriter, r *http.Request, vault, name string) {
 	var body struct {
 		X509Certificates []string          `json:"x5c"`
-		Attributes       *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes       *kvAttrsPatch     `json:"attributes,omitempty"`
 		Tags             map[string]string `json:"tags,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
@@ -527,7 +525,7 @@ func handleKVUpdateCertificate(w http.ResponseWriter, r *http.Request, vault, na
 		return
 	}
 	var body struct {
-		Attributes *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes *kvAttrsPatch     `json:"attributes,omitempty"`
 		Tags       map[string]string `json:"tags,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
@@ -858,7 +856,7 @@ func handleKVSetCertificateIssuer(w http.ResponseWriter, r *http.Request, vault,
 		Provider    string               `json:"provider"`
 		Credentials *kvIssuerCredentials `json:"credentials,omitempty"`
 		OrgDetails  map[string]any       `json:"org_details,omitempty"`
-		Attributes  *kvIssuerAttributes  `json:"attributes,omitempty"`
+		Attributes  *kvAttrsPatch        `json:"attributes,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
 		AzureError(w, "BadParameter", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
@@ -880,8 +878,8 @@ func handleKVSetCertificateIssuer(w http.ResponseWriter, r *http.Request, vault,
 	if prev, ok := keyVaultCertIssuers.Get(keyVaultIssuerKey(vault, name)); ok {
 		rec.Attributes.Created = prev.Attributes.Created
 	}
-	if body.Attributes != nil {
-		rec.Attributes.Enabled = body.Attributes.Enabled
+	if body.Attributes != nil && body.Attributes.Enabled != nil {
+		rec.Attributes.Enabled = *body.Attributes.Enabled
 	}
 	keyVaultCertIssuers.Put(keyVaultIssuerKey(vault, name), rec)
 	sim.WriteJSON(w, http.StatusOK, issuerBundle(r, rec))
@@ -901,7 +899,7 @@ func handleKVUpdateCertificateIssuer(w http.ResponseWriter, r *http.Request, vau
 		Provider    string               `json:"provider,omitempty"`
 		Credentials *kvIssuerCredentials `json:"credentials,omitempty"`
 		OrgDetails  map[string]any       `json:"org_details,omitempty"`
-		Attributes  *kvIssuerAttributes  `json:"attributes,omitempty"`
+		Attributes  *kvAttrsPatch        `json:"attributes,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
 		AzureError(w, "BadParameter", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
@@ -916,8 +914,8 @@ func handleKVUpdateCertificateIssuer(w http.ResponseWriter, r *http.Request, vau
 	if body.OrgDetails != nil {
 		rec.OrgDetails = body.OrgDetails
 	}
-	if body.Attributes != nil {
-		rec.Attributes.Enabled = body.Attributes.Enabled
+	if body.Attributes != nil && body.Attributes.Enabled != nil {
+		rec.Attributes.Enabled = *body.Attributes.Enabled
 	}
 	rec.Attributes.Updated = time.Now().Unix()
 	keyVaultCertIssuers.Put(keyVaultIssuerKey(vault, name), rec)
@@ -1098,7 +1096,7 @@ func certificateOperation(r *http.Request, vault, name, target string, policy *k
 	}
 }
 
-func newKVCertificate(r *http.Request, vault, name string, certDER []byte, policy *kvCertPolicy, attrs *KeyVaultAttrs, tags map[string]string, preserve *bool) KeyVaultCertificate {
+func newKVCertificate(r *http.Request, vault, name string, certDER []byte, policy *kvCertPolicy, attrs *kvAttrsPatch, tags map[string]string, preserve *bool) KeyVaultCertificate {
 	version := sim.NewUUID()
 	sum := sha1.Sum(certDER)
 	now := time.Now().Unix()
@@ -1114,11 +1112,7 @@ func newKVCertificate(r *http.Request, vault, name string, certDER []byte, polic
 		Attributes:        KeyVaultAttrs{Enabled: true, Created: now, Updated: now},
 		Tags:              tags,
 	}
-	if attrs != nil {
-		c.Attributes.Enabled = attrs.Enabled
-		c.Attributes.NotBefore = attrs.NotBefore
-		c.Attributes.Expires = attrs.Expires
-	}
+	attrs.apply(&c.Attributes)
 	return c
 }
 
@@ -1135,11 +1129,9 @@ func putKVCertificate(vault, name string, cert KeyVaultCertificate, op *kvCertOp
 	keyVaultCertificates.Put(keyVaultCertKey(vault, name), rec)
 }
 
-func updateCertificateFields(c *KeyVaultCertificate, attrs *KeyVaultAttrs, tags map[string]string) {
+func updateCertificateFields(c *KeyVaultCertificate, attrs *kvAttrsPatch, tags map[string]string) {
 	if attrs != nil {
-		c.Attributes.Enabled = attrs.Enabled
-		c.Attributes.NotBefore = attrs.NotBefore
-		c.Attributes.Expires = attrs.Expires
+		attrs.apply(&c.Attributes)
 		c.Attributes.Updated = time.Now().Unix()
 	}
 	if tags != nil {

@@ -226,3 +226,4 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `container-registry-artifact-cache-overview.md.gz` | `learn.microsoft.com` | `en-us/azure/container-registry/artifact-cache-overview` | CC-BY-4.0 | `commit77ed42b078ffffc9096cb8d860b62a165b788f57` | 2026-12-07T00:35:55Z |
 | `container-registry-artifact-cache-wildcards.md.gz` | `learn.microsoft.com` | `en-us/azure/container-registry/wildcards-artifact-cache` | CC-BY-4.0 | `commit77ed42b078ffffc9096cb8d860b62a165b788f57` | 2026-12-07T00:36:16Z |
 | `container-registry-artifact-cache-troubleshoot.md.gz` | `learn.microsoft.com` | `en-us/azure/container-registry/troubleshoot-artifact-cache` | CC-BY-4.0 | `commit77ed42b078ffffc9096cb8d860b62a165b788f57` | 2026-12-07T00:40:03Z |
+| `keyvault-about-secrets.md.gz` | `learn.microsoft.com` | `en-us/azure/key-vault/secrets/about-secrets` | CC-BY-4.0 | `commitcc9ac0f545a688e4f2016a1541f565f136e23129` | 2026-12-07T04:19:46Z |

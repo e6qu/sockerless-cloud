@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/simkms"
@@ -111,6 +112,26 @@ func kvIsCryptoVerb(verb string) bool {
 	return false
 }
 
+// kvKeyOperationRefusal holds a key operation to the key's attributes: a
+// disabled key serves none, and outside its nbf/exp window a key serves only
+// decrypt, unwrap and verify.
+func kvKeyOperationRefusal(a KeyVaultAttrs, operation string, now time.Time) (inner, message string) {
+	if !a.Enabled {
+		return "KeyDisabled", fmt.Sprintf("Operation %s is not allowed on a disabled key.", operation)
+	}
+	switch operation {
+	case "decrypt", "unwrapkey", "verify":
+		return "", ""
+	}
+	switch {
+	case a.NotBefore != 0 && now.Unix() < a.NotBefore:
+		return "KeyNotYetValid", fmt.Sprintf("Operation %s is not allowed on a key that is not yet valid.", operation)
+	case a.Expires != 0 && now.Unix() >= a.Expires:
+		return "KeyExpired", fmt.Sprintf("Operation %s is not allowed on an expired key.", operation)
+	}
+	return "", ""
+}
+
 func handleKVCryptoKey(w http.ResponseWriter, r *http.Request, vault, name, version, operation string) {
 	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
 	if !ok || rec.isDeleted() {
@@ -122,6 +143,10 @@ func handleKVCryptoKey(w http.ResponseWriter, r *http.Request, vault, name, vers
 	if !ok {
 		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
 			"Version %q of key %q was not found.", version, name)
+		return
+	}
+	if inner, message := kvKeyOperationRefusal(keyVersion.Attributes, operation, time.Now()); inner != "" {
+		kvForbidden(w, inner, message)
 		return
 	}
 	if key, ok := kvSymmetricKey(keyVersion); ok {

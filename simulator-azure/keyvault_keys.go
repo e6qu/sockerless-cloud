@@ -179,7 +179,7 @@ func handleKVCreateKey(w http.ResponseWriter, r *http.Request, vault, name strin
 		KeySize    int               `json:"key_size,omitempty"`
 		Crv        string            `json:"crv,omitempty"`
 		KeyOps     []string          `json:"key_ops,omitempty"`
-		Attributes *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes *kvAttrsPatch     `json:"attributes,omitempty"`
 		Tags       map[string]string `json:"tags,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
@@ -217,9 +217,7 @@ func handleKVCreateKey(w http.ResponseWriter, r *http.Request, vault, name strin
 		Attributes: KeyVaultAttrs{Enabled: true, Created: now, Updated: now},
 		Tags:       body.Tags,
 	}
-	if body.Attributes != nil {
-		key.Attributes.Enabled = body.Attributes.Enabled
-	}
+	body.Attributes.apply(&key.Attributes)
 	versionRow := kvKeyVersion{Version: version, KeyVaultKey: key, PrivateKeyPEM: privateKeyPEM}
 	keyVaultKeys.Put(keyVaultKeyKey(vault, name), kvKeyStored{
 		Vault:         vault,
@@ -234,7 +232,7 @@ func handleKVCreateKey(w http.ResponseWriter, r *http.Request, vault, name strin
 func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name string) {
 	var body struct {
 		Key        map[string]any    `json:"key"`
-		Attributes *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes *kvAttrsPatch     `json:"attributes,omitempty"`
 		Tags       map[string]string `json:"tags,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
@@ -276,9 +274,7 @@ func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name strin
 		Attributes: KeyVaultAttrs{Enabled: true, Created: now, Updated: now},
 		Tags:       body.Tags,
 	}
-	if body.Attributes != nil {
-		key.Attributes.Enabled = body.Attributes.Enabled
-	}
+	body.Attributes.apply(&key.Attributes)
 	versionRow := kvKeyVersion{Version: version, KeyVaultKey: key, PrivateKeyPEM: privateKeyPEM}
 	keyVaultKeys.Put(keyVaultKeyKey(vault, name), kvKeyStored{
 		Vault:         vault,
@@ -377,7 +373,7 @@ func handleKVUpdateKey(w http.ResponseWriter, r *http.Request, vault, name, vers
 		return
 	}
 	var body struct {
-		Attributes *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes *kvAttrsPatch     `json:"attributes,omitempty"`
 		KeyOps     []string          `json:"key_ops,omitempty"`
 		Tags       map[string]string `json:"tags,omitempty"`
 	}
@@ -816,11 +812,9 @@ func defaultKVKty(s string) string {
 	return s
 }
 
-func updateKVKeyVersion(v *kvKeyVersion, attrs *KeyVaultAttrs, keyOps []string, tags map[string]string) {
+func updateKVKeyVersion(v *kvKeyVersion, attrs *kvAttrsPatch, keyOps []string, tags map[string]string) {
 	if attrs != nil {
-		v.Attributes.Enabled = attrs.Enabled
-		v.Attributes.NotBefore = attrs.NotBefore
-		v.Attributes.Expires = attrs.Expires
+		attrs.apply(&v.Attributes)
 		v.Attributes.Updated = time.Now().Unix()
 	}
 	if tags != nil {

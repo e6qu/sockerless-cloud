@@ -112,6 +112,30 @@ type KeyVaultVNetRule struct {
 }
 
 // KeyVaultAttrs mirrors the data-plane SecretAttributes shape.
+// kvAttrsPatch is the attributes a create or update request carries: an
+// attribute the request omits keeps its value, so sending only exp leaves
+// the object enabled.
+type kvAttrsPatch struct {
+	Enabled   *bool  `json:"enabled"`
+	NotBefore *int64 `json:"nbf"`
+	Expires   *int64 `json:"exp"`
+}
+
+func (p *kvAttrsPatch) apply(a *KeyVaultAttrs) {
+	if p == nil {
+		return
+	}
+	if p.Enabled != nil {
+		a.Enabled = *p.Enabled
+	}
+	if p.NotBefore != nil {
+		a.NotBefore = *p.NotBefore
+	}
+	if p.Expires != nil {
+		a.Expires = *p.Expires
+	}
+}
+
 type KeyVaultAttrs struct {
 	Enabled         bool   `json:"enabled"`
 	Created         int64  `json:"created,omitempty"`

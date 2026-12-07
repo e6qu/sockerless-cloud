@@ -48,8 +48,9 @@
   `scripts/simulators-dupl.sh` to 120.
 - **M3: the next shared library** — metric time series (PLAN M3 10) or audit
   capture (PLAN M3 11); the AWS Secrets Manager rotation details still open
-  (BUG-4047); Key Vault secret versions outside `sim/secretver` (BUG-4045);
-  Google Cloud REST bodies under proto field names (BUG-4049); Parameter Store's parameter policies, size
+  (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key
+  Vault certificates' managed keys and secrets (BUG-4050); Google Cloud REST
+  bodies under proto field names (BUG-4049); Parameter Store's parameter policies, size
   limits and `SecureString` encryption (BUG-4048); and the client-token sites
   still outside `sim/idem` (BUG-4044).
   Back Cloud Build's `/workspace` with an engine volume and give the steps

@@ -101,9 +101,11 @@ resource "azurerm_key_vault_access_policy" "reader" {
 }
 
 resource "azurerm_key_vault_secret" "db" {
-  name         = "db-password"
-  value        = "hunter2"
-  key_vault_id = azurerm_key_vault.kv.id
+  name            = "db-password"
+  value           = "hunter2"
+  key_vault_id    = azurerm_key_vault.kv.id
+  not_before_date = "2024-01-01T00:00:00Z"
+  expiration_date = "2035-01-01T00:00:00Z"
 
   depends_on = [azurerm_key_vault_access_policy.writer]
 }
@@ -279,4 +281,8 @@ data "azurerm_key_vault" "granted" {
 
 output "access_policy_object_ids" {
   value = sort([for p in data.azurerm_key_vault.granted.access_policy : p.object_id])
+}
+
+output "db_secret_window" {
+  value = "${azurerm_key_vault_secret.db.not_before_date}/${azurerm_key_vault_secret.db.expiration_date}"
 }

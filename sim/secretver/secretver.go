@@ -1,9 +1,8 @@
 // Package secretver keeps the versions of a secret or parameter and the labels
-// that point at them: AWS Secrets Manager's staging labels, AWS Systems
-// Manager parameter labels, Secret Manager's version aliases. A label names one
-// version at a time, so attaching it to one version takes it from whichever
-// version held it, and a version that no label names is the one a retention
-// limit removes first.
+// that point at them: AWS Secrets Manager's staging labels and AWS Systems
+// Manager parameter labels. A label names one version at a time, so attaching
+// it to one version takes it from whichever version held it, and a version
+// that no label names is the one a retention limit removes first.
 //
 // The functions work on a cloud's own version records, which keep their wire
 // and persisted shape; a record takes part by implementing Version on its
