@@ -5,6 +5,19 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## An Azure machine's route follows the last change to its interface
+
+A change to a subnet, a virtual network or a route table reroutes every
+running machine, and a change to a network interface reroutes its machine.
+Two reroutes ran side by side: one that read an interface before a public IP
+address was attached could set "no route out" after the attachment's own
+reroute had restored the default route, and the guest found its network
+unreachable. `azureRerouteVMs` now reads the interfaces and applies their
+routes under one lock, so the reroute that runs last read the latest state. A
+machine still booting is not yet among the running ones a reroute visits, so
+a boot that finishes checks its interface again and reroutes when the route
+it booted with no longer holds.
+
 ## Amazon EC2 client tokens cover every action the idempotency page lists
 
 `ec2-api-idempotency.md.gz` lists the Amazon EC2 actions a client token makes

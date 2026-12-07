@@ -310,10 +310,17 @@ func azureReapplyRoutes() {
 	azureRerouteVMs(func(NetworkInterface) bool { return true })
 }
 
+// azureRerouteMu makes each reroute read the interfaces and apply their
+// routes as one step, so a reroute that read an interface before a change
+// cannot apply its stale route after the change's own reroute.
+var azureRerouteMu sync.Mutex
+
 func azureRerouteVMs(match func(NetworkInterface) bool) {
 	if azureVMs == nil || azureNICs == nil {
 		return
 	}
+	azureRerouteMu.Lock()
+	defer azureRerouteMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	for _, w := range azureRunningVMs() {

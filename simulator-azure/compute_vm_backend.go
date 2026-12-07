@@ -286,6 +286,13 @@ func azureBootVMWorkload(ctx context.Context, vm VirtualMachine) error {
 	key := azureVMKey(vm.ID)
 	azureVMBooted.Store(key, &azureVMMachine{vmID: vm.ID, address: spec.Address, metadata: metadata})
 	err = machines.Boot(ctx, key, workload)
+	if err == nil {
+		// A reroute while the machine booted passed it by: route it as its
+		// interface now says if that differs from the route it booted with.
+		azureRerouteVMs(func(nic NetworkInterface) bool {
+			return strings.EqualFold(nic.ID, metadata.NIC.ID) && azureVMGateway(nic) != spec.Gateway
+		})
+	}
 	var notReady *machine.NotReadyError
 	if errors.As(err, &notReady) && notReady.ExitCode >= 0 {
 		console, _ := machines.Console(context.WithoutCancel(ctx), key)
