@@ -54,7 +54,7 @@ func ddbPITRWindow(t DDBTable, settings DDBTableSettings, now time.Time) (earlie
 func ddbItemsAt(t DDBTable, at time.Time) map[string]map[string]any {
 	items := ddbTableItemsSnapshot(t.TableName)
 	changes := ddbPITRChanges.Read(t.TableId, 0, 0)
-	for i := len(changes) - 1; i >= 0 && changes[i].At.After(at); i-- {
+	for i := len(changes) - 1; i >= 0 && ddbChangeInstant(changes[i]).After(at); i-- {
 		if previous := changes[i].Previous; previous != nil {
 			items[changes[i].Key] = *previous
 		} else {
@@ -71,7 +71,7 @@ func ddbChangesBetween(t DDBTable, from, to time.Time) []ddbStreamChange {
 	byKey := map[string]int{}
 	var net []ddbStreamChange
 	for _, c := range ddbPITRChanges.Read(t.TableId, 0, 0) {
-		if c.At.Before(from) || !c.At.Before(to) {
+		if at := ddbChangeInstant(c); at.Before(from) || !at.Before(to) {
 			continue
 		}
 		i, seen := byKey[c.Key]
@@ -108,6 +108,11 @@ func ddbPITRDescription(t DDBTable, settings DDBTableSettings, now time.Time) ma
 }
 
 func ddbEpochSeconds(at time.Time) float64 { return float64(at.UnixMilli()) / 1000 }
+
+// ddbChangeInstant is a change's time at the millisecond grain the wire's
+// epoch seconds carry, so a change in the same millisecond as an export time
+// falls at or before it, as the export time's own instant does.
+func ddbChangeInstant(c ddbStreamChange) time.Time { return c.At.Truncate(time.Millisecond) }
 
 // The wire's epoch seconds carry milliseconds a float cannot hold exactly,
 // so round rather than truncate.

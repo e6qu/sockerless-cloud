@@ -111,6 +111,8 @@ func startGCPListeners(srv *sim.Server, cfg sim.Config) (func(context.Context) e
 	startPubSubPush(srv)
 	startCloudScheduler(srv)
 	startCloudTasks()
+	// The sweep reads stores that every Compute Engine slice has made by now.
+	startGCPHealthChecker(srv)
 	resumeCloudRunWorkloads()
 	return func(context.Context) error {
 		gcpStopPlacement(cfg.Persist)

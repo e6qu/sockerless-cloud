@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Two flakes the race and data shards found
+
+The Compute Engine health-check sweep started inside `registerCompute`,
+before `registerComputeMore` made the target pool store the sweep reads, so a
+simulator built while the sweep ran raced on the store's variable. The sweep
+now starts in `startGCPListeners` with the other clocks of the serving
+process, once every slice has registered, and a simulator built in-process
+for a test runs no sweep the test does not drive itself.
+
+A DynamoDB export without an `ExportTime` names the current instant in
+milliseconds, as the wire's epoch seconds do, but each change kept its time to
+the nanosecond: a write in the same millisecond as the export fell after the
+export time, and the export undid it. A change now counts at the millisecond
+it fell in.
+
 ## An Azure machine's route follows the last change to its interface
 
 A change to a subnet, a virtual network or a route table reroutes every

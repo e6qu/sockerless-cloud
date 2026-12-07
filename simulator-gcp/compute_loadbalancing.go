@@ -25,7 +25,6 @@ func registerComputeLoadBalancing(srv *sim.Server) {
 	gcpForwardingRules = forwardingRules
 
 	registerGCPComputeLoadBalancerDataPlane(srv)
-	startGCPHealthChecker(srv)
 
 	srv.HandleFunc("POST /compute/v1/projects/{project}/global/healthChecks", func(w http.ResponseWriter, r *http.Request) {
 		project := sim.PathParam(r, "project")
