@@ -223,3 +223,6 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `keda-scale-jobs.go.gz` | `kedacore/keda@main` | `pkg/scaling/executor/scale_jobs.go` | Apache-2.0 | `1e3954fdb56c418de435d7992b9a5d74d8f8d884` | 2026-12-06T12:47:32Z |
 | `keda-scaledjob-metrics.go.gz` | `kedacore/keda@main` | `pkg/scaling/scaledjob/metrics.go` | Apache-2.0 | `5bfd2fd0fbe63c9489201d113d4d54347884138c` | 2026-12-06T12:47:33Z |
 | `storage-account-recover.md.gz` | `learn.microsoft.com` | `en-us/azure/storage/common/storage-account-recover` | CC-BY-4.0 | `commita37ac60ddb588001c5c218c967830e3b6d1fbed7` | 2026-12-06T13:28:22Z |
+| `container-registry-artifact-cache-overview.md.gz` | `learn.microsoft.com` | `en-us/azure/container-registry/artifact-cache-overview` | CC-BY-4.0 | `commit77ed42b078ffffc9096cb8d860b62a165b788f57` | 2026-12-07T00:35:55Z |
+| `container-registry-artifact-cache-wildcards.md.gz` | `learn.microsoft.com` | `en-us/azure/container-registry/wildcards-artifact-cache` | CC-BY-4.0 | `commit77ed42b078ffffc9096cb8d860b62a165b788f57` | 2026-12-07T00:36:16Z |
+| `container-registry-artifact-cache-troubleshoot.md.gz` | `learn.microsoft.com` | `en-us/azure/container-registry/troubleshoot-artifact-cache` | CC-BY-4.0 | `commit77ed42b078ffffc9096cb8d860b62a165b788f57` | 2026-12-07T00:40:03Z |

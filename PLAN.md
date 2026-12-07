@@ -208,11 +208,12 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    Key Vault, the Azure attested document, `sim/cacheengine` (Memorystore for
    Redis, Amazon ElastiCache and Azure Cache for Redis) and `sim/dbengine`
    issue through it.
-8. **Registry ingest and token service** (medium). Image-save ingestion and
-   manifest hydration shared by Amazon ECR pull-through cache and Artifact
-   Registry remote repositories, extended to Azure Container Registry cache
-   rules; one Docker token flow for Artifact Registry and Azure Container
-   Registry over `sim/ociauth.go`. *Closes:* BUG-3612.
+8. **Registry ingest and token service** (medium). The ingest *landed* as
+   `sim.OCIRegistry.IngestEngineImage`: Amazon ECR pull-through cache,
+   Artifact Registry remote repositories and Azure Container Registry cache
+   rules, with their documented wildcard mappings, cache an upstream image
+   through it on a manifest miss. Pending: one Docker token flow for Artifact
+   Registry and Azure Container Registry over `sim/ociauth.go`.
 9. **Field masks and merge patch** — *landed* as `sim/fieldmask` and
    `sim/mergepatch` (medium, low). Every Google Cloud `updateMask` reader —
    Cloud Run, Cloud Functions, Cloud Build, Cloud Tasks, Cloud KMS, Cloud

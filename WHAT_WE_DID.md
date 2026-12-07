@@ -1605,6 +1605,16 @@ a killed CLI never tells buildkit to stop. ACR Tasks' `scheduleRun` answers
 the background; the run engine drives steps through the Engine API and keeps
 only `docker build` as a CLI call.
 
+A registry that caches an upstream — Amazon ECR pull-through cache, Artifact
+Registry remote repositories, Azure Container Registry cache rules — fills
+itself through one ingest, `sim.OCIRegistry.IngestEngineImage`: the engine
+pulls the upstream image, and the registry stores its config, its layers and
+an OCI manifest under the repository and reference the client asked for. Each
+cloud keeps only its mapping from repository to upstream: the ECR rule's
+prefix, the remote repository's upstream, and the cache rule's target, where a
+static rule wins over a wildcard one and wildcard targets may not include one
+another, as the vendored wildcard page lays out.
+
 ### Amazon ECS, EC2 and VPC placement
 
 RunTask commits each task's declared memory and CPU against the simulator's

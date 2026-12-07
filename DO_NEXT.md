@@ -46,7 +46,9 @@
   tag-set helpers; placement for the sites BUG-3609 names; clearing the 39
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
-- **M3: the next shared library** — registry ingest and the token service.
+- **M3: the next shared library** — the token service: one Docker token
+  flow for Artifact Registry and Azure Container Registry over
+  `sim/ociauth.go`.
   Back Cloud Build's `/workspace` with an engine volume and give the steps
   the engine's socket (BUG-3343), and capture the Cloud Build facts
   BUG-4040 lists, and the Amazon ECR lifecycle, archive and tag immutability
@@ -59,8 +61,8 @@
 - **Azure.** Close the Azure service gaps the M2 work left in view: Event
   Grid's Azure Functions, Event Hubs and Hybrid Connections destinations
   (BUG-3535), the Functions host's other stacks (BUG-3237), Azure Compute
-  Gallery applications and sharing (BUG-3932) and Azure Container Registry
-  cache rules (BUG-3612).
+  Gallery applications and sharing (BUG-3932), and Azure Container Registry
+  cache rules' credential sets and creation refusals (BUG-4043).
 - **CI cost**: fold the simulator shards back from the parallel suites'
   measured durations (BUG-3437) and stop repeating builds and image loads
   per job (BUG-3151, BUG-3575, BUG-3515); watch the browser jobs, which

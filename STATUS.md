@@ -78,7 +78,7 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
 middleware chain, configuration from `SIM_*` variables, durable state on
 SQLite (`Store`, `PrefixStore`, cached stores, generations and
 `GenerationIndex`), the container-engine layer, the OCI Distribution data
-plane, diagnostics (`/debug/inflight`, `/debug/stores`) and runtime
+plane with its upstream image ingest, diagnostics (`/debug/inflight`, `/debug/stores`) and runtime
 wire-shape validation. A cloud's error shapes, protocol routers, sandbox
 profiles, console coordinates, request rewrites and registry behaviour live in
 that cloud's module and reach `sim` through hooks.
