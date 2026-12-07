@@ -12,7 +12,9 @@ import (
 // terraform-provider-aws sets a bucket's default encryption to SSE-KMS under
 // a customer managed key with an S3 Bucket Key, then writes one object that
 // takes the default and one that asks for SSE-S3; aws_s3_object reads each
-// object's encryption back through HeadObject.
+// object's encryption back through HeadObject. An Amazon Data Firehose stream
+// names the same key in its S3 destination's EncryptionConfiguration, which
+// DescribeDeliveryStream reads back.
 func TestS3EncryptionTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -27,6 +29,7 @@ func TestS3EncryptionTerraform(t *testing.T) {
 	assert.Equal(t, "AES256", raw["sse_s3_encryption"].Value)
 	assert.Equal(t, "AWS", raw["aws_s3_key_manager"].Value)
 	assert.Equal(t, raw["aws_s3_key_arn"].Value, raw["managed_key_kms_key_id"].Value)
+	assert.Equal(t, raw["key_arn"].Value, raw["firehose_kms_key_arn"].Value)
 
 	// -detailed-exitcode exits 2 on a diff: the encryption reads back as it
 	// was written.

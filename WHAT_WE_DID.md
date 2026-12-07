@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon Data Firehose writes through PutObject as its role
+
+Firehose had stored delivered objects straight into the bucket, so they took
+SSE-S3 whatever the bucket's default encryption said, and a destination's
+`EncryptionConfiguration` was dropped and described as `NoEncryption`. A
+delivery calls Amazon S3's PutObject as the stream's role, so the bucket
+policy, the bucket's default encryption and the role's AWS KMS permissions
+decide it, as firehose-controlling-access describes; a destination whose
+`KMSEncryptionConfig` names a key asks for SSE-KMS under it and describes it.
+A role without `kms:GenerateDataKey` through Amazon S3 holds the records until
+it gains the permission, as for any other refused delivery.
+
 ## AWS KMS key policies decide first
 
 An identity policy had allowed a KMS key operation whatever the key policy

@@ -19,8 +19,10 @@ provider "aws" {
   skip_requesting_account_id  = true
 
   endpoints {
-    kms = var.endpoint
-    s3  = var.endpoint
+    firehose = var.endpoint
+    iam      = var.endpoint
+    kms      = var.endpoint
+    s3       = var.endpoint
   }
 }
 
@@ -92,6 +94,58 @@ data "aws_kms_key" "aws_s3" {
   depends_on = [aws_s3_object.managed_key]
 }
 
+resource "aws_iam_role" "firehose" {
+  name = "tf-s3-encryption-firehose"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "firehose.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "firehose" {
+  role = aws_iam_role.firehose.id
+  name = "delivery"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetBucketLocation", "s3:ListBucket", "s3:PutObject"]
+        Resource = [aws_s3_bucket.encrypted.arn, "${aws_s3_bucket.encrypted.arn}/*"]
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["kms:GenerateDataKey", "kms:Decrypt"]
+        Resource  = aws_kms_key.objects.arn
+        Condition = { StringEquals = { "kms:ViaService" = "s3.us-east-1.amazonaws.com" } }
+      },
+    ]
+  })
+}
+
+# The destination's EncryptionConfiguration names the key Firehose delivers
+# objects under.
+resource "aws_kinesis_firehose_delivery_stream" "encrypted" {
+  name        = "tf-s3-encryption-firehose"
+  destination = "extended_s3"
+  depends_on  = [aws_iam_role_policy.firehose]
+
+  extended_s3_configuration {
+    role_arn           = aws_iam_role.firehose.arn
+    bucket_arn         = aws_s3_bucket.encrypted.arn
+    kms_key_arn        = aws_kms_key.objects.arn
+    buffering_interval = 0
+    buffering_size     = 1
+  }
+}
+
+output "firehose_kms_key_arn" {
+  value = aws_kinesis_firehose_delivery_stream.encrypted.extended_s3_configuration[0].kms_key_arn
+}
 output "key_arn" {
   value = aws_kms_key.objects.arn
 }

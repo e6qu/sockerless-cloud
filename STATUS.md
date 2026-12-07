@@ -254,7 +254,8 @@ Shared mechanisms, one package each:
   import from Amazon S3 in DynamoDB JSON, Amazon Ion or CSV, each job running
   the caller's own Amazon S3 calls. Amazon S3 encrypts every write as its
   request, the bucket's default encryption or SSE-S3 says, and wraps SSE-KMS
-  data keys through AWS KMS as the caller. AWS KMS authorizes a key only as
+  data keys through AWS KMS as the caller; Amazon Data Firehose delivers
+  through PutObject as its role. AWS KMS authorizes a key only as
   its key policy allows the caller or enables IAM policies, runs the policy
   lockout safety check on CreateKey and PutKeyPolicy, and gives each AWS
   managed key the policy that lets the account use it only through its

@@ -4,9 +4,11 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +35,16 @@ type FirehoseS3Destination struct {
 	CompressionFormat string                 `json:"CompressionFormat"`
 	FileExtension     string                 `json:"FileExtension,omitempty"`
 	S3BackupMode      string                 `json:"S3BackupMode"`
+	// KMSKeyARN is the key the destination's EncryptionConfiguration names
+	// for the objects Firehose delivers; empty under NoEncryption.
+	KMSKeyARN string `json:"KMSKeyARN,omitempty"`
+}
+
+type firehoseS3EncryptionConfiguration struct {
+	NoEncryptionConfig  string `json:"NoEncryptionConfig"`
+	KMSEncryptionConfig *struct {
+		AWSKMSKeyARN string `json:"AWSKMSKeyARN"`
+	} `json:"KMSEncryptionConfig"`
 }
 
 type FirehoseEncryption struct {
@@ -147,8 +159,9 @@ type firehoseS3Create struct {
 	DynamicPartitioningConfiguration struct {
 		Enabled bool `json:"Enabled"`
 	} `json:"DynamicPartitioningConfiguration"`
-	FileExtension string `json:"FileExtension"`
-	S3BackupMode  string `json:"S3BackupMode"`
+	FileExtension           string                             `json:"FileExtension"`
+	S3BackupMode            string                             `json:"S3BackupMode"`
+	EncryptionConfiguration *firehoseS3EncryptionConfiguration `json:"EncryptionConfiguration"`
 }
 
 type firehoseTag struct {
@@ -273,7 +286,18 @@ func firehoseNormalizeS3(input firehoseS3Create) (FirehoseS3Destination, error) 
 	default:
 		return FirehoseS3Destination{}, fmt.Errorf("compression format %q is not available for this destination", compression)
 	}
+	var kmsKeyARN string
+	if enc := input.EncryptionConfiguration; enc != nil && enc.KMSEncryptionConfig != nil {
+		if enc.NoEncryptionConfig != "" {
+			return FirehoseS3Destination{}, fmt.Errorf("EncryptionConfiguration takes NoEncryptionConfig or KMSEncryptionConfig, not both")
+		}
+		kmsKeyARN = enc.KMSEncryptionConfig.AWSKMSKeyARN
+		if _, ok := resolveKMSKey(kmsKeyARN); !ok {
+			return FirehoseS3Destination{}, fmt.Errorf("KMS key %q does not exist", kmsKeyARN)
+		}
+	}
 	return FirehoseS3Destination{
+		KMSKeyARN:         kmsKeyARN,
 		RoleARN:           input.RoleARN,
 		BucketARN:         input.BucketARN,
 		Prefix:            input.Prefix,
@@ -387,6 +411,9 @@ func firehoseDescription(stream FirehoseDeliveryStream) map[string]any {
 		"CompressionFormat":       stream.S3.CompressionFormat,
 		"S3BackupMode":            stream.S3.S3BackupMode,
 		"EncryptionConfiguration": map[string]any{"NoEncryptionConfig": "NoEncryption"},
+	}
+	if stream.S3.KMSKeyARN != "" {
+		s3["EncryptionConfiguration"] = map[string]any{"KMSEncryptionConfig": map[string]string{"AWSKMSKeyARN": stream.S3.KMSKeyARN}}
 	}
 	if stream.S3.Prefix != "" {
 		s3["Prefix"] = stream.S3.Prefix
@@ -782,10 +809,34 @@ func firehoseDeliver(name string, stream FirehoseDeliveryStream, now time.Time) 
 			extension = ".snappy"
 		}
 	}
-	if _, err := s3PutServiceObject(firehoseBucketName(stream.S3.BucketARN), firehoseObjectKey(name, stream, now, extension), data, "application/octet-stream", map[string]string{
-		"firehose-delivery-stream": name,
-	}); err != nil {
+	return firehosePutObject(name, stream, firehoseObjectKey(name, stream, now, extension), data)
+}
+
+// firehosePutObject delivers an object through Amazon S3's PutObject as the
+// stream's role, so the bucket's policy, its default encryption and the role's
+// AWS KMS permissions apply as they do to Firehose (firehose-controlling-access
+// grants the role kms:GenerateDataKey through s3.<region>.amazonaws.com). A
+// destination whose EncryptionConfiguration names a key asks for SSE-KMS under
+// it.
+func firehosePutObject(name string, stream FirehoseDeliveryStream, key string, data []byte) error {
+	header := http.Header{
+		"Content-Type":                        {"application/octet-stream"},
+		"X-Amz-Meta-Firehose-Delivery-Stream": {name},
+	}
+	if stream.S3.KMSKeyARN != "" {
+		header.Set(s3SSEHeader, s3SSEKMSAlgorithm)
+		header.Set(s3SSEKMSKeyHeader, stream.S3.KMSKeyARN)
+	}
+	actor := awsActor{Service: "firehose.amazonaws.com", Source: stream.ARN, Role: stream.S3.RoleARN}
+	bucket := firehoseBucketName(stream.S3.BucketARN)
+	status, _, response, err := awsCall(context.Background(), actor, "s3", http.MethodPut,
+		"/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), header, data)
+	if err != nil {
 		return fmt.Errorf("delivery failed: %w", err)
+	}
+	if status >= http.StatusBadRequest {
+		code, message := awsXMLError(response)
+		return fmt.Errorf("delivery failed: %s: %s", code, message)
 	}
 	return nil
 }
