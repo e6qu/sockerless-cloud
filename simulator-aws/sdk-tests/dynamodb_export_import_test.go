@@ -447,3 +447,55 @@ func TestDDB_ImportReadsAnExport(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, scanned.Items, 2)
 }
+
+// TestDDB_ClientTokensRepeatAJob expects ExportTableToPointInTime and
+// ImportTable to answer a retry under the same ClientToken with the job the
+// first request started, and to refuse the token with other parameters.
+func TestDDB_ClientTokensRepeatAJob(t *testing.T) {
+	t.Parallel()
+	c := ddbClient()
+	const table, bucket = "ddb-export-token", "ddb-export-token-bucket"
+	arn := ddbMakeTable(t, c, table)
+	s3c := ddbJobBucket(t, bucket)
+	ddbEnablePITR(t, c, table)
+
+	export := func(prefix string) (*dynamodb.ExportTableToPointInTimeOutput, error) {
+		return c.ExportTableToPointInTime(ctx, &dynamodb.ExportTableToPointInTimeInput{
+			TableArn: aws.String(arn), S3Bucket: aws.String(bucket), S3Prefix: aws.String(prefix), ClientToken: aws.String("export-token"),
+		})
+	}
+	first, err := export("one")
+	require.NoError(t, err)
+	retry, err := export("one")
+	require.NoError(t, err)
+	assert.Equal(t, aws.ToString(first.ExportDescription.ExportArn), aws.ToString(retry.ExportDescription.ExportArn))
+	assert.Equal(t, "export-token", aws.ToString(retry.ExportDescription.ClientToken))
+	_, err = export("two")
+	var exportConflict *ddbtypes.ExportConflictException
+	require.ErrorAs(t, err, &exportConflict)
+	ddbWaitExport(t, c, aws.ToString(first.ExportDescription.ExportArn))
+
+	const imported = "ddb-import-token"
+	ddbPutObject(t, s3c, bucket, "csv/data.csv", []byte("pk,n\na,1\n"))
+	t.Cleanup(func() { _, _ = c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(imported)}) })
+	importFrom := func(prefix string) (*dynamodb.ImportTableOutput, error) {
+		return c.ImportTable(ctx, &dynamodb.ImportTableInput{
+			ClientToken:             aws.String("import-token"),
+			InputFormat:             ddbtypes.InputFormatCsv,
+			S3BucketSource:          &ddbtypes.S3BucketSource{S3Bucket: aws.String(bucket), S3KeyPrefix: aws.String(prefix)},
+			TableCreationParameters: ddbImportParameters(imported),
+		})
+	}
+	started, err := importFrom("csv")
+	require.NoError(t, err)
+	again, err := importFrom("csv")
+	require.NoError(t, err, "a retry repeats the import rather than refusing the table it is creating")
+	assert.Equal(t, aws.ToString(started.ImportTableDescription.ImportArn), aws.ToString(again.ImportTableDescription.ImportArn))
+	_, err = importFrom("other")
+	var importConflict *ddbtypes.ImportConflictException
+	require.ErrorAs(t, err, &importConflict)
+	done, err := dynamodb.NewImportCompletedWaiter(c).WaitForOutput(ctx,
+		&dynamodb.DescribeImportInput{ImportArn: started.ImportTableDescription.ImportArn}, ddbJobWait)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), done.ImportTableDescription.ImportedItemCount, "the retry imported nothing twice")
+}

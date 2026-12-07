@@ -157,36 +157,45 @@ func ddbExportDescription(e DDBExport) map[string]any {
 }
 
 func handleDDBExportTableToPointInTime(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		TableArn                       string                    `json:"TableArn"`
-		S3Bucket                       string                    `json:"S3Bucket"`
-		S3BucketOwner                  string                    `json:"S3BucketOwner"`
-		S3Prefix                       string                    `json:"S3Prefix"`
-		S3SseAlgorithm                 string                    `json:"S3SseAlgorithm"`
-		S3SseKmsKeyId                  string                    `json:"S3SseKmsKeyId"`
-		ExportFormat                   string                    `json:"ExportFormat"`
-		ExportType                     string                    `json:"ExportType"`
-		ExportTime                     *float64                  `json:"ExportTime"`
-		ClientToken                    string                    `json:"ClientToken"`
-		IncrementalExportSpecification *DDBIncrementalExportSpec `json:"IncrementalExportSpecification"`
-		FilterSpecification            *DDBExportFilter          `json:"FilterSpecification"`
-	}
+	var req ddbExportRequest
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
+	token := req.ClientToken
+	request := req
+	request.ClientToken = ""
+	arn, ok := ddbIdempotent(w, ddbExportTokens, token, request, "ExportConflictException",
+		func() (string, error) { return ddbStartExport(w, r, req) })
+	if !ok {
+		return
+	}
+	e, _ := ddbExports.Get(arn)
+	writeDDBJSON(w, http.StatusOK, map[string]any{"ExportDescription": ddbExportDescription(e)})
+}
+
+type ddbExportRequest struct {
+	TableArn                       string                    `json:"TableArn"`
+	S3Bucket                       string                    `json:"S3Bucket"`
+	S3BucketOwner                  string                    `json:"S3BucketOwner"`
+	S3Prefix                       string                    `json:"S3Prefix"`
+	S3SseAlgorithm                 string                    `json:"S3SseAlgorithm"`
+	S3SseKmsKeyId                  string                    `json:"S3SseKmsKeyId"`
+	ExportFormat                   string                    `json:"ExportFormat"`
+	ExportType                     string                    `json:"ExportType"`
+	ExportTime                     *float64                  `json:"ExportTime"`
+	ClientToken                    string                    `json:"ClientToken"`
+	IncrementalExportSpecification *DDBIncrementalExportSpec `json:"IncrementalExportSpecification"`
+	FilterSpecification            *DDBExportFilter          `json:"FilterSpecification"`
+}
+
+// ddbStartExport validates an export and starts it, answering its ARN, or
+// writes the refusal and answers errDDBAnswered.
+func ddbStartExport(w http.ResponseWriter, r *http.Request, req ddbExportRequest) (string, error) {
 	name, t, ok := ddbTableByArn(req.TableArn)
 	if !ok {
 		AWSErrorf(w, "TableNotFoundException", http.StatusBadRequest, "Table not found: %s", req.TableArn)
-		return
-	}
-	if req.ClientToken != "" {
-		for _, existing := range ddbExports.List() {
-			if existing.ClientToken == req.ClientToken && existing.TableArn == t.TableArn {
-				writeDDBJSON(w, http.StatusOK, map[string]any{"ExportDescription": ddbExportDescription(existing)})
-				return
-			}
-		}
+		return "", errDDBAnswered
 	}
 	now := time.Now().UTC()
 	settings, _ := ddbTableSettings.Get(name)
@@ -194,7 +203,7 @@ func handleDDBExportTableToPointInTime(w http.ResponseWriter, r *http.Request) {
 	if !enabled {
 		AWSErrorf(w, "PointInTimeRecoveryUnavailableException", http.StatusBadRequest,
 			"Point in time recovery is not enabled for table '%s'", name)
-		return
+		return "", errDDBAnswered
 	}
 	e := DDBExport{
 		ExportArn:      ddbExportArn(t.TableArn, ddbJobID(now)),
@@ -226,14 +235,14 @@ func handleDDBExportTableToPointInTime(w http.ResponseWriter, r *http.Request) {
 			AWSErrorf(w, "InvalidExportTimeException", http.StatusBadRequest,
 				"Export time %s is outside the point in time recovery window %s to %s",
 				at.Format(time.RFC3339), earliest.Format(time.RFC3339), latest.Format(time.RFC3339))
-			return
+			return "", errDDBAnswered
 		}
 		e.ExportTime = ddbEpochSeconds(at)
 	case "INCREMENTAL_EXPORT":
 		spec := req.IncrementalExportSpecification
 		if spec == nil || spec.ExportFromTime == 0 {
 			AWSError(w, "ValidationException", "IncrementalExportSpecification.ExportFromTime is required for an INCREMENTAL_EXPORT", http.StatusBadRequest)
-			return
+			return "", errDDBAnswered
 		}
 		if spec.ExportToTime == 0 {
 			spec.ExportToTime = ddbEpochSeconds(latest)
@@ -242,26 +251,26 @@ func handleDDBExportTableToPointInTime(w http.ResponseWriter, r *http.Request) {
 		from, to := ddbTimeOfEpochSeconds(spec.ExportFromTime), ddbTimeOfEpochSeconds(spec.ExportToTime)
 		if period := to.Sub(from); period < ddbIncrementalMinPeriod || period > ddbIncrementalMaxPeriod {
 			AWSError(w, "ValidationException", "The export period duration must be at least 15 minutes and be no longer than 24 hours", http.StatusBadRequest)
-			return
+			return "", errDDBAnswered
 		}
 		if !inWindow(from) || !inWindow(to) {
 			AWSErrorf(w, "InvalidExportTimeException", http.StatusBadRequest,
 				"Export period %s to %s is outside the point in time recovery window %s to %s",
 				from.Format(time.RFC3339), to.Format(time.RFC3339), earliest.Format(time.RFC3339), latest.Format(time.RFC3339))
-			return
+			return "", errDDBAnswered
 		}
 		e.IncrementalExportSpecification = spec
 	default:
 		AWSErrorf(w, "ValidationException", http.StatusBadRequest, "Unknown ExportType %s", e.ExportType)
-		return
+		return "", errDDBAnswered
 	}
 	if e.ExportFormat != "DYNAMODB_JSON" && e.ExportFormat != "ION" {
 		AWSErrorf(w, "ValidationException", http.StatusBadRequest, "Unknown ExportFormat %s", e.ExportFormat)
-		return
+		return "", errDDBAnswered
 	}
 	ddbExports.Put(e.ExportArn, e)
 	ddbScheduleJob("Amazon DynamoDB table export", func(ctx context.Context) { ddbRunExport(ctx, e.ExportArn) })
-	writeDDBJSON(w, http.StatusOK, map[string]any{"ExportDescription": ddbExportDescription(e)})
+	return e.ExportArn, nil
 }
 
 // ddbScheduleJob runs an export or import on the server's background

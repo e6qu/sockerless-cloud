@@ -2220,7 +2220,13 @@ one token, so a retry that races its original waits for it and replays it. The
 scope is the cloud's: Amazon EC2's `RunInstances` is idempotent per
 Availability Zone when the request names one, directly or through its subnet,
 and per Region otherwise. A retry with other parameters is refused, and a
-failed create records nothing, so the client's next retry runs.
+failed create records nothing, so the client's next retry runs. Amazon
+DynamoDB's `ImportTable` and `ExportTableToPointInTime` keep a `ClientToken`
+for the 8 hours their members' documentation gives: a retry answers the job
+the first request started, even while the import is creating its table, and
+a retry with other parameters is refused with `ImportConflictException` or
+`ExportConflictException`, the exceptions each operation's error list names.
+They had scanned every job for the token and compared only some members.
 
 A secret's versions carry labels that each name one version at a time:
 `sim/secretver` moves a label by taking it from the version that held it,
@@ -2321,6 +2327,14 @@ and `UpdateSecret`, over REST and gRPC, refuse any other with
 version by its alias and answer its number. The aliases stay in the secret's
 map, the shape the wire carries, rather than on `sim/secretver`, which keeps
 labels on versions. It had stored any alias and read none.
+
+A Google Cloud REST body may name a field by its proto name as well as its
+JSON name, as Google's proto3 JSON parser takes it: `secrets.patch` accepts
+`{"version_aliases": …}` beside `{"versionAliases": …}`. The simulator
+renames each field a body sends under its proto name to the JSON name the
+request schema of the call's Discovery method lists, walking `$ref`, arrays
+and nested messages, and leaves map keys such as label names as sent. It had
+decoded such a field as absent.
 
 Azure Key Vault holds a secret's and a key's attributes to its references. A
 create or update keeps every attribute it does not name, so a request that

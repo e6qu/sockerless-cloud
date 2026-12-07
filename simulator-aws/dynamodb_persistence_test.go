@@ -6,9 +6,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/kvstore"
 )
 
 func callDynamoDBHandler(t *testing.T, handler http.HandlerFunc, body string) {
@@ -41,6 +43,7 @@ func TestDynamoDBTableSettingsPersistAcrossStoreReopen(t *testing.T) {
 	tables.Put(tableName, DDBTable{TableName: tableName, TableArn: tableARN})
 	ddbTables = tables
 	ddbTableSettings = settings
+	ddbPITRChanges = kvstore.NewChangeLog(sim.MakeStore[ddbStreamChange](nil, "ddb_pitr_changes"), ddbPITRMaxRecoveryDays*24*time.Hour)
 	callDynamoDBHandler(t, handleDDBUpdateContinuousBackups,
 		`{"TableName":"jobs","PointInTimeRecoverySpecification":{"PointInTimeRecoveryEnabled":true}}`)
 	callDynamoDBHandler(t, handleDDBUpdateTimeToLive,
@@ -88,6 +91,7 @@ func TestDynamoDBTableSettingsPersistAcrossStoreReopen(t *testing.T) {
 	bg.Await()
 	ddbItems = sim.MakeStore[map[string]any](nil, "ddb_items")
 	ddbItemNames = sim.MakeStore[string](nil, "ddb_item_names")
+	ddbBackups = sim.MakeStore[DDBBackup](nil, "ddb_backups")
 	callDynamoDBHandler(t, handleDDBDeleteTable, `{"TableName":"jobs"}`)
 	if _, ok := settings.Get(tableName); ok {
 		t.Fatal("DynamoDB table settings survived deletion of their owning table")

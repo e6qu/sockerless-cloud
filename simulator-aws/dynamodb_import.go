@@ -130,58 +130,60 @@ func ddbImportDescription(im DDBImport) map[string]any {
 }
 
 func handleDDBImportTable(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ClientToken          string          `json:"ClientToken"`
-		InputFormat          string          `json:"InputFormat"`
-		InputFormatOptions   json.RawMessage `json:"InputFormatOptions"`
-		InputCompressionType string          `json:"InputCompressionType"`
-		S3BucketSource       struct {
-			S3Bucket      string `json:"S3Bucket"`
-			S3BucketOwner string `json:"S3BucketOwner"`
-			S3KeyPrefix   string `json:"S3KeyPrefix"`
-		} `json:"S3BucketSource"`
-		TableCreationParameters json.RawMessage `json:"TableCreationParameters"`
-	}
+	var req ddbImportRequest
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
+	token := req.ClientToken
+	request := req
+	request.ClientToken = ""
+	arn, ok := ddbIdempotent(w, ddbImportTokens, token, request, "ImportConflictException",
+		func() (string, error) { return ddbStartImport(w, r, req) })
+	if !ok {
+		return
+	}
+	im, _ := ddbImports.Get(arn)
+	writeDDBJSON(w, http.StatusOK, map[string]any{"ImportTableDescription": ddbImportDescription(im)})
+}
+
+type ddbImportRequest struct {
+	ClientToken          string          `json:"ClientToken"`
+	InputFormat          string          `json:"InputFormat"`
+	InputFormatOptions   json.RawMessage `json:"InputFormatOptions"`
+	InputCompressionType string          `json:"InputCompressionType"`
+	S3BucketSource       struct {
+		S3Bucket      string `json:"S3Bucket"`
+		S3BucketOwner string `json:"S3BucketOwner"`
+		S3KeyPrefix   string `json:"S3KeyPrefix"`
+	} `json:"S3BucketSource"`
+	TableCreationParameters json.RawMessage `json:"TableCreationParameters"`
+}
+
+// ddbStartImport validates an import and starts it, answering its ARN, or
+// writes the refusal and answers errDDBAnswered.
+func ddbStartImport(w http.ResponseWriter, r *http.Request, req ddbImportRequest) (string, error) {
 	var tc ddbTableCreation
 	if err := json.Unmarshal(req.TableCreationParameters, &tc); err != nil || tc.TableName == "" {
 		AWSError(w, "ValidationException", "TableCreationParameters.TableName is required", http.StatusBadRequest)
-		return
+		return "", errDDBAnswered
 	}
 	switch req.InputFormat {
 	case "CSV", "DYNAMODB_JSON", "ION":
 	default:
 		AWSErrorf(w, "ValidationException", http.StatusBadRequest, "Unknown InputFormat %s", req.InputFormat)
-		return
+		return "", errDDBAnswered
 	}
 	compression := cmp.Or(req.InputCompressionType, "NONE")
 	switch compression {
 	case "GZIP", "ZSTD", "NONE":
 	default:
 		AWSErrorf(w, "ValidationException", http.StatusBadRequest, "Unknown InputCompressionType %s", compression)
-		return
-	}
-	if req.ClientToken != "" {
-		for _, existing := range ddbImports.List() {
-			if existing.ClientToken != req.ClientToken {
-				continue
-			}
-			if existing.creation().TableName != tc.TableName || existing.S3Bucket != req.S3BucketSource.S3Bucket ||
-				existing.S3KeyPrefix != req.S3BucketSource.S3KeyPrefix || existing.InputFormat != req.InputFormat {
-				AWSErrorf(w, "ImportConflictException", http.StatusBadRequest,
-					"An import with client token %s exists with different parameters", req.ClientToken)
-				return
-			}
-			writeDDBJSON(w, http.StatusOK, map[string]any{"ImportTableDescription": ddbImportDescription(existing)})
-			return
-		}
+		return "", errDDBAnswered
 	}
 	if _, exists := ddbTables.Get(tc.TableName); exists || ddbImportInProgress(tc.TableName) {
 		AWSErrorf(w, "ResourceInUseException", http.StatusBadRequest, "Table already exists: %s", tc.TableName)
-		return
+		return "", errDDBAnswered
 	}
 	now := time.Now().UTC()
 	tableArn := ddbTableArn(tc.TableName)
@@ -203,7 +205,7 @@ func handleDDBImportTable(w http.ResponseWriter, r *http.Request) {
 	}
 	ddbImports.Put(im.ImportArn, im)
 	ddbScheduleJob("Amazon DynamoDB table import", func(ctx context.Context) { ddbRunImport(ctx, im.ImportArn) })
-	writeDDBJSON(w, http.StatusOK, map[string]any{"ImportTableDescription": ddbImportDescription(im)})
+	return im.ImportArn, nil
 }
 
 func ddbImportInProgress(table string) bool {

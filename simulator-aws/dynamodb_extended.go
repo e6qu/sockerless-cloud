@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/idem"
 )
 
 // Store the item snapshot verbatim so RestoreTableFromBackup recreates the
@@ -81,6 +82,8 @@ func registerDynamoDBExtended(r *AWSRouter, srv *sim.Server) {
 	ddbStreamDests = sim.MakeStore[DDBStreamDestination](srv.DB(), "ddb_stream_dests")
 	ddbExports = sim.MakeStore[DDBExport](srv.DB(), "ddb_exports")
 	ddbImports = sim.MakeStore[DDBImport](srv.DB(), "ddb_imports")
+	ddbExportTokens = idem.New[string](srv.DB(), "ddb_export_client_tokens", ddbClientTokenWindow)
+	ddbImportTokens = idem.New[string](srv.DB(), "ddb_import_client_tokens", ddbClientTokenWindow)
 	ddbContribInsts = sim.MakeStore[DDBContributorInsight](srv.DB(), "ddb_contributor_insights")
 	ddbResourcePols = sim.MakeStore[IAMResourcePolicy](srv.DB(), "ddb_resource_policies")
 	registerDynamoDBPITR(srv)

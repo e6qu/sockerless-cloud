@@ -2,6 +2,7 @@ package aws_cli_test
 
 import (
 	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -386,4 +387,27 @@ func TestDynamoDBCLI_DescribeEndpoints(t *testing.T) {
 	require.NotEmpty(t, resp.Endpoints)
 	assert.NotEmpty(t, resp.Endpoints[0].Address)
 	assert.Greater(t, resp.Endpoints[0].CachePeriodInMinutes, int64(0))
+}
+
+// TestDynamoDBCLI_ExportClientToken expects aws dynamodb
+// export-table-to-point-in-time to answer a retry under the same
+// --client-token with the export the first call started, and to refuse the
+// token with another prefix.
+func TestDynamoDBCLI_ExportClientToken(t *testing.T) {
+	t.Parallel()
+	const table, bucket = "cli-ddb-export-token", "cli-ddb-export-token-bucket"
+	arn := ddbCLICreateTableArn(t, table)
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	runCLI(t, awsCLI("dynamodb", "update-continuous-backups", "--table-name", table,
+		"--point-in-time-recovery-specification", "PointInTimeRecoveryEnabled=true"))
+	export := func(prefix string) *exec.Cmd {
+		return awsCLI("dynamodb", "export-table-to-point-in-time", "--table-arn", arn, "--s3-bucket", bucket,
+			"--s3-prefix", prefix, "--client-token", "cli-export-token", "--query", "ExportDescription.ExportArn", "--output", "text")
+	}
+	first := strings.TrimSpace(runCLI(t, export("one")))
+	assert.Equal(t, first, strings.TrimSpace(runCLI(t, export("one"))))
+	out, err := export("two").CombinedOutput()
+	require.Error(t, err, string(out))
+	assert.Contains(t, string(out), "ExportConflictException")
+	runCLI(t, awsCLI("dynamodb", "wait", "export-completed", "--export-arn", first))
 }

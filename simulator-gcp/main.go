@@ -67,6 +67,9 @@ func main() {
 			// outermost wrap, so it sees the final handler chain. Inside it,
 			// IAM policy decides every authenticated call.
 			srv.WrapHandler(iamGateMiddleware(srv))
+			// A body field sent under its proto name reaches the gate and the
+			// handler under its JSON name, as Google's front end parses it.
+			srv.WrapHandler(gcpProtoNameMiddleware)
 			srv.WrapHandler(bearerAuthMiddleware(srv))
 			// A browser's preflight carries no credential: Google's front end
 			// answers it before the service authenticates the call.
