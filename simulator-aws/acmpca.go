@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -13,8 +14,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"math/big"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -76,6 +79,8 @@ type privateCAIssuedCertificate struct {
 	Status      string  `json:"status"`
 	RevokedAt   float64 `json:"revokedAt,omitempty"`
 	Reason      string  `json:"revocationReason,omitempty"`
+	TemplateARN string  `json:"templateArn,omitempty"`
+	RequestedBy string  `json:"requestedByServicePrincipal,omitempty"`
 }
 
 type privateCAPermission struct {
@@ -329,6 +334,10 @@ func handlePrivateCACreate(w http.ResponseWriter, r *http.Request) {
 	if req.IdempotencyToken != "" {
 		privateCAIdempotency.Put(req.IdempotencyToken, ca.ARN)
 	}
+	if err := privateCAConfigureCRL(ca); err != nil {
+		AWSError(w, "InternalFailure", err.Error(), http.StatusInternalServerError)
+		return
+	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"CertificateAuthorityArn": ca.ARN})
 }
 
@@ -429,6 +438,13 @@ func privateCAIssueCertificate(ca privateCA, csrPEM []byte, signingAlgorithm, te
 	var parent *x509.Certificate
 	chain := ""
 	if ca.Status == "ACTIVE" {
+		crl, publishes, err := privateCACRL(ca)
+		if err != nil {
+			return privateCAIssuedCertificate{}, err
+		}
+		if publishes {
+			template.CRLDistributionPoints = []string{privateCACRLDistributionPoint(ca, crl)}
+		}
 		parent, err = privateCAParseCertificate(ca.CertificatePEM)
 		if err != nil {
 			return privateCAIssuedCertificate{}, err
@@ -446,6 +462,7 @@ func privateCAIssueCertificate(ca privateCA, csrPEM []byte, signingAlgorithm, te
 		Serial: serial.String(), Subject: csr.Subject.String(),
 		IssuedAt: float64(now.UnixMilli()) / 1000, NotBefore: float64(start.UnixMilli()) / 1000,
 		NotAfter: float64(end.UnixMilli()) / 1000, Status: "ISSUED",
+		TemplateARN: firstNonEmpty(templateARN, privateCAEndEntityTemplate),
 	}, nil
 }
 
@@ -477,11 +494,12 @@ func privateCAIssueManagedCertificate(caARN, commonName string, dnsNames []strin
 	issued, err := privateCAIssueCertificate(ca,
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),
 		ca.CertificateAuthorityConfiguration.SigningAlgorithm,
-		"arn:aws:acm-pca:::template/EndEntityCertificate/V1",
+		privateCAEndEntityTemplate,
 		&privateCAValidity{Value: 395, Type: "DAYS"}, nil)
 	if err != nil {
 		return privateCAIssuedCertificate{}, "", nil, err
 	}
+	issued.RequestedBy = "acm.amazonaws.com"
 	privateCACertificates.Put(issued.ARN, issued)
 	keyDER, err := x509.MarshalPKCS8PrivateKey(signer)
 	if err != nil {
@@ -607,6 +625,10 @@ func handlePrivateCAImport(w http.ResponseWriter, r *http.Request) {
 	ca.NotAfter = float64(certificate.NotAfter.UnixMilli()) / 1000
 	ca.LastStateChangeAt = float64(time.Now().UTC().UnixMilli()) / 1000
 	privateCAs.Put(privateCAID(ca.ARN), ca)
+	if err := privateCAWriteCRL(ca); err != nil {
+		AWSError(w, "InternalFailure", err.Error(), http.StatusInternalServerError)
+		return
+	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -735,6 +757,12 @@ func handlePrivateCAUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	ca.LastStateChangeAt = float64(time.Now().UTC().UnixMilli()) / 1000
 	privateCAs.Put(privateCAID(ca.ARN), ca)
+	if len(req.RevocationConfiguration) > 0 {
+		if err := privateCAConfigureCRL(ca); err != nil {
+			AWSError(w, "InternalFailure", err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -993,11 +1021,16 @@ func handlePrivateCARevoke(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	serial, ok := privateCAParseHexSerial(req.CertificateSerial)
+	if !ok {
+		privateCAError(w, "InvalidRequestException", "CertificateSerial must be a hexadecimal serial number.")
+		return
+	}
 	found := false
 	for _, certificate := range privateCACertificates.List() {
-		if certificate.CAARN == ca.ARN && certificate.Serial == req.CertificateSerial {
+		if certificate.CAARN == ca.ARN && certificate.Serial == serial.String() {
 			if certificate.Status == "REVOKED" {
-				privateCAError(w, "CertificateAlreadyRevokedException", "The certificate is already revoked.")
+				privateCAError(w, "RequestAlreadyProcessedException", "The certificate is already revoked.")
 				return
 			}
 			certificate.Status = "REVOKED"
@@ -1019,21 +1052,98 @@ func handlePrivateCARevoke(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 
-func privateCAWriteCRL(ca privateCA) error {
+type privateCACRLConfiguration struct {
+	Enabled          bool   `json:"Enabled"`
+	S3BucketName     string `json:"S3BucketName"`
+	ExpirationInDays int    `json:"ExpirationInDays"`
+	CustomCname      string `json:"CustomCname"`
+	CustomPath       string `json:"CustomPath"`
+	S3ObjectAcl      string `json:"S3ObjectAcl"`
+}
+
+// privateCACRL is the CA's CRL configuration; ok is false when the CA
+// publishes no CRL.
+func privateCACRL(ca privateCA) (crl privateCACRLConfiguration, ok bool, err error) {
 	var revocation struct {
-		CrlConfiguration struct {
-			Enabled          bool   `json:"Enabled"`
-			S3BucketName     string `json:"S3BucketName"`
-			ExpirationInDays int    `json:"ExpirationInDays"`
-		} `json:"CrlConfiguration"`
+		CrlConfiguration privateCACRLConfiguration `json:"CrlConfiguration"`
 	}
 	if len(ca.RevocationConfiguration) > 0 {
 		if err := json.Unmarshal(ca.RevocationConfiguration, &revocation); err != nil {
-			return fmt.Errorf("the stored revocation configuration of %s: %w", ca.ARN, err)
+			return crl, false, fmt.Errorf("the stored revocation configuration of %s: %w", ca.ARN, err)
 		}
 	}
-	if !revocation.CrlConfiguration.Enabled || revocation.CrlConfiguration.S3BucketName == "" {
+	crl = revocation.CrlConfiguration
+	return crl, crl.Enabled && crl.S3BucketName != "", nil
+}
+
+// privateCAConfigureCRL does what privateca-crl-planning.md.gz says AWS
+// Private CA does when a CA's CRL is configured: it writes a permission test
+// object into the bucket and, once the CA can sign, the first CRL, empty
+// until a certificate is revoked.
+func privateCAConfigureCRL(ca privateCA) error {
+	crl, publishes, err := privateCACRL(ca)
+	if err != nil || !publishes {
+		return err
+	}
+	key := "acm-pca-permission-test-key"
+	if crl.S3ObjectAcl == "BUCKET_OWNER_FULL_CONTROL" {
+		key += "-private"
+	}
+	// The page names no refusal for a failed test write, so an unwritable
+	// bucket surfaces through MisconfiguredCRLBucket when the CRL is written.
+	if err := privateCAPutObject(ca, crl.S3BucketName, key, nil, "", firstNonEmpty(crl.S3ObjectAcl, "PUBLIC_READ")); err != nil {
+		log.Printf("AWS Private CA %s: permission test object: %v", ca.ARN, err)
+	}
+	if ca.Status != "ACTIVE" {
 		return nil
+	}
+	return privateCAWriteCRL(ca)
+}
+
+// privateCACRLKey is the object key of the CA's complete CRL,
+// crl/<CA-ID>.crl, under CustomPath in place of crl when the configuration
+// sets one (privateca-crl-planning.md.gz).
+func privateCACRLKey(ca privateCA, crl privateCACRLConfiguration) string {
+	return firstNonEmpty(strings.Trim(crl.CustomPath, "/"), "crl") + "/" + privateCAID(ca.ARN) + ".crl"
+}
+
+// privateCACRLDistributionPoint is the CRL Distribution Points URI the CA's
+// certificates carry: the CustomCname, or the bucket's virtual-hosted
+// Amazon S3 endpoint, then the CRL's key.
+func privateCACRLDistributionPoint(ca privateCA, crl privateCACRLConfiguration) string {
+	host := crl.CustomCname
+	if host == "" {
+		host = crl.S3BucketName + ".s3." + awsRegion() + ".amazonaws.com"
+	}
+	return "http://" + host + "/" + privateCACRLKey(ca, crl)
+}
+
+// privateCAPutObject writes an object into a customer's bucket as AWS Private
+// CA does: PutObject as the service principal acm-pca.amazonaws.com on behalf
+// of the CA, so the bucket policy must let the service write
+// (privateca-crl-planning.md.gz, privateca-audit-report.md.gz) and, for an
+// SSE-KMS bucket, the key policy must let it generate the data key.
+func privateCAPutObject(ca privateCA, bucket, key string, data []byte, contentType, acl string) error {
+	header := http.Header{"Content-Type": {contentType}}
+	if acl != "" {
+		header.Set("X-Amz-Acl", strings.ReplaceAll(strings.ToLower(acl), "_", "-"))
+	}
+	status, _, response, err := awsCall(context.Background(), awsActor{Service: "acm-pca.amazonaws.com", Source: ca.ARN}, "s3",
+		http.MethodPut, "/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), header, data)
+	if err != nil {
+		return fmt.Errorf("write s3://%s/%s: %w", bucket, key, err)
+	}
+	if status >= http.StatusBadRequest {
+		code, message := awsXMLError(response)
+		return fmt.Errorf("write s3://%s/%s: %s: %s", bucket, key, code, message)
+	}
+	return nil
+}
+
+func privateCAWriteCRL(ca privateCA) error {
+	crl, publishes, err := privateCACRL(ca)
+	if err != nil || !publishes {
+		return err
 	}
 	certificate, err := privateCAParseCertificate(ca.CertificatePEM)
 	if err != nil {
@@ -1056,7 +1166,7 @@ func privateCAWriteCRL(ca privateCA) error {
 			SerialNumber: serial, RevocationTime: time.UnixMilli(int64(issued.RevokedAt * 1000)).UTC(),
 		})
 	}
-	expiration := revocation.CrlConfiguration.ExpirationInDays
+	expiration := crl.ExpirationInDays
 	if expiration <= 0 {
 		expiration = 7
 	}
@@ -1072,8 +1182,8 @@ func privateCAWriteCRL(ca privateCA) error {
 	// AWS Private CA reports an unwritable CRL bucket through the
 	// MisconfiguredCRLBucket metric, not through the revoking call.
 	metric := "CRLGenerated"
-	if _, err := s3PutServiceObject(revocation.CrlConfiguration.S3BucketName,
-		privateCAID(ca.ARN)+".crl", der, "application/pkix-crl", nil); err != nil {
+	if err := privateCAPutObject(ca, crl.S3BucketName, privateCACRLKey(ca, crl), der, "application/pkix-crl",
+		firstNonEmpty(crl.S3ObjectAcl, "PUBLIC_READ")); err != nil {
 		metric = "MisconfiguredCRLBucket"
 	}
 	cwStoreDatum(CWMetricDatum{
@@ -1097,45 +1207,50 @@ func handlePrivateCACreateAudit(w http.ResponseWriter, r *http.Request) {
 		privateCAError(w, "InvalidArgsException", "The request body could not be parsed.")
 		return
 	}
-	if _, ok := privateCAGet(w, req.CertificateAuthorityArn); !ok {
+	ca, ok := privateCAGet(w, req.CertificateAuthorityArn)
+	if !ok {
 		return
 	}
 	id := sim.NewUUID()
 	extension := ".json"
 	contentType := "application/json"
 	var data []byte
-	certificates := make([]privateCAIssuedCertificate, 0)
+	rows := make([]privateCAAuditRow, 0)
 	for _, certificate := range privateCACertificates.List() {
-		if certificate.CAARN == req.CertificateAuthorityArn {
-			certificates = append(certificates, certificate)
+		if certificate.CAARN == ca.ARN {
+			rows = append(rows, privateCAAuditRowOf(certificate))
 		}
 	}
-	sort.Slice(certificates, func(i, j int) bool { return certificates[i].ARN < certificates[j].ARN })
-	if req.AuditReportResponseFormat == "CSV" {
+	sort.Slice(rows, func(i, j int) bool { return rows[i].IssuedAt < rows[j].IssuedAt })
+	switch req.AuditReportResponseFormat {
+	case "CSV":
 		extension = ".csv"
 		contentType = "text/csv"
 		var output bytes.Buffer
 		writer := csv.NewWriter(&output)
-		_ = writer.Write([]string{"certificateArn", "serial", "subject", "status", "issuedAt", "notBefore", "notAfter", "revokedAt", "revocationReason"})
-		for _, certificate := range certificates {
-			_ = writer.Write([]string{
-				certificate.ARN, certificate.Serial, certificate.Subject, certificate.Status,
-				strconv.FormatFloat(certificate.IssuedAt, 'f', -1, 64),
-				strconv.FormatFloat(certificate.NotBefore, 'f', -1, 64),
-				strconv.FormatFloat(certificate.NotAfter, 'f', -1, 64),
-				strconv.FormatFloat(certificate.RevokedAt, 'f', -1, 64), certificate.Reason,
-			})
+		records := [][]string{{"awsAccountId", "requestedByServicePrincipal", "certificateArn", "serial", "subject",
+			"notBefore", "notAfter", "issuedAt", "revokedAt", "revocationReason", "templateArn"}}
+		for _, row := range rows {
+			records = append(records, []string{row.AccountID, row.RequestedBy, row.CertificateARN, row.Serial, row.Subject,
+				row.NotBefore, row.NotAfter, row.IssuedAt, row.RevokedAt, row.RevocationReason, row.TemplateARN})
 		}
-		writer.Flush()
+		if err := writer.WriteAll(records); err != nil {
+			AWSError(w, "InternalFailure", err.Error(), http.StatusInternalServerError)
+			return
+		}
 		data = output.Bytes()
-	} else if req.AuditReportResponseFormat == "JSON" {
-		data, _ = json.Marshal(certificates)
-	} else {
+	case "JSON":
+		var err error
+		if data, err = json.Marshal(rows); err != nil {
+			AWSError(w, "InternalFailure", err.Error(), http.StatusInternalServerError)
+			return
+		}
+	default:
 		privateCAError(w, "InvalidArgsException", "AuditReportResponseFormat must be JSON or CSV.")
 		return
 	}
 	key := "audit-report/" + privateCAID(req.CertificateAuthorityArn) + "/" + id + extension
-	if _, err := s3PutServiceObject(req.S3BucketName, key, data, contentType, nil); err != nil {
+	if err := privateCAPutObject(ca, req.S3BucketName, key, data, contentType, ""); err != nil {
 		privateCAError(w, "RequestFailedException", err.Error())
 		return
 	}
@@ -1145,6 +1260,64 @@ func handlePrivateCACreateAudit(w http.ResponseWriter, r *http.Request) {
 	}
 	privateCAAudits.Put(req.CertificateAuthorityArn+"/"+id, report)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"AuditReportId": id, "S3Key": key})
+}
+
+const privateCAEndEntityTemplate = "arn:aws:acm-pca:::template/EndEntityCertificate/V1"
+
+// privateCAAuditRow is one certificate of an audit report, in the columns and
+// formats privateca-audit-report lists.
+type privateCAAuditRow struct {
+	AccountID        string `json:"awsAccountId"`
+	RequestedBy      string `json:"requestedByServicePrincipal,omitempty"`
+	CertificateARN   string `json:"certificateArn"`
+	Serial           string `json:"serial"`
+	Subject          string `json:"subject"`
+	NotBefore        string `json:"notBefore"`
+	NotAfter         string `json:"notAfter"`
+	IssuedAt         string `json:"issuedAt"`
+	RevokedAt        string `json:"revokedAt,omitempty"`
+	RevocationReason string `json:"revocationReason,omitempty"`
+	TemplateARN      string `json:"templateArn"`
+}
+
+func privateCAAuditRowOf(certificate privateCAIssuedCertificate) privateCAAuditRow {
+	stamp := func(seconds float64) string {
+		if seconds == 0 {
+			return ""
+		}
+		return time.UnixMilli(int64(seconds * 1000)).UTC().Format("2006-01-02T15:04:05-0700")
+	}
+	serial, _ := new(big.Int).SetString(certificate.Serial, 10)
+	return privateCAAuditRow{
+		AccountID: strings.Split(certificate.CAARN, ":")[4], RequestedBy: certificate.RequestedBy,
+		CertificateARN: certificate.ARN, Serial: privateCAHexSerial(serial), Subject: certificate.Subject,
+		NotBefore: stamp(certificate.NotBefore), NotAfter: stamp(certificate.NotAfter), IssuedAt: stamp(certificate.IssuedAt),
+		RevokedAt: stamp(certificate.RevokedAt), RevocationReason: certificate.Reason,
+		TemplateARN: firstNonEmpty(certificate.TemplateARN, privateCAEndEntityTemplate),
+	}
+}
+
+// privateCAHexSerial spells a serial as colon-separated lowercase hex bytes,
+// the form the audit report and openssl x509 -text print.
+func privateCAHexSerial(serial *big.Int) string {
+	if serial == nil {
+		return ""
+	}
+	parts := make([]string, 0, len(serial.Bytes()))
+	for _, b := range serial.Bytes() {
+		parts = append(parts, fmt.Sprintf("%02x", b))
+	}
+	return strings.Join(parts, ":")
+}
+
+// privateCAParseHexSerial reads RevokeCertificate's CertificateSerial, which
+// the API takes in hexadecimal, with or without colons between the bytes.
+func privateCAParseHexSerial(text string) (*big.Int, bool) {
+	digits := strings.ReplaceAll(strings.TrimSpace(text), ":", "")
+	if digits == "" {
+		return nil, false
+	}
+	return new(big.Int).SetString(digits, 16)
 }
 
 func handlePrivateCADescribeAudit(w http.ResponseWriter, r *http.Request) {

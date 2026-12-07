@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Private CA writes into Amazon S3 as acm-pca.amazonaws.com
+
+AWS Private CA had stored CRLs and audit reports straight into the bucket under
+keys of its own, so no bucket policy decided them and an issued certificate
+named no CRL Distribution Point. A CA whose revocation configuration publishes
+a CRL now writes the permission test object when the CRL is configured, the
+first CRL once the CA is active and the CRL again at each revocation, all to
+`crl/<CA-ID>.crl` through PutObject as `acm-pca.amazonaws.com` with the CA as
+`aws:SourceArn`, so the bucket policy privateca-crl-planning prescribes
+decides each write; every certificate the CA issues names that object as its
+CRL Distribution Point. Audit reports go through the same call and list the
+columns privateca-audit-report documents, serials as colon-separated
+hexadecimal and times as `2006-01-02T15:04:05-0700`, with
+`requestedByServicePrincipal` set on certificates AWS Certificate Manager
+issued. RevokeCertificate reads `CertificateSerial` as hexadecimal, as the
+Smithy model states, and answers a second revocation with the model's
+`RequestAlreadyProcessedException`.
+
 ## Amazon Data Firehose writes through PutObject as its role
 
 Firehose had stored delivered objects straight into the bucket, so they took

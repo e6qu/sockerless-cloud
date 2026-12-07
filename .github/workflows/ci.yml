@@ -1498,7 +1498,7 @@ jobs:
             timeout_minutes: 14
           - suite: aws AWS Certificate Manager validation
             cloud: aws
-            tf_packages: "./acm-validation"
+            tf_packages: "./acm-validation ./acmpca-crl"
             timeout_minutes: 12
           - suite: aws Amazon API Gateway custom domain name
             cloud: aws
