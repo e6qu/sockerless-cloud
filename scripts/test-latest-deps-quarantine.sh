@@ -137,7 +137,11 @@ goproxy="file://$fixture/goproxy,https://proxy.golang.org"
 
 # Every run reads the fixture registries. A case that needs another registry
 # names it in its own arguments, which env applies after these.
+# GOTOOLCHAIN=local and the fixtures' go 1.21 keep the go command from
+# fetching a toolchain into each fresh GOMODCACHE below: the host's Go runs the
+# fixtures as it is, or fails saying it is too old.
 registry_env=(
+	"GOTOOLCHAIN=local"
 	"GOPROXY=$goproxy"
 	"DEPS_TERRAFORM_REGISTRY_URL=$registry_url/terraform"
 	"DEPS_GITHUB_API_URL=$registry_url/github"
@@ -218,11 +222,11 @@ go_repo="$(new_repo go)"
 cat >"$go_repo/go.mod" <<'GOMOD'
 module example.invalid/latest-deps-fixture
 
-go 1.25
+go 1.21
 
 require github.com/stretchr/testify v1.11.1
 GOMOD
-(cd "$go_repo" && GOWORK=off GOFLAGS=-mod=mod GOPROXY="$goproxy" go mod download github.com/stretchr/testify >/dev/null)
+(cd "$go_repo" && GOTOOLCHAIN=local GOWORK=off GOFLAGS=-mod=mod GOPROXY="$goproxy" go mod download github.com/stretchr/testify >/dev/null)
 commit_repo "$go_repo"
 
 # A release older than the window, behind the pin: still drift, still red. This
@@ -281,7 +285,7 @@ printf '{"Version":"v1.12.0"}' >"$proxy_dir/v1.12.0.info"
 cat >"$notime_repo/go.mod" <<'GOMOD'
 module example.invalid/latest-deps-notime-fixture
 
-go 1.25
+go 1.21
 
 require github.com/stretchr/testify v1.11.1
 GOMOD

@@ -4218,6 +4218,9 @@ registry could not confirm publication.
 An npm release is as young as the youngest release it pins exactly, followed
 through those pins: the check had called `@playwright/test` 1.65.0 adoptable
 while bun refused it for the hour-old `playwright-core` 1.65.0 it pins.
+The quarantine hook's fixtures declare `go 1.21` and run with
+`GOTOOLCHAIN=local`: under `go 1.25`, a host with an older Go fetched a
+toolchain of about 250 MB into each fresh module cache on every commit.
 `scripts/check-repo-config-sane.sh` exists because a `git config` run without
 `-C` in a linked worktree wrote a test fixture's identity into the shared
 `.git/config`.
