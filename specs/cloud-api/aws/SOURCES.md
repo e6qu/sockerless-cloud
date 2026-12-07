@@ -466,3 +466,6 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `s3-default-bucket-encryption.md.gz` | `docs.aws.amazon.com` | `AmazonS3/latest/userguide/default-bucket-encryption.md` | CC-BY-SA-4.0 | `sha256568f5d252fc03fb476df3a1b1fdf1c8bf3153e3f16cac9ec8e8a1a43dcdb61c4` | 2026-12-07T22:11:46Z |
 | `s3-sse-c.md.gz` | `docs.aws.amazon.com` | `AmazonS3/latest/userguide/ServerSideEncryptionCustomerKeys.md` | CC-BY-SA-4.0 | `sha2560f5ee9fa3dd4dd31387f009ddbe55688842daf6e673d4a19736a59eb903b5787` | 2026-12-07T22:11:46Z |
 | `kms-conditions.md.gz` | `docs.aws.amazon.com` | `kms/latest/developerguide/conditions-kms.md` | CC-BY-SA-4.0 | `sha256c141c79c2e128016bcf387694502cc29c2450eeee303829f0bb02c6e661a0438` | 2026-12-07T22:14:18Z |
+| `kms-concepts.md.gz` | `docs.aws.amazon.com` | `kms/latest/developerguide/concepts.md` | CC-BY-SA-4.0 | `sha256aa7bee039f21b1c1c5a3d6d4f47ae03a2e8e73e7d8349dd0606671bed575731e` | 2026-12-07T22:27:06Z |
+| `kms-key-policies.md.gz` | `docs.aws.amazon.com` | `kms/latest/developerguide/key-policies.md` | CC-BY-SA-4.0 | `sha25638e95a5832e0c693ab446ce5ab6e3e39a0e34c12fce56edd6e7f5824530e3980` | 2026-12-07T22:27:46Z |
+| `kms-key-policy-default.md.gz` | `docs.aws.amazon.com` | `kms/latest/developerguide/key-policy-default.md` | CC-BY-SA-4.0 | `sha256084b4f03bc719340a8a139af6361a650a06e003fb449626505f2927ae86f9a5a` | 2026-12-07T22:34:20Z |

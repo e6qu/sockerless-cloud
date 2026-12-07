@@ -24,9 +24,21 @@ provider "aws" {
   }
 }
 
+# CreateKey runs the policy lockout safety check on this policy, which leaves
+# the account able to manage the key.
 resource "aws_kms_key" "objects" {
   description             = "tf-s3-encryption"
   deletion_window_in_days = 7
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "Enable IAM User Permissions"
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::123456789012:root" }
+      Action    = "kms:*"
+      Resource  = "*"
+    }]
+  })
 }
 
 resource "aws_s3_bucket" "encrypted" {
@@ -62,6 +74,24 @@ resource "aws_s3_object" "sse_s3" {
   depends_on             = [aws_s3_bucket_server_side_encryption_configuration.encrypted]
 }
 
+resource "aws_s3_bucket" "managed_key" {
+  bucket        = "tf-s3-encryption-managed-key"
+  force_destroy = true
+}
+
+# Names aws:kms without a key, so Amazon S3 uses the AWS managed key aws/s3.
+resource "aws_s3_object" "managed_key" {
+  bucket                 = aws_s3_bucket.managed_key.id
+  key                    = "managed.txt"
+  content                = "managed"
+  server_side_encryption = "aws:kms"
+}
+
+data "aws_kms_key" "aws_s3" {
+  key_id     = "alias/aws/s3"
+  depends_on = [aws_s3_object.managed_key]
+}
+
 output "key_arn" {
   value = aws_kms_key.objects.arn
 }
@@ -76,4 +106,13 @@ output "by_default_bucket_key_enabled" {
 }
 output "sse_s3_encryption" {
   value = aws_s3_object.sse_s3.server_side_encryption
+}
+output "managed_key_kms_key_id" {
+  value = aws_s3_object.managed_key.kms_key_id
+}
+output "aws_s3_key_arn" {
+  value = data.aws_kms_key.aws_s3.arn
+}
+output "aws_s3_key_manager" {
+  value = data.aws_kms_key.aws_s3.key_manager
 }

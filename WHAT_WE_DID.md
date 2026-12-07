@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS KMS key policies decide first
+
+An identity policy had allowed a KMS key operation whatever the key policy
+said, and an AWS managed key such as aws/s3 had carried the default key
+policy, so any administrator could encrypt under it directly and a caller with
+only Amazon S3 permissions could not use it through Amazon S3. kms-key-policies
+says IAM policies allow nothing on a key unless its key policy enables them, so
+the gate refuses a key operation that the key policy neither grants the caller
+nor delegates to the account. Each AWS managed key carries the statement
+kms-conditions quotes from aws/ebs, any principal under `kms:CallerAccount`
+and `kms:ViaService` for its service, beside a viewing statement for the
+account, so the account can describe the key and read its policy but cannot
+use it directly, change its policy, disable it or delete it, as kms-concepts
+says. A request naming a key by alias authorizes against the key the alias
+resolves to. CreateKey and PutKeyPolicy run the policy lockout safety check and
+refuse a policy that would leave the caller unable to call PutKeyPolicy, unless
+the request sets BypassPolicyLockoutSafetyCheck.
+
 ## Amazon S3 encrypts every write
 
 PutObject had ignored its encryption headers, and an object reported

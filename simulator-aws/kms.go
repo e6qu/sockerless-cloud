@@ -227,9 +227,10 @@ func handleKMSGetKeyPolicy(w http.ResponseWriter, r *http.Request) {
 // handleKMSPutKeyPolicy stores the policy under the only policy name, "default".
 func handleKMSPutKeyPolicy(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		KeyId      string `json:"KeyId"`
-		PolicyName string `json:"PolicyName"`
-		Policy     string `json:"Policy"`
+		KeyId               string `json:"KeyId"`
+		PolicyName          string `json:"PolicyName"`
+		Policy              string `json:"Policy"`
+		BypassPolicyLockout bool   `json:"BypassPolicyLockoutSafetyCheck"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
@@ -254,6 +255,10 @@ func handleKMSPutKeyPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)
+	if !req.BypassPolicyLockout && kmsPolicyLocksOutCaller(r, key.Arn, req.Policy) {
+		AWSError(w, "MalformedPolicyDocumentException", kmsLockoutMessage, http.StatusBadRequest)
+		return
+	}
 	key.PolicyJSON = req.Policy
 	kmsKeys.Put(keyId, key)
 	kmsPutKeyPolicy(keyId, req.Policy)
@@ -461,6 +466,7 @@ func handleKMSCreateKey(w http.ResponseWriter, r *http.Request) {
 		Policy                string   `json:"Policy"`
 		Tags                  []KMSTag `json:"Tags"`
 		MultiRegion           bool     `json:"MultiRegion"`
+		BypassPolicyLockout   bool     `json:"BypassPolicyLockoutSafetyCheck"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSErrorf(w, "InvalidParameterValue", http.StatusBadRequest, "invalid request body: %v", err)
@@ -485,6 +491,10 @@ func handleKMSCreateKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.KeySpec == "" {
 		req.KeySpec = "SYMMETRIC_DEFAULT"
+	}
+	if req.Policy != "" && !req.BypassPolicyLockout && kmsPolicyLocksOutCaller(r, kmsKeyArn(keyId), req.Policy) {
+		AWSError(w, "MalformedPolicyDocumentException", kmsLockoutMessage, http.StatusBadRequest)
+		return
 	}
 	if kmsIsMLKEMSpec(req.KeySpec) != (req.KeyUsage == "ENCAPSULATE_DECAPSULATE") {
 		AWSErrorf(w, "ValidationException", http.StatusBadRequest,

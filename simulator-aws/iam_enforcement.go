@@ -364,6 +364,7 @@ func iamAuthorizeDenial(r *http.Request, action, resource string, extra map[stri
 	// assumed from grants only within the session's boundary and session
 	// policies.
 	resourceAllows, resourceDirect := false, false
+	kmsKey, keyPolicyDelegates := false, false
 	if resource != "*" {
 		// An S3 bucket policy is attached at the bucket and governs its objects,
 		// so look the policy up under the bucket ARN while still evaluating it
@@ -393,6 +394,8 @@ func iamAuthorizeDenial(r *http.Request, action, resource string, extra map[stri
 				return refuse(iamResourcePolicyKindFor(action), true)
 			}
 			resourceAllows, resourceDirect = rdec == "allowed", direct
+			kmsKey = iamIsKMSKeyARN(resource)
+			keyPolicyDelegates = kmsKey && iamResourcePolicyAdmitsAccount(rdocs, action, resource, principalArn, ctx)
 			// Across accounts, a statement that names the caller's account
 			// admits it, and the caller's own policies decide.
 			if !resourceAllows && iamCrossAccount(principalArn, resource) {
@@ -431,6 +434,10 @@ func iamAuthorizeDenial(r *http.Request, action, resource string, extra map[stri
 		return refuse(iamResourcePolicyKindFor(action), false)
 	case !crossAccount && resourceDirect:
 		return permit, true, true
+	case kmsKey && !resourceAllows && !keyPolicyDelegates:
+		// An identity policy allows nothing on a KMS key whose key policy
+		// neither allows the caller nor enables IAM policies.
+		return refuse(iamResourceBasedPolicy, false)
 	case !identityAllows && !resourceAllows:
 		return refuse(iamIdentityBasedPolicy, false)
 	case !boundaryAllows:
@@ -439,6 +446,11 @@ func iamAuthorizeDenial(r *http.Request, action, resource string, extra map[stri
 		return refuse(iamSessionPolicy, false)
 	}
 	return permit, true, true
+}
+
+func iamIsKMSKeyARN(arn string) bool {
+	parts := strings.SplitN(arn, ":", 6)
+	return len(parts) == 6 && parts[2] == "kms" && strings.HasPrefix(parts[5], "key/")
 }
 
 // iamArnAccount is the account an ARN names, empty for an ARN that names

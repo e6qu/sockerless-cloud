@@ -2615,6 +2615,20 @@ func iamKMSResourceARNs(r *http.Request, types []string, region, account string)
 	fields := iamJSONRequestFields(r)
 	return iamTableDrivenARNs("kms", types, region, account, iamKMSFieldAliases, func(field string) []string {
 		values := fields[strings.ToLower(field)]
+		if strings.EqualFold(field, "KeyId") {
+			// AWS KMS authorizes a request against the key it resolves the
+			// KeyId to, whether the request names the key or an alias of it.
+			resolved := make([]string, 0, len(values))
+			for _, v := range values {
+				if keyId, ok := resolveKMSKey(v); ok {
+					if key, found := kmsKeys.Get(keyId); found && key.Arn != "" {
+						v = key.Arn
+					}
+				}
+				resolved = append(resolved, v)
+			}
+			return resolved
+		}
 		if !strings.EqualFold(field, "AliasName") {
 			return values
 		}

@@ -25,6 +25,8 @@ func TestS3EncryptionTerraform(t *testing.T) {
 	assert.Equal(t, raw["key_arn"].Value, raw["by_default_kms_key_id"].Value)
 	assert.Equal(t, "true", raw["by_default_bucket_key_enabled"].Value)
 	assert.Equal(t, "AES256", raw["sse_s3_encryption"].Value)
+	assert.Equal(t, "AWS", raw["aws_s3_key_manager"].Value)
+	assert.Equal(t, raw["aws_s3_key_arn"].Value, raw["managed_key_kms_key_id"].Value)
 
 	// -detailed-exitcode exits 2 on a diff: the encryption reads back as it
 	// was written.

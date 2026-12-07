@@ -162,3 +162,23 @@ func TestS3_SSEKMSRefusals(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, "AccessDenied", errCodeOf(err))
 }
+
+// TestS3_SSEKMSUnderTheAWSManagedKeyNeedsNoKMSPermission: the AWS managed key
+// aws/s3's key policy lets any principal of the account use it through
+// Amazon S3, so a caller holding only Amazon S3 permissions writes and reads
+// an SSE-KMS object under it.
+func TestS3_SSEKMSUnderTheAWSManagedKeyNeedsNoKMSPermission(t *testing.T) {
+	t.Parallel()
+	bucket := s3SSEBucket(t, "sse-managed-s3-only")
+	akid, secret := restrictedCredential(t, "s3-only",
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:PutObject","s3:GetObject"],"Resource":"arn:aws:s3:::`+bucket+`/*"}]}`)
+	c := s3.NewFromConfig(keyConfig(akid, secret), simS3)
+	_, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("k"),
+		Body: strings.NewReader("managed"), ServerSideEncryption: s3types.ServerSideEncryptionAwsKms})
+	require.NoError(t, err)
+	got, err := c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String("k")})
+	require.NoError(t, err)
+	body, err := io.ReadAll(got.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "managed", string(body))
+}
