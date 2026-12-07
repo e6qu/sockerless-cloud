@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## CloudWatch Logs delivers findings to Amazon S3 through PutObject
+
+CloudWatch Logs had stored data protection findings straight into the bucket
+after evaluating the bucket policy itself, so the bucket's default encryption
+and the key policy decided nothing. Delivery now calls PutObject as
+`delivery.logs.amazonaws.com` with the log group as `aws:SourceArn` and the
+`bucket-owner-full-control` canned ACL, so the bucket policy logs-delivery-s3
+prescribes, the bucket's default encryption and the key policy statement the
+same page gives a customer managed key decide it. Amazon S3 calls AWS KMS as a
+service principal that writes as itself, where a signed caller reaches the key
+through Amazon S3. A write carrying the `bucket-owner-full-control` canned ACL
+needs `s3:PutObject` alone, as s3-object-ownership-acl-prerequisites shows;
+every other ACL header still needs `s3:PutObjectAcl`.
+
 ## AWS Private CA writes into Amazon S3 as acm-pca.amazonaws.com
 
 AWS Private CA had stored CRLs and audit reports straight into the bucket under

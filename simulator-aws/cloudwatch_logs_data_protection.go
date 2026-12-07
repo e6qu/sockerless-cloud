@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"regexp"
 	"sort"
 	"strings"
@@ -538,7 +540,7 @@ func cwPublishFindings(group string, pending []cwPendingFindings, withFindings i
 			cwDeliverFindingsToFirehose(dest.DeliveryStream, p.reports)
 		}
 		if dest.Bucket != "" {
-			cwDeliverFindingsToS3(dest.Bucket, p.reports)
+			cwDeliverFindingsToS3(group, dest.Bucket, p.reports)
 		}
 	}
 }
@@ -579,20 +581,32 @@ func cwDeliverFindingsToFirehose(stream string, reports []cwFindingsReport) {
 	}
 }
 
-func cwDeliverFindingsToS3(bucket string, reports []cwFindingsReport) {
-	if _, ok := s3Buckets_.Get(bucket); !ok || !cwS3LogDeliveryAdmitted(bucket) {
-		log.Printf("cloudwatch logs: data protection findings not delivered to bucket %s", bucket)
-		return
-	}
+// cwDeliverFindingsToS3 writes the reports through PutObject as
+// delivery.logs.amazonaws.com on behalf of the log group, with the
+// bucket-owner-full-control ACL the log delivery bucket policy requires, so
+// the bucket policy, its default encryption and the key policy decide the
+// write.
+func cwDeliverFindingsToS3(group, bucket string, reports []cwFindingsReport) {
 	var body bytes.Buffer
 	for _, rep := range reports {
-		line, _ := json.Marshal(rep)
+		line, err := json.Marshal(rep)
+		if err != nil {
+			log.Printf("cloudwatch logs: data protection findings for %s not encoded: %v", group, err)
+			return
+		}
 		body.Write(line)
 		body.WriteByte('\n')
 	}
 	now := time.Now().UTC()
 	key := fmt.Sprintf("%sDataProtection/%s/%s/%s.json", cwS3FindingsPrefix(), awsRegion(), now.Format("2006/01/02/15"), sim.NewUUID())
-	if _, err := s3PutServiceObject(bucket, key, body.Bytes(), "application/json", nil); err != nil {
+	header := http.Header{"Content-Type": {"application/json"}, "X-Amz-Acl": {"bucket-owner-full-control"}}
+	status, _, response, err := awsCall(context.Background(), awsActor{Service: cwLogDeliveryService, Source: cwLogGroupArn(group)},
+		"s3", http.MethodPut, "/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), header, body.Bytes())
+	if err == nil && status >= http.StatusBadRequest {
+		code, message := awsXMLError(response)
+		err = fmt.Errorf("%s: %s", code, message)
+	}
+	if err != nil {
 		log.Printf("cloudwatch logs: data protection findings not delivered to bucket %s: %v", bucket, err)
 	}
 }

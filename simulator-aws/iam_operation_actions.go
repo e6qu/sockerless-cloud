@@ -216,7 +216,11 @@ func s3AuthorizationTargets(r *http.Request, operation string, resources []strin
 func s3WriteSettingTargets(r *http.Request, resources []string) []iamAuthorizationTarget {
 	var actions []string
 	h := r.Header
-	if h.Get("x-amz-acl") != "" || h.Get("x-amz-grant-full-control") != "" || h.Get("x-amz-grant-read") != "" ||
+	// s3-object-ownership-acl-prerequisites shows writes carrying the
+	// bucket-owner-full-control canned ACL succeeding under a policy that
+	// grants s3:PutObject alone.
+	canned := h.Get("x-amz-acl")
+	if (canned != "" && canned != "bucket-owner-full-control") || h.Get("x-amz-grant-full-control") != "" || h.Get("x-amz-grant-read") != "" ||
 		h.Get("x-amz-grant-read-acp") != "" || h.Get("x-amz-grant-write-acp") != "" {
 		actions = append(actions, "PutObjectAcl")
 	}

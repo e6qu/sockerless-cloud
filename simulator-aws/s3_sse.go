@@ -202,14 +202,19 @@ func s3OpenDataKey(r *http.Request, sse s3SSE) *s3SSERefusal {
 }
 
 func s3CallKMS(r *http.Request, target string, input map[string]any, output any) *s3SSERefusal {
-	accessKey := iamAccessKeyIDFromRequest(r)
-	if accessKey == "" {
+	// S3 calls AWS KMS on the caller's behalf: the caller signs, and the call
+	// carries kms:ViaService s3.<region>.amazonaws.com. A service principal
+	// writing as itself reaches the key as itself, as the key policy
+	// statement logs-delivery-s3 gives delivery.logs.amazonaws.com expects.
+	var actor awsActor
+	if accessKey := iamAccessKeyIDFromRequest(r); accessKey != "" {
+		actor = awsActor{Service: "s3.amazonaws.com", AccessKeyID: accessKey, SessionToken: sigv4PresentedSessionToken(r)}
+	} else if caller, ok := sim.CallerOf(r.Context()); ok && caller.Service != "" {
+		actor = awsActor{Service: caller.Service, Source: caller.Source}
+	} else {
 		return &s3SSERefusal{http.StatusBadRequest, "InvalidArgument",
 			"Requests specifying Server Side Encryption with AWS KMS managed keys require AWS Signature Version 4."}
 	}
-	// S3 calls AWS KMS on the caller's behalf: the caller signs, and the call
-	// carries kms:ViaService s3.<region>.amazonaws.com.
-	actor := awsActor{Service: "s3.amazonaws.com", AccessKeyID: accessKey, SessionToken: sigv4PresentedSessionToken(r)}
 	status, header, body, err := awsCallJSON(r.Context(), actor, "kms", target, "application/x-amz-json-1.1", input)
 	if err != nil && status == 0 {
 		return &s3SSERefusal{http.StatusInternalServerError, "InternalError", err.Error()}
