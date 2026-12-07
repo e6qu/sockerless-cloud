@@ -143,7 +143,9 @@ Shared mechanisms, one package each:
   concurrency and the account's unreserved concurrency, keeps provisioned
   environments warm, and polls Amazon SQS, Amazon Kinesis Data Streams and
   Amazon DynamoDB Streams event sources, enhanced fan-out consumers
-  included. Azure Functions keeps
+  included, and sends asynchronous invocation records to Amazon SQS, Amazon
+  SNS, AWS Lambda, Amazon EventBridge and, on failure, Amazon S3
+  destinations. Azure Functions keeps
   its App Service site instance and Cloud Run functions stay Cloud Run
   services on `replicas`.
 - **`simkms`**: AWS KMS, Cloud KMS and Azure Key Vault generate, encode,

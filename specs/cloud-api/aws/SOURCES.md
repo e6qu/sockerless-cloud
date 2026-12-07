@@ -459,3 +459,4 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `firehose-s3-object-name.md.gz` | `docs.aws.amazon.com` | `firehose/latest/dev/s3-object-name.md` | CC-BY-SA-4.0 | `sha25636bce323978e56e62ba203b13e3c55bdc779debf728e3442839d11fe1773fcfb` | 2026-12-07T19:21:05Z |
 | `organizations-cloudtrail.md.gz` | `docs.aws.amazon.com` | `organizations/latest/userguide/orgs_cloudtrail-integration.md` | CC-BY-SA-4.0 | `sha256d356c9ec2a0441e3a361bc5b248090b52dd2689a2563c82d7f1936bcbaed99dd` | 2026-12-07T19:38:43Z |
 | `eventbridge-archive.md.gz` | `docs.aws.amazon.com` | `eventbridge/latest/userguide/eb-archive.md` | CC-BY-SA-4.0 | `sha256456f6ae07dff8fc6b129f5489d8cf95008f975ffffb0d8d7c931b74c44433aed` | 2026-12-07T20:14:16Z |
+| `lambda-invocation-async-retain-records.md.gz` | `docs.aws.amazon.com` | `lambda/latest/dg/invocation-async-retain-records.md` | CC-BY-SA-4.0 | `sha2568388c98f1c11deca4b0fe806787dc7f1ee51e2d11f1ac7159132038b877776e2` | 2026-12-07T20:43:08Z |

@@ -446,7 +446,7 @@ func lambdaStreamDiscard(ctx context.Context, src lambdaStreamSource, mapping La
 	if err != nil {
 		return
 	}
-	if err := lambdaDeliverAsyncDestination(ctx, function, mapping.DestinationConfig.OnFailure.Destination, body); err != nil {
+	if err := lambdaDeliverAsyncDestination(ctx, function, mapping.DestinationConfig.OnFailure.Destination, body, lambdaInvocationRecord{}); err != nil {
 		lambdaSetESMProcessingResult(mapping.UUID, fmt.Sprintf("PROBLEM: the on-failure destination refused the record: %v", err))
 	}
 }

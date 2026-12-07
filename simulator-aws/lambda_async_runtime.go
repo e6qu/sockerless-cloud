@@ -202,7 +202,12 @@ func lambdaCompleteAsyncInvocation(item delivery.Item[LambdaAsyncInvocation], re
 	if err != nil {
 		return
 	}
-	if err := lambdaDeliverAsyncDestination(context.Background(), invocation.Function, destination.Destination, body); err != nil {
+	result := lambdaInvocationRecord{DetailType: "Lambda Function Invocation Result - Success"}
+	if invocation.Unhandled {
+		result.DetailType = "Lambda Function Invocation Result - Failure"
+		result.S3Key = lambdaAsyncRecordKey(invocation.Function.FunctionName, time.Now())
+	}
+	if err := lambdaDeliverAsyncDestination(context.Background(), invocation.Function, destination.Destination, body, result); err != nil {
 		lambdaRecordDestinationDeliveryFailure(invocation.Function, destination.Destination, err)
 	}
 }
@@ -214,10 +219,26 @@ func lambdaDestinationActor(function LambdaFunction) awsActor {
 	return awsActor{Service: "lambda.amazonaws.com", Source: function.FunctionArn, Role: function.Role}
 }
 
+// lambdaInvocationRecord says how an asynchronous invocation's record reaches
+// the destinations that name it: an Amazon EventBridge event's detail-type,
+// and the key of the Amazon S3 object, which only an asynchronous invocation's
+// on-failure destination writes.
+type lambdaInvocationRecord struct {
+	DetailType string
+	S3Key      string
+}
+
+// lambdaAsyncRecordKey is the object key invocation-async-retain-records.md.gz
+// names: aws/lambda/async/<function-name>/YYYY/MM/DD/YYYY-MM-DDTHH.MM.SS-<UUID>.
+func lambdaAsyncRecordKey(function string, now time.Time) string {
+	now = now.UTC()
+	return "aws/lambda/async/" + function + "/" + now.Format("2006/01/02") + "/" + now.Format("2006-01-02T15.04.05") + "-" + sim.NewUUID()
+}
+
 // lambdaDeliverAsyncDestination sends the record to the destination through
 // the destination service's API as the function's execution role and returns
 // what the service refused.
-func lambdaDeliverAsyncDestination(ctx context.Context, function LambdaFunction, destinationARN string, body []byte) error {
+func lambdaDeliverAsyncDestination(ctx context.Context, function LambdaFunction, destinationARN string, body []byte, record lambdaInvocationRecord) error {
 	actor := lambdaDestinationActor(function)
 	var (
 		status    int
@@ -239,20 +260,27 @@ func lambdaDeliverAsyncDestination(ctx context.Context, function LambdaFunction,
 		status, header, response, err = awsCallJSON(ctx, actor, "events", "AWSEvents.PutEvents", "application/x-amz-json-1.1",
 			map[string]any{"Entries": []map[string]any{{
 				"Source":       "lambda",
-				"DetailType":   "Lambda Function Invocation Result",
+				"DetailType":   record.DetailType,
 				"Detail":       string(body),
+				"Resources":    []string{function.FunctionArn, destinationARN},
 				"EventBusName": destinationARN,
 			}}})
 		if err == nil && status < http.StatusBadRequest {
 			return ebPutEventsEntryError(response)
 		}
+	case strings.HasPrefix(destinationARN, "arn:aws:s3:::") && record.S3Key != "":
+		xmlErrors = true
+		bucket := strings.TrimPrefix(destinationARN, "arn:aws:s3:::")
+		status, header, response, err = awsCall(ctx, actor, "s3", http.MethodPut,
+			"/"+bucket+"/"+(&url.URL{Path: record.S3Key}).EscapedPath(),
+			http.Header{"Content-Type": {"application/json"}}, body)
 	case strings.HasPrefix(destinationARN, "arn:aws:lambda:"):
 		status, header, response, err = awsCall(ctx, actor, "lambda", http.MethodPost,
 			"/2015-03-31/functions/"+url.PathEscape(destinationARN)+"/invocations",
 			http.Header{"X-Amz-Invocation-Type": {"Event"}, "Content-Type": {"application/json"}}, body)
 	default:
 		return &awsCallError{Status: http.StatusBadRequest, Code: "InvalidParameterValueException",
-			Message: "The destination ARN " + destinationARN + " is not an Amazon SQS queue, Amazon SNS topic, AWS Lambda function or Amazon EventBridge event bus"}
+			Message: "The destination ARN " + destinationARN + " is not a destination this record can reach"}
 	}
 	if err != nil {
 		return err

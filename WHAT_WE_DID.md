@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Lambda writes failed invocation records to Amazon S3
+
+An asynchronous invocation whose `OnFailure` destination is an Amazon S3
+bucket had delivered nothing. AWS Lambda writes the record with `PutObject`
+as the execution role under the key
+`lambda-invocation-async-retain-records.md.gz` names,
+`aws/lambda/async/<function-name>/YYYY/MM/DD/YYYY-MM-DDTHH.MM.SS-<UUID>`.
+The same page fixed the Amazon EventBridge destination's event: its
+`detail-type` ends in ` - Success` or ` - Failure`, and its `resources` name
+the function and the event bus.
+
 ## Amazon EventBridge replays run in the background
 
 `StartReplay` had replayed every event before it answered and reported the
