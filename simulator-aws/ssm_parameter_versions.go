@@ -83,6 +83,9 @@ func ssmWriteParameterVersion(p *SSMParameter, overwrite, policiesSet bool) (cod
 		if code, message = ssmSettleTier(p, existing, exists); code != "" {
 			return
 		}
+		if code, message = ssmSealSecureString(p); code != "" {
+			return
+		}
 		if len(*rows) >= ssmMaxParameterVersions && len((*rows)[0].Labels) > 0 {
 			code, message = "ParameterMaxVersionLimitExceeded", fmt.Sprintf("You attempted to create a new version of %s by "+
 				"calling the PutParameter API with the overwrite flag. Version %d, the oldest version, can't be deleted "+
@@ -185,9 +188,10 @@ func ssmSelectedWire(p SSMParameter, selector string) map[string]any {
 
 func handleSSMGetParameterHistory(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name       string `json:"Name"`
-		MaxResults int    `json:"MaxResults"`
-		NextToken  string `json:"NextToken"`
+		Name           string `json:"Name"`
+		MaxResults     int    `json:"MaxResults"`
+		NextToken      string `json:"NextToken"`
+		WithDecryption bool   `json:"WithDecryption"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
@@ -198,7 +202,8 @@ func handleSSMGetParameterHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := ssmResolveName(req.Name)
-	if _, ok := ssmParams.Get(name); !ok {
+	latest, ok := ssmParams.Get(name)
+	if !ok {
 		AWSErrorf(w, "ParameterNotFound", http.StatusBadRequest, "Parameter %s not found.", req.Name)
 		return
 	}
@@ -209,10 +214,15 @@ func handleSSMGetParameterHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(page))
 	for _, row := range page {
+		read, code, message := ssmReadValue(row.parameter(latest), req.WithDecryption)
+		if code != "" {
+			AWSError(w, code, message, http.StatusBadRequest)
+			return
+		}
 		entry := map[string]any{
 			"Name":             row.Name,
 			"Type":             row.Type,
-			"Value":            row.Value,
+			"Value":            read.Value,
 			"Version":          row.Version,
 			"LastModifiedDate": row.LastModifiedDate,
 			"Labels":           append([]string{}, row.Labels...),

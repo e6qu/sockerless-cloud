@@ -137,11 +137,11 @@ func TestSSMParameter_PutParameterRules(t *testing.T) {
 	assert.Equal(t, int64(2), current.Parameter.Version)
 
 	arn := aws.ToString(current.Parameter.ARN)
-	byARN, err := c.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(arn + ":1")})
+	byARN, err := c.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(arn + ":1"), WithDecryption: aws.Bool(true)})
 	require.NoError(t, err)
 	assert.Equal(t, "one", aws.ToString(byARN.Parameter.Value))
 	assert.Equal(t, ":1", aws.ToString(byARN.Parameter.Selector))
-	several, err := c.GetParameters(ctx, &ssm.GetParametersInput{Names: []string{arn}})
+	several, err := c.GetParameters(ctx, &ssm.GetParametersInput{Names: []string{arn}, WithDecryption: aws.Bool(true)})
 	require.NoError(t, err)
 	require.Len(t, several.Parameters, 1)
 	assert.Equal(t, "two", aws.ToString(several.Parameters[0].Value))

@@ -50,8 +50,8 @@
   capture (PLAN M3 11); the AWS Secrets Manager rotation details still open
   (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key
   Vault certificate details no page fixes (BUG-4050); Google Cloud REST
-  bodies under proto field names (BUG-4049); Parameter Store's `SecureString`
-  encryption and the tier refusals no page fixes (BUG-4048); and the client-token sites
+  bodies under proto field names (BUG-4049); Parameter Store's KMS permission
+  checks and the refusals no page fixes (BUG-4048); and the client-token sites
   still outside `sim/idem` (BUG-4044).
   Back Cloud Build's `/workspace` with an engine volume and give the steps
   the engine's socket (BUG-3343), and capture the Cloud Build facts

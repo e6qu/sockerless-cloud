@@ -104,10 +104,12 @@ func resolveECSSecretValue(valueFrom string) (string, bool) {
 	if i := strings.Index(valueFrom, ":parameter"); i >= 0 {
 		name = valueFrom[i+len(":parameter"):]
 	}
-	if p, ok := ssmParams.Get(ensureLeadingSlash(name)); ok {
-		return p.Value, true
+	p, ok := ssmParams.Get(ensureLeadingSlash(name))
+	if !ok {
+		return "", false
 	}
-	return "", false
+	read, code, _ := ssmReadValue(p, true)
+	return read.Value, code == ""
 }
 
 func handleECSExecuteCommand(srv *sim.Server) http.HandlerFunc {

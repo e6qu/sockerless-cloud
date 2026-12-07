@@ -1768,6 +1768,15 @@ resource "aws_ssm_parameter" "tf_advanced_param" {
   insecure_value = join("", [for i in range(1000) : "bundle"])
 }
 
+data "aws_ssm_parameter" "tf_secure_sealed" {
+  name            = aws_ssm_parameter.tf_secure_param.name
+  with_decryption = false
+}
+
+data "aws_ssm_parameter" "tf_secure_opened" {
+  name = aws_ssm_parameter.tf_secure_param.name
+}
+
 data "aws_ssm_parameter" "tf_param_v1" {
   name = "${aws_ssm_parameter.tf_param.name}:${aws_ssm_parameter.tf_param.version}"
 }
@@ -2061,6 +2070,12 @@ output "ssm_secure_parameter_key_id" {
 }
 output "ssm_secure_parameter_description" {
   value = aws_ssm_parameter.tf_secure_param.description
+}
+output "ssm_secure_parameter_read_sealed" {
+  value = nonsensitive(data.aws_ssm_parameter.tf_secure_sealed.value != "tf-test-token-value")
+}
+output "ssm_secure_parameter_read_opened" {
+  value = nonsensitive(data.aws_ssm_parameter.tf_secure_opened.value == "tf-test-token-value")
 }
 output "ssm_advanced_parameter_tier" {
   value = aws_ssm_parameter.tf_advanced_param.tier

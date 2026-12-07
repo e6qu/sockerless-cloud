@@ -11,8 +11,8 @@ import (
 )
 
 // SSMParameter is an AWS Systems Manager Parameter Store parameter of type
-// String, StringList or SecureString. Parameter Store encrypts a SecureString
-// value with AWS KMS; the simulator stores it in the clear.
+// String, StringList or SecureString. A SecureString's Value holds its
+// ciphertext (ssm_securestring.go).
 type SSMParameter struct {
 	Name             string  `json:"Name"`
 	Type             string  `json:"Type"`
@@ -409,6 +409,9 @@ func handleSSMGetParameter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	param, selector, code, message := ssmSelectParameter(req.Name)
+	if code == "" {
+		param, code, message = ssmReadValue(param, req.WithDecryption)
+	}
 	if code != "" {
 		AWSError(w, code, message, http.StatusBadRequest)
 		return
@@ -444,7 +447,12 @@ func handleSSMGetParameters(w http.ResponseWriter, r *http.Request) {
 	slices.SortStableFunc(found, func(a, b selected) int { return strings.Compare(a.param.Name, b.param.Name) })
 	out := make([]map[string]any, 0, len(found))
 	for _, f := range found {
-		out = append(out, ssmSelectedWire(f.param, f.selector))
+		p, code, message := ssmReadValue(f.param, req.WithDecryption)
+		if code != "" {
+			AWSError(w, code, message, http.StatusBadRequest)
+			return
+		}
+		out = append(out, ssmSelectedWire(p, f.selector))
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"Parameters":        out,
@@ -489,6 +497,13 @@ func handleSSMGetParametersByPath(w http.ResponseWriter, r *http.Request) {
 	page, next, pageOK := awsKeyPage(w, ssmBadToken, all, func(it SSMParameter) string { return it.Name }, req.NextToken, req.MaxResults, 10)
 	if !pageOK {
 		return
+	}
+	for i := range page {
+		var code, message string
+		if page[i], code, message = ssmReadValue(page[i], req.WithDecryption); code != "" {
+			AWSError(w, code, message, http.StatusBadRequest)
+			return
+		}
 	}
 	resp := map[string]any{"Parameters": ssmParametersWire(page)}
 	if next != "" {

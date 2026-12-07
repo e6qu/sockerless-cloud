@@ -464,6 +464,10 @@ func TestStackProductionShape(t *testing.T) {
 	require.Equal(t, "alias/aws/ssm", outputs.must(t, "ssm_secure_parameter_key_id"),
 		"a SecureString created without a key takes the default key, which DescribeParameters reports")
 	require.Equal(t, "token the runner reads", outputs.must(t, "ssm_secure_parameter_description"))
+	require.Equal(t, true, outputs["ssm_secure_parameter_read_sealed"].Value,
+		"a SecureString read without decryption answers its ciphertext")
+	require.Equal(t, true, outputs["ssm_secure_parameter_read_opened"].Value,
+		"a SecureString read with decryption answers its plaintext")
 	require.Equal(t, "Advanced", outputs.must(t, "ssm_advanced_parameter_tier"),
 		"a value over 4 KB fits the advanced tier, which DescribeParameters reports")
 	require.Equal(t, "6000", fmt.Sprint(outputs["ssm_advanced_parameter_length"].Value))

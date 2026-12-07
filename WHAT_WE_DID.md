@@ -2301,6 +2301,18 @@ removes them. Creating, updating, labelling and deleting a parameter raise
 it. It had taken any value at any size, ignored `Policies` and reported none,
 and kept a deleted parameter's tags for the next parameter of its name.
 
+A `SecureString` value lives only as ciphertext under its AWS KMS key, bound
+to the encryption context `PARAMETER_ARN`: a standard parameter's value is
+an AWS KMS `Encrypt` blob, which KMS `Decrypt` opens under that context, and
+an advanced parameter's is an AWS Encryption SDK message (message format 1,
+algorithm suite `01 78`, 4096-byte frames) over a data key KMS wrapped. A
+parameter without a key uses the AWS managed key `aws/ssm`, which AWS KMS
+creates on first use. `GetParameter`, `GetParameters`,
+`GetParametersByPath` and `GetParameterHistory` answer the base64 ciphertext
+unless they ask `WithDecryption`, and refuse a key that cannot decrypt with
+`InvalidKeyId`; Amazon ECS resolves a task's Parameter Store secrets through
+the same decryption. It had stored and answered every value in the clear.
+
 Secret Manager holds a secret's `versionAliases` to the reference: an alias
 starts with a letter, runs to 63 letters, numbers, `-` and `_`, is not
 `latest` or `new` in any case, and a secret holds at most 50. `CreateSecret`
