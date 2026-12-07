@@ -2283,6 +2283,24 @@ parameter's ARN, key, allowed pattern and policies. It had listed every
 parameter whatever the filters, defaulted a missing type to `String` even on
 an update, and taken any name.
 
+A parameter's value fits its tier: 4 KB on the standard tier, 8 KB on the
+advanced. A create without a tier takes the account's default tier, an update
+without one keeps the parameter's, and `Intelligent-Tiering` takes the
+advanced tier only for a value over 4 KB or a policy. A standard parameter
+moves to the advanced tier and never back, and no value holds a `{{…}}`
+reference to another parameter. An advanced parameter carries up to ten
+parameter policies: one `Expiration`, which deletes the parameter at its
+`ISO_INSTANT` or `ISO_OFFSET_DATE_TIME` timestamp, `ExpirationNotification`s
+ahead of it, and `NoChangeNotification`s a period after the last
+modification, which each update rearms. `sim/deadline` holds each
+parameter's next policy, and each policy that acts raises a `Parameter Store
+Policy Action` event and turns `Finished` in `DescribeParameters` and the
+version's history. An update without `Policies` keeps the policies and `[{}]`
+removes them. Creating, updating, labelling and deleting a parameter raise
+`Parameter Store Change` events, and a delete takes the parameter's tags with
+it. It had taken any value at any size, ignored `Policies` and reported none,
+and kept a deleted parameter's tags for the next parameter of its name.
+
 Secret Manager holds a secret's `versionAliases` to the reference: an alias
 starts with a letter, runs to 63 letters, numbers, `-` and `_`, is not
 `latest` or `new` in any case, and a secret holds at most 50. `CreateSecret`

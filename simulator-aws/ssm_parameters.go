@@ -25,6 +25,8 @@ type SSMParameter struct {
 	Tier             string  `json:"Tier,omitempty"`
 	KeyId            string  `json:"KeyId,omitempty"`
 	AllowedPattern   string  `json:"AllowedPattern,omitempty"`
+
+	Policies []SSMParameterPolicy `json:"Policies,omitempty"`
 }
 
 // SSMTag is a tag on a Systems Manager resource, keyed by the (ResourceType,
@@ -160,6 +162,7 @@ func registerSSMParameterStore(r *AWSRouter, srv *sim.Server) {
 	ssmParams = sim.MakeStore[SSMParameter](srv.DB(), "ssm_parameters")
 	ssmResourceTags = sim.MakeStore[[]SSMTag](srv.DB(), "ssm_resource_tags")
 	ssmParamVersions = sim.MakeStore[[]SSMParameterVersionRow](srv.DB(), "ssm_param_versions")
+	registerSSMParameterPolicies(srv)
 
 	r.Register("AmazonSSM.PutParameter", handleSSMPutParameter)
 	r.Register("AmazonSSM.GetParameter", handleSSMGetParameter)
@@ -288,6 +291,7 @@ func handleSSMPutParameter(w http.ResponseWriter, r *http.Request) {
 		AllowedPattern string   `json:"AllowedPattern"`
 		Tier           string   `json:"Tier"`
 		DataType       string   `json:"DataType"`
+		Policies       string   `json:"Policies"`
 		Tags           []SSMTag `json:"Tags"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
@@ -300,6 +304,10 @@ func handleSSMPutParameter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if code, message := ssmNameRefusal(req.Name); code != "" {
+		AWSError(w, code, message, http.StatusBadRequest)
+		return
+	}
+	if code, message := ssmValueRefusal(req.Value); code != "" {
 		AWSError(w, code, message, http.StatusBadRequest)
 		return
 	}
@@ -324,7 +332,16 @@ func handleSSMPutParameter(w http.ResponseWriter, r *http.Request) {
 			"parameter, please use AddTagsToResource or RemoveTagsFromResource.", http.StatusBadRequest)
 		return
 	}
+	var policies []SSMParameterPolicy
+	if req.Policies != "" {
+		var code, message string
+		if policies, code, message = ssmParsePolicies(req.Policies); code != "" {
+			AWSError(w, code, message, http.StatusBadRequest)
+			return
+		}
+	}
 	param := SSMParameter{
+		Policies:         policies,
 		Name:             req.Name,
 		Type:             req.Type,
 		Value:            req.Value,
@@ -337,11 +354,17 @@ func handleSSMPutParameter(w http.ResponseWriter, r *http.Request) {
 		KeyId:            req.KeyId,
 		AllowedPattern:   req.AllowedPattern,
 	}
-	if code, message := ssmWriteParameterVersion(&param, req.Overwrite); code != "" {
+	if code, message := ssmWriteParameterVersion(&param, req.Overwrite, req.Policies != ""); code != "" {
 		AWSError(w, code, message, http.StatusBadRequest)
 		return
 	}
+	operation := "Create"
+	if param.Version > 1 {
+		operation = "Update"
+	}
 	ssmTagOnCreate("Parameter", req.Name, req.Tags)
+	ssmPutParameterChangeEvent(operation, param)
+	ssmSchedulePolicies(param)
 
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"Version": param.Version,
@@ -592,7 +615,7 @@ func handleSSMDescribeParameters(w http.ResponseWriter, r *http.Request) {
 			"LastModifiedDate": p.LastModifiedDate,
 			"Tier":             p.Tier,
 			"DataType":         p.DataType,
-			"Policies":         []any{},
+			"Policies":         ssmPoliciesWire(p.Policies),
 		}
 		for field, value := range map[string]string{"Description": p.Description, "KeyId": p.KeyId, "AllowedPattern": p.AllowedPattern} {
 			if value != "" {
@@ -690,13 +713,14 @@ func handleSSMDeleteParameter(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	if _, ok := ssmParams.Get(req.Name); !ok {
+	param, ok := ssmParams.Get(req.Name)
+	if !ok {
 		AWSErrorf(w, "ParameterNotFound", http.StatusBadRequest,
 			"Parameter %s not found.", req.Name)
 		return
 	}
-	ssmParams.Delete(req.Name)
-	ssmParamVersions.Delete(req.Name)
+	ssmRemoveParameter(req.Name)
+	ssmPutParameterChangeEvent("Delete", param)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -710,9 +734,9 @@ func handleSSMDeleteParameters(w http.ResponseWriter, r *http.Request) {
 	}
 	var deleted, invalid []string
 	for _, n := range req.Names {
-		if _, ok := ssmParams.Get(n); ok {
-			ssmParams.Delete(n)
-			ssmParamVersions.Delete(n)
+		if param, ok := ssmParams.Get(n); ok {
+			ssmRemoveParameter(n)
+			ssmPutParameterChangeEvent("Delete", param)
 			deleted = append(deleted, n)
 		} else {
 			invalid = append(invalid, n)

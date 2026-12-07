@@ -33,6 +33,8 @@ type SSMParameterVersionRow struct {
 	Tier             string   `json:"Tier,omitempty"`
 	DataType         string   `json:"DataType,omitempty"`
 	Labels           []string `json:"Labels,omitempty"`
+
+	Policies []SSMParameterPolicy `json:"Policies,omitempty"`
 }
 
 func (v *SSMParameterVersionRow) VersionID() string           { return strconv.FormatInt(v.Version, 10) }
@@ -48,6 +50,7 @@ func (v SSMParameterVersionRow) parameter(latest SSMParameter) SSMParameter {
 		Name: latest.Name, Type: v.Type, Value: v.Value, Version: v.Version,
 		LastModifiedDate: v.LastModifiedDate, ARN: latest.ARN, DataType: v.DataType,
 		Description: v.Description, Tier: v.Tier, KeyId: v.KeyId, AllowedPattern: v.AllowedPattern,
+		Policies: v.Policies,
 	}
 }
 
@@ -60,8 +63,10 @@ var ssmParamVersions sim.Store[[]SSMParameterVersionRow]
 
 // ssmWriteParameterVersion stores p as the parameter's next version, numbering
 // it and dropping the oldest of 100 versions, or returns the refusal: a
-// parameter that exists without overwrite, or an oldest version a label holds.
-func ssmWriteParameterVersion(p *SSMParameter, overwrite bool) (code, message string) {
+// parameter that exists without overwrite, a value or policy its tier does
+// not hold, or an oldest version a label holds. Without policiesSet, p keeps
+// the policies of the version it replaces.
+func ssmWriteParameterVersion(p *SSMParameter, overwrite, policiesSet bool) (code, message string) {
 	ssmParamVersions.Upsert(p.Name, func(rows *[]SSMParameterVersionRow) {
 		existing, exists := ssmParams.Get(p.Name)
 		if exists && !overwrite {
@@ -70,6 +75,12 @@ func ssmWriteParameterVersion(p *SSMParameter, overwrite bool) (code, message st
 			return
 		}
 		if code, message = ssmCarryForward(p, existing, exists); code != "" {
+			return
+		}
+		if exists && !policiesSet {
+			p.Policies = ssmRearmPolicies(existing.Policies)
+		}
+		if code, message = ssmSettleTier(p, existing, exists); code != "" {
 			return
 		}
 		if len(*rows) >= ssmMaxParameterVersions && len((*rows)[0].Labels) > 0 {
@@ -82,6 +93,7 @@ func ssmWriteParameterVersion(p *SSMParameter, overwrite bool) (code, message st
 		*rows = append(*rows, SSMParameterVersionRow{
 			Name: p.Name, Type: p.Type, Value: p.Value, Version: p.Version, LastModifiedDate: p.LastModifiedDate,
 			Description: p.Description, KeyId: p.KeyId, AllowedPattern: p.AllowedPattern, Tier: p.Tier, DataType: p.DataType,
+			Policies: p.Policies,
 		})
 		*rows = secretver.Prune(*rows, ssmMaxParameterVersions, 0, time.Now())
 		ssmParams.Put(p.Name, *p)
@@ -90,7 +102,7 @@ func ssmWriteParameterVersion(p *SSMParameter, overwrite bool) (code, message st
 }
 
 // ssmCarryForward numbers p after the version it replaces and fills what the
-// request left out: an update keeps the parameter's type, tier, data type and
+// request left out: an update keeps the parameter's type, data type and
 // key, and refuses a change of type; a create must name its type, and a
 // SecureString without a key takes the account's default key alias/aws/ssm.
 func ssmCarryForward(p *SSMParameter, existing SSMParameter, exists bool) (code, message string) {
@@ -103,9 +115,6 @@ func ssmCarryForward(p *SSMParameter, existing SSMParameter, exists bool) (code,
 			return "HierarchyTypeMismatchException", "Parameter Store doesn't support changing a parameter type in a hierarchy. " +
 				"For example, you can't change a parameter from a String type to a SecureString type. You must create a new, unique parameter."
 		}
-		if p.Tier == "" {
-			p.Tier = existing.Tier
-		}
 		if p.DataType == "" {
 			p.DataType = existing.DataType
 		}
@@ -116,9 +125,6 @@ func ssmCarryForward(p *SSMParameter, existing SSMParameter, exists bool) (code,
 	}
 	if p.Type == "" {
 		return "ValidationException", "A parameter type is required when you create a parameter."
-	}
-	if p.Tier == "" {
-		p.Tier = "Standard"
 	}
 	if p.DataType == "" {
 		p.DataType = "text"
@@ -210,6 +216,7 @@ func handleSSMGetParameterHistory(w http.ResponseWriter, r *http.Request) {
 			"Version":          row.Version,
 			"LastModifiedDate": row.LastModifiedDate,
 			"Labels":           append([]string{}, row.Labels...),
+			"Policies":         ssmPoliciesWire(row.Policies),
 		}
 		for field, value := range map[string]string{
 			"Description": row.Description, "KeyId": row.KeyId, "AllowedPattern": row.AllowedPattern,
@@ -306,6 +313,9 @@ func handleSSMLabelParameterVersion(w http.ResponseWriter, r *http.Request) {
 	case overLimit:
 		AWSError(w, "ParameterVersionLabelLimitExceeded", "A parameter version can have a maximum of ten labels.", http.StatusBadRequest)
 	default:
+		if param, ok := ssmParams.Get(req.Name); ok && len(valid) > 0 {
+			ssmPutParameterChangeEvent("LabelParameterVersion", param)
+		}
 		sim.WriteJSON(w, http.StatusOK, map[string]any{"InvalidLabels": invalid, "ParameterVersion": version})
 	}
 }

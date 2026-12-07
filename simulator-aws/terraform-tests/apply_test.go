@@ -464,6 +464,9 @@ func TestStackProductionShape(t *testing.T) {
 	require.Equal(t, "alias/aws/ssm", outputs.must(t, "ssm_secure_parameter_key_id"),
 		"a SecureString created without a key takes the default key, which DescribeParameters reports")
 	require.Equal(t, "token the runner reads", outputs.must(t, "ssm_secure_parameter_description"))
+	require.Equal(t, "Advanced", outputs.must(t, "ssm_advanced_parameter_tier"),
+		"a value over 4 KB fits the advanced tier, which DescribeParameters reports")
+	require.Equal(t, "6000", fmt.Sprint(outputs["ssm_advanced_parameter_length"].Value))
 
 	// The provider reads each bucket subresource back after setting it; a
 	// missing or misshapen subresource leaves its output empty or wrong.
