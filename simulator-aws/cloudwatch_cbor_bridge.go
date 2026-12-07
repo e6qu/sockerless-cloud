@@ -208,7 +208,7 @@ func awsCBORBridge(m awsCBORModel, op string, handler http.HandlerFunc) http.Han
 			}
 		}
 		if recorder.Code >= 300 {
-			code, message := awsJSONError(recorder.Body.Bytes())
+			code, message := awsJSONError(recorder.Header(), recorder.Body.Bytes())
 			if code == "" {
 				code = "InternalFailure"
 			}

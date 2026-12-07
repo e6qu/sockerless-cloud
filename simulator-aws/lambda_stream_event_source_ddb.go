@@ -107,8 +107,8 @@ func lambdaDynamoDBStreamRecord(mapping LambdaEventSourceMapping, raw map[string
 // lambdaDynamoDBCall calls a DynamoDB Streams action as actor, recording a
 // refusal on the mapping.
 func lambdaDynamoDBCall(ctx context.Context, actor awsActor, uuid, action string, body map[string]any, out any) bool {
-	status, response, err := awsCallJSON(ctx, actor, "dynamodb", "DynamoDBStreams_20120810."+action, "application/x-amz-json-1.0", body)
-	if outcome := ebCallResult(status, response, err, false); !outcome.OK() {
+	status, header, response, err := awsCallJSON(ctx, actor, "dynamodb", "DynamoDBStreams_20120810."+action, "application/x-amz-json-1.0", body)
+	if outcome := ebCallResult(status, header, response, err, false); !outcome.OK() {
 		if ctx.Err() == nil {
 			lambdaSetESMProcessingResult(uuid, "PROBLEM: "+outcome.Err.Error())
 		}

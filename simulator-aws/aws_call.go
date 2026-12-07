@@ -44,16 +44,16 @@ type awsCallError struct {
 func (e *awsCallError) Error() string { return e.Code + ": " + e.Message }
 
 // A role the service cannot assume fails before anything is sent, as on AWS.
-func awsCall(ctx context.Context, actor awsActor, signingService, method, path string, header http.Header, body []byte) (int, []byte, error) {
+func awsCall(ctx context.Context, actor awsActor, signingService, method, path string, header http.Header, body []byte) (int, http.Header, []byte, error) {
 	response, err := awsCallResponse(ctx, actor, signingService, method, path, header, body)
 	if err != nil {
 		var refused *awsCallError
 		if errors.As(err, &refused) {
-			return refused.Status, nil, err
+			return refused.Status, nil, nil, err
 		}
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	return response.StatusCode, response.Body.Bytes(), nil
+	return response.StatusCode, response.Header(), response.Body.Bytes(), nil
 }
 
 // awsCallResponse also returns headers, for REST protocols' output bindings.
@@ -127,16 +127,16 @@ func awsAssumeServiceRole(actor awsActor) (IAMTempCred, error) {
 }
 
 // target names the operation, e.g. AmazonSQS.SendMessage.
-func awsCallJSON(ctx context.Context, actor awsActor, signingService, target, contentType string, input any) (int, []byte, error) {
+func awsCallJSON(ctx context.Context, actor awsActor, signingService, target, contentType string, input any) (int, http.Header, []byte, error) {
 	body, err := json.Marshal(input)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	header := http.Header{"Content-Type": {contentType}, "X-Amz-Target": {target}}
 	return awsCall(ctx, actor, signingService, http.MethodPost, "/", header, body)
 }
 
-func awsCallQuery(ctx context.Context, actor awsActor, signingService, action, version string, form url.Values) (int, []byte, error) {
+func awsCallQuery(ctx context.Context, actor awsActor, signingService, action, version string, form url.Values) (int, http.Header, []byte, error) {
 	form.Set("Action", action)
 	form.Set("Version", version)
 	header := http.Header{"Content-Type": {"application/x-www-form-urlencoded; charset=utf-8"}}

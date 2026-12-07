@@ -412,12 +412,12 @@ func ssmRunWindowInvocation(actor awsActor, execID, taskExecID string, task SSMM
 	return status
 }
 
-func ssmCallFailure(status int, body []byte, err error) (string, bool) {
+func ssmCallFailure(status int, header http.Header, body []byte, err error) (string, bool) {
 	if err != nil {
 		return err.Error(), true
 	}
 	if status >= http.StatusBadRequest {
-		code, message := awsJSONError(body)
+		code, message := awsJSONError(header, body)
 		return strings.TrimSpace(code + ": " + message), true
 	}
 	return "", false
@@ -445,8 +445,8 @@ func ssmWindowRunCommand(ctx context.Context, actor awsActor, task SSMMaintenanc
 	} else if len(task.TaskParameters) > 0 {
 		input["Parameters"] = ssmTaskParameterValues(task.TaskParameters)
 	}
-	status, body, err := awsCallJSON(ctx, actor, "ssm", "AmazonSSM.SendCommand", "application/x-amz-json-1.1", input)
-	if failure, failed := ssmCallFailure(status, body, err); failed {
+	status, header, body, err := awsCallJSON(ctx, actor, "ssm", "AmazonSSM.SendCommand", "application/x-amz-json-1.1", input)
+	if failure, failed := ssmCallFailure(status, header, body, err); failed {
 		return input, "", "FAILED", failure
 	}
 	var sent struct {
@@ -469,7 +469,7 @@ func ssmWindowRunCommand(ctx context.Context, actor awsActor, task SSMMaintenanc
 		defer cancel()
 	}
 	if ssmCommandChanges.Await(waitCtx, commandID, settled) != nil {
-		_, _, _ = awsCallJSON(ctx, actor, "ssm", "AmazonSSM.CancelCommand", "application/x-amz-json-1.1", map[string]any{"CommandId": commandID})
+		_, _, _, _ = awsCallJSON(ctx, actor, "ssm", "AmazonSSM.CancelCommand", "application/x-amz-json-1.1", map[string]any{"CommandId": commandID})
 		return input, commandID, "TIMED_OUT", ""
 	}
 	cmd, _ := ssmCommands.Get(commandID)
@@ -534,7 +534,7 @@ func ssmWindowLambda(ctx context.Context, actor awsActor, task SSMMaintenanceWin
 		return parameters, "", "FAILED", err.Error()
 	}
 	requestID := response.Header().Get("X-Amzn-Requestid")
-	if failure, failed := ssmCallFailure(response.StatusCode, response.Body.Bytes(), nil); failed {
+	if failure, failed := ssmCallFailure(response.StatusCode, response.Header(), response.Body.Bytes(), nil); failed {
 		return parameters, requestID, "FAILED", failure
 	}
 	if functionError := response.Header().Get("X-Amz-Function-Error"); functionError != "" {
@@ -553,8 +553,8 @@ func ssmWindowStepFunctions(ctx context.Context, actor awsActor, task SSMMainten
 			input["name"] = sp.Name
 		}
 	}
-	status, body, err := awsCallJSON(ctx, actor, "states", "AWSStepFunctions.StartExecution", "application/x-amz-json-1.0", input)
-	if failure, failed := ssmCallFailure(status, body, err); failed {
+	status, header, body, err := awsCallJSON(ctx, actor, "states", "AWSStepFunctions.StartExecution", "application/x-amz-json-1.0", input)
+	if failure, failed := ssmCallFailure(status, header, body, err); failed {
 		return input, "", "FAILED", failure
 	}
 	var started struct {
@@ -590,8 +590,8 @@ func ssmWindowAutomation(ctx context.Context, actor awsActor, task SSMMaintenanc
 			input["Parameters"] = ap.Parameters
 		}
 	}
-	status, body, err := awsCallJSON(ctx, actor, "ssm", "AmazonSSM.StartAutomationExecution", "application/x-amz-json-1.1", input)
-	if failure, failed := ssmCallFailure(status, body, err); failed {
+	status, header, body, err := awsCallJSON(ctx, actor, "ssm", "AmazonSSM.StartAutomationExecution", "application/x-amz-json-1.1", input)
+	if failure, failed := ssmCallFailure(status, header, body, err); failed {
 		return input, "", "FAILED", failure
 	}
 	var started struct {

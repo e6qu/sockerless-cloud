@@ -907,7 +907,7 @@ func ecsCloudMapJSONCall(handler http.HandlerFunc, input any) error {
 	response := httptest.NewRecorder()
 	handler(response, request)
 	if response.Code >= http.StatusBadRequest {
-		code, message := awsJSONError(response.Body.Bytes())
+		code, message := awsJSONError(response.Header(), response.Body.Bytes())
 		if code == "" {
 			code = http.StatusText(response.Code)
 		}
@@ -1187,7 +1187,7 @@ func ecsSyncServiceTargetsAsRole(service ECSService, targetGroup ELBv2TargetGrou
 			form.Set(fmt.Sprintf("Targets.member.%d.Id", i+1), target.ID)
 			form.Set(fmt.Sprintf("Targets.member.%d.Port", i+1), strconv.Itoa(target.Port))
 		}
-		status, body, err := awsCallQuery(context.Background(), actor, "elasticloadbalancing", call.action, elbv2APIVersion, form)
+		status, _, body, err := awsCallQuery(context.Background(), actor, "elasticloadbalancing", call.action, elbv2APIVersion, form)
 		code, message := "", ""
 		switch {
 		case err != nil:

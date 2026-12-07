@@ -117,7 +117,7 @@ func smInvokeRotationStep(ctx context.Context, secret SMSecret, rotation SMRotat
 		return fmt.Errorf("%w: %v", errSMRotationInvoke, err)
 	}
 	if response.StatusCode >= 400 {
-		code, message := awsJSONError(response.Body.Bytes())
+		code, message := awsJSONError(response.Header(), response.Body.Bytes())
 		return fmt.Errorf("%w: %s: %s", errSMRotationInvoke, code, message)
 	}
 	if kind := response.Header().Get("X-Amz-Function-Error"); kind != "" {

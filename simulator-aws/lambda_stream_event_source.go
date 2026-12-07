@@ -435,8 +435,8 @@ func (rd lambdaStreamRead) readIterator(function LambdaFunction) (records []lamb
 // lambdaKinesisCall calls a Kinesis Data Streams action as actor, recording
 // a refusal on the mapping.
 func lambdaKinesisCall(ctx context.Context, actor awsActor, uuid, action string, body map[string]any, out any) bool {
-	status, response, err := awsCallJSON(ctx, actor, "kinesis", "Kinesis_20131202."+action, "application/x-amz-json-1.1", body)
-	if outcome := ebCallResult(status, response, err, false); !outcome.OK() {
+	status, header, response, err := awsCallJSON(ctx, actor, "kinesis", "Kinesis_20131202."+action, "application/x-amz-json-1.1", body)
+	if outcome := ebCallResult(status, header, response, err, false); !outcome.OK() {
 		if ctx.Err() == nil {
 			lambdaSetESMProcessingResult(uuid, "PROBLEM: "+outcome.Err.Error())
 		}

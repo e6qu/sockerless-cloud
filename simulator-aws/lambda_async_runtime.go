@@ -221,6 +221,7 @@ func lambdaDeliverAsyncDestination(ctx context.Context, function LambdaFunction,
 	actor := lambdaDestinationActor(function)
 	var (
 		status    int
+		header    http.Header
 		response  []byte
 		err       error
 		xmlErrors bool
@@ -228,14 +229,14 @@ func lambdaDeliverAsyncDestination(ctx context.Context, function LambdaFunction,
 	switch {
 	case strings.HasPrefix(destinationARN, "arn:aws:sqs:"):
 		queue := destinationARN[strings.LastIndex(destinationARN, ":")+1:]
-		status, response, err = awsCallJSON(ctx, actor, "sqs", "AmazonSQS.SendMessage", "application/x-amz-json-1.0",
+		status, header, response, err = awsCallJSON(ctx, actor, "sqs", "AmazonSQS.SendMessage", "application/x-amz-json-1.0",
 			map[string]any{"QueueUrl": sqsQueueURL(queue), "MessageBody": string(body)})
 	case strings.HasPrefix(destinationARN, "arn:aws:sns:"):
 		xmlErrors = true
-		status, response, err = awsCallQuery(ctx, actor, "sns", "Publish", "2010-03-31",
+		status, header, response, err = awsCallQuery(ctx, actor, "sns", "Publish", "2010-03-31",
 			url.Values{"TopicArn": {destinationARN}, "Message": {string(body)}})
 	case strings.HasPrefix(destinationARN, "arn:aws:events:"):
-		status, response, err = awsCallJSON(ctx, actor, "events", "AWSEvents.PutEvents", "application/x-amz-json-1.1",
+		status, header, response, err = awsCallJSON(ctx, actor, "events", "AWSEvents.PutEvents", "application/x-amz-json-1.1",
 			map[string]any{"Entries": []map[string]any{{
 				"Source":       "lambda",
 				"DetailType":   "Lambda Function Invocation Result",
@@ -246,7 +247,7 @@ func lambdaDeliverAsyncDestination(ctx context.Context, function LambdaFunction,
 			return ebPutEventsEntryError(response)
 		}
 	case strings.HasPrefix(destinationARN, "arn:aws:lambda:"):
-		status, response, err = awsCall(ctx, actor, "lambda", http.MethodPost,
+		status, header, response, err = awsCall(ctx, actor, "lambda", http.MethodPost,
 			"/2015-03-31/functions/"+url.PathEscape(destinationARN)+"/invocations",
 			http.Header{"X-Amz-Invocation-Type": {"Event"}, "Content-Type": {"application/json"}}, body)
 	default:
@@ -257,7 +258,7 @@ func lambdaDeliverAsyncDestination(ctx context.Context, function LambdaFunction,
 		return err
 	}
 	if status >= http.StatusBadRequest {
-		code, message := awsJSONError(response)
+		code, message := awsJSONError(header, response)
 		if xmlErrors {
 			code, message = awsXMLError(response)
 		}

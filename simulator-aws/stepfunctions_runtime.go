@@ -728,12 +728,12 @@ func sfnServiceCall(ctx context.Context, prefix, signingService, target, content
 	if actorErr != nil {
 		return nil, actorErr
 	}
-	status, body, err := awsCallJSON(ctx, actor, signingService, target, contentType, input)
+	status, header, body, err := awsCallJSON(ctx, actor, signingService, target, contentType, input)
 	if err != nil {
 		return nil, sfnCallRefused(prefix, err)
 	}
 	if status >= http.StatusBadRequest {
-		code, message := awsJSONError(body)
+		code, message := awsJSONError(header, body)
 		if code == "" {
 			return nil, &sfnExecutionError{Name: "States.TaskFailed", Cause: message}
 		}
@@ -1004,12 +1004,12 @@ func sfnCallJSON(ctx context.Context, signingService, target string, input any) 
 // awsCallJSONTask calls an awsJson operation as actor and returns its output
 // or the error it answered, as a task's result.
 func awsCallJSONTask(ctx context.Context, actor awsActor, signingService, target string, input any) (any, *sfnExecutionError) {
-	status, body, err := awsCallJSON(ctx, actor, signingService, target, "application/x-amz-json-1.0", input)
+	status, header, body, err := awsCallJSON(ctx, actor, signingService, target, "application/x-amz-json-1.0", input)
 	if err != nil {
 		return nil, sfnCallRefused("", err)
 	}
 	if status >= http.StatusBadRequest {
-		code, message := awsJSONError(body)
+		code, message := awsJSONError(header, body)
 		if code == "" {
 			code = "States.TaskFailed"
 		}
@@ -1040,7 +1040,7 @@ func sfnInvokeSNSPublish(ctx context.Context, input any) (any, *sfnExecutionErro
 			form.Set(key, value)
 		}
 	}
-	status, body, err := awsCallQuery(ctx, actor, "sns", "Publish", "2010-03-31", form)
+	status, _, body, err := awsCallQuery(ctx, actor, "sns", "Publish", "2010-03-31", form)
 	if err != nil {
 		return nil, sfnCallRefused("", err)
 	}
@@ -1170,7 +1170,7 @@ func sfnInvokeLambda(ctx context.Context, function, payload string) (any, *sfnEx
 	}
 	body := response.Body.Bytes()
 	if response.StatusCode >= http.StatusBadRequest {
-		code, message := awsJSONError(body)
+		code, message := awsJSONError(response.Header(), body)
 		if code == "" {
 			code = "Unknown"
 		}

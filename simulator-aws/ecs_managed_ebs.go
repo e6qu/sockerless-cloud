@@ -213,7 +213,7 @@ func ecsCreateManagedEBSVolume(ctx context.Context, actor awsActor, name string,
 		form.Set(fmt.Sprintf("TagSpecification.1.Tag.%d.Key", i+1), tag.Key)
 		form.Set(fmt.Sprintf("TagSpecification.1.Tag.%d.Value", i+1), tag.Value)
 	}
-	status, body, err := awsCallQuery(ctx, actor, "ec2", "CreateVolume", "2016-11-15", form)
+	status, _, body, err := awsCallQuery(ctx, actor, "ec2", "CreateVolume", "2016-11-15", form)
 	code, message := "", ""
 	switch {
 	case err != nil:
@@ -295,7 +295,7 @@ func ecsDeleteManagedVolumes(volumeIDs []string) {
 	for _, volumeID := range volumeIDs {
 		owner, _ := ecsManagedVolumeOwners.Get(volumeID)
 		actor := awsActor{Service: "ecs.amazonaws.com", Source: owner.TaskArn, Role: owner.RoleArn}
-		status, body, err := awsCallQuery(context.Background(), actor, "ec2", "DeleteVolume", "2016-11-15", url.Values{"VolumeId": {volumeID}})
+		status, _, body, err := awsCallQuery(context.Background(), actor, "ec2", "DeleteVolume", "2016-11-15", url.Values{"VolumeId": {volumeID}})
 		switch {
 		case err != nil:
 			log.Printf("Amazon ECS: the volume %s of %s was not deleted: %v", volumeID, owner.TaskArn, err)

@@ -219,7 +219,7 @@ func lambdaStreamReadFrames(ctx context.Context, w *lambdaStreamWriter, body io.
 	}
 	if status := int(w.status.Load()); status >= http.StatusBadRequest {
 		answer, _ := io.ReadAll(buffered)
-		code, message := awsJSONError(answer)
+		code, message := awsJSONError(w.header, answer)
 		send(lambdaKinesisFrame{err: fmt.Errorf("the SubscribeToShard call answered %d %s: %s", status, code, message)})
 		return
 	}

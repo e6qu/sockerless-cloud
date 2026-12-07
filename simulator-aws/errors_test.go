@@ -186,3 +186,23 @@ func TestSimulatorErrorsSpellTheMessageAsEachServiceModels(t *testing.T) {
 		})
 	}
 }
+
+func TestQueryCompatibleJSONErrorsNameTheShapeAndCarryTheQueryCode(t *testing.T) {
+	w := httptest.NewRecorder()
+	awsErrorModelScope(w, "sqs", func() {
+		AWSError(w, "AWS.SimpleQueueService.NonExistentQueue", "The specified queue does not exist.", http.StatusBadRequest)
+	})
+	if got := w.Header().Get("X-Amzn-Query-Error"); got != "AWS.SimpleQueueService.NonExistentQueue;Sender" {
+		t.Fatalf("X-Amzn-Query-Error %q", got)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["__type"] != "QueueDoesNotExist" {
+		t.Fatalf("body %s (%v)", w.Body.String(), err)
+	}
+	if code, _ := awsJSONError(w.Header(), w.Body.Bytes()); code != "AWS.SimpleQueueService.NonExistentQueue" {
+		t.Fatalf("an in-process caller read %q", code)
+	}
+	if code, _ := awsJSONError(nil, w.Body.Bytes()); code != "QueueDoesNotExist" {
+		t.Fatalf("without the header the caller read %q", code)
+	}
+}

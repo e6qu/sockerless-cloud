@@ -38,15 +38,21 @@ stores any, and `GetMetricStatistics` answers `ExtendedStatistics`. A
 percentile skips a period holding a negative value. Azure Monitor metrics and
 the Azure Cosmos DB metrics aggregate through the same period.
 
-CloudWatch speaks rpc-v2-cbor with `awsQueryCompatible`, and the Go SDK
-finds a modeled exception by the shape in `__type` and reports the query
-code from `X-Amzn-Query-Error`. The CBOR error writer had sent the query
-code in `__type`, so every CBOR refusal reached the SDK as a generic API
-error. `scripts/gen-aws-error-message-members.go` now emits each
-query-compatible model's `awsQueryError` codes, and the writer resolves a
-query code to its shape and sets the header; the one code two CloudWatch
-shapes share, `ResourceNotFound`, resolves to the shape of that name, so
-the dashboard handlers name `DashboardNotFoundError` themselves.
+Amazon CloudWatch and Amazon SQS carry `awsQueryCompatible`: the SDKs find
+a modeled exception by the shape in `__type` and report the query code from
+`X-Amzn-Query-Error`. The CBOR and awsJson error writers had sent the query
+code in `__type` and no header (one SQS refusal set it by hand), so their
+refusals reached the SDK as generic API errors.
+`scripts/gen-aws-error-message-members.go` now emits each query-compatible
+model's `awsQueryError` codes, and both writers resolve a query code to its
+shape and set the header; the one code two CloudWatch shapes share,
+`ResourceNotFound`, resolves to the shape of that name, so the dashboard
+handlers name `DashboardNotFoundError` themselves. The simulator's own
+in-process callers read a failed call as the SDKs do: `awsCall`,
+`awsCallJSON` and `awsCallQuery` hand back the response headers, and
+`awsJSONError` and CloudTrail's `errorCode` take the header's query code, so
+EventBridge, Scheduler and Lambda dead letters and Step Functions task
+errors still name `AWS.SimpleQueueService.NonExistentQueue`.
 
 ## Azure Container Registry refuses the cache rules the overview forbids
 

@@ -642,7 +642,7 @@ func ecsInfrastructureClient(sourceArn, roleArn string) ecsGatewayClient {
 }
 
 func (c ecsGatewayClient) query(signing, prefix, action, version string, form url.Values) ([]byte, *ecsGatewayCallFailure) {
-	status, body, err := awsCallQuery(context.Background(), c.actor, signing, action, version, form)
+	status, _, body, err := awsCallQuery(context.Background(), c.actor, signing, action, version, form)
 	operation := prefix + ":" + action
 	if err != nil {
 		code, message := "InternalFailure", err.Error()
@@ -667,7 +667,7 @@ func (c ecsGatewayClient) ec2(action string, form url.Values) ([]byte, *ecsGatew
 }
 
 func (c ecsGatewayClient) json(signing, prefix, target, operation string, input any) ([]byte, *ecsGatewayCallFailure) {
-	status, body, err := awsCallJSON(context.Background(), c.actor, signing, target, "application/x-amz-json-1.1", input)
+	status, header, body, err := awsCallJSON(context.Background(), c.actor, signing, target, "application/x-amz-json-1.1", input)
 	op := prefix + ":" + operation
 	if err != nil {
 		code, message := "InternalFailure", err.Error()
@@ -677,7 +677,7 @@ func (c ecsGatewayClient) json(signing, prefix, target, operation string, input 
 		return nil, &ecsGatewayCallFailure{Operation: op, Code: code, Message: message}
 	}
 	if status >= 400 {
-		code, message := awsJSONError(body)
+		code, message := awsJSONError(header, body)
 		return nil, &ecsGatewayCallFailure{Operation: op, Code: code, Message: message}
 	}
 	return body, nil

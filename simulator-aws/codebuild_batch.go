@@ -321,7 +321,7 @@ func cbBatchActor(batch CBBuildBatch) awsActor {
 }
 
 func cbCallCodeBuild(batch CBBuildBatch, operation string, input, out any) error {
-	status, body, err := awsCallJSON(context.Background(), cbBatchActor(batch), "codebuild",
+	status, _, body, err := awsCallJSON(context.Background(), cbBatchActor(batch), "codebuild",
 		"CodeBuild_20161006."+operation, "application/x-amz-json-1.1", input)
 	if err != nil {
 		return err

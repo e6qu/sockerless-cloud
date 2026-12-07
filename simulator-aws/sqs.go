@@ -1029,7 +1029,6 @@ func handleSQSDeleteMessage(w http.ResponseWriter, r *http.Request) {
 // sqsReceiptHandleInvalid writes ReceiptHandleIsInvalid, which SQS raises for a
 // handle that matches no message the queue holds.
 func sqsReceiptHandleInvalid(w http.ResponseWriter, handle string) {
-	w.Header().Set("x-amzn-query-error", "ReceiptHandleIsInvalid;Sender")
 	sqsErrorJSON(w, "ReceiptHandleIsInvalid",
 		`The input receipt handle "`+handle+`" is not a valid receipt handle.`,
 		http.StatusBadRequest)

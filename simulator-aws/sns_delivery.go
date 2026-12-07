@@ -293,7 +293,7 @@ func snsManagedEndpointCall(ctx context.Context, actor awsActor, service, path s
 		fields[requestIDField] = response.Header().Get("X-Amzn-Requestid")
 		return snsAccepted(response.StatusCode, fields)
 	}
-	code, message := awsJSONError(answer)
+	code, message := awsJSONError(response.Header(), answer)
 	if response.StatusCode == http.StatusTooManyRequests || response.StatusCode >= http.StatusInternalServerError {
 		outcome := delivery.Retryable(errors.New(code + ": " + message)).WithStatus(response.StatusCode)
 		outcome.Response = []byte(snsProviderError(requestIDField, code, message))

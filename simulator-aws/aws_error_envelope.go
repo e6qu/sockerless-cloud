@@ -35,7 +35,15 @@ type awsErrorEnvelope struct {
 func awsWriteError(w http.ResponseWriter, env awsErrorEnvelope, status int, code, message, requestID string) {
 	switch env.Protocol {
 	case awsJSON10, awsJSON11, awsRestJSON1:
-		awsWriteJSONErrorBody(w, env.Protocol, status, code, awsJSONErrorBody(w, env.Model, code, message))
+		model := env.Model
+		if model == "" {
+			model, _ = awsErrorModelOf(w)
+		}
+		shape, queryError := awsQueryCompatibleError(model, code)
+		if queryError != "" {
+			w.Header().Set("X-Amzn-Query-Error", queryError)
+		}
+		awsWriteJSONErrorBody(w, env.Protocol, status, shape, awsJSONErrorBody(w, model, shape, message))
 	case awsQuery, awsRestXML, awsEC2Query:
 		awsWriteXMLError(w, env, status, code, message, requestID)
 	default:

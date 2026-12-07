@@ -217,8 +217,9 @@ Shared mechanisms, one package each:
   invitations and the migration to all features run through handshakes
   their parties answer.
   Amazon CloudWatch serves every statistic its definitions page names, over
-  `Values` with `Counts` and statistic sets on every protocol, and its CBOR
-  refusals reach the SDKs as their modeled exceptions.
+  `Values` with `Counts` and statistic sets on every protocol. CloudWatch's
+  and Amazon SQS's refusals reach the SDKs as their modeled exceptions,
+  carrying the query code in `X-Amzn-Query-Error`.
   Amazon CloudWatch evaluates every metric math function, `SERVICE_QUOTA`
   and `DB_PERF_INSIGHTS` included, Metrics Insights queries without resource
   tags, single-metric and metric math anomaly detectors, and the metric

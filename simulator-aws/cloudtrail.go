@@ -937,7 +937,10 @@ func cloudTrailErrorFields(status int, headers http.Header, body []byte) (string
 	if status < 400 {
 		return "", ""
 	}
-	code := cleanCloudTrailErrorCode(headers.Get("X-Amzn-Errortype"))
+	code, _, _ := strings.Cut(headers.Get("X-Amzn-Query-Error"), ";")
+	if code == "" {
+		code = cleanCloudTrailErrorCode(headers.Get("X-Amzn-Errortype"))
+	}
 	var msg string
 	if len(body) > 0 {
 		var raw map[string]any

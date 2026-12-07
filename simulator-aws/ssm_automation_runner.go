@@ -874,8 +874,8 @@ func (x *ssmRunner) runCommand(ctx context.Context, actor awsActor, inputs map[s
 	if ids, ok := inputs["InstanceIds"]; ok {
 		request["InstanceIds"] = ssmValueStrings(ids)
 	}
-	status, body, err := awsCallJSON(ctx, actor, "ssm", "AmazonSSM.SendCommand", "application/x-amz-json-1.1", request)
-	if failure, failed := ssmCallFailure(status, body, err); failed {
+	status, header, body, err := awsCallJSON(ctx, actor, "ssm", "AmazonSSM.SendCommand", "application/x-amz-json-1.1", request)
+	if failure, failed := ssmCallFailure(status, header, body, err); failed {
 		return ssmStepFailed("Step fails when it is Execution. %s", failure)
 	}
 	var sent struct {
@@ -892,7 +892,7 @@ func (x *ssmRunner) runCommand(ctx context.Context, actor awsActor, inputs map[s
 		return !ok || (cmd.Status != "Pending" && cmd.Status != "InProgress")
 	})
 	if ctx.Err() != nil {
-		_, _, _ = awsCallJSON(context.Background(), actor, "ssm", "AmazonSSM.CancelCommand", "application/x-amz-json-1.1",
+		_, _, _, _ = awsCallJSON(context.Background(), actor, "ssm", "AmazonSSM.CancelCommand", "application/x-amz-json-1.1",
 			map[string]any{"CommandId": commandID})
 		return ssmStepResult{}
 	}
@@ -947,7 +947,7 @@ func ssmInvokeLambda(ctx context.Context, actor awsActor, inputs map[string]any)
 	}
 	body := response.Body.Bytes()
 	if response.StatusCode >= http.StatusBadRequest {
-		code, message := awsJSONError(body)
+		code, message := awsJSONError(header, body)
 		return ssmStepFailed("Step fails when it is Execution. An error occurred (%s) when calling the Invoke operation: %s", code, message)
 	}
 	values := map[string]any{"StatusCode": int64(response.StatusCode), "Payload": string(body)}
@@ -993,8 +993,8 @@ func (x *ssmRunner) executeAutomation(ctx context.Context, parent SSMAutomationE
 			request[key] = v
 		}
 	}
-	status, body, err := awsCallJSON(ctx, x.actor(parent), "ssm", "AmazonSSM.StartAutomationExecution", "application/x-amz-json-1.1", request)
-	if failure, failed := ssmCallFailure(status, body, err); failed {
+	status, header, body, err := awsCallJSON(ctx, x.actor(parent), "ssm", "AmazonSSM.StartAutomationExecution", "application/x-amz-json-1.1", request)
+	if failure, failed := ssmCallFailure(status, header, body, err); failed {
 		return ssmStepFailed("Step fails when it is Execution. %s", failure)
 	}
 	var started struct {

@@ -175,7 +175,7 @@ func sfnInvokeRESTJSONService(ctx context.Context, actor awsActor, service, acti
 		return nil, sfnCallRefused(service+".", err)
 	}
 	if response.StatusCode >= http.StatusBadRequest {
-		code, message := awsJSONError(response.Body.Bytes())
+		code, message := awsJSONError(response.Header(), response.Body.Bytes())
 		if code == "" {
 			code = http.StatusText(response.StatusCode)
 		}

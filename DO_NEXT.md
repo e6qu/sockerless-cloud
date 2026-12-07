@@ -47,8 +47,7 @@
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
 - **After M3's libraries** — every PLAN M3 item has landed; the
-  CloudWatch metric details BUG-4053 lists and the awsQueryCompatible JSON
-  errors BUG-4054 names; the AWS Secrets Manager rotation details still open
+  CloudWatch metric details BUG-4053 lists; the AWS Secrets Manager rotation details still open
   (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key
   Vault certificate details no page fixes (BUG-4050); Parameter Store's KMS permission
   checks and the refusals no page fixes (BUG-4048); and the client-token
