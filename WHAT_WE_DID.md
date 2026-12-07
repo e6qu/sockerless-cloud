@@ -5,6 +5,23 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon Data Firehose holds what it cannot deliver
+
+`PutRecord` and `PutRecordBatch` flushed a full buffer inside the request
+and answered `ServiceUnavailableException` when the role could not write the
+bucket or use the stream's key. `firehose-retry.md.gz` says Firehose keeps
+retrying an Amazon S3 delivery for up to 24 hours, and the `PutRecord`
+documentation that it stores records for 24 hours: a failed delivery
+keeps the buffer, retries at the stream's buffering interval (a second when
+it buffers nothing), survives a restart through the stored retry time, and
+drops each record 24 hours after it arrived. `DeleteDeliveryStream` without
+`AllowForceDelete` refuses a stream still holding records. A delivered object
+is named as `firehose-s3-object-name.md.gz` gives it: the prefix, by default
+the UTC hour, then the stream's name and version, the delivery time to the
+second and a UUID. `PutMetricData` refuses a time stamp more than two weeks
+old or two hours ahead, as its documentation bounds it; a test that streamed
+a 1970 datum through a metric stream publishes a recent one.
+
 ## Audited calls captured through sim/audit
 
 AWS CloudTrail, Cloud Audit Logs and the Azure Activity Log each wrapped the

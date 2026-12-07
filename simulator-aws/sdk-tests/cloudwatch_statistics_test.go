@@ -164,6 +164,10 @@ func TestCloudWatch_MetricDataAndStatisticRefusals(t *testing.T) {
 	require.ErrorAs(t, put(cwtypes.MetricDatum{Values: []float64{1, 2}, Counts: []float64{1}}), &invalid)
 	tooMany := make([]float64, 151)
 	require.ErrorAs(t, put(cwtypes.MetricDatum{Values: tooMany}), &invalid)
+	require.ErrorAs(t, put(cwtypes.MetricDatum{Value: aws.Float64(1), Timestamp: aws.Time(time.Now().Add(-15 * 24 * time.Hour))}), &invalid,
+		"a time stamp over two weeks old")
+	require.ErrorAs(t, put(cwtypes.MetricDatum{Value: aws.Float64(1), Timestamp: aws.Time(time.Now().Add(3 * time.Hour))}), &invalid,
+		"a time stamp over two hours ahead")
 
 	list, err := client.ListMetrics(ctx, &cloudwatch.ListMetricsInput{Namespace: aws.String(ns)})
 	require.NoError(t, err)

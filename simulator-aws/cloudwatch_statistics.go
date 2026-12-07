@@ -249,6 +249,13 @@ type cwPutError struct {
 
 // cwIngestMetricData validates every datum before storing any, because a
 // validation error in the metric data fails the whole request.
+// PutMetricData takes "time stamps that are as much as two weeks before the
+// current date, and as much as 2 hours after" (cloudwatch.smithy.json.gz).
+const (
+	cwPutMetricMaxAge  = 14 * 24 * time.Hour
+	cwPutMetricMaxLead = 2 * time.Hour
+)
+
 func cwIngestMetricData(namespace string, items []cwMetricInput) *cwPutError {
 	if namespace == "" {
 		return &cwPutError{"MissingParameter", "The parameter Namespace is required."}
@@ -266,6 +273,12 @@ func cwIngestMetricData(namespace string, items []cwMetricInput) *cwPutError {
 		ts := it.Timestamp
 		if ts.IsZero() {
 			ts = now
+		}
+		switch {
+		case ts.Before(now.Add(-cwPutMetricMaxAge)):
+			return &cwPutError{"InvalidParameterValue", fmt.Sprintf("The parameter %s.Timestamp must specify a time no more than two weeks in the past.", field)}
+		case ts.After(now.Add(cwPutMetricMaxLead)):
+			return &cwPutError{"InvalidParameterValue", fmt.Sprintf("The parameter %s.Timestamp must specify a time no more than two hours in the future.", field)}
 		}
 		switch {
 		case it.StorageResolution == nil || *it.StorageResolution == 60:

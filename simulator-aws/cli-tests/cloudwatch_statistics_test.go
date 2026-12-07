@@ -86,4 +86,8 @@ func TestCloudWatchCLI_StorageResolution(t *testing.T) {
 	out := runCLIExpectError(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns, "--metric-name", "Refused",
 		"--value", "1", "--storage-resolution", "30"))
 	require.Contains(t, out, "InvalidParameterValue")
+
+	out = runCLIExpectError(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns, "--metric-name", "Refused",
+		"--value", "1", "--timestamp", time.Now().UTC().Add(-15*24*time.Hour).Format(time.RFC3339)))
+	require.Contains(t, out, "InvalidParameterValue", "a time stamp over two weeks old")
 }
