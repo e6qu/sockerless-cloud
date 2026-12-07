@@ -252,7 +252,9 @@ Shared mechanisms, one package each:
   for its recovery period: tables restore to a time in the window, export
   full or incrementally to Amazon S3 in DynamoDB JSON or Amazon Ion, and
   import from Amazon S3 in DynamoDB JSON, Amazon Ion or CSV, each job running
-  the caller's own Amazon S3 calls.
+  the caller's own Amazon S3 calls. Amazon S3 encrypts every write as its
+  request, the bucket's default encryption or SSE-S3 says, and wraps SSE-KMS
+  data keys through AWS KMS as the caller.
 - **Google Cloud**: every method spelling across the 35 vendored Discovery
   documents, Cloud Tasks, Cloud Scheduler and Cloud Quotas among them, reaches a route that
   serves it or answers a declared 501; the gRPC door, Cloud Tasks

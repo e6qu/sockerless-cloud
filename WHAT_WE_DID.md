@@ -5,6 +5,22 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 encrypts every write
+
+PutObject had ignored its encryption headers, and an object reported
+encryption only after UpdateObjectEncryption. Every write now takes the
+encryption its x-amz-server-side-encryption headers ask for, else the
+bucket's PutBucketEncryption rule, else SSE-S3, as the default-encryption
+page orders them. SSE-KMS and DSSE-KMS call AWS KMS GenerateDataKey as the
+caller, signed with the caller's credential and carrying `kms:ViaService`
+s3.<region>.amazonaws.com, under the encryption context `aws:s3:arn` (the
+object's ARN, or the bucket's under an S3 Bucket Key) and the AWS managed key
+aws/s3 when no key is named; GetObject and UploadPart call Decrypt the same
+way, so a caller needs `kms:GenerateDataKey` to write and `kms:Decrypt` to
+read, as the SSE-KMS page says. SSE-C stays blocked, with 403, until a
+bucket's rule sets BlockedEncryptionTypes to NONE. CreateMultipartUpload had
+also dropped its user metadata; the completed object carries it.
+
 ## AWS CodeBuild uploads build artifacts to Amazon S3
 
 A build had reported its `artifacts` settings and uploaded nothing. A

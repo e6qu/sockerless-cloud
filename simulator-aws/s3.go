@@ -69,11 +69,15 @@ type S3Object struct {
 	RestoreRequested  bool
 	RestoreInProgress bool
 	RestoreExpiryDate string
-	// SSEAlgorithm and SSEKMSKeyID hold the encryption UpdateObjectEncryption set,
-	// surfaced as the x-amz-server-side-encryption[-aws-kms-key-id] headers; empty
-	// means none recorded.
-	SSEAlgorithm string
-	SSEKMSKeyID  string
+	// SSEAlgorithm and SSEKMSKeyID hold the encryption the write or
+	// UpdateObjectEncryption gave the object; empty for an object written
+	// before the simulator recorded it.
+	SSEAlgorithm        string
+	SSEKMSKeyID         string
+	SSEBucketKeyEnabled bool              `json:",omitempty"`
+	SSEContext          map[string]string `json:",omitempty"`
+	// SSEDataKey is the object's data key as AWS KMS wrapped it.
+	SSEDataKey []byte `json:",omitempty"`
 	// StorageClass is the class the object was written in; a row without one was written STANDARD.
 	StorageClass string `json:",omitempty"`
 	// VersionID is the version id S3 assigned the object, empty for the null
@@ -143,7 +147,8 @@ func s3ObjectKey(bucket, key string) string {
 // behalf of another AWS service (Amazon Data Firehose, AWS Private CA audit
 // reports and CRLs), with PutObject's representation and notifications.
 func s3PutServiceObject(bucket, key string, body []byte, contentType string, metadata map[string]string) (S3Object, error) {
-	return s3PutObjectIf(bucket, key, bytes.NewReader(body), contentType, metadata, "STANDARD", s3ObjectLock{}, nil, nil)
+	return s3PutObjectIf(bucket, key, bytes.NewReader(body), contentType, metadata, "STANDARD", s3ObjectLock{}, nil, nil,
+		s3SSE{Algorithm: s3SSES3Algorithm})
 }
 
 // s3EnsureServiceBucket creates, on first use, the bucket a service keeps the
@@ -250,7 +255,7 @@ func s3WriteCondition(h http.Header) func(existing S3Object, exists bool) bool {
 // errS3PreconditionFailed.
 func s3PutObjectIf(bucket, key string, body io.Reader, contentType string, metadata map[string]string,
 	storageClass string, lock s3ObjectLock, condition func(existing S3Object, exists bool) bool,
-	checksum *s3ObjectChecksum,
+	checksum *s3ObjectChecksum, sse s3SSE,
 ) (S3Object, error) {
 	if _, ok := s3Buckets_.Get(bucket); !ok {
 		return S3Object{}, fmt.Errorf("bucket %q: %w", bucket, errS3NoSuchBucket)
@@ -281,6 +286,7 @@ func s3PutObjectIf(bucket, key string, body io.Reader, contentType string, metad
 		StorageClass: storageClass,
 	}
 	lock.apply(&stored)
+	sse.apply(&stored)
 	if checksum != nil {
 		stored.Checksum = *checksum
 	}
@@ -1194,16 +1200,14 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 	}
 	contentType := r.Header.Get("Content-Type")
 
-	metadata := make(map[string]string)
-	for k, v := range r.Header {
-		lower := strings.ToLower(k)
-		if strings.HasPrefix(lower, "x-amz-meta-") && len(v) > 0 {
-			metaKey := strings.TrimPrefix(lower, "x-amz-meta-")
-			metadata[metaKey] = v[0]
-		}
-	}
+	metadata := s3RequestMetadata(r.Header)
 
-	obj, err := s3PutObjectIf(bucket, key, bodyReader, contentType, metadata, storageClass, lock, condition, &bodyReader.Result)
+	sse, refusal := s3RequestedEncryption(r, bucket, key)
+	if refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
+	obj, err := s3PutObjectIf(bucket, key, bodyReader, contentType, metadata, storageClass, lock, condition, &bodyReader.Result, sse)
 	if s3UploadBodyRefused(w, r, key, err) {
 		return
 	}
@@ -1231,7 +1235,23 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("ETag", obj.ETag)
 	s3SetVersionHeader(w, bucket, obj.VersionID)
+	s3SetObjectEncryptionHeaders(w, obj)
+	if sse.RequestContext != "" {
+		w.Header().Set(s3SSEContextHeader, sse.RequestContext)
+	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// s3RequestMetadata reads a write's x-amz-meta-* headers; S3 stores the keys
+// in lowercase.
+func s3RequestMetadata(h http.Header) map[string]string {
+	metadata := map[string]string{}
+	for name, values := range h {
+		if lower := strings.ToLower(name); strings.HasPrefix(lower, "x-amz-meta-") && len(values) > 0 {
+			metadata[strings.TrimPrefix(lower, "x-amz-meta-")] = values[0]
+		}
+	}
+	return metadata
 }
 
 // s3RequestObjectTagging parses the x-amz-tagging header: URL-encoded
@@ -1264,12 +1284,24 @@ func handleS3GetObject(w http.ResponseWriter, r *http.Request) {
 		s3InvalidObjectState(w, r, key, version.Object)
 		return
 	}
+	if refusal := s3RefuseReadEncryptionHeaders(r, version.Object); refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
+	if refusal := s3OpenDataKey(r, s3ObjectSSE(version.Object)); refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
 	s3ServeObject(w, r, version.Object, key)
 }
 
 func handleS3HeadObject(w http.ResponseWriter, r *http.Request) {
 	version, ok := s3AddressedVersion(w, r)
 	if !ok {
+		return
+	}
+	if refusal := s3RefuseReadEncryptionHeaders(r, version.Object); refusal != nil {
+		refusal.write(w, r, sim.PathParam(r, "key"))
 		return
 	}
 	s3ServeObject(w, r, version.Object, sim.PathParam(r, "key"))
@@ -1331,19 +1363,6 @@ func s3ServeObject(w http.ResponseWriter, r *http.Request, obj S3Object, key str
 		}
 	}
 	blobstore.ServeWhole(w, r, body, obj.Size)
-}
-
-// s3SetObjectEncryptionHeaders emits the x-amz-server-side-encryption
-// response headers for an object whose SSE was set by
-// UpdateObjectEncryption.
-func s3SetObjectEncryptionHeaders(w http.ResponseWriter, obj S3Object) {
-	if obj.SSEAlgorithm == "" {
-		return
-	}
-	w.Header().Set("x-amz-server-side-encryption", obj.SSEAlgorithm)
-	if obj.SSEKMSKeyID != "" {
-		w.Header().Set("x-amz-server-side-encryption-aws-kms-key-id", obj.SSEKMSKeyID)
-	}
 }
 
 func handleS3DeleteObject(w http.ResponseWriter, r *http.Request) {

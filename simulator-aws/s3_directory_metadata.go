@@ -544,12 +544,20 @@ func handleS3UpdateObjectEncryption(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var algorithm, kmsKeyID string
+	var sse s3SSE
 	switch {
 	case doc.SSEKMS != nil:
-		algorithm, kmsKeyID = "aws:kms", doc.SSEKMS.KMSKeyArn
+		sse = s3SSE{Algorithm: s3SSEKMSAlgorithm, KMSKeyID: doc.SSEKMS.KMSKeyArn}
+		if doc.SSEKMS.BucketKeyEnabled != nil {
+			sse.BucketKeyEnabled = *doc.SSEKMS.BucketKeyEnabled
+		}
+		var refusal *s3SSERefusal
+		if sse, refusal = s3SealKMS(r, bucket, key, sse); refusal != nil {
+			refusal.write(w, r, key)
+			return
+		}
 	case doc.SSES3 != nil:
-		algorithm = "AES256"
+		sse = s3SSE{Algorithm: s3SSES3Algorithm}
 	default:
 		S3ErrorXML(w, "InvalidRequest",
 			"The ObjectEncryption body must specify SSE-KMS or SSE-S3.",
@@ -557,7 +565,7 @@ func handleS3UpdateObjectEncryption(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s3Objects.Update(storeKey, func(current *S3Object) {
-		current.SSEAlgorithm, current.SSEKMSKeyID = algorithm, kmsKeyID
+		sse.apply(current)
 		obj = *current
 	}) {
 		S3ErrorXML(w, "NoSuchKey", "The specified key does not exist.",
@@ -565,9 +573,6 @@ func handleS3UpdateObjectEncryption(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("x-amz-server-side-encryption", obj.SSEAlgorithm)
-	if obj.SSEKMSKeyID != "" {
-		w.Header().Set("x-amz-server-side-encryption-aws-kms-key-id", obj.SSEKMSKeyID)
-	}
+	s3SetObjectEncryptionHeaders(w, obj)
 	w.WriteHeader(http.StatusOK)
 }

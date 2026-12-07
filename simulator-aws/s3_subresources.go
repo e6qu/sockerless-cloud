@@ -37,6 +37,10 @@ type S3MultipartUpload struct {
 	// for the parts and the completed object.
 	ChecksumAlgorithm string `json:",omitempty"`
 	ChecksumType      string `json:",omitempty"`
+	// Metadata and SSE are the user metadata and encryption
+	// CreateMultipartUpload gave the object the upload completes.
+	Metadata map[string]string `json:",omitempty"`
+	SSE      s3SSE             `json:",omitzero"`
 }
 
 type s3MultipartPart struct {
@@ -232,6 +236,11 @@ func handleS3InitiateMultipart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	sse, refusal := s3RequestedEncryption(r, bucket, key)
+	if refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
 	uploadID := sim.NewUUID()
 	contentType := r.Header.Get("Content-Type")
 	s3MultipartUploads.Put(uploadID, S3MultipartUpload{
@@ -243,6 +252,8 @@ func handleS3InitiateMultipart(w http.ResponseWriter, r *http.Request) {
 		Lock:         lock,
 		Initiated:    time.Now().UTC(),
 		Parts:        map[int]s3MultipartPart{},
+		Metadata:     s3RequestMetadata(r.Header),
+		SSE:          sse,
 
 		ChecksumAlgorithm: strings.ToUpper(r.Header.Get("x-amz-checksum-algorithm")),
 		ChecksumType:      strings.ToUpper(r.Header.Get("x-amz-checksum-type")),
@@ -258,6 +269,10 @@ func handleS3InitiateMultipart(w http.ResponseWriter, r *http.Request) {
 		Bucket:   bucket,
 		Key:      key,
 		UploadID: uploadID,
+	}
+	s3SetSSEHeaders(w, sse)
+	if sse.RequestContext != "" {
+		w.Header().Set(s3SSEContextHeader, sse.RequestContext)
 	}
 	WriteXML(w, http.StatusOK, result)
 }
@@ -287,6 +302,13 @@ func handleS3UploadPart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// An upload to an SSE-KMS object decrypts the upload's data key, so a part
+	// needs kms:Decrypt as well as the kms:GenerateDataKey
+	// CreateMultipartUpload needed.
+	if refusal := s3OpenDataKey(r, mp.SSE); refusal != nil {
+		refusal.write(w, r, mp.Key)
+		return
+	}
 	defer r.Body.Close()
 	bodyReader, err := s3UploadBody(r)
 	if s3UploadBodyRefused(w, r, "", err) {
@@ -327,6 +349,7 @@ func handleS3UploadPart(w http.ResponseWriter, r *http.Request) {
 	if mp.ChecksumAlgorithm != "" {
 		w.Header().Set("x-amz-checksum-"+strings.ToLower(mp.ChecksumAlgorithm), bodyReader.Result.Value)
 	}
+	s3SetSSEHeaders(w, mp.SSE)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -422,10 +445,12 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 		Key:          storeKey,
 		ETag:         finalETag,
 		ContentType:  mp.ContentType,
+		Metadata:     mp.Metadata,
 		LastModified: time.Now().UTC(),
 		StorageClass: mp.StorageClass,
 	}
 	mp.Lock.apply(&assembledObject)
+	mp.SSE.apply(&assembledObject)
 	checksum, err := s3MultipartChecksum(mp, req.Parts, assembled)
 	if err != nil {
 		S3ErrorXML(w, "InternalError", err.Error(), bucket, sim.RequestID(r.Context()), http.StatusInternalServerError)
@@ -459,6 +484,7 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 		ETag:     finalETag,
 	}
 	s3SetVersionHeader(w, bucket, completed.VersionID)
+	s3SetObjectEncryptionHeaders(w, completed)
 	WriteXML(w, http.StatusOK, result)
 }
 
@@ -793,6 +819,16 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if refusal := s3OpenDataKey(r, s3ObjectSSE(src)); refusal != nil {
+		refusal.write(w, r, srcKey)
+		return
+	}
+	sse, refusal := s3RequestedEncryption(r, dstBucket, dstKey)
+	if refusal != nil {
+		refusal.write(w, r, dstKey)
+		return
+	}
+
 	src, copied, digests, err := s3CopyContents(src)
 	if err != nil {
 		S3ErrorXML(w, "InternalError", err.Error(), srcBucket, sim.RequestID(r.Context()), http.StatusInternalServerError)
@@ -802,12 +838,7 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 	// metadata and content type over; REPLACE takes both from this request.
 	contentType, metadata := src.ContentType, maps.Clone(src.Metadata)
 	if strings.EqualFold(r.Header.Get("x-amz-metadata-directive"), "REPLACE") {
-		contentType, metadata = r.Header.Get("Content-Type"), map[string]string{}
-		for name, values := range r.Header {
-			if lower := strings.ToLower(name); strings.HasPrefix(lower, "x-amz-meta-") && len(values) > 0 {
-				metadata[strings.TrimPrefix(lower, "x-amz-meta-")] = values[0]
-			}
-		}
+		contentType, metadata = r.Header.Get("Content-Type"), s3RequestMetadata(r.Header)
 	}
 	now := time.Now().UTC()
 	dstKeyStore := s3ObjectKey(dstBucket, dstKey)
@@ -820,6 +851,7 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		StorageClass: storageClass,
 	}
 	lock.apply(&copyObject)
+	sse.apply(&copyObject)
 	release := s3ObjectWriters.Lock(dstKeyStore)
 	stored, err := s3StoreObject(copyObject, copied, digests)
 	release()
@@ -839,6 +871,10 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 	}
 	s3SetCopySourceVersionHeader(w, r, srcBucket, src)
 	s3SetVersionHeader(w, dstBucket, stored.VersionID)
+	s3SetObjectEncryptionHeaders(w, stored)
+	if sse.RequestContext != "" {
+		w.Header().Set(s3SSEContextHeader, sse.RequestContext)
+	}
 	WriteXML(w, http.StatusOK, result)
 }
 
