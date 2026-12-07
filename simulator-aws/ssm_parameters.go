@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -121,6 +122,7 @@ func ssmParameterExists(resourceID string) bool {
 func registerSSMParameterStore(r *AWSRouter, srv *sim.Server) {
 	ssmParams = sim.MakeStore[SSMParameter](srv.DB(), "ssm_parameters")
 	ssmResourceTags = sim.MakeStore[[]SSMTag](srv.DB(), "ssm_resource_tags")
+	ssmParamVersions = sim.MakeStore[[]SSMParameterVersionRow](srv.DB(), "ssm_param_versions")
 
 	r.Register("AmazonSSM.PutParameter", handleSSMPutParameter)
 	r.Register("AmazonSSM.GetParameter", handleSSMGetParameter)
@@ -132,6 +134,9 @@ func registerSSMParameterStore(r *AWSRouter, srv *sim.Server) {
 	r.Register("AmazonSSM.AddTagsToResource", handleSSMAddTagsToResource)
 	r.Register("AmazonSSM.RemoveTagsFromResource", handleSSMRemoveTagsFromResource)
 	r.Register("AmazonSSM.ListTagsForResource", handleSSMListTagsForResource)
+	r.Register("AmazonSSM.GetParameterHistory", handleSSMGetParameterHistory)
+	r.Register("AmazonSSM.LabelParameterVersion", handleSSMLabelParameterVersion)
+	r.Register("AmazonSSM.UnlabelParameterVersion", handleSSMUnlabelParameterVersion)
 }
 
 // handleSSMAddTagsToResource merges tags onto a resource; a repeated key replaces
@@ -273,24 +278,12 @@ func handleSSMPutParameter(w http.ResponseWriter, r *http.Request) {
 	if req.DataType == "" {
 		req.DataType = "text"
 	}
-	existing, exists := ssmParams.Get(req.Name)
-	if exists && !req.Overwrite {
-		AWSErrorf(w, "ParameterAlreadyExists", http.StatusBadRequest,
-			"The parameter already exists. To overwrite this value, set the overwrite option in the request to true.")
-		return
-	}
-
-	now := float64(time.Now().Unix())
-	version := int64(1)
-	if exists {
-		version = existing.Version + 1
-	}
 	param := SSMParameter{
 		Name:             req.Name,
 		Type:             req.Type,
 		Value:            req.Value,
-		Version:          version,
-		LastModifiedDate: now,
+		Version:          1,
+		LastModifiedDate: float64(time.Now().Unix()),
 		ARN:              ssmParamArn(req.Name),
 		DataType:         req.DataType,
 		Description:      req.Description,
@@ -298,12 +291,14 @@ func handleSSMPutParameter(w http.ResponseWriter, r *http.Request) {
 		KeyId:            req.KeyId,
 		AllowedPattern:   req.AllowedPattern,
 	}
-	ssmParams.Put(req.Name, param)
-	ssmRecordParameterVersion(param)
+	if code, message := ssmWriteParameterVersion(&param, req.Overwrite); code != "" {
+		AWSError(w, code, message, http.StatusBadRequest)
+		return
+	}
 	ssmTagOnCreate("Parameter", req.Name, req.Tags)
 
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"Version": version,
+		"Version": param.Version,
 		"Tier":    req.Tier,
 	})
 }
@@ -344,14 +339,13 @@ func handleSSMGetParameter(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	param, ok := ssmParams.Get(req.Name)
-	if !ok {
-		AWSErrorf(w, "ParameterNotFound", http.StatusBadRequest,
-			"Parameter %s not found.", req.Name)
+	param, selector, code, message := ssmSelectParameter(req.Name)
+	if code != "" {
+		AWSError(w, code, message, http.StatusBadRequest)
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"Parameter": ssmParameterWire(param),
+		"Parameter": ssmSelectedWire(param, selector),
 	})
 }
 
@@ -364,23 +358,27 @@ func handleSSMGetParameters(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	var found []SSMParameter
-	var invalid []string
+	type selected struct {
+		param    SSMParameter
+		selector string
+	}
+	var found []selected
+	invalid := []string{}
 	for _, n := range req.Names {
-		if p, ok := ssmParams.Get(n); ok {
-			found = append(found, p)
+		if p, selector, code, _ := ssmSelectParameter(n); code == "" {
+			found = append(found, selected{p, selector})
 		} else {
 			invalid = append(invalid, n)
 		}
 	}
-	if found == nil {
-		found = []SSMParameter{}
-	}
-	if invalid == nil {
-		invalid = []string{}
+	// The GetParameters reference lists the results in alphabetical order.
+	slices.SortStableFunc(found, func(a, b selected) int { return strings.Compare(a.param.Name, b.param.Name) })
+	out := make([]map[string]any, 0, len(found))
+	for _, f := range found {
+		out = append(out, ssmSelectedWire(f.param, f.selector))
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"Parameters":        ssmParametersWire(found),
+		"Parameters":        out,
 		"InvalidParameters": invalid,
 	})
 }
@@ -398,23 +396,27 @@ func handleSSMGetParametersByPath(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
 		return
 	}
+	if code, message := ssmPathFilterRefusal(req.ParameterFilters); code != "" {
+		AWSError(w, code, message, http.StatusBadRequest)
+		return
+	}
 	prefix := ensureLeadingSlash(req.Path)
 	if !strings.HasSuffix(prefix, "/") {
 		prefix += "/"
 	}
-	all := ssmParams.Filter(func(p SSMParameter) bool {
+	inPath := ssmParams.Filter(func(p SSMParameter) bool {
 		paramName := ensureLeadingSlash(p.Name)
 		if !strings.HasPrefix(paramName, prefix) {
 			return false
 		}
-		if !req.Recursive {
-			rest := paramName[len(prefix):]
-			if strings.Contains(rest, "/") {
-				return false
-			}
-		}
-		return ssmMatchesParameterFilters(p, req.ParameterFilters)
+		return req.Recursive || !strings.Contains(paramName[len(prefix):], "/")
 	})
+	var all []SSMParameter
+	for _, p := range inPath {
+		if view, ok := ssmFilterByPath(p, req.ParameterFilters); ok {
+			all = append(all, view)
+		}
+	}
 	page, next, pageOK := awsKeyPage(w, ssmBadToken, all, func(it SSMParameter) string { return it.Name }, req.NextToken, req.MaxResults, 10)
 	if !pageOK {
 		return
@@ -432,42 +434,68 @@ type ssmParameterFilter struct {
 	Values []string `json:"Values"`
 }
 
-// ssmMatchesParameterFilters applies the Type, Tier, DataType and Name
-// ParameterFilters with the Equals (default) or BeginsWith option; an empty set
-// matches everything.
-func ssmMatchesParameterFilters(p SSMParameter, filters []ssmParameterFilter) bool {
+// ssmPathFilterRefusal holds GetParametersByPath to the filters its reference
+// admits: Type and KeyId with Equals or BeginsWith, and Label with Equals.
+func ssmPathFilterRefusal(filters []ssmParameterFilter) (string, string) {
+	for _, f := range filters {
+		switch f.Key {
+		case "Type", "KeyId":
+			if f.Option != "" && f.Option != "Equals" && f.Option != "BeginsWith" {
+				return "InvalidFilterOption", ssmInvalidFilterOptionMessage
+			}
+		case "Label":
+			if f.Option != "" && f.Option != "Equals" {
+				return "InvalidFilterOption", ssmInvalidFilterOptionMessage
+			}
+		default:
+			return "InvalidFilterKey", "The specified key isn't valid."
+		}
+	}
+	return "", ""
+}
+
+const ssmInvalidFilterOptionMessage = "The specified filter option isn't valid. Valid options are Equals and BeginsWith. For Path filter, valid options are Recursive and OneLevel."
+
+// ssmFilterByPath applies GetParametersByPath's filters to p. A Label filter
+// selects the version that label names, so the result carries that version.
+func ssmFilterByPath(p SSMParameter, filters []ssmParameterFilter) (SSMParameter, bool) {
+	view, selected := p, int64(0)
+	for _, f := range filters {
+		if f.Key != "Label" {
+			continue
+		}
+		rows, _ := ssmParamVersions.Get(p.Name)
+		i := slices.IndexFunc(rows, func(row SSMParameterVersionRow) bool {
+			return slices.ContainsFunc(f.Values, func(label string) bool { return slices.Contains(row.Labels, label) })
+		})
+		if i < 0 {
+			return p, false
+		}
+		if selected != 0 && rows[i].Version != selected {
+			return p, false
+		}
+		selected, view = rows[i].Version, rows[i].parameter(p)
+	}
 	for _, f := range filters {
 		var field string
 		switch f.Key {
 		case "Type":
-			field = p.Type
-		case "Tier":
-			field = p.Tier
-		case "DataType":
-			field = p.DataType
-		case "Name":
-			field = ensureLeadingSlash(p.Name)
+			field = view.Type
+		case "KeyId":
+			field = view.KeyId
 		default:
-			// The simulator does not evaluate other keys (Label, tag:<key>) and lets them match.
 			continue
 		}
-		matched := false
-		for _, v := range f.Values {
+		if !slices.ContainsFunc(f.Values, func(v string) bool {
 			if f.Option == "BeginsWith" {
-				if strings.HasPrefix(field, v) {
-					matched = true
-					break
-				}
-			} else if field == v {
-				matched = true
-				break
+				return strings.HasPrefix(field, v)
 			}
-		}
-		if !matched {
-			return false
+			return field == v
+		}) {
+			return p, false
 		}
 	}
-	return true
+	return view, true
 }
 
 func handleSSMDescribeParameters(w http.ResponseWriter, r *http.Request) {
@@ -520,7 +548,7 @@ func handleSSMDeleteParameter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ssmParams.Delete(req.Name)
-	ssmParamVersions.Delete(ensureLeadingSlash(req.Name))
+	ssmParamVersions.Delete(req.Name)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -536,7 +564,7 @@ func handleSSMDeleteParameters(w http.ResponseWriter, r *http.Request) {
 	for _, n := range req.Names {
 		if _, ok := ssmParams.Get(n); ok {
 			ssmParams.Delete(n)
-			ssmParamVersions.Delete(ensureLeadingSlash(n))
+			ssmParamVersions.Delete(n)
 			deleted = append(deleted, n)
 		} else {
 			invalid = append(invalid, n)

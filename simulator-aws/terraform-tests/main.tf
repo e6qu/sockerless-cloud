@@ -1754,6 +1754,10 @@ resource "aws_ssm_parameter" "tf_param" {
   value = "tf-test-config-value"
 }
 
+data "aws_ssm_parameter" "tf_param_v1" {
+  name = "${aws_ssm_parameter.tf_param.name}:${aws_ssm_parameter.tf_param.version}"
+}
+
 output "cloudfront_arn" {
   value = aws_cloudfront_distribution.tf_dist.arn
 }
@@ -2034,6 +2038,12 @@ output "secretsmanager_pending_version_stages" {
 }
 output "ssm_parameter_arn" {
   value = aws_ssm_parameter.tf_param.arn
+}
+output "ssm_parameter_selected_value" {
+  value = data.aws_ssm_parameter.tf_param_v1.insecure_value
+}
+output "ssm_parameter_selected_version" {
+  value = data.aws_ssm_parameter.tf_param_v1.version
 }
 output "s3_bucket_versioning_status" {
   value = aws_s3_bucket_versioning.tf_bucket_versioning.versioning_configuration[0].status

@@ -163,4 +163,5 @@ func TestCloudBuild_CreateBuildRefusesAnInvalidBuild(t *testing.T) {
 	})
 	require.NoError(t, err, "ALLOW_LOOSE takes an unread substitution and expands a missing one to nothing")
 	assert.Equal(t, cloudbuildpb.Build_SUCCESS, loose.GetStatus())
+	assert.Equal(t, cloudbuildpb.BuildOptions_ALLOW_LOOSE, loose.GetOptions().GetSubstitutionOption())
 }

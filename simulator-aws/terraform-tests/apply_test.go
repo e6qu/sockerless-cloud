@@ -458,6 +458,9 @@ func TestStackProductionShape(t *testing.T) {
 	ssmARN := outputs.must(t, "ssm_parameter_arn")
 	require.Contains(t, ssmARN, ":parameter/tf-test/runner/config",
 		"SSM Parameter ARN must include :parameter<leading-slash><name>; got %s", ssmARN)
+	require.Equal(t, "tf-test-config-value", outputs.must(t, "ssm_parameter_selected_value"),
+		"GetParameter must read the version a name:version selector names")
+	require.Equal(t, "1", fmt.Sprint(outputs["ssm_parameter_selected_version"].Value))
 
 	// The provider reads each bucket subresource back after setting it; a
 	// missing or misshapen subresource leaves its output empty or wrong.

@@ -239,9 +239,10 @@ unifies; this pull request carries those it lands, and the rest stay planned.
     Secrets Manager runs on it: the `ClientRequestToken` names the version
     and makes a retry idempotent, `VersionStages` stage a version without
     moving `AWSCURRENT`, `AWSPREVIOUS` follows `AWSCURRENT`, and 100 versions
-    are kept beside every one younger than a day. Systems Manager parameter
-    labels, Secret Manager aliases and Key Vault secret versions keep their
-    own handling (BUG-4045). `RotateSecret` runs the Lambda rotation
+    are kept beside every one younger than a day. Systems Manager
+    Parameter Store runs on it: 100 versions, ten labels a version, and
+    `name:version` and `name:label` selectors. Secret Manager aliases and Key
+    Vault secret versions keep their own handling (BUG-4045). `RotateSecret` runs the Lambda rotation
     function's four steps over a version it stages `AWSPENDING`.
 13. **Glob matcher** — *landed* as `sim.Wildcard` (low–medium, trivial).
     The wildcard matchers of Elastic Load Balancing rules, the IAM policy

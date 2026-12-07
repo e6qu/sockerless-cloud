@@ -41,7 +41,7 @@ type Build struct {
 	AvailableSecrets *AvailableSecrets `json:"availableSecrets,omitempty"`
 	Secrets          []*BuildSecret    `json:"secrets,omitempty"`
 	Substitutions    map[string]string `json:"substitutions,omitempty"`
-	Options          map[string]any    `json:"options,omitempty"`
+	Options          cbBuildOptions    `json:"options,omitempty"`
 	Approval         *BuildApproval    `json:"approval,omitempty"`
 	BuildTriggerID   string            `json:"buildTriggerId,omitempty"`
 	Timeout          string            `json:"timeout,omitempty"`

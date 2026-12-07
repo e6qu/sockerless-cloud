@@ -131,10 +131,7 @@ func cbNewSubstituter(b Build) (*cbSubstituter, error) {
 		}
 	}
 	loose := cbTriggered(b)
-	// The Go client's REST transport sends the enum's number, ALLOW_LOOSE = 1;
-	// gcloud sends its name.
-	switch v, _ := cbOption(b, "substitutionOption"); v {
-	case "ALLOW_LOOSE", float64(1):
+	if v, _ := cbOption(b, "substitutionOption"); v == "ALLOW_LOOSE" {
 		loose = true
 	}
 	return &cbSubstituter{values: values, loose: loose, used: map[string]bool{}}, nil

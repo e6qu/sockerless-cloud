@@ -2251,6 +2251,28 @@ version the rotation then removes. `AutomaticallyAfterDays` schedules the
 next rotation on `sim/deadline`, counted from the last. It had re-stored the
 current value as a new `AWSCURRENT` version and invoked no function.
 
+AWS Systems Manager Parameter Store keeps a parameter's versions and labels
+on `sim/secretver` too. `GetParameter` and `GetParameters` read a version by a
+`name:version` or `name:label` selector and answer it with the `Selector`
+they read it by, and `GetParametersByPath` with a `Label` filter returns the
+version that label names. A label holds the reference's character set and
+cannot begin with a number, `aws` or `ssm`; a version holds at most ten, and
+a request that would pass ten attaches none. A parameter keeps its newest
+100 versions, and `PutParameter` refuses a new one with
+`ParameterMaxVersionLimitExceeded` while a label holds the oldest. The new
+version, the retention and the parameter's write happen under one lock on
+the parameter's versions, so two writes cannot number the same version. It
+had kept every version, read no selector, let unknown filter keys match and
+checked only a label's length and first character.
+
+A Go client's REST transport sends a proto enum as its number, and the cloud
+answers the name to it as to gcloud. Cloud Build's `BuildOptions` decode
+every enum to its name as they are read, so the build reads back
+`substitutionOption: ALLOW_LOOSE` whichever form arrived; it had echoed the
+number. A data-plane path documented to take a digest takes a digest in the
+tests too: the ACR Tasks run test reads the pushed tag with
+`GetTagProperties`, not `GetManifestProperties`.
+
 Simulator code waits on the event a wait stands for: a workload's exit, the
 engine's removal of a container (`ContainerWait` with the `removed`
 condition, which `sim.WaitContainerRemoved` and `sim.RemoveVolumeSettled`

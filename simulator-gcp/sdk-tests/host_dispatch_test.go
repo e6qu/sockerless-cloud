@@ -41,7 +41,7 @@ func TestNoOsExecOfWorkloads(t *testing.T) {
 			why:  "probes the docker CLI's buildx driver; runs no workload",
 		},
 		{
-			file: filepath.Join("simulator-gcp", "cloudbuild.go"),
+			file: filepath.Join("simulator-gcp", "cloudbuild_run.go"),
 			call: `exec.LookPath("docker")`,
 			why:  "reports whether the docker CLI Cloud Build steps need is installed",
 		},
