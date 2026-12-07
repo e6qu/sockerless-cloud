@@ -739,6 +739,7 @@ func registerEC2(r *AWSQueryRouter, srv *sim.Server) {
 	registerEC2LgwCapacity(r, srv)
 	registerEC2AccountMisc(r, srv)
 	registerEC2VolumesMisc(r, srv)
+	registerEC2ClientTokens(r, srv)
 	ec2EnsureDefaultNetworkAcls()
 }
 

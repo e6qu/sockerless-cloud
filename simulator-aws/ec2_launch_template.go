@@ -552,6 +552,13 @@ func handleDescribeLaunchTemplates(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	for _, name := range names {
+		if _, ok := lookupLaunchTemplate("", name); !ok {
+			ec2ErrorXML(w, "InvalidLaunchTemplateName.NotFoundException",
+				"The specified launch template name does not exist.", 400)
+			return
+		}
+	}
 
 	var items strings.Builder
 	for _, lt := range matched {

@@ -5,6 +5,25 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon EC2 client tokens cover every action the idempotency page lists
+
+`ec2-api-idempotency.md.gz` lists the Amazon EC2 actions a client token makes
+idempotent, and the SDKs and the AWS CLI fill the token on each of them, so a
+retry the SDK makes after a lost answer reaches the simulator under the first
+token. `registerEC2ClientTokens` wraps each listed action's handler once every
+EC2 slice has registered: the first successful answer goes on a `sim/idem`
+ledger, a retry with the same parameters writes it again under a new request
+ID, and one with other parameters answers `IdempotentParameterMismatch`. The
+ledger keys a token by action and by any Availability Zone the request names,
+the zonal idempotency the page's `AllocateHosts` example describes. A failed
+answer records nothing, so its retry runs. `RunInstances` keeps its own ledger,
+which replays a reservation's instances as they stand.
+
+The launch template test caught `DescribeLaunchTemplates` answering an empty
+set for a name no template holds; it now answers
+`InvalidLaunchTemplateName.NotFoundException`, as
+`ec2-api-error-codes.md.gz` lists.
+
 ## An Amazon EFS access point holds its client token
 
 Amazon EFS's Smithy model makes `CreateAccessPoint`'s `ClientToken` the same
