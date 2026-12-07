@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strconv"
@@ -124,15 +125,7 @@ func cwEvaluateAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
 	windowStart := now - int64(evalPeriods)*int64(period)
 
 	data, _ := cwMetrics.Get(metricsKey(a.Namespace, a.MetricName, a.Dimensions))
-	buckets := map[int64][]float64{}
-	for _, d := range data {
-		ts := int64(d.Timestamp)
-		if ts < windowStart || ts > now {
-			continue
-		}
-		b := (ts / int64(period)) * int64(period)
-		buckets[b] = append(buckets[b], d.Value)
-	}
+	buckets := cwAlarmPeriods(a, data, windowStart, now+1, int64(period))
 
 	if len(buckets) == 0 {
 		switch a.TreatMissingData {
@@ -157,7 +150,7 @@ func cwEvaluateAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
 			break
 		}
 		evaluated++
-		if cwAlarmBreaches(cwApplyAlarmStat(a, buckets[k]), a.Threshold, a.ComparisonOperator) {
+		if cwAlarmBreaches(buckets[k], a.Threshold, a.ComparisonOperator) {
 			breaching++
 		}
 	}
@@ -167,51 +160,31 @@ func cwEvaluateAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
 	return "OK", "Threshold not crossed"
 }
 
-// ExtendedStatistic (e.g. "p99") wins over Statistic.
-func cwApplyAlarmStat(a CWAlarm, vals []float64) float64 {
-	if a.ExtendedStatistic != "" {
-		if p, ok := cwParsePercentile(a.ExtendedStatistic); ok {
-			return cwPercentile(vals, p)
+// cwAlarmStatistic is the statistic an alarm watches: its ExtendedStatistic
+// when it has one, otherwise its Statistic.
+func cwAlarmStatistic(a CWAlarm) cwStatistic {
+	name := a.ExtendedStatistic
+	if name == "" {
+		name = a.Statistic
+	}
+	stat, ok := cwParseStatistic(name)
+	if !ok {
+		log.Printf("cloudwatch: alarm %s watches %q, which is not a statistic", a.AlarmName, name)
+	}
+	return stat
+}
+
+// cwAlarmPeriods computes the alarm's statistic over each period in [start,
+// end); a period whose statistic has no value is missing data.
+func cwAlarmPeriods(a CWAlarm, data []CWMetricDatum, start, end, period int64) map[int64]float64 {
+	stat := cwAlarmStatistic(a)
+	out := map[int64]float64{}
+	for k, p := range cwPeriods(data, start, end, period) {
+		if v, ok := stat.of(p); ok {
+			out[k] = v
 		}
 	}
-	stat := a.Statistic
-	if stat == "" {
-		stat = "Average"
-	}
-	return cwApplyStat(stat, vals)
-}
-
-func cwParsePercentile(s string) (float64, bool) {
-	if len(s) < 2 || (s[0] != 'p' && s[0] != 'P') {
-		return 0, false
-	}
-	f, err := strconv.ParseFloat(s[1:], 64)
-	if err != nil {
-		return 0, false
-	}
-	return f, true
-}
-
-// Linear interpolation; p is 0..100.
-func cwPercentile(vals []float64, p float64) float64 {
-	if len(vals) == 0 {
-		return 0
-	}
-	sorted := append([]float64(nil), vals...)
-	sort.Float64s(sorted)
-	switch {
-	case p <= 0:
-		return sorted[0]
-	case p >= 100:
-		return sorted[len(sorted)-1]
-	}
-	rank := (p / 100) * float64(len(sorted)-1)
-	lo := int(rank)
-	frac := rank - float64(lo)
-	if lo+1 < len(sorted) {
-		return sorted[lo] + frac*(sorted[lo+1]-sorted[lo])
-	}
-	return sorted[lo]
+	return out
 }
 
 func cwListAlarms(names []string) []CWAlarm {
@@ -272,7 +245,7 @@ func handleCWJSONPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "MissingParameter", "The parameter ComparisonOperator is required.", http.StatusBadRequest)
 		return
 	}
-	if code, msg, ok := cwValidateMetricAlarm(req.MetricName, req.Period, req.EvaluationPeriods); !ok {
+	if code, msg, ok := cwValidateMetricAlarm(req.MetricName, req.Period, req.EvaluationPeriods, req.Statistic, req.ExtendedStatistic); !ok {
 		AWSError(w, code, msg, http.StatusBadRequest)
 		return
 	}
@@ -479,7 +452,7 @@ func handleCWCBORPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
 		cwWriteCBORError(w, "MissingParameter", "The parameter AlarmName is required.", http.StatusBadRequest)
 		return
 	}
-	if code, msg, ok := cwValidateMetricAlarm(req.MetricName, req.Period, req.EvaluationPeriods); !ok {
+	if code, msg, ok := cwValidateMetricAlarm(req.MetricName, req.Period, req.EvaluationPeriods, req.Statistic, req.ExtendedStatistic); !ok {
 		cwWriteCBORError(w, code, msg, http.StatusBadRequest)
 		return
 	}
@@ -924,12 +897,28 @@ func cwQueryStringList(r *http.Request, prefix string) []string {
 
 // EvaluationPeriods is required (minimum 1), and a single-metric alarm needs
 // Period; a missing value would otherwise parse to 0.
-func cwValidateMetricAlarm(metricName string, period, evalPeriods int32) (code, msg string, ok bool) {
+func cwValidateMetricAlarm(metricName string, period, evalPeriods int32, statistic, extended string) (code, msg string, ok bool) {
 	if evalPeriods < 1 {
 		return "MissingParameter", "The parameter EvaluationPeriods is required.", false
 	}
-	if metricName != "" && period < 1 {
+	if metricName == "" {
+		return "", "", true
+	}
+	if period < 1 {
 		return "MissingParameter", "The parameter Period is required.", false
+	}
+	switch {
+	case statistic != "" && extended != "":
+		return "InvalidParameterCombination", "Statistic and ExtendedStatistic are mutually exclusive; specify one or the other.", false
+	case statistic == "" && extended == "":
+		return "MissingParameter", "Either Statistic or ExtendedStatistic must be specified.", false
+	case statistic != "" && !cwIsBasicStatistic(statistic):
+		return "InvalidParameterValue", fmt.Sprintf("The parameter Statistic contains the value %s, which is not a statistic.", statistic), false
+	}
+	if extended != "" {
+		if stat, ok := cwParseStatistic(extended); !ok || cwIsBasicStatistic(stat.kind) {
+			return "InvalidParameterValue", fmt.Sprintf("The parameter ExtendedStatistic contains the value %s, which is not an extended statistic.", extended), false
+		}
 	}
 	return "", "", true
 }
@@ -946,7 +935,7 @@ func handleCWQueryPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
 	}
 	period, _ := strconv.Atoi(r.FormValue("Period"))
 	evalPeriods, _ := strconv.Atoi(r.FormValue("EvaluationPeriods"))
-	if code, msg, ok := cwValidateMetricAlarm(r.FormValue("MetricName"), int32(period), int32(evalPeriods)); !ok {
+	if code, msg, ok := cwValidateMetricAlarm(r.FormValue("MetricName"), int32(period), int32(evalPeriods), r.FormValue("Statistic"), r.FormValue("ExtendedStatistic")); !ok {
 		cwQueryError(w, code, msg)
 		return
 	}

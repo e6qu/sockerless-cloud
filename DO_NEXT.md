@@ -46,8 +46,9 @@
   tag-set helpers; placement for the sites BUG-3609 names; clearing the 39
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
-- **M3: the next shared library** — metric time series (PLAN M3 10) or audit
-  capture (PLAN M3 11); the AWS Secrets Manager rotation details still open
+- **M3: the next shared library** — audit capture (PLAN M3 11); the
+  CloudWatch metric details BUG-4053 lists and the awsQueryCompatible JSON
+  errors BUG-4054 names; the AWS Secrets Manager rotation details still open
   (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key
   Vault certificate details no page fixes (BUG-4050); Parameter Store's KMS permission
   checks and the refusals no page fixes (BUG-4048); and the client-token

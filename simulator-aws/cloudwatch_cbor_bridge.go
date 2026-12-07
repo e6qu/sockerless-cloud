@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -110,9 +111,14 @@ type awsCBORModel struct {
 	shapes                     map[string]cwCBORShape
 }
 
-// awsCBORWriteError writes a model's error in rpc-v2-cbor.
+// awsCBORWriteError writes a model's error in rpc-v2-cbor. code is an error
+// shape's name or, for an awsQueryCompatible model, its awsQueryError code.
 func awsCBORWriteError(w http.ResponseWriter, model, code, message string, status int) {
-	body := awsErrorBody(model, code, message)
+	shape, queryError := awsQueryCompatibleError(model, code)
+	if queryError != "" {
+		w.Header().Set("X-Amzn-Query-Error", queryError)
+	}
+	body := awsErrorBody(model, shape, message)
 	// A generic Smithy error reads the protocol's message member. Keep the
 	// modeled spelling as well for clients that deserialize a concrete error.
 	body["message"] = message
@@ -125,6 +131,32 @@ func awsCBORWriteError(w http.ResponseWriter, model, code, message string, statu
 	w.Header().Set("Smithy-Protocol", "rpc-v2-cbor")
 	w.WriteHeader(status)
 	_, _ = w.Write(data)
+}
+
+// awsQueryCompatibleError resolves code to the error shape an
+// awsQueryCompatible model declares for it, and that shape's
+// X-Amzn-Query-Error value: the SDKs find the modeled error by the shape in
+// __type and report the query code the header carries. A query code two
+// shapes share resolves to the shape of the same name.
+func awsQueryCompatibleError(model, code string) (shape, queryError string) {
+	shapes := awsQueryErrors[model]
+	if header, ok := shapes[code]; ok {
+		return code, header
+	}
+	for name, header := range shapes {
+		queryCode, _, _ := strings.Cut(header, ";")
+		if queryCode != code {
+			continue
+		}
+		if shape != "" {
+			panic("awsQueryCompatibleError: " + model + " declares query code " + code + " on " + shape + " and " + name + "; name the shape")
+		}
+		shape, queryError = name, header
+	}
+	if shape == "" {
+		return code, ""
+	}
+	return shape, queryError
 }
 
 // awsCBORBridge serves op's rpc-v2-cbor surface from its awsJson handler.

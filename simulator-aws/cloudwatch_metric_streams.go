@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/e6qu/sockerless-cloud/sim/metricstat"
 	"net/http"
 	"sort"
 	"strconv"
@@ -90,6 +91,8 @@ func cwDeliverMetricDatum(datum CWMetricDatum) {
 		for _, dimension := range datum.Dimensions {
 			dimensions[dimension.Name] = dimension.Value
 		}
+		var period metricstat.Period
+		cwAddDatum(&period, datum)
 		unit := datum.Unit
 		if unit == "" {
 			unit = "None"
@@ -103,10 +106,10 @@ func cwDeliverMetricDatum(datum CWMetricDatum) {
 			"dimensions":         dimensions,
 			"timestamp":          int64(datum.Timestamp * 1000),
 			"value": map[string]float64{
-				"count": 1,
-				"sum":   datum.Value,
-				"max":   datum.Value,
-				"min":   datum.Value,
+				"count": period.Count(),
+				"sum":   period.Sum(),
+				"max":   period.Max(),
+				"min":   period.Min(),
 			},
 			"unit": unit,
 		})

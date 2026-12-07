@@ -226,10 +226,14 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    its mask through one `Parse`, which splits, trims and camel-cases each
    path, and `Has` matches a field or a path beneath it. Azure Container
    Apps applies its PATCH bodies through RFC 7396 `mergepatch.Into`.
-10. **Metric time series, aggregation and alarms** (medium). Amazon
-    CloudWatch's aggregation and percentiles beside Azure Monitor metrics; a
-    base for Cloud Monitoring (BUG-3522) and Azure metric alerts, and the
-    autoscalers that read metrics (BUG-3434).
+10. **Metric statistics** — *landed* as `sim/metricstat` (medium). One
+    period's raw values and statistic sets, and every statistic Amazon
+    CloudWatch defines over them: CloudWatch's metric reads, alarms, metric
+    math, Metrics Insights, metric streams and the readers of its metrics
+    (Application Auto Scaling, Service Quotas) aggregate through it, and so
+    do Azure Monitor metrics and the Azure Cosmos DB metrics. A base for
+    Cloud Monitoring (BUG-3522), Azure metric alerts and the autoscalers that
+    read metrics (BUG-3434).
 11. **API audit capture middleware** (medium). AWS CloudTrail and Cloud Audit
     Logs capture; a base for the Azure Activity Log. Narrows BUG-3119.
 12. **Versioned secrets** — *landed* as `sim/secretver` (medium). A secret's

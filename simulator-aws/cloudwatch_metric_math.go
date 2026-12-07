@@ -196,7 +196,7 @@ func cwExpressionError(id string, err error) error {
 }
 
 // cwStatSeries aggregates a stored metric over [start, end) into period
-// buckets with stat, which may be a percentile such as p99.
+// buckets with stat; a period whose statistic has no value has no point.
 func cwStatSeries(ref CWMetricRef, period int32, stat string, start, end int64) cwMetricSeries {
 	if period <= 0 {
 		period = 60
@@ -204,30 +204,22 @@ func cwStatSeries(ref CWMetricRef, period int32, stat string, start, end int64) 
 	metric := ref
 	out := cwMetricSeries{Label: ref.MetricName, Period: period, Points: map[int64]float64{}, Metric: &metric, Stat: stat}
 	data, _ := cwMetrics.Get(metricsKey(ref.Namespace, ref.MetricName, ref.Dimensions))
-	buckets := map[int64][]float64{}
-	p := int64(period)
 	for _, d := range data {
-		ts := int64(d.Timestamp)
-		if ts < start || ts >= end {
-			continue
-		}
-		if out.Unit == "" {
+		if ts := int64(d.Timestamp); ts >= start && ts < end && d.Unit != "" {
 			out.Unit = d.Unit
+			break
 		}
-		b := (ts / p) * p
-		buckets[b] = append(buckets[b], d.Value)
 	}
-	for b, vals := range buckets {
-		out.Points[b] = cwStatValue(stat, vals)
+	statistic, ok := cwParseStatistic(stat)
+	if !ok {
+		return out
+	}
+	for b, p := range cwPeriods(data, start, end, int64(period)) {
+		if v, ok := statistic.of(p); ok {
+			out.Points[b] = v
+		}
 	}
 	return out
-}
-
-func cwStatValue(stat string, vals []float64) float64 {
-	if p, ok := cwParsePercentile(stat); ok {
-		return cwPercentile(vals, p)
-	}
-	return cwApplyStat(stat, vals)
 }
 
 // cwMathOptions carries what differs between callers: an alarm gives a

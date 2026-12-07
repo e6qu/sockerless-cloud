@@ -414,16 +414,15 @@ func awsUsageObserved(m awsUsageMetricRef, perSecond bool, start, end time.Time)
 		if len(series) == 0 || !awsUsageMatches(m, series[0].Namespace, series[0].MetricName, series[0].Dimensions) {
 			continue
 		}
-		buckets := map[int64][]float64{}
-		for _, d := range series {
-			ts := int64(d.Timestamp)
-			if ts < start.Unix() || ts > end.Unix() {
+		stat, ok := cwParseStatistic(m.Statistic)
+		if !ok {
+			continue
+		}
+		for _, p := range cwPeriods(series, start.Unix(), end.Unix()+1, 60) {
+			v, ok := stat.of(p)
+			if !ok {
 				continue
 			}
-			buckets[ts/60] = append(buckets[ts/60], d.Value)
-		}
-		for _, vals := range buckets {
-			v := cwApplyStat(m.Statistic, vals)
 			if perSecond {
 				v /= 60
 			}

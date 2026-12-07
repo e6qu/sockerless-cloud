@@ -420,6 +420,9 @@ func cwValidateAlarmMetrics(metrics []CWMetricDataQuery, thresholdMetricId, op, 
 		if (q.MetricStat == nil) == (q.Expression == "") {
 			return "ValidationError", fmt.Sprintf("Exactly one of MetricStat and Expression must be set for query %s.", q.Id), false
 		}
+		if q.MetricStat != nil && !cwIsStatistic(q.MetricStat.Stat) {
+			return "InvalidParameterValue", fmt.Sprintf("The value %s for parameter MetricStat.Stat of query %s is not a statistic.", q.MetricStat.Stat, q.Id), false
+		}
 		if q.Id == thresholdMetricId {
 			node, err := cwParseMetricExpression(q.Expression)
 			if err != nil || node.kind != "call" || node.name != "ANOMALY_DETECTION_BAND" {

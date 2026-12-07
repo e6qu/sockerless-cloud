@@ -383,25 +383,14 @@ func appScalingAlarmMetricValue(alarm CWAlarm, now time.Time) (float64, bool) {
 	}
 	windowStart := now.Unix() - int64(alarm.EvaluationPeriods)*period
 	data, _ := cwMetrics.Get(metricsKey(alarm.Namespace, alarm.MetricName, alarm.Dimensions))
-	newest := int64(-1)
-	var values []float64
-	for _, datum := range data {
-		timestamp := int64(datum.Timestamp)
-		if timestamp < windowStart || timestamp > now.Unix() {
-			continue
-		}
-		bucket := timestamp / period * period
-		switch {
-		case bucket > newest:
-			newest, values = bucket, []float64{datum.Value}
-		case bucket == newest:
-			values = append(values, datum.Value)
+	newest, found := int64(-1), false
+	var value float64
+	for bucket, v := range cwAlarmPeriods(alarm, data, windowStart, now.Unix()+1, period) {
+		if bucket > newest {
+			newest, value, found = bucket, v, true
 		}
 	}
-	if len(values) == 0 {
-		return 0, false
-	}
-	return cwApplyAlarmStat(alarm, values), true
+	return value, found
 }
 
 // The legacy `service/<service>` form resolves against the "default" cluster.

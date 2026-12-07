@@ -10,6 +10,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/logstore"
+	"github.com/e6qu/sockerless-cloud/sim/metricstat"
 )
 
 // Every data-plane request an account serves leaves a sample with its
@@ -176,18 +177,8 @@ func (s cosmosMetricScope) samples() []logstore.Entry[cosmosMetricSample] {
 // cosmosMetricValue aggregates the named metric over [from, to).
 func cosmosMetricValue(name string, samples []logstore.Entry[cosmosMetricSample], from, to time.Time) map[string]any {
 	lo, hi := from.UnixMilli(), to.UnixMilli()
-	count := 0
-	var total, minimum, maximum float64
-	observe := func(v float64) {
-		if count == 0 || v < minimum {
-			minimum = v
-		}
-		if count == 0 || v > maximum {
-			maximum = v
-		}
-		total += v
-		count++
-	}
+	var period metricstat.Period
+	observe := func(v float64) { period.Add(v, 1) }
 	switch name {
 	case "Document Count", "Data Usage", "Index Usage":
 		// A container's size holds from one snapshot to the next, so a grain
@@ -239,16 +230,12 @@ func cosmosMetricValue(name string, samples []logstore.Entry[cosmosMetricSample]
 			}
 		}
 	}
-	average := 0.0
-	if count > 0 {
-		average = total / float64(count)
-	}
 	return map[string]any{
 		"timestamp": from.UTC().Format(time.RFC3339),
-		"_count":    count,
-		"average":   average,
-		"minimum":   minimum,
-		"maximum":   maximum,
-		"total":     total,
+		"_count":    int(period.Count()),
+		"average":   period.Mean(),
+		"minimum":   period.Min(),
+		"maximum":   period.Max(),
+		"total":     period.Sum(),
 	}
 }

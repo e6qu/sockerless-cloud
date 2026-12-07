@@ -38,97 +38,80 @@ func cwStoreDatum(datum CWMetricDatum) {
 }
 
 func handleCWJSONPutMetricData(w http.ResponseWriter, r *http.Request) {
+	type item struct {
+		putMetricItem
+		Timestamp float64 `json:"Timestamp"`
+	}
 	var req struct {
-		Namespace  string `json:"Namespace"`
-		MetricData []struct {
-			MetricName string        `json:"MetricName"`
-			Value      float64       `json:"Value"`
-			Unit       string        `json:"Unit"`
-			Timestamp  float64       `json:"Timestamp"`
-			Dimensions []CWDimension `json:"Dimensions"`
-		} `json:"MetricData"`
+		Namespace        string `json:"Namespace"`
+		MetricData       []item `json:"MetricData"`
+		EntityMetricData []struct {
+			MetricData []item `json:"MetricData"`
+		} `json:"EntityMetricData"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterValue", "invalid request body", http.StatusBadRequest)
 		return
 	}
-	if req.Namespace == "" {
-		AWSError(w, "MissingParameter", "The parameter Namespace is required.", http.StatusBadRequest)
-		return
+	at := func(it item) time.Time {
+		if it.Timestamp == 0 {
+			return time.Time{}
+		}
+		return time.Unix(int64(it.Timestamp), 0).UTC()
 	}
-	for _, m := range req.MetricData {
-		if m.MetricName == "" {
-			continue
+	var items []cwMetricInput
+	for _, it := range req.MetricData {
+		items = append(items, it.input(at(it)))
+	}
+	for _, e := range req.EntityMetricData {
+		for _, it := range e.MetricData {
+			items = append(items, it.input(at(it)))
 		}
-		ts := time.Now().UTC()
-		if m.Timestamp != 0 {
-			ts = time.Unix(int64(m.Timestamp), 0).UTC()
-		}
-		cwStoreDatum(CWMetricDatum{
-			Namespace:  req.Namespace,
-			MetricName: m.MetricName,
-			Dimensions: m.Dimensions,
-			Value:      m.Value,
-			Timestamp:  float64(ts.Unix()),
-			Unit:       m.Unit,
-		})
+	}
+	if perr := cwIngestMetricData(req.Namespace, items); perr != nil {
+		AWSError(w, perr.Code, perr.Message, http.StatusBadRequest)
+		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 
 func handleCWJSONGetMetricStatistics(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Namespace  string        `json:"Namespace"`
-		MetricName string        `json:"MetricName"`
-		Dimensions []CWDimension `json:"Dimensions"`
-		StartTime  float64       `json:"StartTime"`
-		EndTime    float64       `json:"EndTime"`
-		Period     int64         `json:"Period"`
-		Statistics []string      `json:"Statistics"`
+		Namespace          string        `json:"Namespace"`
+		MetricName         string        `json:"MetricName"`
+		Dimensions         []CWDimension `json:"Dimensions"`
+		StartTime          float64       `json:"StartTime"`
+		EndTime            float64       `json:"EndTime"`
+		Period             int64         `json:"Period"`
+		Statistics         []string      `json:"Statistics"`
+		ExtendedStatistics []string      `json:"ExtendedStatistics"`
+		Unit               string        `json:"Unit"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterValue", "invalid request body", http.StatusBadRequest)
 		return
 	}
-	period := req.Period
-	if period <= 0 {
-		period = 60
+	points, perr := cwMetricStatistics(cwStatsRequest{
+		Namespace: req.Namespace, MetricName: req.MetricName, Dimensions: req.Dimensions,
+		Start: req.StartTime, End: req.EndTime, Period: req.Period,
+		Statistics: req.Statistics, Extended: req.ExtendedStatistics, Unit: req.Unit,
+	})
+	if perr != nil {
+		AWSError(w, perr.Code, perr.Message, http.StatusBadRequest)
+		return
 	}
-	stats := req.Statistics
-	if len(stats) == 0 {
-		stats = []string{"Average"}
-	}
-
-	data, _ := cwMetrics.Get(metricsKey(req.Namespace, req.MetricName, req.Dimensions))
-	unit := "None"
-	buckets := map[int64][]float64{}
-	for _, d := range data {
-		if req.StartTime != 0 && d.Timestamp < req.StartTime {
-			continue
+	datapoints := make([]map[string]any, 0, len(points))
+	for _, p := range points {
+		dp := map[string]any{"Timestamp": float64(p.Timestamp), "Unit": p.Unit}
+		for _, v := range p.Basic {
+			dp[v.Name] = cwJSONStat(v.Value)
 		}
-		if req.EndTime != 0 && d.Timestamp >= req.EndTime {
-			continue
-		}
-		if d.Unit != "" {
-			unit = d.Unit
-		}
-		b := (int64(d.Timestamp) / period) * period
-		buckets[b] = append(buckets[b], d.Value)
-	}
-	keys := make([]int64, 0, len(buckets))
-	for k := range buckets {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-
-	datapoints := make([]map[string]any, 0, len(keys))
-	for _, k := range keys {
-		dp := map[string]any{
-			"Timestamp": float64(k),
-			"Unit":      unit,
-		}
-		for _, s := range stats {
-			dp[s] = cwJSONStat(cwApplyStat(s, buckets[k]))
+		if len(p.Extended) > 0 {
+			ext := map[string]any{}
+			for _, v := range p.Extended {
+				ext[v.Name] = cwJSONStat(v.Value)
+			}
+			dp["ExtendedStatistics"] = ext
 		}
 		datapoints = append(datapoints, dp)
 	}

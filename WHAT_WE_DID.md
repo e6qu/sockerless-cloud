@@ -5,6 +5,35 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Metric statistics in sim/metricstat
+
+`sim/metricstat` holds one period of a metric: raw values with their weights
+and pre-aggregated statistic sets. It answers sample count, sum, mean,
+minimum and maximum over both, and percentiles, trimmed and winsorized
+means, trimmed counts and sums, and percentile ranks over the raw values. A
+statistic set whose minimum equals its maximum joins the raw values; any
+other set hides them, and the distribution statistics then have no value, as
+CloudWatch's statistics definitions say. Amazon CloudWatch parses every
+statistic the definitions page names (`p99.9`, `tm90`, `TM(2%:98%)`, `IQM`,
+`WM`, `TC`, `TS` and `PR` with percentage or value bounds) in one place, and
+`GetMetricData`, `GetMetricStatistics`, alarms, metric math, Metrics Insights,
+metric streams, Application Auto Scaling and Service Quotas usage read it.
+`PutMetricData` takes `Values` with `Counts`, statistic sets and
+`EntityMetricData` over CBOR, JSON and Query, validates every datum before it
+stores any, and `GetMetricStatistics` answers `ExtendedStatistics`. A
+percentile skips a period holding a negative value. Azure Monitor metrics and
+the Azure Cosmos DB metrics aggregate through the same period.
+
+CloudWatch speaks rpc-v2-cbor with `awsQueryCompatible`, and the Go SDK
+finds a modeled exception by the shape in `__type` and reports the query
+code from `X-Amzn-Query-Error`. The CBOR error writer had sent the query
+code in `__type`, so every CBOR refusal reached the SDK as a generic API
+error. `scripts/gen-aws-error-message-members.go` now emits each
+query-compatible model's `awsQueryError` codes, and the writer resolves a
+query code to its shape and sets the header; the one code two CloudWatch
+shapes share, `ResourceNotFound`, resolves to the shape of that name, so
+the dashboard handlers name `DashboardNotFoundError` themselves.
+
 ## Azure Container Registry refuses the cache rules the overview forbids
 
 The artifact cache overview caps a registry at 1,000 cache rules, forbids a

@@ -3,7 +3,11 @@ package main
 // Each target parses untrusted wire input and must return an error or a
 // benign zero value, never panic.
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/e6qu/sockerless-cloud/sim/metricstat"
+)
 
 func FuzzParseChunkHeader(f *testing.F) {
 	for _, s := range []string{"0", "a", "ff", "7fffffffffffffff", "10;chunk-signature=abc", "", "  ", ";", "-1", "g", "0x10", "ffffffffffffffffff"} {
@@ -26,12 +30,24 @@ func FuzzCloudTrailDecodeToken(f *testing.F) {
 	})
 }
 
-func FuzzCWParsePercentile(f *testing.F) {
-	for _, s := range []string{"", "p", "p99", "P99.9", "p0", "p100", "pNaN", "p-1", "pInf", "x99", "p1e308", "p"} {
+func FuzzCWParseStatistic(f *testing.F) {
+	for _, s := range []string{"", "p", "p99", "P99.9", "p0", "p100", "pNaN", "p-1", "pInf", "x99", "p1e308",
+		"tm90", "TM(2%:98%)", "TM(150:1000)", "TM(:95%)", "TM(5%:)", "TM(:)", "WM(10%:90%)", "PR(:300)",
+		"PR(1%:)", "TC(0.005:0.030)", "ts90", "IQM", "TM99", "TM(10%:500)", "TM(90%:10%)", "SampleCount"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		_, _ = cwParsePercentile(s)
+		stat, ok := cwParseStatistic(s)
+		if !ok {
+			return
+		}
+		var p metricstat.Period
+		for _, v := range []float64{0, 1, 1, 2, 3, 5, 8, 13} {
+			p.Add(v, 1)
+		}
+		if _, ok := stat.of(&p); !ok && cwIsBasicStatistic(s) {
+			t.Fatalf("basic statistic %s has no value over raw samples", s)
+		}
 	})
 }
 

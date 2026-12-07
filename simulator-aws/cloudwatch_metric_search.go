@@ -478,15 +478,11 @@ func cwDimensionedLabel(name string, dims []CWDimension) string {
 	return strings.Join(append(parts, name), " ")
 }
 
-// cwIsStatistic accepts the statistics the Statistics concept lists:
-// SampleCount, Average, Sum, Minimum, Maximum and a percentile pNN.NN.
+// cwIsStatistic accepts the statistics the statistics-definitions page
+// lists.
 func cwIsStatistic(stat string) bool {
-	switch stat {
-	case "SampleCount", "Average", "Sum", "Minimum", "Maximum":
-		return true
-	}
-	p, ok := cwParsePercentile(stat)
-	return ok && p >= 0 && p <= 100
+	_, ok := cwParseStatistic(stat)
+	return ok
 }
 
 // cwSearchUsed reports whether an expression calls SEARCH.
