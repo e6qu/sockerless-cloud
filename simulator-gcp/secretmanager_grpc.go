@@ -392,6 +392,9 @@ func (s *secretManagerGRPC) CreateSecret(ctx context.Context, req *smpb.CreateSe
 		return nil, status.Errorf(codes.AlreadyExists, "Secret %s already exists", name)
 	}
 	sc := smSecretFromProto(name, req.GetSecret())
+	if err := smVersionAliasesRefusal(sc.VersionAliases); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	sc.CreateTime = time.Now().UTC().Format(time.RFC3339)
 	smSecrets.Put(name, sc)
 	smVersionSeq.Put(name, smSeqRecord{Next: 0})
@@ -445,6 +448,9 @@ func (s *secretManagerGRPC) UpdateSecret(ctx context.Context, req *smpb.UpdateSe
 			}
 		case "versionAliases":
 			sc.VersionAliases = smVersionAliasesFromProto(protoSecret.GetVersionAliases())
+			if err := smVersionAliasesRefusal(sc.VersionAliases); err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
 		default:
 			return nil, status.Errorf(codes.InvalidArgument, "unsupported update_mask path %q", field)
 		}
@@ -641,21 +647,17 @@ func smTransitionVersion(name, action string) (*smpb.SecretVersion, error) {
 	return smVersionToProto(updated), nil
 }
 
-// smResolveVersionName expands "latest" to the highest version number;
-// NotFound when the secret has none.
+// smResolveVersionName expands "latest" and an alias to the version number
+// they name; NotFound when they name none.
 func smResolveVersionName(name string) (string, error) {
 	idx := strings.LastIndex(name, "/versions/")
 	if idx < 0 {
 		return "", status.Errorf(codes.InvalidArgument, "name %q is not a SecretVersion", name)
 	}
 	secretName := name[:idx]
-	versionID := name[idx+len("/versions/"):]
-	if versionID != "latest" {
-		return name, nil
-	}
-	resolved, ok := resolveLatestVersionIDForSecret(secretName)
-	if !ok {
-		return "", status.Errorf(codes.NotFound, "Secret %s has no versions", secretName)
+	resolved, err := smResolveVersionID(secretName, name[idx+len("/versions/"):])
+	if err != nil {
+		return "", status.Error(codes.NotFound, err.Error())
 	}
 	return fmt.Sprintf("%s/versions/%s", secretName, resolved), nil
 }

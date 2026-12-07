@@ -2283,6 +2283,15 @@ parameter's ARN, key, allowed pattern and policies. It had listed every
 parameter whatever the filters, defaulted a missing type to `String` even on
 an update, and taken any name.
 
+Secret Manager holds a secret's `versionAliases` to the reference: an alias
+starts with a letter, runs to 63 letters, numbers, `-` and `_`, is not
+`latest` or `new` in any case, and a secret holds at most 50. `CreateSecret`
+and `UpdateSecret`, over REST and gRPC, refuse any other with
+`INVALID_ARGUMENT`; `GetSecretVersion` and `AccessSecretVersion` read a
+version by its alias and answer its number. The aliases stay in the secret's
+map, the shape the wire carries, rather than on `sim/secretver`, which keeps
+labels on versions. It had stored any alias and read none.
+
 A Go client's REST transport sends a proto enum as its number, and the cloud
 answers the name to it as to gcloud. Cloud Build's `BuildOptions` decode
 every enum to its name as they are read, so the build reads back

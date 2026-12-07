@@ -233,3 +233,4 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `cloudbuild-store-images.md.gz` | `docs.cloud.google.com` | `build/docs/building/store-artifacts-in-artifact-registry` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:40:00Z |
 | `cloudbuild-run-bash-scripts.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/run-bash-scripts` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:40:21Z |
 | `cloudbuild-bash-substitutions.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/use-bash-and-bindings-in-substitutions` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:49:44Z |
+| `secretmanager-version-aliases.md.gz` | `docs.cloud.google.com` | `secret-manager/docs/assign-alias-to-secret-version` | CC-BY-4.0 | `modified2026-12-05` | 2026-12-07T04:07:48Z |

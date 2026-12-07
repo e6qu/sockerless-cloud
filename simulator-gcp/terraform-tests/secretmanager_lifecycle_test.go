@@ -27,6 +27,10 @@ func TestTerraformSecretManagerUpdateDelete(t *testing.T) {
 	outputs := readOutputsInDir(t, fixtureDir)
 	require.Equal(t, "prod", outputs.must(t, "secret_label_env"))
 	require.Contains(t, outputs.must(t, "secret_id"), "projects/test-project/secrets/tf-update-secret")
+	require.Equal(t, map[string]any{"stable": "1"}, outputs["secret_version_aliases"].Value)
+
+	out, err = runTimed(t, "terraform plan", terraformCmdInDir(fixtureDir, "plan", "-detailed-exitcode", "-var", "secret_label_env=prod"))
+	require.NoError(t, err, "the aliased secret drifted from its configuration:\n%s", out)
 
 	out, err = runTimed(t, "terraform destroy", terraformCmdInDir(fixtureDir, "destroy", "-auto-approve", "-var", "secret_label_env=prod"))
 	require.NoError(t, err, "terraform destroy failed:\n%s", out)

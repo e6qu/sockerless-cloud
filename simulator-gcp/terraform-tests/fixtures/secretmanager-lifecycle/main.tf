@@ -39,6 +39,9 @@ resource "google_secret_manager_secret" "tf_secret" {
     env = var.secret_label_env
   }
 
+  # Alias version 1 only on the update, once the version exists.
+  version_aliases = var.secret_label_env == "prod" ? { stable = "1" } : {}
+
   replication {
     auto {}
   }
@@ -56,4 +59,8 @@ output "secret_label_env" {
 
 output "secret_id" {
   value = google_secret_manager_secret.tf_secret.id
+}
+
+output "secret_version_aliases" {
+  value = google_secret_manager_secret.tf_secret.version_aliases
 }

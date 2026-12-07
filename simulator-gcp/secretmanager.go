@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -170,6 +171,10 @@ func secretManagerCreateSecret(w http.ResponseWriter, r *http.Request, parent st
 		return
 	}
 
+	if err := smVersionAliasesRefusal(req.VersionAliases); err != nil {
+		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "%v", err)
+		return
+	}
 	name := parent + "/" + secretID
 	if _, exists := smSecrets.Get(name); exists {
 		GCPErrorf(w, http.StatusConflict, "ALREADY_EXISTS", "secret %s already exists", secretID)
@@ -247,10 +252,13 @@ func secretManagerPatchSecret(w http.ResponseWriter, r *http.Request, parent str
 	}
 
 	var req struct {
-		Labels      map[string]string `json:"labels"`
-		Annotations map[string]string `json:"annotations"`
-		Topics      json.RawMessage   `json:"topics"`
-		Rotation    json.RawMessage   `json:"rotation"`
+		Labels         map[string]string `json:"labels"`
+		Annotations    map[string]string `json:"annotations"`
+		VersionAliases map[string]string `json:"versionAliases"`
+		Ttl            string            `json:"ttl"`
+		ExpireTime     string            `json:"expireTime"`
+		Topics         json.RawMessage   `json:"topics"`
+		Rotation       json.RawMessage   `json:"rotation"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
@@ -267,6 +275,16 @@ func secretManagerPatchSecret(w http.ResponseWriter, r *http.Request, parent str
 			secret.Topics = req.Topics
 		case "rotation":
 			secret.Rotation = req.Rotation
+		case "versionAliases":
+			if err := smVersionAliasesRefusal(req.VersionAliases); err != nil {
+				GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "%v", err)
+				return
+			}
+			secret.VersionAliases = copyLabels(req.VersionAliases)
+		case "ttl":
+			secret.Ttl = req.Ttl
+		case "expireTime":
+			secret.ExpireTime = req.ExpireTime
 		case "":
 		default:
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "unsupported updateMask field %q", field)
@@ -579,17 +597,12 @@ func secretManagerVersionGetAction(w http.ResponseWriter, r *http.Request, paren
 	if !found {
 		// GetSecretVersion answers the version metadata, which terraform reads back
 		// after create.
-		versionID = versionAction
-		if versionID == "latest" {
-			resolved, ok := resolveLatestVersionIDForSecret(secretName)
-			if !ok {
-				GCPErrorf(w, http.StatusNotFound, "NOT_FOUND",
-					"no enabled versions for secret %s", secretName)
-				return
-			}
-			versionID = resolved
+		resolved, err := smResolveVersionID(secretName, versionAction)
+		if err != nil {
+			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "%v", err)
+			return
 		}
-		versionName := fmt.Sprintf("%s/versions/%s", secretName, versionID)
+		versionName := fmt.Sprintf("%s/versions/%s", secretName, resolved)
 		ver, ok := smSecretVersions.Get(versionName)
 		if !ok {
 			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "secret version %s not found", versionName)
@@ -611,7 +624,7 @@ func secretManagerVersionGetAction(w http.ResponseWriter, r *http.Request, paren
 		GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "%s", err.Error())
 		return
 	}
-	// Secret Manager answers `latest` with the concrete version in `name`, so
+	// Secret Manager answers `latest` and an alias with the concrete version in `name`, so
 	// clients can pin it, detect rotation and log what served them.
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"name": fmt.Sprintf("%s/versions/%s", secretName, resolvedID),
@@ -716,15 +729,9 @@ func accessSecretPayload(project, secretID, version string) ([]byte, error) {
 // secret name, for both surfaces, and also returns the version "latest"
 // resolved to, which Secret Manager echoes in every `:access` name.
 func accessSecretPayloadResolvedForSecret(secretName, version string) (smPayloadRecord, string, error) {
-	resolvedID := version
-	if version == "latest" {
-		// "latest" is the highest version whatever its state; accessing it when it is
-		// DISABLED or DESTROYED fails rather than falling back.
-		id, ok := resolveLatestVersionIDForSecret(secretName)
-		if !ok {
-			return smPayloadRecord{}, "", fmt.Errorf("no versions for secret %s", secretName)
-		}
-		resolvedID = id
+	resolvedID, err := smResolveVersionID(secretName, version)
+	if err != nil {
+		return smPayloadRecord{}, "", err
 	}
 	versionName := fmt.Sprintf("%s/versions/%s", secretName, resolvedID)
 	ver, ok := smSecretVersions.Get(versionName)
@@ -739,6 +746,57 @@ func accessSecretPayloadResolvedForSecret(secretName, version string) (smPayload
 		return smPayloadRecord{}, "", fmt.Errorf("payload for %s not found", versionName)
 	}
 	return pl, resolvedID, nil
+}
+
+// smVersionAliasPattern is the versionAliases rule of the discovery document:
+// a letter, then up to 62 letters, numerals, hyphens and underscores.
+var smVersionAliasPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,62}$`)
+
+const smMaxVersionAliases = 50
+
+// smVersionAliasesRefusal holds a secret's aliases to the versionAliases rules
+// (secretmanager-version-aliases.md.gz): the alias pattern, not "latest" or
+// "new" in any case, a version number, and at most 50 aliases.
+func smVersionAliasesRefusal(aliases map[string]string) error {
+	if len(aliases) > smMaxVersionAliases {
+		return fmt.Errorf("a secret takes at most %d version aliases, and this one has %d", smMaxVersionAliases, len(aliases))
+	}
+	for alias, version := range aliases {
+		if !smVersionAliasPattern.MatchString(alias) || strings.EqualFold(alias, "latest") || strings.EqualFold(alias, "new") {
+			return fmt.Errorf("version alias %q is not valid: an alias starts with a letter, holds up to 63 letters, "+
+				"numerals, hyphens and underscores, and is not latest or new", alias)
+		}
+		if n, err := strconv.ParseInt(version, 10, 64); err != nil || n < 1 {
+			return fmt.Errorf("version alias %q names %q, which is not a version number", alias, version)
+		}
+	}
+	return nil
+}
+
+// smResolveVersionID resolves a version reference to its number: "latest" to
+// the most recently created version whatever its state, so accessing it when
+// it is DISABLED or DESTROYED fails rather than falling back, and an alias to
+// the version the secret's versionAliases name.
+func smResolveVersionID(secretName, ref string) (string, error) {
+	if ref == "latest" {
+		id, ok := resolveLatestVersionIDForSecret(secretName)
+		if !ok {
+			return "", fmt.Errorf("no versions for secret %s", secretName)
+		}
+		return id, nil
+	}
+	if _, err := strconv.ParseInt(ref, 10, 64); err == nil {
+		return ref, nil
+	}
+	secret, ok := smSecrets.Get(secretName)
+	if !ok {
+		return "", fmt.Errorf("secret %s not found", secretName)
+	}
+	version, ok := secret.VersionAliases[ref]
+	if !ok {
+		return "", fmt.Errorf("secret version %s/versions/%s not found", secretName, ref)
+	}
+	return version, nil
 }
 
 // resolveLatestVersionIDForSecret returns the concrete version number of the
