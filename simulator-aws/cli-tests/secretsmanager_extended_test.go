@@ -125,13 +125,27 @@ func TestSecretsManagerCLI_DeleteRestore(t *testing.T) {
 	assert.Equal(t, "v1", get.SecretString)
 }
 
+// TestSecretsManagerCLI_RotateAndCancel expects rotate-secret to run the
+// rotation function's steps, so the function's new value becomes AWSCURRENT
+// under the request's token, and cancel-rotate-secret to turn rotation off.
 func TestSecretsManagerCLI_RotateAndCancel(t *testing.T) {
 	t.Parallel()
 	name := smCLIName("cli-rotate")
 	smCLICreate(t, name, "v1")
 
+	var queue struct {
+		QueueUrl string `json:"QueueUrl"`
+	}
+	queueName := smCLIName("cli-rotated")
+	parseJSON(t, runCLI(t, awsCLI("sqs", "create-queue", "--queue-name", queueName, "--output", "json")), &queue)
+	t.Cleanup(func() { _ = awsCLI("sqs", "delete-queue", "--queue-url", queue.QueueUrl).Run() })
+	function := smCLIRotationFunction(t, queue.QueueUrl)
+
+	token := "55555555-5555-4555-8555-555555555555"
 	rotOut := runCLI(t, awsCLI("secretsmanager", "rotate-secret",
 		"--secret-id", name,
+		"--client-request-token", token,
+		"--rotation-lambda-arn", function,
 		"--rotation-rules", `{"AutomaticallyAfterDays":30}`,
 		"--output", "json"))
 	var rot struct {
@@ -140,16 +154,36 @@ func TestSecretsManagerCLI_RotateAndCancel(t *testing.T) {
 	}
 	parseJSON(t, rotOut, &rot)
 	assert.Equal(t, name, rot.Name)
-	require.NotEmpty(t, rot.VersionId)
+	assert.Equal(t, token, rot.VersionId)
+
+	var received struct {
+		Messages []struct {
+			Body string `json:"Body"`
+		} `json:"Messages"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("sqs", "receive-message", "--queue-url", queue.QueueUrl,
+		"--wait-time-seconds", "20", "--output", "json")), &received)
+	require.Len(t, received.Messages, 1, "finishSecret ran")
+	assert.Equal(t, token, received.Messages[0].Body)
+
+	var current struct {
+		VersionId    string `json:"VersionId"`
+		SecretString string `json:"SecretString"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("secretsmanager", "get-secret-value", "--secret-id", name, "--output", "json")), &current)
+	assert.Equal(t, token, current.VersionId)
+	assert.NotEqual(t, "v1", current.SecretString)
 
 	descOut := runCLI(t, awsCLI("secretsmanager", "describe-secret",
 		"--secret-id", name,
 		"--output", "json"))
 	var desc struct {
-		RotationEnabled bool `json:"RotationEnabled"`
+		RotationEnabled   bool   `json:"RotationEnabled"`
+		RotationLambdaARN string `json:"RotationLambdaARN"`
 	}
 	parseJSON(t, descOut, &desc)
 	assert.True(t, desc.RotationEnabled)
+	assert.Equal(t, function, desc.RotationLambdaARN)
 
 	cancelOut := runCLI(t, awsCLI("secretsmanager", "cancel-rotate-secret",
 		"--secret-id", name,
@@ -159,6 +193,8 @@ func TestSecretsManagerCLI_RotateAndCancel(t *testing.T) {
 	}
 	parseJSON(t, cancelOut, &cancel)
 	assert.Equal(t, name, cancel.Name)
+	parseJSON(t, runCLI(t, awsCLI("secretsmanager", "describe-secret", "--secret-id", name, "--output", "json")), &desc)
+	assert.False(t, desc.RotationEnabled)
 }
 
 func TestSecretsManagerCLI_BatchGetSecretValue(t *testing.T) {

@@ -1550,7 +1550,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws AWS Lambda concurrency
             cloud: aws
-            tf_packages: "./lambda-concurrency ./cloudwatch-anomaly ./servicequotas ./rbin-rule"
+            tf_packages: "./lambda-concurrency ./cloudwatch-anomaly ./servicequotas ./rbin-rule ./secrets-rotation"
             timeout_minutes: 12
           - suite: aws Amazon CloudWatch composite alarm
             cloud: aws

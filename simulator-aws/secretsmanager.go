@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/bg"
 	"github.com/e6qu/sockerless-cloud/sim/deadline"
 	"github.com/e6qu/sockerless-cloud/sim/secretver"
 )
@@ -59,6 +60,8 @@ type SMSecret struct {
 	RotationRules     SMRotationRules `json:"RotationRules,omitempty"`
 	NextRotationDate  float64         `json:"NextRotationDate,omitempty"`
 	LastRotatedDate   float64         `json:"LastRotatedDate,omitempty"`
+	// Rotation is the rotation in flight, if any.
+	Rotation *SMRotation `json:"Rotation,omitempty"`
 	// Replicas is the replication-status list ReplicateSecretToRegions and
 	// RemoveRegionsFromReplication manage.
 	Replicas []SMReplicationStatus `json:"Replicas,omitempty"`
@@ -98,6 +101,9 @@ func (v *SMSecretVersion) VersionCreated() time.Time {
 	return time.UnixMilli(int64(v.CreatedDate * 1e3))
 }
 
+// empty reports a version a rotation staged and its function has not filled.
+func (v SMSecretVersion) empty() bool { return v.SecretString == "" && len(v.SecretBinary) == 0 }
+
 // Secrets Manager keeps 100 of the most recent versions, but it keeps all
 // secret versions created in the last 24 hours (the PutSecretValue reference).
 const (
@@ -124,6 +130,18 @@ func (s *SMSecret) putVersion(token, secretString string, secretBinary []byte, s
 	}
 	if i := secretver.Find(s.Versions, token); i >= 0 {
 		existing := s.Versions[i]
+		if existing.empty() {
+			// A rotation staged the version; the rotation function fills it.
+			s.Versions[i].SecretString, s.Versions[i].SecretBinary = secretString, secretBinary
+			if len(stages) == 0 {
+				stages = []string{"AWSCURRENT"}
+			}
+			for _, stage := range stages {
+				s.attachStage(stage, token)
+			}
+			s.syncCurrent()
+			return s.Versions[i], true, nil
+		}
 		if existing.SecretString != secretString || !bytes.Equal(existing.SecretBinary, secretBinary) {
 			return SMSecretVersion{}, false, errSMVersionExists
 		}
@@ -222,6 +240,7 @@ func smPurgeSecret(name string) {
 	}
 	smSecrets.Delete(name)
 	smDeletions.Cancel(name)
+	smRotations.Cancel(name)
 }
 
 func smArnForRegion(name, region string) string {
@@ -249,6 +268,7 @@ func registerSecretsManager(r *AWSRouter, srv *sim.Server) {
 		log.Fatalf("secrets manager: %v", err)
 	}
 	smDeletions.Start()
+	registerSecretsManagerRotations(srv)
 
 	r.Register("secretsmanager.CreateSecret", handleSMCreateSecret)
 	r.Register("secretsmanager.GetSecretValue", handleSMGetSecretValue)
@@ -550,7 +570,7 @@ func handleSMGetSecretValue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	version, found := secret.versionByIDOrStage(req.VersionId, req.VersionStage)
-	if !found {
+	if !found || version.empty() {
 		// Secrets Manager answers a miss with this code and message.
 		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
 			"Secrets Manager can't find the specified secret value for VersionId: %s VersionStage: %s",
@@ -1250,8 +1270,11 @@ func handleSMRestoreSecret(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleSMRotateSecret turns rotation on. With RotateImmediately (the default)
-// it mints a new AWSCURRENT version and returns its VersionId.
+// handleSMRotateSecret stores the rotation configuration and starts a
+// rotation: every step with RotateImmediately (the default), and only
+// testSecret, whose staged version it then removes, without it. It answers
+// once Secrets Manager has invoked the first step, so a function whose policy
+// does not admit the service fails the request; the other steps run behind it.
 func handleSMRotateSecret(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SecretId           string          `json:"SecretId"`
@@ -1270,38 +1293,70 @@ func handleSMRotateSecret(w http.ResponseWriter, r *http.Request) {
 			"Secrets Manager can't find the specified secret.")
 		return
 	}
+	secret, _ := smSecrets.Get(name)
+	if secret.DeletedDate != 0 {
+		AWSErrorf(w, "InvalidRequestException", http.StatusBadRequest,
+			"You can't perform this operation on the secret because it was marked for deletion.")
+		return
+	}
+	functionARN := req.RotationLambdaARN
+	if functionARN == "" {
+		functionARN = secret.RotationLambdaARN
+	}
+	if functionARN == "" {
+		AWSError(w, "InvalidRequestException", "No Lambda rotation function ARN is associated with this secret.", http.StatusBadRequest)
+		return
+	}
+	token := req.ClientRequestToken
+	if token == "" {
+		token = sim.NewUUID()
+	}
+	// A retried request finds its own rotation in flight.
+	if secret.Rotation != nil && secret.Rotation.Token == token {
+		sim.WriteJSON(w, http.StatusOK, map[string]any{"ARN": secret.ARN, "Name": secret.Name, "VersionId": token})
+		return
+	}
+	steps := smRotationSteps
 	rotateNow := req.RotateImmediately == nil || *req.RotateImmediately
-	now := time.Now()
-	var newVersionID string
+	if !rotateNow {
+		steps = []string{"testSecret"}
+	}
+	secret, refusal := smBeginRotation(name, token, functionARN, steps)
+	if refusal != "" {
+		AWSError(w, "InvalidRequestException", refusal, http.StatusBadRequest)
+		return
+	}
+	err := smInvokeRotationStep(r.Context(), secret, *secret.Rotation, steps[0])
+	if errors.Is(err, errSMRotationInvoke) {
+		smUpdate(name, func(s *SMSecret) {
+			s.Rotation = nil
+			if i := secretver.Find(s.Versions, token); i >= 0 {
+				s.Versions = slices.Delete(s.Versions, i, i+1)
+			}
+		})
+		AWSError(w, "AccessDeniedException", "Secrets Manager cannot invoke the specified Lambda function. Ensure that the function policy grants access to the principal "+smServicePrincipal+".", http.StatusBadRequest)
+		return
+	}
 	smUpdate(name, func(s *SMSecret) {
 		s.RotationEnabled = true
-		if req.RotationLambdaARN != "" {
-			s.RotationLambdaARN = req.RotationLambdaARN
-		}
+		s.RotationLambdaARN = functionARN
 		if req.RotationRules != (SMRotationRules{}) {
 			s.RotationRules = req.RotationRules
 		}
-		if rotateNow {
-			// AWS rotates by invoking the rotation Lambda, which calls PutSecretValue; the
-			// simulator re-stores the current value under a new version without invoking
-			// it.
-			newVersionID = s.addNewVersion(s.SecretString, s.SecretBinary)
-			s.LastRotatedDate = float64(now.Unix())
-			s.LastChangedDate = float64(now.Unix())
-		}
-		if s.RotationRules.AutomaticallyAfterDays > 0 {
-			s.NextRotationDate = float64(now.Add(time.Duration(s.RotationRules.AutomaticallyAfterDays) * 24 * time.Hour).Unix())
+		if err == nil && s.Rotation != nil && s.Rotation.Token == token {
+			s.Rotation.Done = 1
 		}
 	})
-	updated, _ := smSecrets.Get(name)
-	if newVersionID == "" {
-		newVersionID = updated.VersionId
+	if err != nil || len(steps) == 1 {
+		smFinishRotation(name, err)
+	} else {
+		bg.Go(func() { smRunRotation(name) })
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"ARN":       updated.ARN,
-		"Name":      updated.Name,
-		"VersionId": newVersionID,
-	})
+	resp := map[string]any{"ARN": secret.ARN, "Name": secret.Name}
+	if rotateNow {
+		resp["VersionId"] = token
+	}
+	sim.WriteJSON(w, http.StatusOK, resp)
 }
 
 // handleSMCancelRotateSecret turns off scheduled rotation. Returns the secret's
@@ -1324,6 +1379,7 @@ func handleSMCancelRotateSecret(w http.ResponseWriter, r *http.Request) {
 		s.RotationEnabled = false
 		s.NextRotationDate = 0
 	})
+	smRotations.Cancel(name)
 	updated, _ := smSecrets.Get(name)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"ARN":       updated.ARN,

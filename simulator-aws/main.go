@@ -288,6 +288,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 		startLambdaEventSourcePollers(srv)
 		startLambdaStreamEventSourcePollers(srv)
 		recoverStepFunctionsExecutions()
+		recoverSecretsManagerRotations()
 		recoverSSMAutomationExecutions()
 		recoverLambdaDurableExecutions()
 		if err := recoverAmplifyComputeInstances(); err != nil {

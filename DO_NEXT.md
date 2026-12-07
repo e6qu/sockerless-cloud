@@ -47,8 +47,8 @@
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
 - **M3: the next shared library** — metric time series (PLAN M3 10) or audit
-  capture (PLAN M3 11); AWS Secrets Manager rotation through the rotation
-  function (BUG-4046); the versioned secrets outside `sim/secretver`
+  capture (PLAN M3 11); the AWS Secrets Manager rotation details still open
+  (BUG-4047); the versioned secrets outside `sim/secretver`
   (BUG-4045) and the client-token sites still outside `sim/idem` (BUG-4044).
   Back Cloud Build's `/workspace` with an engine volume and give the steps
   the engine's socket (BUG-3343), and capture the Cloud Build facts

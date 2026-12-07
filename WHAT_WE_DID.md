@@ -2235,6 +2235,22 @@ holds moves only when the request names that version in
 until one is put, and its first version is `AWSCURRENT` whatever the put
 names.
 
+`RotateSecret` rotates through the secret's Lambda rotation function, as
+Secrets Manager does: it stages an empty version under the request's token
+as `AWSPENDING` and invokes the function as `secretsmanager.amazonaws.com`
+with `Step`, `SecretId`, `ClientRequestToken` and `RotationToken`, once per
+step. The function fills the staged version with `PutSecretValue` in
+`createSecret`, and moves `AWSCURRENT` to it in `finishSecret`; a
+`GetSecretValue` of the empty version finds nothing, as AWS's template
+expects. The request waits for `createSecret`, so a function whose policy
+does not admit the service fails it with `AccessDeniedException`; the other
+steps run behind it, and a restarted simulator resumes them at the next
+step. A rotation that failed leaves its `AWSPENDING` version, which refuses
+the next rotation. Without `RotateImmediately` only `testSecret` runs, on a
+version the rotation then removes. `AutomaticallyAfterDays` schedules the
+next rotation on `sim/deadline`, counted from the last. It had re-stored the
+current value as a new `AWSCURRENT` version and invoked no function.
+
 Simulator code waits on the event a wait stands for: a workload's exit, the
 engine's removal of a container (`ContainerWait` with the `removed`
 condition, which `sim.WaitContainerRemoved` and `sim.RemoveVolumeSettled`
