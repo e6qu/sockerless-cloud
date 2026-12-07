@@ -154,13 +154,32 @@ func cwAddDatum(p *metricstat.Period, d CWMetricDatum) {
 	p.Add(d.Value, d.weight())
 }
 
+// cwStoredStamp answers when CloudWatch holds a datapoint stamped ts at now,
+// as cloudwatch-api-getmetricdata.md.gz describes its aggregation for
+// long-term storage: at its second for three hours, its minute for 15 days,
+// its five minutes for 63 days and its hour for 455 days, and then not at all.
+func cwStoredStamp(ts int64, now time.Time) (int64, bool) {
+	age := now.Unix() - ts
+	switch {
+	case age > 455*86400:
+		return 0, false
+	case age > 63*86400:
+		return ts / 3600 * 3600, true
+	case age > 15*86400:
+		return ts / 300 * 300, true
+	case age > 3*3600:
+		return ts / 60 * 60, true
+	}
+	return ts, true
+}
+
 // cwPeriods groups a metric's datapoints in [start, end) into periods keyed by
-// their start, in seconds since the epoch.
-func cwPeriods(data []CWMetricDatum, start, end, period int64) map[int64]*metricstat.Period {
+// their start, in seconds since the epoch, as CloudWatch stores them at now.
+func cwPeriods(data []CWMetricDatum, start, end, period int64, now time.Time) map[int64]*metricstat.Period {
 	out := map[int64]*metricstat.Period{}
 	for _, d := range data {
-		ts := int64(d.Timestamp)
-		if ts < start || ts >= end {
+		ts, ok := cwStoredStamp(int64(d.Timestamp), now)
+		if !ok || ts < start || ts >= end {
 			continue
 		}
 		b := ts / period * period
@@ -424,9 +443,11 @@ func cwMetricStatistics(req cwStatsRequest) ([]cwStatsDatapoint, *cwPutError) {
 			continue
 		}
 		kept = append(kept, d)
-		units[int64(d.Timestamp)/period*period] = unit
+		if ts, ok := cwStoredStamp(int64(d.Timestamp), now); ok {
+			units[ts/period*period] = unit
+		}
 	}
-	periods := cwPeriods(kept, start.Unix(), end, period)
+	periods := cwPeriods(kept, start.Unix(), end, period, now)
 	keys := make([]int64, 0, len(periods))
 	for k := range periods {
 		keys = append(keys, k)

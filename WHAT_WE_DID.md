@@ -113,6 +113,11 @@ division of the minute for a period of 5 to 30 seconds — and return no data
 for a period too short for the start's age. A single-metric alarm's window
 starts on a period boundary, as a Metrics-array alarm's already did, so a
 datum stored at its minute stays in the window that covers it.
+Every read of stored data — statistics, alarms, metric math, anomaly
+training and service quota usage — holds a datum at the resolution its age
+keeps, as the `GetMetricData` reference describes CloudWatch's aggregation
+for long-term storage: its second for three hours, then its minute, its
+five minutes after 15 days and its hour after 63, and nothing after 455.
 
 ## Azure Container Registry refuses the cache rules the overview forbids
 

@@ -197,7 +197,7 @@ func cwExpressionError(id string, err error) error {
 
 // cwStatSeries aggregates a stored metric over [start, end) into period
 // buckets with stat; a period whose statistic has no value has no point.
-func cwStatSeries(ref CWMetricRef, period int32, stat string, start, end int64) cwMetricSeries {
+func cwStatSeries(ref CWMetricRef, period int32, stat string, start, end int64, now time.Time) cwMetricSeries {
 	if period <= 0 {
 		period = 60
 	}
@@ -214,7 +214,7 @@ func cwStatSeries(ref CWMetricRef, period int32, stat string, start, end int64) 
 	if !ok {
 		return out
 	}
-	for b, p := range cwPeriods(data, start, end, int64(period)) {
+	for b, p := range cwPeriods(data, start, end, int64(period), now) {
 		if v, ok := statistic.of(p); ok {
 			out.Points[b] = v
 		}
@@ -335,7 +335,7 @@ func (ev *cwMetricEvaluator) statSeries(ref CWMetricRef, period int32, stat stri
 		metric := ref
 		return cwMetricSeries{Label: ref.MetricName, Period: period, Points: map[int64]float64{}, Metric: &metric, Stat: stat}
 	}
-	return cwStatSeries(ref, period, stat, ev.start, ev.end)
+	return cwStatSeries(ref, period, stat, ev.start, ev.end, ev.opts.now)
 }
 
 // grid answers the period starts that cover the request's time range.

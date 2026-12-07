@@ -125,7 +125,7 @@ func cwEvaluateAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
 	windowStart := (now/int64(period))*int64(period) - int64(evalPeriods)*int64(period)
 
 	data, _ := cwMetrics.Get(metricsKey(a.Namespace, a.MetricName, a.Dimensions))
-	buckets := cwAlarmPeriods(a, data, windowStart, now+1, int64(period))
+	buckets := cwAlarmPeriods(a, data, windowStart, now+1, int64(period), at)
 
 	if len(buckets) == 0 {
 		switch a.TreatMissingData {
@@ -176,10 +176,10 @@ func cwAlarmStatistic(a CWAlarm) cwStatistic {
 
 // cwAlarmPeriods computes the alarm's statistic over each period in [start,
 // end); a period whose statistic has no value is missing data.
-func cwAlarmPeriods(a CWAlarm, data []CWMetricDatum, start, end, period int64) map[int64]float64 {
+func cwAlarmPeriods(a CWAlarm, data []CWMetricDatum, start, end, period int64, now time.Time) map[int64]float64 {
 	stat := cwAlarmStatistic(a)
 	out := map[int64]float64{}
-	for k, p := range cwPeriods(data, start, end, period) {
+	for k, p := range cwPeriods(data, start, end, period, now) {
 		if v, ok := stat.of(p); ok {
 			out[k] = v
 		}

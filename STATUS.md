@@ -219,7 +219,8 @@ Shared mechanisms, one package each:
   their parties answer.
   Amazon CloudWatch serves every statistic its definitions page names, over
   `Values` with `Counts` and statistic sets on every protocol, stores each
-  datum at its `StorageResolution`, and rounds a query's start as the model
+  datum at its `StorageResolution`, aggregates it by age as long-term storage
+  does, and rounds a query's start as the model
   documents. CloudWatch's
   and Amazon SQS's refusals reach the SDKs as their modeled exceptions,
   carrying the query code in `X-Amzn-Query-Error`.

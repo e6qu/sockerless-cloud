@@ -418,7 +418,7 @@ func awsUsageObserved(m awsUsageMetricRef, perSecond bool, start, end time.Time)
 		if !ok {
 			continue
 		}
-		for _, p := range cwPeriods(series, start.Unix(), end.Unix()+1, 60) {
+		for _, p := range cwPeriods(series, start.Unix(), end.Unix()+1, 60, time.Now()) {
 			v, ok := stat.of(p)
 			if !ok {
 				continue

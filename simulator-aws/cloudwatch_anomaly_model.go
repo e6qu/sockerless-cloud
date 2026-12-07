@@ -100,7 +100,7 @@ func cwTrainAnomalyDetectors(ctx context.Context, now time.Time) {
 // metric math query answers at its own period.
 func cwAnomalyTrainingSeries(ctx context.Context, d CWAnomalyDetector, period int32, from, to int64) (cwMetricSeries, bool) {
 	if d.kind() != cwAnomalyMetricMath {
-		return cwStatSeries(CWMetricRef{Namespace: d.Namespace, MetricName: d.MetricName, Dimensions: d.Dimensions}, period, d.Stat, from, to), true
+		return cwStatSeries(CWMetricRef{Namespace: d.Namespace, MetricName: d.MetricName, Dimensions: d.Dimensions}, period, d.Stat, from, to, time.Now()), true
 	}
 	returned := cwMathDetectorReturned(d)
 	results, err := cwEvaluateMetricQueries(cwMathOptions{ctx: ctx}, d.MathQueries, from, to)
