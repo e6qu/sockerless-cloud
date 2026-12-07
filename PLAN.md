@@ -232,9 +232,16 @@ unifies; this pull request carries those it lands, and the rest stay planned.
     autoscalers that read metrics (BUG-3434).
 11. **API audit capture middleware** (medium). AWS CloudTrail and Cloud Audit
     Logs capture; a base for the Azure Activity Log. Narrows BUG-3119.
-12. **Versioned secrets** (medium). Versions, stages and the random password
-    generator shared by AWS Secrets Manager, Systems Manager parameters,
-    Secret Manager and Key Vault secrets.
+12. **Versioned secrets** — *landed* as `sim/secretver` (medium). A secret's
+    versions and the labels that name them: `Attach` takes a label from the
+    version that held it, `Holder` and `Find` select, and `Prune` drops the
+    oldest unlabeled versions past a count while sparing young ones. AWS
+    Secrets Manager runs on it: the `ClientRequestToken` names the version
+    and makes a retry idempotent, `VersionStages` stage a version without
+    moving `AWSCURRENT`, `AWSPREVIOUS` follows `AWSCURRENT`, and 100 versions
+    are kept beside every one younger than a day. Systems Manager parameter
+    labels, Secret Manager aliases and Key Vault secret versions keep their
+    own handling (BUG-4045); real rotation is BUG-4046.
 13. **Glob matcher** — *landed* as `sim.Wildcard` (low–medium, trivial).
     The wildcard matchers of Elastic Load Balancing rules, the IAM policy
     simulator, Azure RBAC, Eventarc path patterns, AWS event patterns and

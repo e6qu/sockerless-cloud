@@ -144,9 +144,8 @@ func ebCreateConnectionSecret(connection string, params json.RawMessage) string 
 		Region:          region,
 		CreatedDate:     now,
 		LastChangedDate: now,
-		SecretString:    string(params),
 	}
-	secret.addNewVersion(secret.SecretString, nil)
+	secret.addNewVersion(string(params), nil)
 	smSecrets.Put(smStoreKey(region, name), secret)
 	return secret.ARN
 }
@@ -169,8 +168,7 @@ func ebPutConnectionSecret(connection EBConnection, params json.RawMessage) erro
 		return fmt.Errorf("the secret %s of connection %s does not exist", connection.SecretArn, connection.Name)
 	}
 	smUpdate(smStoreKey(smSecretRegion(secret), secret.Name), func(stored *SMSecret) {
-		stored.SecretString = string(params)
-		stored.addNewVersion(stored.SecretString, nil)
+		stored.addNewVersion(string(params), nil)
 		stored.LastChangedDate = float64(time.Now().Unix())
 	})
 	return nil

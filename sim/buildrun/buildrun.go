@@ -11,6 +11,7 @@ package buildrun
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -132,6 +133,11 @@ func checkGraph(deps [][]int) error {
 // progress to progress as the docker CLI prints it to a non-terminal, and
 // returns the manifest digest the registry stored.
 func Push(ctx context.Context, engine *client.Client, ref, registryAuth string, progress io.Writer) (string, error) {
+	if registryAuth == "" {
+		// moby refuses a push without X-Registry-Auth, so send the empty
+		// AuthConfig the docker CLI sends for a registry it holds no login for.
+		registryAuth = base64.URLEncoding.EncodeToString([]byte("{}"))
+	}
 	push, err := engine.ImagePush(ctx, ref, client.ImagePushOptions{RegistryAuth: registryAuth})
 	if err != nil {
 		return "", err

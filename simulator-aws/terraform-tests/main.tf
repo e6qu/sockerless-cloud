@@ -1732,6 +1732,22 @@ resource "aws_secretsmanager_secret_version" "tf_secret_v1" {
   secret_string = "tf-test-runner-secret-payload"
 }
 
+# A version staged AWSPENDING, as a rotation stages it, leaves AWSCURRENT on
+# the first version.
+resource "aws_secretsmanager_secret_version" "tf_secret_pending" {
+  secret_id      = aws_secretsmanager_secret.tf_secret.id
+  secret_string  = "tf-test-runner-secret-pending"
+  version_stages = ["AWSPENDING"]
+
+  depends_on = [aws_secretsmanager_secret_version.tf_secret_v1]
+}
+
+data "aws_secretsmanager_secret_version" "tf_secret_current" {
+  secret_id = aws_secretsmanager_secret.tf_secret.id
+
+  depends_on = [aws_secretsmanager_secret_version.tf_secret_pending]
+}
+
 resource "aws_ssm_parameter" "tf_param" {
   name  = "/tf-test/runner/config"
   type  = "String"
@@ -2002,6 +2018,19 @@ output "secretsmanager_secret_arn" {
 
 output "secretsmanager_secret_replica_region" {
   value = one(aws_secretsmanager_secret.tf_secret.replica[*].region)
+}
+output "secretsmanager_current_version_id" {
+  value = data.aws_secretsmanager_secret_version.tf_secret_current.version_id
+}
+output "secretsmanager_current_secret_string" {
+  value     = data.aws_secretsmanager_secret_version.tf_secret_current.secret_string
+  sensitive = true
+}
+output "secretsmanager_v1_version_id" {
+  value = aws_secretsmanager_secret_version.tf_secret_v1.version_id
+}
+output "secretsmanager_pending_version_stages" {
+  value = aws_secretsmanager_secret_version.tf_secret_pending.version_stages
 }
 output "ssm_parameter_arn" {
   value = aws_ssm_parameter.tf_param.arn

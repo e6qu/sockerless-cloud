@@ -47,6 +47,9 @@ ACR Tasks ran its own copy of a step graph.
 - **The digest comes from the engine's status line.** The containerd image
   store sends no aux push result, only the `<tag>: digest: <digest> size:
   <n>` status both image stores print, so `buildrun.Push` reads that.
+- **A push always carries `X-Registry-Auth`.** moby refuses a push without
+  the header, so `buildrun.Push` sends the empty `AuthConfig` the docker CLI
+  sends for a registry it holds no login for.
 
 ## DynamoDB export and import move their data through Amazon S3
 
@@ -63,7 +66,8 @@ was a flag that restored the table as it stood at the call.
   incremental export, which writes each item's net change over a period of
   15 minutes to 24 hours. Deleting such a table keeps a `SYSTEM` backup
   named `<table>$DeletedTableBackup`, and `ListBackups` filters by
-  `BackupType` and creation time.
+  `BackupType` and creation time. The Smithy `BackupName` pattern has no `$`,
+  so `dynamodb.supplement.json` admits the suffix the guide names.
 - **Export and import run as background jobs over the caller's own Amazon
   S3 calls.** Each answers `IN_PROGRESS` and finishes in a job that resumes
   after a restart. The job calls Amazon S3 through `awsCallResponse` as the
@@ -2218,6 +2222,19 @@ Availability Zone when the request names one, directly or through its subnet,
 and per Region otherwise. A retry with other parameters is refused, and a
 failed create records nothing, so the client's next retry runs.
 
+A secret's versions carry labels that each name one version at a time:
+`sim/secretver` moves a label by taking it from the version that held it,
+and retention drops only versions no label names. AWS Secrets Manager's
+`ClientRequestToken` is the new version's `VersionId`, so a retry that names
+a version with the same data is ignored and one with other data is refused
+with `ResourceExistsException`. A version stored under `AWSPENDING`, as a
+rotation stores it, leaves `AWSCURRENT` where it is; moving `AWSCURRENT`
+carries `AWSPREVIOUS` to the version it left, and a label another version
+holds moves only when the request names that version in
+`RemoveFromVersionId`. A secret created without a value holds no version
+until one is put, and its first version is `AWSCURRENT` whatever the put
+names.
+
 Simulator code waits on the event a wait stands for: a workload's exit, the
 engine's removal of a container (`ContainerWait` with the `removed`
 condition, which `sim.WaitContainerRemoved` and `sim.RemoveVolumeSettled`
@@ -2626,6 +2643,10 @@ fails once the row closes or the operation is served.
   `rebalance`. What the appliance returns leaves through a second rule as the
   endpoint's subnet routes it. The node long-polls the simulator for its
   targets' health and the group's stickiness, and the health sweep wakes it.
+  `ModifyTargetGroupAttributes` wakes the nodes too, and answers once each
+  has asked again holding the new state, so flows that follow the change see
+  it: it had woken none, and a stickiness change reached the nodes only at the
+  next health sweep, after a CI client's flows had crossed.
   Its health checks come from its own addresses, which the appliances'
   security groups must admit. The node reconciler starts with the other
   workload starters once every slice is registered: started inside

@@ -449,6 +449,11 @@ func TestStackProductionShape(t *testing.T) {
 		"Secrets Manager ARN must include :secret:<name>-<6char-suffix>; got %s", smARN)
 	require.Equal(t, "us-west-2", outputs.must(t, "secretsmanager_secret_replica_region"),
 		"Secrets Manager must round-trip the provider-managed replica Region")
+	require.Equal(t, outputs.must(t, "secretsmanager_v1_version_id"), outputs.must(t, "secretsmanager_current_version_id"),
+		"a version staged AWSPENDING must leave AWSCURRENT on the first version")
+	require.Equal(t, "tf-test-runner-secret-payload", outputs.must(t, "secretsmanager_current_secret_string"))
+	require.Equal(t, []any{"AWSPENDING"}, outputs["secretsmanager_pending_version_stages"].Value,
+		"PutSecretValue VersionStages must round-trip through GetSecretValue")
 
 	ssmARN := outputs.must(t, "ssm_parameter_arn")
 	require.Contains(t, ssmARN, ":parameter/tf-test/runner/config",

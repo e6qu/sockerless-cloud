@@ -884,6 +884,7 @@ func handleELBv2ModifyTargetGroupAttributes(w http.ResponseWriter, r *http.Reque
 		elbv2ErrorXML(w, "TargetGroupNotFound", "Target group not found", http.StatusNotFound, sim.RequestID(r.Context()))
 		return
 	}
+	elbv2AwaitGatewayState(r.Context())
 	tg, _ := elbv2TargetGroups.Get(arn)
 	elbv2XMLResponse(w, "ModifyTargetGroupAttributes", elbv2AttributesXML("Attributes", tg.Attributes), sim.RequestID(r.Context()))
 }

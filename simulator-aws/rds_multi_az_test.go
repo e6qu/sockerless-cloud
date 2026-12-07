@@ -13,9 +13,13 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim/dbengine"
 )
 
+// rdsMultiAZTestStores builds the simulator in-process, so the events a
+// conversion or failover records reach Amazon EventBridge as they do in a
+// running simulator, then gives the test empty Amazon RDS stores.
 func rdsMultiAZTestStores(t *testing.T) {
 	t.Helper()
 	bg.Await()
+	buildResourcePolicySim(t)
 	rdsInstances = sim.MakeStore[RDSInstance](nil, "rds_instances")
 	rdsEvents = sim.MakeStore[RDSEvent](nil, "rds_events")
 }
