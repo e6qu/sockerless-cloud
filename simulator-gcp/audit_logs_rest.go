@@ -1,15 +1,13 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/audit"
 	"github.com/e6qu/sockerless-cloud/sim/lbplane"
 	"google.golang.org/grpc/codes"
 )
@@ -43,108 +41,46 @@ var auditResolvers = []func(*http.Request) (*auditPending, bool){
 }
 
 func auditLogMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hostname := lbplane.Hostname(r.Host)
-		if isCloudRunHost(r.Host) || strings.HasSuffix(hostname, cloudFunctionsDomain) {
-			next.ServeHTTP(w, r)
-			return
+	return audit.Middleware(auditResolveCall)(next)
+}
+
+func auditResolveCall(r *http.Request) (audit.Capture, bool) {
+	hostname := lbplane.Hostname(r.Host)
+	if isCloudRunHost(r.Host) || strings.HasSuffix(hostname, cloudFunctionsDomain) {
+		return audit.Capture{}, false
+	}
+	// A call to a host that names a service is that service's, whichever
+	// other API publishes the same path.
+	host := gcpServiceFromHost(r)
+	var pending *auditPending
+	for _, resolve := range auditResolvers {
+		if p, ok := resolve(r); ok && (host == "" || host == p.serviceLabel) {
+			pending = p
+			break
 		}
-		// A call to a host that names a service is that service's, whichever
-		// other API publishes the same path.
-		host := gcpServiceFromHost(r)
-		var pending *auditPending
-		for _, resolve := range auditResolvers {
-			if p, ok := resolve(r); ok && (host == "" || host == p.serviceLabel) {
-				pending = p
-				break
+	}
+	if pending == nil {
+		return audit.Capture{}, false
+	}
+	return audit.Capture{
+		RequestBody:  pending.captureRequest,
+		ResponseBody: pending.captureResponse,
+		Limit:        auditCaptureLimit,
+		Record: func(call audit.Call) {
+			status := call.Status
+			if status < 200 || (status >= 300 && status < 400) || status == http.StatusUnauthorized {
+				return
 			}
-		}
-		if pending == nil {
-			next.ServeHTTP(w, r)
-			return
-		}
-		at := time.Now()
-		var requestBody []byte
-		if pending.captureRequest && r.Body != nil {
-			requestBody = auditCaptureRequest(r)
-		}
-		recorder := &auditResponseRecorder{ResponseWriter: w, capture: pending.captureResponse}
-		next.ServeHTTP(recorder, r)
-		status := recorder.status
-		if status == 0 {
-			status = http.StatusOK
-		}
-		if status < 200 || (status >= 300 && status < 400) || status == http.StatusUnauthorized {
-			return
-		}
-		var responseBody []byte
-		if !recorder.overflow {
-			responseBody = recorder.body.Bytes()
-		}
-		rec, ok := pending.complete(status, requestBody, responseBody)
-		if !ok {
-			return
-		}
-		rec.at = at
-		rec.caller = auditCallerFromCredential(r.Header.Get("Authorization"), r.RemoteAddr, r.UserAgent())
-		emitAuditCall(rec)
-	})
+			rec, ok := pending.complete(status, call.RequestBody, call.ResponseBody)
+			if !ok {
+				return
+			}
+			rec.at = call.At
+			rec.caller = auditCallerFromCredential(r.Header.Get("Authorization"), r.RemoteAddr, r.UserAgent())
+			emitAuditCall(rec)
+		},
+	}, true
 }
-
-// auditCaptureRequest reads the request body for the audit entry and leaves
-// the handler an identical one.
-func auditCaptureRequest(r *http.Request) []byte {
-	original := r.Body
-	head, err := io.ReadAll(io.LimitReader(original, auditCaptureLimit+1))
-	if err != nil || len(head) > auditCaptureLimit {
-		r.Body = struct {
-			io.Reader
-			io.Closer
-		}{io.MultiReader(bytes.NewReader(head), original), original}
-		return nil
-	}
-	r.Body = struct {
-		io.Reader
-		io.Closer
-	}{bytes.NewReader(head), original}
-	return head
-}
-
-type auditResponseRecorder struct {
-	http.ResponseWriter
-	status   int
-	capture  bool
-	overflow bool
-	body     bytes.Buffer
-}
-
-func (w *auditResponseRecorder) WriteHeader(code int) {
-	if w.status == 0 {
-		w.status = code
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *auditResponseRecorder) Write(b []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	if w.capture && !w.overflow {
-		if w.body.Len()+len(b) > auditCaptureLimit {
-			w.overflow = true
-			w.body.Reset()
-		} else {
-			w.body.Write(b)
-		}
-	}
-	return w.ResponseWriter.Write(b)
-}
-
-func (w *auditResponseRecorder) Flush() {
-	_ = http.NewResponseController(w.ResponseWriter).Flush()
-}
-
-func (w *auditResponseRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // auditHTTPStatusCodes are the google.rpc.Code values of the HTTP statuses an
 // error answer without a status name carries.

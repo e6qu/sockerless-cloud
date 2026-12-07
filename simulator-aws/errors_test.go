@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/audit"
 )
 
 // Returns the members other than __type that carry the message.
@@ -81,7 +82,7 @@ func TestAWSErrorWritesTheSpellingTheServingServiceModels(t *testing.T) {
 			awsErrorModelMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				// Handlers behind the POST / dispatcher write through its CloudTrail
 				// recorder.
-				AWSError(&cloudTrailStatusRecorder{ResponseWriter: w}, c.code, "details", http.StatusBadRequest)
+				AWSError(&audit.Recorder{ResponseWriter: w, KeepBody: true}, c.code, "details", http.StatusBadRequest)
 			})).ServeHTTP(recorder, request)
 			got := awsErrorMessageKeys(t, recorder.Body.Bytes(), c.code, "details")
 			if strings.Join(got, ",") != strings.Join(c.want, ",") {

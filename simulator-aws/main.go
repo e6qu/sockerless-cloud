@@ -22,13 +22,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/audit"
 )
 
 func main() {
@@ -198,13 +197,8 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	srv.HandleFunc("POST /", func(w http.ResponseWriter, r *http.Request) {
 		// Buffer the request body so the CloudTrail recorder can extract the
 		// resources[] the call acted on after the handler has consumed it.
-		var body []byte
-		if r.Body != nil {
-			body, _ = io.ReadAll(r.Body)
-			_ = r.Body.Close()
-			r.Body = io.NopCloser(bytes.NewReader(body))
-		}
-		rec := &cloudTrailStatusRecorder{ResponseWriter: w}
+		body, _ := audit.CaptureBody(r, 0)
+		rec := &audit.Recorder{ResponseWriter: w, KeepBody: true}
 		// Verify the SigV4 signature against the principal's stored secret before
 		// authorization, so a forged Credential= never reaches the policy evaluator.
 		// Web identity and SAML assume-role calls are unsigned by design.
@@ -219,11 +213,11 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 		}
 		if r.Header.Get("X-Amz-Target") != "" {
 			awsRouter.ServeHTTP(rec, r)
-			cloudTrailRecordAPICall(srv, r, body, rec.statusCode(), rec.Header(), rec.body.Bytes())
+			cloudTrailRecordAPICall(srv, r, body, rec.Status(), rec.Header(), rec.Body())
 			return
 		}
 		queryRouter.ServeHTTP(rec, r)
-		cloudTrailRecordAPICall(srv, r, body, rec.statusCode(), rec.Header(), rec.body.Bytes())
+		cloudTrailRecordAPICall(srv, r, body, rec.Status(), rec.Header(), rec.Body())
 	})
 
 	registerCloudWatchMetrics(srv, options.startBackgroundEvaluators)

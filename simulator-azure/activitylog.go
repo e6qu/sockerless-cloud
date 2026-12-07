@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/audit"
 )
 
 // The Azure Monitor Activity Log. Azure Resource Manager writes a BeginRequest
@@ -211,27 +212,6 @@ func activityLogSubStatus(code int) activityLogValue {
 	return activityLogValue{Value: value, LocalizedValue: fmt.Sprintf("%s (HTTP Status Code: %d)", text, code)}
 }
 
-type activityLogRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (w *activityLogRecorder) WriteHeader(code int) {
-	if w.status == 0 {
-		w.status = code
-	}
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *activityLogRecorder) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	return w.ResponseWriter.Write(p)
-}
-
-func (w *activityLogRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
 func AzureActivityLogMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		op, ok := activityLogOperationOf(r)
@@ -283,12 +263,9 @@ func AzureActivityLogMiddleware(next http.Handler) http.Handler {
 			})
 		}
 		event("BeginRequest", "Started", activityLogValue{}, "Informational", map[string]string{})
-		recorder := &activityLogRecorder{ResponseWriter: w}
+		recorder := &audit.Recorder{ResponseWriter: w}
 		next.ServeHTTP(recorder, r)
-		code := recorder.status
-		if code == 0 {
-			code = http.StatusOK
-		}
+		code := recorder.Status()
 		status, level := "Succeeded", "Informational"
 		switch {
 		case code == http.StatusAccepted:

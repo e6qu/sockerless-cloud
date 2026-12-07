@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/audit"
 	"github.com/e6qu/sockerless-cloud/sim/kvstore"
 )
 
@@ -107,35 +107,6 @@ var (
 	cloudTrailEvents     sim.Store[CloudTrailEvent]
 	cloudTrailChannels   sim.Store[CloudTrailChannel]
 )
-
-type cloudTrailStatusRecorder struct {
-	http.ResponseWriter
-	status int
-	body   bytes.Buffer
-}
-
-func (w *cloudTrailStatusRecorder) WriteHeader(status int) {
-	w.status = status
-	w.ResponseWriter.WriteHeader(status)
-}
-
-func (w *cloudTrailStatusRecorder) Write(p []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	_, _ = w.body.Write(p)
-	return w.ResponseWriter.Write(p)
-}
-
-// AWSError finds the service model through Unwrap.
-func (w *cloudTrailStatusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
-
-func (w *cloudTrailStatusRecorder) statusCode() int {
-	if w.status == 0 {
-		return http.StatusOK
-	}
-	return w.status
-}
 
 func registerCloudTrail(r *AWSRouter, srv *sim.Server) {
 	cloudTrailTrails = sim.MakeStore[CloudTrailTrail](srv.DB(), "cloudtrail_trails")
@@ -908,12 +879,7 @@ func cloudTrailRecordedREST(eventName, source string, resources cloudTrailRESTRe
 
 func cloudTrailRecordedRESTDynamic(eventName cloudTrailRESTEventNameFunc, source string, resources cloudTrailRESTResourceFunc, handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var body []byte
-		if r.Body != nil {
-			body, _ = io.ReadAll(r.Body)
-			_ = r.Body.Close()
-			r.Body = io.NopCloser(bytes.NewReader(body))
-		}
+		body, _ := audit.CaptureBody(r, 0)
 		// CloudTrail records no request the front end could not authenticate.
 		if !awsRESTAuthenticate(w, r, source, body) {
 			return
@@ -924,18 +890,18 @@ func cloudTrailRecordedRESTDynamic(eventName cloudTrailRESTEventNameFunc, source
 				return
 			}
 		}
-		rec := &cloudTrailStatusRecorder{ResponseWriter: w}
+		rec := &audit.Recorder{ResponseWriter: w, KeepBody: true}
 		if iamEnforceRESTRoute(rec, r, source) {
 			handler(rec, r)
 		}
-		if cloudTrailEvents == nil || rec.statusCode() >= 500 {
+		if cloudTrailEvents == nil || rec.Status() >= 500 {
 			return
 		}
 		name := eventName(r, body)
 		if name == "" {
 			return
 		}
-		errorCode, errorMessage := cloudTrailErrorFields(rec.statusCode(), rec.Header(), rec.body.Bytes())
+		errorCode, errorMessage := cloudTrailErrorFields(rec.Status(), rec.Header(), rec.Body())
 		awsUsageRecordCall(source, name, errorCode, cloudTrailAccessKeyID(r) != "")
 		if !cloudTrailShouldRecord(r, source, name) {
 			return

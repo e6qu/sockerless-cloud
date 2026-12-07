@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Audited calls captured through sim/audit
+
+AWS CloudTrail, Cloud Audit Logs and the Azure Activity Log each wrapped the
+response writer to learn what a handler answered, and two of them read the
+request body ahead of the handler and put it back. `sim/audit` holds that
+once. `Recorder` keeps the first status written — the one the client
+receives, since net/http ignores a later `WriteHeader` — where CloudTrail's
+recorder had kept the last; `CaptureBody` bounds the body it keeps and still
+hands the handler all of it. Cloud Audit Logs claims its calls through
+`Middleware`; CloudTrail and the Activity Log use the recorder directly,
+because CloudTrail authenticates and authorizes between capture and
+handler, and the Activity Log writes its `BeginRequest` event before the
+handler runs.
+
 ## Metric statistics in sim/metricstat
 
 `sim/metricstat` holds one period of a metric: raw values with their weights

@@ -234,8 +234,13 @@ unifies; this pull request carries those it lands, and the rest stay planned.
     do Azure Monitor metrics and the Azure Cosmos DB metrics. A base for
     Cloud Monitoring (BUG-3522), Azure metric alerts and the autoscalers that
     read metrics (BUG-3434).
-11. **API audit capture middleware** (medium). AWS CloudTrail and Cloud Audit
-    Logs capture; a base for the Azure Activity Log. Narrows BUG-3119.
+11. **API audit capture** — *landed* as `sim/audit` (medium). One
+    `Recorder` keeps the status and, within a bound, the body a handler
+    answers; `CaptureBody` keeps the request body and hands the handler an
+    identical one; `Middleware` audits the calls a resolver claims. AWS
+    CloudTrail's JSON, Query, CBOR and REST recorders, Cloud Audit Logs'
+    REST middleware and the Azure Activity Log capture through it. The
+    coverage gaps BUG-3119 lists stay per service.
 12. **Versioned secrets** — *landed* as `sim/secretver` (medium). A secret's
     versions and the labels that name them: `Attach` takes a label from the
     version that held it, `Holder` and `Find` select, and `Prune` drops the
