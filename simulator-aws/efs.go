@@ -765,7 +765,8 @@ func handleEFSDeleteTags(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// efsCreateMu makes the creation-token check and the insert one step.
+// efsCreateMu makes a creation-token or client-token check and the insert one
+// step.
 var efsCreateMu sync.Mutex
 
 // efsEncryptionKey resolves the key an encrypted file system uses to its ARN:
@@ -1183,6 +1184,21 @@ func handleEFSCreateAccessPoint(w http.ResponseWriter, r *http.Request) {
 		efsErrorf(w, "FileSystemNotFound", http.StatusNotFound,
 			"File system '%s' does not exist", req.FileSystemId)
 		return
+	}
+
+	if req.ClientToken == "" {
+		req.ClientToken = sim.NewUUID()
+	}
+	efsCreateMu.Lock()
+	defer efsCreateMu.Unlock()
+	for _, existing := range efsAccessPoints.List() {
+		if existing.ClientToken == req.ClientToken {
+			body := awsJSONErrorBody(w, "efs", "AccessPointAlreadyExists",
+				fmt.Sprintf("Access point '%s' already exists with client token '%s'", existing.AccessPointId, req.ClientToken))
+			body["AccessPointId"] = existing.AccessPointId
+			awsWriteJSONErrorBody(w, awsRestJSON1, http.StatusConflict, "AccessPointAlreadyExists", body)
+			return
+		}
 	}
 
 	apId := "fsap-" + sim.NewUUID()[:8]

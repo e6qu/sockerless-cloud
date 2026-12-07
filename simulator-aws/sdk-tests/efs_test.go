@@ -456,3 +456,45 @@ func TestEFS_CreateAccessPointRefusesUnparsablePermissions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, described.AccessPoints, "a refused CreateAccessPoint must not leave an access point behind")
 }
+
+func TestEFS_CreateAccessPointClientToken(t *testing.T) {
+	t.Parallel()
+	client := efsClient()
+	fs, err := client.CreateFileSystem(ctx, &efs.CreateFileSystemInput{
+		CreationToken: aws.String("ap-client-token-fs"),
+	})
+	require.NoError(t, err)
+	fsID := aws.ToString(fs.FileSystemId)
+	t.Cleanup(func() {
+		_, _ = client.DeleteFileSystem(ctx, &efs.DeleteFileSystemInput{FileSystemId: aws.String(fsID)})
+	})
+
+	first, err := client.CreateAccessPoint(ctx, &efs.CreateAccessPointInput{
+		FileSystemId: aws.String(fsID),
+		ClientToken:  aws.String("ap-client-token"),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "ap-client-token", aws.ToString(first.ClientToken))
+
+	_, err = client.CreateAccessPoint(ctx, &efs.CreateAccessPointInput{
+		FileSystemId: aws.String(fsID),
+		ClientToken:  aws.String("ap-client-token"),
+	})
+	var exists *efstypes.AccessPointAlreadyExists
+	require.ErrorAs(t, err, &exists)
+	assert.Equal(t, aws.ToString(first.AccessPointId), aws.ToString(exists.AccessPointId))
+
+	described, err := client.DescribeAccessPoints(ctx, &efs.DescribeAccessPointsInput{FileSystemId: aws.String(fsID)})
+	require.NoError(t, err)
+	assert.Len(t, described.AccessPoints, 1, "a repeated client token must not create a second access point")
+
+	_, err = client.DeleteAccessPoint(ctx, &efs.DeleteAccessPointInput{AccessPointId: first.AccessPointId})
+	require.NoError(t, err)
+	again, err := client.CreateAccessPoint(ctx, &efs.CreateAccessPointInput{
+		FileSystemId: aws.String(fsID),
+		ClientToken:  aws.String("ap-client-token"),
+	})
+	require.NoError(t, err, "a deleted access point frees its client token")
+	_, err = client.DeleteAccessPoint(ctx, &efs.DeleteAccessPointInput{AccessPointId: again.AccessPointId})
+	require.NoError(t, err)
+}

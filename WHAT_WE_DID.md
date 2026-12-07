@@ -5,6 +5,16 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## An Amazon EFS access point holds its client token
+
+Amazon EFS's Smithy model makes `CreateAccessPoint`'s `ClientToken` the same
+promise `CreateFileSystem`'s `CreationToken` makes: a second create under a
+token in use answers `AccessPointAlreadyExists` with the existing access
+point's ID instead of a second access point. The token lives on the access
+point, not on a `sim/idem` ledger, because the answer is a refusal naming the
+resource rather than a replay of the first answer; deleting the access point
+frees it.
+
 ## A Compute Engine retry under its `requestId` answers the original operation
 
 Compute Engine's Discovery document describes `requestId` on every write that
