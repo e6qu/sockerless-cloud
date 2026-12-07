@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## IAM answers 403 through the `-` wildcard when a name gives it no project
+
+Only `undelete` had answered a missing service account named through the `-`
+project wildcard with 403. The Discovery document warns that
+`projects/-/serviceAccounts/fake@example.com`, which does not exist, answers
+403 rather than 404, for accounts and their keys alike. Every service-account
+and key method follows it when the name gives IAM no project to look in: an
+unknown unique ID, or an email outside the service-account domains. An email
+in those domains names its project, so a missing account there answers 404,
+as gcloud, which names every account through the wildcard, reports.
+
 ## DynamoDB Local takes the port the engine picks
 
 The DynamoDB differential test had probed a free port, closed it and

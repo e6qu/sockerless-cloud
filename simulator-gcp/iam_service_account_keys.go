@@ -31,7 +31,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 		saName := fmt.Sprintf("projects/%s/serviceAccounts/%s", project, email)
 		sa, ok := serviceAccounts.Get(saName)
 		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "Service account %s not found", email)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys.create", "Service account "+email+" not found")
 			return
 		}
 		if crmOrgPolicyBooleanEnforced("projects/"+project, crmConstraintDisableServiceAccountKeyCreation) {
@@ -88,7 +88,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 		project, email := iamServiceAccountRef(serviceAccounts, sim.PathParam(r, "project"), sim.PathParam(r, "email"))
 		saName := fmt.Sprintf("projects/%s/serviceAccounts/%s", project, email)
 		if _, ok := serviceAccounts.Get(saName); !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "Service account %s not found", email)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys.create", "Service account "+email+" not found")
 			return
 		}
 		if crmOrgPolicyBooleanEnforced("projects/"+project, crmConstraintDisableServiceAccountKeyUpload) {
@@ -198,7 +198,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 					"Request contains an invalid argument.", "INVALID_ARGUMENT")
 				return
 			}
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "key %s not found", keyID)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys."+verb, "key "+keyID+" not found")
 			return
 		}
 		saKeys.Update(keyName, func(k *GCPServiceAccountKey) {
@@ -236,7 +236,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 
 		system, systemOK := serviceAccountSystemManagedKey(serviceAccounts, saName, email)
 		if !systemOK || system.Name != keyName {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "key %s not found", keyID)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys.get", "key "+keyID+" not found")
 			return
 		}
 		if publicKeyType != "" {
@@ -290,7 +290,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 					"Request contains an invalid argument.", "INVALID_ARGUMENT")
 				return
 			}
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "key %s not found", keyID)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys.delete", "key "+keyID+" not found")
 			return
 		}
 		// A deleted key is revoked: the token endpoint stops accepting
