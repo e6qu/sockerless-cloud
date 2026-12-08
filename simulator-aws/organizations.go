@@ -580,6 +580,7 @@ func orgCreateMemberAccount(w http.ResponseWriter, r *http.Request) (OrgCreateAc
 	})
 	orgAttachFullAWSAccess(acctID)
 	orgCreateAccountAccessRole(acctID, req.RoleName)
+	orgEnsureServiceLinkedRole(acctID)
 	status := OrgCreateAccountStatus{
 		Id:                 "car-" + orgRandHex(16),
 		AccountName:        req.AccountName,

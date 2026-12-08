@@ -105,8 +105,12 @@ func TestOrganizations_AccountAccessRole(t *testing.T) {
 
 	roles, err := memberIAM.ListRoles(ctx, &iam.ListRolesInput{})
 	require.NoError(t, err)
-	require.Len(t, roles.Roles, 1)
-	assert.Equal(t, "OrganizationAccountAccessRole", aws.ToString(roles.Roles[0].RoleName))
+	roleNames := []string{}
+	for _, role := range roles.Roles {
+		roleNames = append(roleNames, aws.ToString(role.RoleName))
+	}
+	assert.ElementsMatch(t, []string{"OrganizationAccountAccessRole", "AWSServiceRoleForOrganizations"}, roleNames,
+		"the member account holds its access role and Organizations' service-linked role")
 
 	// The management account's identities need their own policies to allow
 	// the cross-account assumption, which the trust policy alone does not

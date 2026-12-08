@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	orgtypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
 	"github.com/stretchr/testify/assert"
@@ -211,7 +212,17 @@ func migrateToAllFeatures(t *testing.T) {
 	member := orgWith(invitedCfg)
 	_, err := member.AcceptHandshake(ctx, &organizations.AcceptHandshakeInput{HandshakeId: aws.String(invite(invited))})
 	require.NoError(t, err)
-	createMemberAccount(t, "created", "")
+	orgRole := aws.String("AWSServiceRoleForOrganizations")
+	joinedRole, err := iamWith(invitedCfg).GetRole(ctx, &iam.GetRoleInput{RoleName: orgRole})
+	require.NoError(t, err, "Organizations creates its service-linked role in an account that joins")
+	assert.Equal(t, "/aws-service-role/organizations.amazonaws.com/", aws.ToString(joinedRole.Role.Path))
+	created := createMemberAccount(t, "created", "")
+	createdCfg := sessionConfig(memberAdmin(t, created, "OrganizationAccountAccessRole"))
+	createdIAM := iamWith(createdCfg)
+	_, err = createdIAM.GetRole(ctx, &iam.GetRoleInput{RoleName: orgRole})
+	require.NoError(t, err, "Organizations creates its service-linked role in an account it creates")
+	_, err = createdIAM.DeleteServiceLinkedRole(ctx, &iam.DeleteServiceLinkedRoleInput{RoleName: orgRole})
+	require.NoError(t, err, "consolidated billing alone lets the administrator delete the role")
 	pending, _, _ := standaloneAccount(t, "pending")
 	unanswered := invite(pending)
 	roots, err := mgmt.ListRoots(ctx, &organizations.ListRootsInput{})
@@ -253,10 +264,21 @@ func migrateToAllFeatures(t *testing.T) {
 	require.Len(t, approval.Parties, 2)
 	assert.Equal(t, invited, aws.ToString(approval.Parties[1].Id))
 
+	recreate, err := orgWith(createdCfg).ListHandshakesForAccount(ctx, &organizations.ListHandshakesForAccountInput{})
+	require.NoError(t, err)
+	require.Len(t, recreate.Handshakes, 1, "the created account that deleted the role is asked only to recreate it")
+	assert.Equal(t, orgtypes.ActionTypeAddOrganizationsServiceLinkedRole, recreate.Handshakes[0].Action)
+	assert.Equal(t, parentID, parentHandshake(recreate.Handshakes[0]))
+
 	children, err := mgmt.ListHandshakesForOrganization(ctx, &organizations.ListHandshakesForOrganizationInput{
 		Filter: &orgtypes.HandshakeFilter{ParentHandshakeId: aws.String(parentID)}})
 	require.NoError(t, err)
-	assert.Equal(t, []string{aws.ToString(approval.Id)}, handshakeIDs(children.Handshakes))
+	assert.ElementsMatch(t, []string{aws.ToString(approval.Id), aws.ToString(recreate.Handshakes[0].Id)}, handshakeIDs(children.Handshakes))
+
+	_, err = orgWith(createdCfg).AcceptHandshake(ctx, &organizations.AcceptHandshakeInput{HandshakeId: recreate.Handshakes[0].Id})
+	require.NoError(t, err)
+	_, err = createdIAM.GetRole(ctx, &iam.GetRoleInput{RoleName: orgRole})
+	require.NoError(t, err, "accepting the request recreates the role")
 
 	_, err = member.AcceptHandshake(ctx, &organizations.AcceptHandshakeInput{HandshakeId: approval.Id})
 	require.NoError(t, err)

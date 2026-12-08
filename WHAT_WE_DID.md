@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Organizations keeps its service-linked role in member accounts
+
+A member account held no `AWSServiceRoleForOrganizations`, so the standard
+migration to all features never asked a created account to recreate one.
+Organizations creates the role in each account it creates and in each that
+accepts an invitation, as the invitations page describes; EnableAllFeatures
+sends a created account whose administrator deleted the role an
+`ADD_ORGANIZATIONS_SERVICE_LINKED_ROLE` request, and accepting it, or an
+invited account's `APPROVE_ALL_FEATURES` approval, recreates the role. Ending
+the migration any other way cancels these requests with the approvals.
+
 ## AWS CloudTrail keeps each account's event history
 
 CloudTrail held one event history for every account the simulator hosts, so a
