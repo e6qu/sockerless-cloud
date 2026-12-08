@@ -1341,6 +1341,7 @@ func handleSMRotateSecret(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "AccessDeniedException", "Secrets Manager cannot invoke the specified Lambda function. Ensure that the function policy grants access to the principal "+smServicePrincipal+".", http.StatusBadRequest)
 		return
 	}
+	smRecordRotationEvent(secret, steps, "Started")
 	smUpdate(name, func(s *SMSecret) {
 		s.RotationEnabled = true
 		s.RotationLambdaARN = functionARN

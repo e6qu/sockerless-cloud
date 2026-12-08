@@ -1,12 +1,14 @@
 package aws_sdk_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	cttypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -226,4 +228,34 @@ func TestSecretsManager_RotationWindow(t *testing.T) {
 	require.NotNil(t, described.NextRotationDate)
 	next := described.NextRotationDate.UTC()
 	assert.True(t, next.Equal(before) || next.Equal(after), "NextRotationDate %v, want the next 10:00 UTC window to close at 12:00 (%v)", next, after)
+}
+
+// TestSecretsManager_RotationServiceEvents expects a rotation that only tests
+// the function, RotateImmediately false, to record TestRotationStarted and
+// TestRotationSucceeded as AWS Service Events naming the secret.
+func TestSecretsManager_RotationServiceEvents(t *testing.T) {
+	t.Parallel()
+	c := smClient()
+	name := uniquename.New("sm-rotation-events")
+	smCreate(t, c, name, "original")
+
+	_, err := c.RotateSecret(ctx, &secretsmanager.RotateSecretInput{
+		SecretId:          aws.String(name),
+		RotationLambdaARN: aws.String(smRotationFunction(t, nil, true)),
+		RotateImmediately: aws.Bool(false),
+	})
+	require.NoError(t, err)
+
+	var service []string
+	for _, event := range ctLookup(t, cloudTrailClient(), cttypes.LookupAttributeKeyResourceName, name) {
+		var record struct {
+			EventType string `json:"eventType"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(aws.ToString(event.CloudTrailEvent)), &record))
+		if record.EventType == "AwsServiceEvent" {
+			assert.Equal(t, "secretsmanager.amazonaws.com", aws.ToString(event.EventSource))
+			service = append(service, aws.ToString(event.EventName))
+		}
+	}
+	assert.Equal(t, []string{"TestRotationSucceeded", "TestRotationStarted"}, service, "newest first")
 }

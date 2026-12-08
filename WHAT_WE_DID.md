@@ -5,13 +5,25 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Secrets Manager records rotation service events
+
+A rotation left no trace in CloudTrail beyond the RotateSecret call. Secrets
+Manager records `RotationStarted` once it admits a rotation, from RotateSecret
+or the secret's schedule, and `RotationSucceeded` or `RotationFailed` when the
+rotation ends; a rotation that only runs `testSecret` records the
+`TestRotation` forms. Each is an `AwsServiceEvent` from
+`secretsmanager.amazonaws.com`, invoked by Secrets Manager itself and naming
+the secret, so LookupEvents by ResourceName finds the rotation's history
+beside the API calls. A RotateSecret that Secrets Manager cannot invoke the
+function for fails before the rotation starts and records no service event.
+
 ## AWS Lambda splits a weighted alias's provisioned concurrency
 
 Provisioned concurrency on an alias went wholly to the alias's primary
 version, so on a weighted alias the additional version's share of the traffic
 always started cold. The API reference says the allocated count on a weighted
 alias "fluctuates depending on the amount of concurrency that is provisioned
-for the function versions"; the simulator now gives each additional version
+for the function versions"; the simulator gives each additional version
 its weight's share of the requested count and the primary version the rest,
 holds provisioned environments in both, and reports the configuration's
 allocated count as their sum, READY once both are. An alias update that

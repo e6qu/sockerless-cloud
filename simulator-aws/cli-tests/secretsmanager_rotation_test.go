@@ -82,3 +82,23 @@ func smCLIRotationFunction(t *testing.T, doneQueue string) string {
 		"--principal", "secretsmanager.amazonaws.com"))
 	return created.FunctionArn
 }
+
+// TestSecretsManagerCLI_RotationServiceEvents expects rotate-secret with
+// --no-rotate-immediately to record TestRotationStarted and
+// TestRotationSucceeded as AWS Service Events naming the secret.
+func TestSecretsManagerCLI_RotationServiceEvents(t *testing.T) {
+	t.Parallel()
+	name := smCLIName("cli-rotation-events")
+	smCLICreate(t, name, "v1")
+	runCLI(t, awsCLI("secretsmanager", "rotate-secret",
+		"--secret-id", name,
+		"--rotation-lambda-arn", smCLIRotationFunction(t, ""),
+		"--no-rotate-immediately"))
+
+	var events []string
+	parseJSON(t, runCLI(t, awsCLI("cloudtrail", "lookup-events",
+		"--lookup-attributes", "AttributeKey=ResourceName,AttributeValue="+name,
+		"--query", "Events[?EventSource=='secretsmanager.amazonaws.com' && contains(CloudTrailEvent, 'AwsServiceEvent')].EventName",
+		"--output", "json")), &events)
+	require.Equal(t, []string{"TestRotationSucceeded", "TestRotationStarted"}, events, "newest first")
+}

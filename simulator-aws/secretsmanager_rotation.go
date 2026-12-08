@@ -67,7 +67,23 @@ func smSettleScheduledRotation(key string, _ time.Time) {
 		smScheduleNextRotation(key)
 		return
 	}
+	smRecordRotationEvent(secret, smRotationSteps, "Started")
 	bg.Go(func() { smRunRotation(key) })
+}
+
+// smRecordRotationEvent records the AWS Service Event the rotation's outcome
+// names in secretsmanager-cloudtrail-log-entries.md.gz: RotationStarted,
+// RotationSucceeded or RotationFailed, or their TestRotation forms for a
+// rotation that only tests the function.
+func smRecordRotationEvent(secret SMSecret, steps []string, outcome string) {
+	name := "Rotation" + outcome
+	if !slices.Equal(steps, smRotationSteps) {
+		name = "Test" + name
+	}
+	cloudTrailRecord(CloudTrailEvent{
+		EventName: name, EventSource: smServicePrincipal, InvokedBy: smServicePrincipal, EventType: "AwsServiceEvent",
+		Resources: []CloudTrailResource{{ResourceType: "AWS::SecretsManager::Secret", ResourceName: secret.Name}},
+	})
 }
 
 // smPreviousRotationMessage refuses a rotation while AWSPENDING names a version
@@ -155,11 +171,13 @@ func smRunRotation(key string) {
 }
 
 func smFinishRotation(key string, failure error) {
+	var finished *SMRotation
 	smUpdate(key, func(s *SMSecret) {
 		rotation := s.Rotation
 		if rotation == nil {
 			return
 		}
+		finished = rotation
 		s.Rotation = nil
 		if !slices.Equal(rotation.Steps, smRotationSteps) {
 			if i := secretver.Find(s.Versions, rotation.Token); i >= 0 && s.Versions[i].SecretString == "" && len(s.Versions[i].SecretBinary) == 0 {
@@ -173,8 +191,15 @@ func smFinishRotation(key string, failure error) {
 			s.LastRotatedDate = float64(time.Now().Unix())
 		}
 	})
+	secret, _ := smSecrets.Get(key)
+	if finished != nil {
+		outcome := "Succeeded"
+		if failure != nil {
+			outcome = "Failed"
+		}
+		smRecordRotationEvent(secret, finished.Steps, outcome)
+	}
 	if failure != nil {
-		secret, _ := smSecrets.Get(key)
 		fmt.Fprintf(os.Stderr, "[sim-secretsmanager] rotation of %s failed: %v\n", secret.ARN, failure)
 	}
 	smScheduleNextRotation(key)
