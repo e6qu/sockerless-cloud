@@ -780,6 +780,7 @@ func handleS3PutObjectTagging(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectTagging:Put", version.Object)
+	s3ScheduleTagReplication(bucket, key, version.Object)
 	s3SetVersionHeader(w, bucket, version.Object.VersionID)
 	// PutObjectTagging answers 200, as its smithy.api#http trait declares, though
 	// several bucket subresources answer 204; with an empty body the code is the
@@ -825,6 +826,7 @@ func handleS3DeleteObjectTagging(w http.ResponseWriter, r *http.Request) {
 	})
 	if len(version.Tags) > 0 {
 		s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectTagging:Delete", version.Object)
+		s3ScheduleTagReplication(bucket, key, version.Object)
 	}
 	s3SetVersionHeader(w, bucket, version.Object.VersionID)
 	w.WriteHeader(http.StatusNoContent)

@@ -106,6 +106,7 @@ func handleS3PutObjectLegalHold(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
+	s3ScheduleLockReplication(bucket, key, version.Object)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -264,6 +265,7 @@ func handleS3PutObjectRetention(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s3NotifyVersion(s3RequesterOf(r), sim.PathParam(r, "bucket"), key, "ObjectRetention:Put", updated)
+	s3ScheduleLockReplication(sim.PathParam(r, "bucket"), key, updated)
 	w.WriteHeader(http.StatusOK)
 }
 

@@ -295,7 +295,9 @@ Shared mechanisms, one package each:
   a rule of the bucket's replication configuration selects, its delete
   markers, annotations and ACL changes to the destination as the replication role,
   under the source's version id, reporting PENDING, COMPLETED, FAILED and
-  REPLICA, and a rule with S3 Replication metrics on publishes
+  REPLICA, bringing later tag, ACL, annotation and Object Lock changes to the
+  replicas and, under replica modification sync on both rules, a replica's
+  changes back to its source, and a rule with S3 Replication metrics on publishes
   `s3:Replication:OperationFailedReplication` with the failure reason. Event
   notifications honour each configuration's prefix and suffix filter, name it
   in `configurationId` (Amazon S3 assigns an Id to one that names none), and

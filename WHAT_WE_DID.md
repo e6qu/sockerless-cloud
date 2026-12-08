@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 syncs metadata changes between sources and replicas
+
+A replication rule's `ReplicaModifications` had been dropped, and only ACL
+and annotation changes ever reached a replica after it replicated. Tag
+changes (PutObjectTagging, DeleteObjectTagging) and Object Lock changes
+(PutObjectRetention, PutObjectLegalHold) now follow the ACL path: the
+replication role reads them from the source version and writes them onto the
+replica's version of the same ID, failing with the reasons
+s3-replication-metrics-events names when the role lacks a permission. A change made to a replica travels the same path back to
+its source when its bucket has a rule toward the source with replica
+modification sync on and the source's rule has it on too, as the replica
+modification sync page requires of both. A sync writes the version directly,
+not through a request, so it never starts a sync in the other direction.
+
 ## Amazon S3 runs lifecycle configurations
 
 PutBucketLifecycleConfiguration had stored a configuration that nothing ever

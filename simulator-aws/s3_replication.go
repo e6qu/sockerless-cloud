@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -55,6 +56,9 @@ type s3ReplicationRule struct {
 		SseKmsEncryptedObjects struct {
 			Status string `xml:"Status"`
 		} `xml:"SseKmsEncryptedObjects"`
+		ReplicaModifications struct {
+			Status string `xml:"Status"`
+		} `xml:"ReplicaModifications"`
 	} `xml:"SourceSelectionCriteria"`
 	DeleteMarkerReplication struct {
 		Status string `xml:"Status"`
@@ -563,10 +567,70 @@ func s3ScheduleACLReplication(bucket, key string, version S3Object) {
 	})
 }
 
+// s3ScheduleTagReplication brings the tags of a version that already
+// replicated to its replicas after PutObjectTagging or DeleteObjectTagging
+// changed them (s3-replication-for-metadata-changes).
+func s3ScheduleTagReplication(bucket, key string, version S3Object) {
+	s3ScheduleReplicaSync(bucket, key, version, "tags", func(req *http.Request, destBucket string) error {
+		sourceArn := "arn:aws:s3:::" + bucket + "/" + key
+		destArn := "arn:aws:s3:::" + destBucket + "/" + key
+		if !s3ReplicationAllowed(req, "s3:GetObjectVersionTagging", sourceArn) {
+			return s3ReplicationFail("SrcGetTaggingNotPermitted", "the replication role may not perform s3:GetObjectVersionTagging on %s", sourceArn)
+		}
+		if !s3ReplicationAllowed(req, "s3:ReplicateTags", destArn) {
+			return s3ReplicationFail("DstPutTaggingNotPermitted", "the replication role may not perform s3:ReplicateTags on %s", destArn)
+		}
+		current, ok := s3LookupVersion(s3ObjectKey(bucket, key), version.VersionID)
+		if !ok {
+			return s3ReplicationFail("SrcVersionNotFound", "no version %s of %s", s3VersionLabel(version.VersionID), sourceArn)
+		}
+		s3UpdateVersion(s3ObjectKey(destBucket, key), version.VersionID, func(_ *S3Object, tags *map[string]string) {
+			*tags = maps.Clone(current.Tags)
+		})
+		return nil
+	})
+}
+
+// s3ScheduleLockReplication brings the Object Lock retention and legal hold
+// of a version that already replicated to its replicas after
+// PutObjectRetention or PutObjectLegalHold changed them
+// (s3-replication-for-metadata-changes).
+func s3ScheduleLockReplication(bucket, key string, version S3Object) {
+	s3ScheduleReplicaSync(bucket, key, version, "Object Lock settings", func(req *http.Request, destBucket string) error {
+		sourceArn := "arn:aws:s3:::" + bucket + "/" + key
+		destArn := "arn:aws:s3:::" + destBucket + "/" + key
+		current, ok := s3LookupVersion(s3ObjectKey(bucket, key), version.VersionID)
+		if !ok {
+			return s3ReplicationFail("SrcVersionNotFound", "no version %s of %s", s3VersionLabel(version.VersionID), sourceArn)
+		}
+		source := current.Object
+		if (source.RetentionMode != "" || source.EventHold != "") && !s3ReplicationAllowed(req, "s3:GetObjectRetention", sourceArn) {
+			return s3ReplicationFail("SrcGetRetentionNotPermitted", "the replication role may not perform s3:GetObjectRetention on %s", sourceArn)
+		}
+		if source.LegalHoldStatus != "" && !s3ReplicationAllowed(req, "s3:GetObjectLegalHold", sourceArn) {
+			return s3ReplicationFail("SrcGetLegalHoldNotPermitted", "the replication role may not perform s3:GetObjectLegalHold on %s", sourceArn)
+		}
+		if !s3ReplicationAllowed(req, "s3:ReplicateObject", destArn) {
+			reason := "DstPutRetentionNotPermitted"
+			if source.RetentionMode == "" && source.EventHold == "" {
+				reason = "DstPutLegalHoldNotPermitted"
+			}
+			return s3ReplicationFail(reason, "the replication role may not perform s3:ReplicateObject on %s", destArn)
+		}
+		s3UpdateVersion(s3ObjectKey(destBucket, key), version.VersionID, func(o *S3Object, _ *map[string]string) {
+			o.RetentionMode, o.RetainUntilDate = source.RetentionMode, source.RetainUntilDate
+			o.EventHold, o.EventHoldDuration = source.EventHold, source.EventHoldDuration
+			o.LegalHoldStatus = source.LegalHoldStatus
+		})
+		return nil
+	})
+}
+
 // s3ScheduleReplicaSync applies sync, as the replication role, to each
-// replica of a version that has replicated, in the background.
+// replica of a version that has replicated, in the background. A change to
+// a replica syncs back to its source under replica modification sync.
 func s3ScheduleReplicaSync(bucket, key string, version S3Object, what string, sync func(req *http.Request, destBucket string) error) {
-	if version.ReplicationStatus != s3ReplicationCompleted {
+	if version.ReplicationStatus != s3ReplicationCompleted && version.ReplicationStatus != s3ReplicationReplica {
 		return
 	}
 	var workerCtx context.Context
@@ -589,8 +653,9 @@ func s3SyncReplicas(ctx context.Context, bucket, key, versionID, what string, sy
 	if !ok || version.DeleteMarker {
 		return
 	}
+	replica := version.Object.ReplicationStatus == s3ReplicationReplica
 	for _, rule := range config.rulesFor(key, version.Tags, false) {
-		if !s3ReplicationEligible(version.Object, rule) {
+		if !s3ReplicationEligible(version.Object, rule) || (replica && !s3SyncsReplicaModifications(bucket, key, versionID, rule)) {
 			continue
 		}
 		destBucket := rule.destinationBucket()
@@ -606,6 +671,30 @@ func s3SyncReplicas(ctx context.Context, bucket, key, versionID, what string, sy
 			log.Printf("s3: replicate the %s of %s/%s version %s: %v", what, bucket, key, s3VersionLabel(versionID), err)
 		}
 	}
+}
+
+// s3SyncsReplicaModifications reports whether replica modification sync
+// carries a change to a replica in bucket back along rule: the rule enables
+// it, and so does a rule of the destination bucket that replicates the key
+// to bucket (s3-replication-for-metadata-changes).
+func s3SyncsReplicaModifications(bucket, key, versionID string, rule s3ReplicationRule) bool {
+	if rule.SourceSelectionCriteria.ReplicaModifications.Status != "Enabled" {
+		return false
+	}
+	config, ok := s3ReplicationConfigOf(rule.destinationBucket())
+	if !ok {
+		return false
+	}
+	source, ok := s3LookupVersion(s3ObjectKey(rule.destinationBucket(), key), versionID)
+	if !ok {
+		return false
+	}
+	for _, back := range config.rulesFor(key, source.Tags, false) {
+		if back.destinationBucket() == bucket && back.SourceSelectionCriteria.ReplicaModifications.Status == "Enabled" {
+			return true
+		}
+	}
+	return false
 }
 
 // s3ScheduleDeleteMarkerReplication replicates a delete marker a user's

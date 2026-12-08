@@ -421,3 +421,58 @@ func TestS3_ReplicationSyncsACLUpdates(t *testing.T) {
 		return false
 	}, 30*time.Second, 50*time.Millisecond, "the ACL change never reached the replica")
 }
+
+// TestS3_ReplicaModificationSync sets up two-way replication with replica
+// modification sync on both rules: a tag change on the source reaches the
+// replica, and a tag change on the replica comes back to the source.
+func TestS3_ReplicaModificationSync(t *testing.T) {
+	t.Parallel()
+	c := s3Client()
+	bucket := func(name string) string {
+		b := uniquename.New(name)
+		s3CreateBucket(t, c, b)
+		s3SetVersioning(t, c, b, s3types.BucketVersioningStatusEnabled)
+		return b
+	}
+	source, dest := bucket("repl-sync-source"), bucket("repl-sync-dest")
+	role := s3ReplicationRole(t, s3ReplicationActions...)
+	for from, to := range map[string]string{source: dest, dest: source} {
+		rule := s3PrefixRule("", to, 1, s3types.DeleteMarkerReplicationStatusDisabled)
+		rule.SourceSelectionCriteria = &s3types.SourceSelectionCriteria{
+			ReplicaModifications: &s3types.ReplicaModifications{Status: s3types.ReplicaModificationsStatusEnabled},
+		}
+		_, err := c.PutBucketReplication(ctx, &s3.PutBucketReplicationInput{Bucket: aws.String(from),
+			ReplicationConfiguration: &s3types.ReplicationConfiguration{Role: aws.String(role), Rules: []s3types.ReplicationRule{rule}}})
+		require.NoError(t, err)
+	}
+	put, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(source), Key: aws.String("shared.txt"), Body: strings.NewReader("data")})
+	require.NoError(t, err)
+	versionID := aws.ToString(put.VersionId)
+	require.Equal(t, s3types.ReplicationStatusCompleted, awaitS3ReplicationStatus(t, c, source, "shared.txt", versionID))
+
+	tagged := func(bucket, value string) func() bool {
+		return func() bool {
+			out, err := c.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String("shared.txt"),
+				VersionId: aws.String(versionID)})
+			require.NoError(t, err)
+			return len(out.TagSet) == 1 && aws.ToString(out.TagSet[0].Value) == value
+		}
+	}
+	setTag := func(bucket, value string) {
+		_, err := c.PutObjectTagging(ctx, &s3.PutObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String("shared.txt"),
+			VersionId: aws.String(versionID), Tagging: &s3types.Tagging{TagSet: []s3types.Tag{{Key: aws.String("stage"), Value: aws.String(value)}}}})
+		require.NoError(t, err)
+	}
+	setTag(source, "draft")
+	require.Eventually(t, tagged(dest, "draft"), 30*time.Second, 50*time.Millisecond, "the source's tag change never reached the replica")
+	setTag(dest, "final")
+	require.Eventually(t, tagged(source, "final"), 30*time.Second, 50*time.Millisecond, "the replica's tag change never came back to the source")
+
+	head, err := c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(dest), Key: aws.String("shared.txt")})
+	require.NoError(t, err)
+	assert.Equal(t, s3types.ReplicationStatusReplica, head.ReplicationStatus)
+	stored, err := c.GetBucketReplication(ctx, &s3.GetBucketReplicationInput{Bucket: aws.String(dest)})
+	require.NoError(t, err)
+	assert.Equal(t, s3types.ReplicaModificationsStatusEnabled,
+		stored.ReplicationConfiguration.Rules[0].SourceSelectionCriteria.ReplicaModifications.Status)
+}
