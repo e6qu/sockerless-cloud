@@ -201,3 +201,48 @@ func TestS3Control_BatchCopyCarriesItsSettings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []s3types.Tag{{Key: aws.String("stage"), Value: aws.String("archived")}}, tags.TagSet)
 }
+
+// TestS3Control_BatchJobsSetEventHolds: an S3PutObjectRetention job sends its
+// Retention, event hold included, as PutObjectRetention, and a copy job's
+// ObjectLockEventHold and ObjectLockEventHoldDuration reach the copy.
+func TestS3Control_BatchJobsSetEventHolds(t *testing.T) {
+	t.Parallel()
+	s3c := s3Client()
+	role := s3BatchRole(t, uniquename.New("batch-event-hold-role"))
+	held := uniquename.New("batch-event-hold")
+	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(held), ObjectLockEnabledForBucket: aws.Bool(true)})
+	require.NoError(t, err)
+	jobID := s3BatchJobOver(t, held, role, &s3ctypes.JobOperation{
+		S3PutObjectRetention: &s3ctypes.S3SetObjectRetentionOperation{
+			BypassGovernanceRetention: aws.Bool(true),
+			Retention: &s3ctypes.S3Retention{Mode: s3ctypes.S3ObjectLockRetentionModeGovernance,
+				EventHold: s3ctypes.S3ObjectLockRetentionEventHoldOn, EventHoldDuration: &s3ctypes.S3ObjectLockRetentionEventHoldDuration{Days: aws.Int32(5)}},
+		},
+	})
+	job := awaitS3BatchJob(t, s3ControlClient(), jobID, s3BatchJobSettled)
+	require.Equal(t, int64(1), aws.ToInt64(job.ProgressSummary.NumberOfTasksSucceeded), "%+v", job.FailureReasons)
+	retention, err := s3c.GetObjectRetention(ctx, &s3.GetObjectRetentionInput{Bucket: aws.String(held), Key: aws.String("object.txt")})
+	require.NoError(t, err)
+	assert.Equal(t, s3types.ObjectLockEventHoldOn, retention.Retention.EventHold)
+	assert.Equal(t, int32(5), aws.ToInt32(retention.Retention.EventHoldDuration.Days))
+
+	source, target := uniquename.New("batch-event-hold-src"), uniquename.New("batch-event-hold-dst")
+	_, err = s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(source)})
+	require.NoError(t, err)
+	_, err = s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(target), ObjectLockEnabledForBucket: aws.Bool(true)})
+	require.NoError(t, err)
+	jobID = s3BatchJobOver(t, source, role, &s3ctypes.JobOperation{
+		S3PutObjectCopy: &s3ctypes.S3CopyObjectOperation{
+			TargetResource: aws.String("arn:aws:s3:::" + target),
+			ObjectLockMode: s3ctypes.S3ObjectLockModeCompliance, ObjectLockEventHold: s3ctypes.S3ObjectLockEventHoldOn,
+			ObjectLockEventHoldDuration: &s3ctypes.S3ObjectLockEventHoldDuration{Years: aws.Int32(2)},
+		},
+	})
+	job = awaitS3BatchJob(t, s3ControlClient(), jobID, s3BatchJobSettled)
+	require.Equal(t, int64(1), aws.ToInt64(job.ProgressSummary.NumberOfTasksSucceeded), "%+v", job.FailureReasons)
+	head, err := s3c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(target), Key: aws.String("object.txt")})
+	require.NoError(t, err)
+	assert.Equal(t, s3types.ObjectLockModeCompliance, head.ObjectLockMode)
+	assert.Equal(t, s3types.ObjectLockEventHoldOn, head.ObjectLockEventHold)
+	assert.Equal(t, int32(2), aws.ToInt32(head.ObjectLockEventHoldDurationYears))
+}

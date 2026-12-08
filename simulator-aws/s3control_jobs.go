@@ -552,6 +552,13 @@ func s3RunBatchTask(ctx context.Context, job S3BatchJob, task S3BatchTask) (s3Ba
 		body := []byte(`<LegalHold xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Status>` + status + `</Status></LegalHold>`)
 		_, _, err = s3BatchCall(job, http.MethodPut, task.Bucket, task.Key, withVersion("legal-hold"),
 			http.Header{"Content-Type": {"application/xml"}}, body)
+	case hasChild(job.Operation, "S3PutObjectRetention"):
+		operation, _ := job.Operation.Child("S3PutObjectRetention")
+		body, header, rerr := s3BatchRetentionRequest(operation)
+		if rerr != nil {
+			return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest, rerr.Error()), false
+		}
+		_, _, err = s3BatchCall(job, http.MethodPut, task.Bucket, task.Key, withVersion("retention"), header, body)
 	default:
 		return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest,
 			"the job's operation is not one this job can apply"), false

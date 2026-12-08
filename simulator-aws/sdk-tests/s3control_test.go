@@ -60,7 +60,7 @@ func s3BatchRole(t *testing.T, name string) string {
 		PolicyDocument: aws.String(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":[` +
 			`"s3:GetObject","s3:GetObjectVersion","s3:GetObjectTagging","s3:PutObject",` +
 			`"s3:PutObjectTagging","s3:PutObjectVersionTagging","s3:DeleteObjectTagging","s3:DeleteObjectVersionTagging",` +
-			`"s3:PutObjectLegalHold","lambda:InvokeFunction"],"Resource":"*"}]}`),
+			`"s3:PutObjectLegalHold","s3:PutObjectRetention","s3:BypassGovernanceRetention","lambda:InvokeFunction"],"Resource":"*"}]}`),
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() {

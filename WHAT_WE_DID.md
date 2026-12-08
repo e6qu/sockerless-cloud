@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 Object Lock serves variable retention
+
+Object Lock had served only fixed retention, so the event hold headers of
+PutObject, CopyObject and CreateMultipartUpload, the Retention's EventHold
+and EventHoldDuration, and a default retention's DefaultEventHold were
+dropped. A version may carry an event hold with a duration in days or years:
+while the hold is on, its retain-until date is the current time plus the
+duration, never earlier than the floor its request or a shortened duration
+left, and GetObject, HeadObject and GetObjectRetention answer that date as
+s3-object-lock-managing says; releasing the hold through PutObjectRetention
+fixes the date at the release time plus the duration, or the floor when that
+is later, as s3-object-lock describes. A bucket default with DefaultEventHold
+puts the hold on every version written without retention of its own, its
+Days or Years becoming the floor. Amazon S3 Batch Operations' copy passes
+ObjectLockEventHold and ObjectLockEventHoldDuration, and its
+S3PutObjectRetention operation sends the job's Retention through
+PutObjectRetention as the job's role.
+
 ## Amazon S3 objects keep their system metadata, and copies follow their directives
 
 Objects had kept only their content type and user metadata, so

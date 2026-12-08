@@ -80,9 +80,7 @@ func s3StoreObject(obj S3Object, body string, digests blobstore.Digests) (S3Obje
 	obj.VersionID, obj.VersionSeq = "", s3NextVersionSeq()
 	bucket, _, _ := strings.Cut(obj.Key, "/")
 	if obj.RetentionMode == "" {
-		if mode, until, ok := s3DefaultRetainUntil(bucket, time.Now()); ok {
-			obj.RetentionMode, obj.RetainUntilDate = mode, until
-		}
+		s3ApplyDefaultRetention(&obj, bucket, time.Now())
 	}
 	var released []string
 	switch s3VersioningStatus(bucket) {

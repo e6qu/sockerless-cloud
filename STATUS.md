@@ -259,8 +259,9 @@ Shared mechanisms, one package each:
   reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes
   data protection findings through it as `delivery.logs.amazonaws.com`;
   An object keeps its system metadata, CopyObject follows its metadata and
-  tagging directives and copy-source conditions, and Amazon S3 Batch
-  Operations runs each job's tasks, AWS Lambda invocations and copies with
+  tagging directives and copy-source conditions, Object Lock serves variable
+  retention through event holds, and Amazon S3 Batch Operations runs each
+  job's tasks, AWS Lambda invocations, copies and retention settings with
   their settings included, its manifest read and report write as the job's
   role, and AWS CodeBuild uploads artifacts SSE-KMS under
   the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.

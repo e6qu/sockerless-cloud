@@ -128,9 +128,12 @@ func handleS3GetObjectLegalHold(w http.ResponseWriter, r *http.Request) {
 	WriteXML(w, http.StatusOK, out)
 }
 
-// handleS3PutObjectRetention sets, extends or removes a version's retention.
-// An active retention only grows stricter, unless it is GOVERNANCE and the
-// request bypasses governance retention.
+// handleS3PutObjectRetention sets, extends or removes a version's retention,
+// fixed or variable. An active retention only grows stricter, unless it is
+// GOVERNANCE and the request bypasses governance retention. Changing the
+// duration of an event hold that is on never moves the retain-until date
+// earlier than it stands, and releasing the hold fixes the date at the
+// release time plus the duration, or the retention's floor when that is later.
 func handleS3PutObjectRetention(w http.ResponseWriter, r *http.Request) {
 	bucket := sim.PathParam(r, "bucket")
 	key := sim.PathParam(r, "key")
@@ -149,50 +152,106 @@ func handleS3PutObjectRetention(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		XMLName         xml.Name `xml:"Retention"`
-		Mode            string   `xml:"Mode"`
-		RetainUntilDate string   `xml:"RetainUntilDate"`
+		XMLName           xml.Name             `xml:"Retention"`
+		Mode              string               `xml:"Mode"`
+		RetainUntilDate   string               `xml:"RetainUntilDate"`
+		EventHold         string               `xml:"EventHold"`
+		EventHoldDuration *s3EventHoldDuration `xml:"EventHoldDuration"`
 	}
 	malformed := func() {
 		S3ErrorXML(w, "MalformedXML",
 			"The XML you provided was not well-formed or did not validate against our published schema",
 			key, sim.RequestID(r.Context()), http.StatusBadRequest)
 	}
-	if err := xml.Unmarshal(body, &req); err != nil || (req.Mode == "") != (req.RetainUntilDate == "") ||
+	invalid := func(message string) {
+		S3ErrorXML(w, "InvalidArgument", message, key, sim.RequestID(r.Context()), http.StatusBadRequest)
+	}
+	if err := xml.Unmarshal(body, &req); err != nil ||
 		(req.Mode != "" && req.Mode != s3LockGovernance && req.Mode != s3LockCompliance) {
 		malformed()
 		return
 	}
-	now := time.Now()
-	var until time.Time
-	if req.Mode != "" {
-		if until, err = time.Parse(time.RFC3339, req.RetainUntilDate); err != nil {
+	switch req.EventHold {
+	case "":
+		if (req.Mode == "") != (req.RetainUntilDate == "") || req.EventHoldDuration != nil {
 			malformed()
 			return
 		}
-		if !until.After(now) {
-			S3ErrorXML(w, "InvalidArgument", "The retain until date must be in the future!",
-				key, sim.RequestID(r.Context()), http.StatusBadRequest)
+	case s3LegalHoldOn:
+		if req.Mode == "" || req.EventHoldDuration == nil {
+			malformed()
+			return
+		}
+		if problem := req.EventHoldDuration.problem(); problem != "" {
+			invalid(problem)
+			return
+		}
+	case s3LegalHoldOff:
+		if req.Mode == "" || req.EventHoldDuration != nil {
+			malformed()
+			return
+		}
+	default:
+		malformed()
+		return
+	}
+	now := time.Now()
+	var requested time.Time
+	if req.RetainUntilDate != "" {
+		if requested, err = time.Parse(time.RFC3339, req.RetainUntilDate); err != nil {
+			malformed()
+			return
+		}
+		if !requested.After(now) {
+			invalid("The retain until date must be in the future!")
 			return
 		}
 	}
-	bypass, refused := s3BypassesGovernance(r), false
+	bypass, refusal := s3BypassesGovernance(r), ""
 	if !s3UpdateVersion(s3ObjectKey(bucket, key), version.Object.VersionID, func(obj *S3Object, _ *map[string]string) {
-		if !s3RetentionChangeAllowed(*obj, req.Mode, until, bypass, now) {
-			refused = true
+		next := *obj
+		next.RetentionMode, next.RetainUntilDate = req.Mode, ""
+		if !requested.IsZero() {
+			next.RetainUntilDate = requested.UTC().Format(s3LockDateFormat)
+		}
+		current, held := s3LockedUntil(*obj, now)
+		held = held && obj.EventHold == s3LegalHoldOn
+		switch req.EventHold {
+		case "":
+			next.EventHold, next.EventHoldDuration = "", s3EventHoldDuration{}
+		case s3LegalHoldOn:
+			next.EventHold, next.EventHoldDuration = s3LegalHoldOn, *req.EventHoldDuration
+			if held && current.After(requested) && (obj.RetentionMode != s3LockGovernance || !bypass) {
+				next.RetainUntilDate = current.UTC().Format(s3LockDateFormat)
+			}
+		case s3LegalHoldOff:
+			if !held {
+				refusal = "InvalidRequest"
+				return
+			}
+			next.EventHold = s3LegalHoldOff
+			if requested.IsZero() {
+				next.RetainUntilDate = current.UTC().Format(s3LockDateFormat)
+			}
+		}
+		until, _ := s3LockedUntil(next, now)
+		if !s3RetentionChangeAllowed(*obj, next.RetentionMode, until, bypass, now) {
+			refusal = "AccessDenied"
 			return
 		}
-		obj.RetentionMode, obj.RetainUntilDate = req.Mode, ""
-		if req.Mode != "" {
-			obj.RetainUntilDate = until.UTC().Format(s3LockDateFormat)
-		}
+		*obj = next
 	}) {
 		S3ErrorXML(w, "NoSuchKey", "The specified key does not exist.",
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
-	if refused {
+	switch refusal {
+	case "AccessDenied":
 		s3WriteObjectLocked(w, r, key)
+		return
+	case "InvalidRequest":
+		S3ErrorXML(w, "InvalidRequest", "The object version has no event hold to release.",
+			key, sim.RequestID(r.Context()), http.StatusBadRequest)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
@@ -209,21 +268,28 @@ func handleS3GetObjectRetention(w http.ResponseWriter, r *http.Request) {
 	}
 	obj := version.Object
 	s3SetVersionHeader(w, sim.PathParam(r, "bucket"), obj.VersionID)
-	if obj.RetentionMode == "" {
+	until, ok := s3LockedUntil(obj, time.Now())
+	if !ok {
 		S3ErrorXML(w, "NoSuchObjectLockConfiguration",
 			"The specified object does not have a ObjectLock configuration",
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
 	out := struct {
-		XMLName         xml.Name `xml:"Retention"`
-		Xmlns           string   `xml:"xmlns,attr"`
-		Mode            string   `xml:"Mode"`
-		RetainUntilDate string   `xml:"RetainUntilDate"`
+		XMLName           xml.Name             `xml:"Retention"`
+		Xmlns             string               `xml:"xmlns,attr"`
+		Mode              string               `xml:"Mode"`
+		RetainUntilDate   string               `xml:"RetainUntilDate"`
+		EventHold         string               `xml:"EventHold,omitempty"`
+		EventHoldDuration *s3EventHoldDuration `xml:"EventHoldDuration,omitempty"`
 	}{
 		Xmlns:           "http://s3.amazonaws.com/doc/2006-03-01/",
 		Mode:            obj.RetentionMode,
-		RetainUntilDate: obj.RetainUntilDate,
+		RetainUntilDate: until.UTC().Format(s3LockDateFormat),
+		EventHold:       obj.EventHold,
+	}
+	if obj.EventHold != "" {
+		out.EventHoldDuration = &obj.EventHoldDuration
 	}
 	WriteXML(w, http.StatusOK, out)
 }

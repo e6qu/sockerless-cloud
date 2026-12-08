@@ -64,6 +64,11 @@ type S3Object struct {
 	// when no retention is configured.
 	RetentionMode   string
 	RetainUntilDate string
+	// EventHold ("ON"/"OFF") and its duration make the retention variable:
+	// while the hold is on the version stays locked until now plus the
+	// duration, and RetainUntilDate is the floor that date never drops under.
+	EventHold         string              `json:",omitempty"`
+	EventHoldDuration s3EventHoldDuration `json:",omitzero"`
 	// RestoreRequested, RestoreInProgress and RestoreExpiryDate track a
 	// RestoreObject request against an archived object.
 	RestoreRequested  bool

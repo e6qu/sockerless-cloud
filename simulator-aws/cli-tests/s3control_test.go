@@ -488,3 +488,52 @@ func TestS3ControlCLI_BatchCopyCarriesItsSettings(t *testing.T) {
 	assert.Contains(t, tags, `"stage"`)
 	assert.NotContains(t, tags, `"team"`)
 }
+
+// TestS3ControlCLI_BatchJobSetsEventHold expects an S3PutObjectRetention job
+// to put its Retention, event hold included, on each object in its manifest.
+func TestS3ControlCLI_BatchJobSetsEventHold(t *testing.T) {
+	t.Parallel()
+	bucket, roleName := "cli-batch-event-hold", "cli-batch-event-hold-role"
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket, "--object-lock-enabled-for-bucket"))
+	runCLI(t, awsCLI("iam", "create-role", "--role-name", roleName,
+		"--assume-role-policy-document",
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`))
+	runCLI(t, awsCLI("iam", "put-role-policy", "--role-name", roleName, "--policy-name", "batch-operations",
+		"--policy-document", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",`+
+			`"Action":["s3:GetObject","s3:GetObjectVersion","s3:PutObjectRetention"],"Resource":"*"}]}`))
+	t.Cleanup(func() {
+		_ = awsCLI("iam", "delete-role-policy", "--role-name", roleName, "--policy-name", "batch-operations").Run()
+		_ = awsCLI("iam", "delete-role", "--role-name", roleName).Run()
+	})
+	local := filepath.Join(tmpDir, "batch-event-hold-object")
+	require.NoError(t, os.WriteFile(local, []byte("held"), 0o644))
+	runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket, "--key", "object.txt", "--body", local))
+	manifestLocal := filepath.Join(tmpDir, "batch-event-hold-manifest.csv")
+	require.NoError(t, os.WriteFile(manifestLocal, []byte(bucket+",object.txt\n"), 0o644))
+	var manifestPut struct {
+		ETag string `json:"ETag"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket,
+		"--key", "manifest.csv", "--body", manifestLocal))), &manifestPut))
+
+	var created struct {
+		JobId string `json:"JobId"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(s3ControlCLI(t, "create-job",
+		"--client-request-token", "cli-batch-event-hold-token",
+		"--priority", "10",
+		"--role-arn", "arn:aws:iam::"+s3ControlCLIAccount+":role/"+roleName,
+		"--operation", `{"S3PutObjectRetention":{"Retention":{"Mode":"COMPLIANCE","EventHold":"ON","EventHoldDuration":{"Days":7}}}}`,
+		"--report", `{"Enabled":false}`,
+		"--no-confirmation-required",
+		"--manifest", fmt.Sprintf(
+			`{"Spec":{"Format":"S3BatchOperations_CSV_20180820","Fields":["Bucket","Key"]},`+
+				`"Location":{"ObjectArn":"arn:aws:s3:::%s/manifest.csv","ETag":%q}}`,
+			bucket, manifestPut.ETag))), &created))
+	job := awaitCLIS3BatchJob(t, created.JobId, "Complete")
+	assert.Equal(t, 1, job.ProgressSummary.NumberOfTasksSucceeded)
+
+	retention := runCLI(t, awsCLI("s3api", "get-object-retention", "--bucket", bucket, "--key", "object.txt"))
+	assert.Contains(t, retention, `"EventHold": "ON"`)
+	assert.Contains(t, retention, `"Days": 7`)
+}

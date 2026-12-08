@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/xml"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -115,6 +117,51 @@ func s3BatchCopyHeaders(operation s3ControlXMLNode) (http.Header, error) {
 	set("x-amz-object-lock-legal-hold", operation.ChildText("ObjectLockLegalHoldStatus"))
 	set("x-amz-object-lock-mode", operation.ChildText("ObjectLockMode"))
 	set("x-amz-object-lock-retain-until-date", operation.ChildText("ObjectLockRetainUntilDate"))
+	set("x-amz-object-lock-event-hold", operation.ChildText("ObjectLockEventHold"))
+	if duration, ok := operation.Child("ObjectLockEventHoldDuration"); ok {
+		set("x-amz-object-lock-event-hold-duration-days", duration.ChildText("Days"))
+		set("x-amz-object-lock-event-hold-duration-years", duration.ChildText("Years"))
+	}
 	set("x-amz-checksum-algorithm", operation.ChildText("ChecksumAlgorithm"))
 	return h, nil
+}
+
+// s3BatchRetentionRequest is the PutObjectRetention body and headers an
+// S3PutObjectRetention task sends: the operation's Retention as the request's
+// Retention, and its BypassGovernanceRetention as the bypass header.
+func s3BatchRetentionRequest(operation s3ControlXMLNode) ([]byte, http.Header, error) {
+	retention, _ := operation.Child("Retention")
+	out := struct {
+		XMLName           xml.Name             `xml:"Retention"`
+		Xmlns             string               `xml:"xmlns,attr"`
+		Mode              string               `xml:"Mode,omitempty"`
+		RetainUntilDate   string               `xml:"RetainUntilDate,omitempty"`
+		EventHold         string               `xml:"EventHold,omitempty"`
+		EventHoldDuration *s3EventHoldDuration `xml:"EventHoldDuration,omitempty"`
+	}{
+		Xmlns: "http://s3.amazonaws.com/doc/2006-03-01/",
+		Mode:  retention.ChildText("Mode"), RetainUntilDate: retention.ChildText("RetainUntilDate"),
+		EventHold: retention.ChildText("EventHold"),
+	}
+	if duration, ok := retention.Child("EventHoldDuration"); ok {
+		out.EventHoldDuration = &s3EventHoldDuration{}
+		for member, period := range map[string]*int{"Days": &out.EventHoldDuration.Days, "Years": &out.EventHoldDuration.Years} {
+			if value := duration.ChildText(member); value != "" {
+				n, err := strconv.Atoi(value)
+				if err != nil {
+					return nil, nil, fmt.Errorf("the retention's EventHoldDuration %s %q is not a number", member, value)
+				}
+				*period = n
+			}
+		}
+	}
+	body, err := xml.Marshal(out)
+	if err != nil {
+		return nil, nil, err
+	}
+	header := http.Header{"Content-Type": {"application/xml"}}
+	if operation.ChildText("BypassGovernanceRetention") == "true" {
+		header.Set("x-amz-bypass-governance-retention", "true")
+	}
+	return body, header, nil
 }

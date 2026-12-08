@@ -37,6 +37,15 @@ func TestS3BatchJobRecoveryResumesAfterTheLastRecordedTask(t *testing.T) {
 		t.Fatalf("parse the operation: %v", err)
 	}
 	const account, jobID = "123456789012", "11111111-2222-4333-8444-555555555555"
+	iamRoles.Put("batch", IAMRole{
+		RoleName: "batch", Arn: "arn:aws:iam::" + account + ":role/batch",
+		AssumeRolePolicyDocument: `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",` +
+			`"Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`,
+	})
+	iamRolePolicies.Put("batch/tagging", IAMRolePolicy{
+		RoleName: "batch", PolicyName: "tagging",
+		PolicyDocument: `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObjectTagging","Resource":"*"}]}`,
+	})
 	s3BatchJobs.Put(s3AccessPointKey(account, jobID), S3BatchJob{
 		AccountID: account, JobID: jobID, Status: s3BatchJobActive, Priority: 1,
 		RoleArn: "arn:aws:iam::" + account + ":role/batch", Operation: operation,
