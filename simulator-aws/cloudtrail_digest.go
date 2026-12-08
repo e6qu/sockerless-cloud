@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -187,39 +188,92 @@ func cloudTrailTimeOf(seconds float64) time.Time {
 	return time.Unix(0, int64(seconds*float64(time.Second))).UTC()
 }
 
-// cloudTrailOpenDigestChain starts a trail's digest chain when the trail logs
-// with validation on and has none open: its first digest, an hour later, is the
-// starting digest file.
+// cloudTrailChainKey names the digest chain of account's files under trail:
+// the trail's own account's by the trail's key, and each member account's of
+// an organization trail by the trail's key and the account.
+func cloudTrailChainKey(trail CloudTrailTrail, account string) string {
+	if account == trail.account() {
+		return trail.key()
+	}
+	return trail.key() + "|" + account
+}
+
+func cloudTrailChainOf(delivery CloudTrailDelivery, trail CloudTrailTrail, account string) *cloudTrailDigestChain {
+	if account == trail.account() {
+		return delivery.Digest
+	}
+	return delivery.MemberDigests[account]
+}
+
+func cloudTrailSetChain(delivery *CloudTrailDelivery, trail CloudTrailTrail, account string, chain *cloudTrailDigestChain) {
+	switch {
+	case account == trail.account():
+		delivery.Digest = chain
+	case chain == nil:
+		delete(delivery.MemberDigests, account)
+	default:
+		if delivery.MemberDigests == nil {
+			delivery.MemberDigests = map[string]*cloudTrailDigestChain{}
+		}
+		delivery.MemberDigests[account] = chain
+	}
+}
+
+// cloudTrailOpenDigestChain starts a trail's digest chains when the trail
+// logs with validation on: one for its own account and, for an organization
+// trail, one for each member account, as cloudtrail-digest-file-structure
+// delivers an organization trail's digests per account. The first digest of
+// a chain, an hour later, is its starting digest file.
 func cloudTrailOpenDigestChain(trail CloudTrailTrail) {
 	if !trail.Logging || !trail.LogFileValidationEnabled {
 		return
 	}
+	accounts := []string{trail.account()}
+	if trail.IsOrganizationTrail {
+		for _, member := range orgAccounts.List() {
+			if member.Id != trail.account() && trail.coversAccount(member.Id) {
+				accounts = append(accounts, member.Id)
+			}
+		}
+	}
+	for _, account := range accounts {
+		cloudTrailOpenAccountChain(trail, account)
+	}
+}
+
+func cloudTrailOpenAccountChain(trail CloudTrailTrail, account string) {
 	unlock := cloudTrailDigestLocks.Lock(trail.key())
 	defer unlock()
-	if delivery, ok := cloudTrailDeliveries.Get(trail.key()); ok && delivery.Digest != nil {
+	if delivery, ok := cloudTrailDeliveries.Get(trail.key()); ok && cloudTrailChainOf(delivery, trail, account) != nil {
 		return
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
-		delivery.Digest = &cloudTrailDigestChain{Start: now}
+		cloudTrailSetChain(delivery, trail, account, &cloudTrailDigestChain{Start: now})
 	})
-	cloudTrailDigestDue.Schedule(trail.key(), now.Add(cloudTrailDigestInterval))
+	cloudTrailDigestDue.Schedule(cloudTrailChainKey(trail, account), now.Add(cloudTrailDigestInterval))
 }
 
-// cloudTrailRecordDigestLogFile adds a delivered log file to the trail's open
-// digest period, hashing its uncompressed content.
-func cloudTrailRecordDigestLogFile(trail CloudTrailTrail, key string, raw []byte, eventTime string) {
+// cloudTrailRecordDigestLogFile adds a log file of account's events to its
+// open digest period, hashing its uncompressed content. An account that
+// joined the organization after the trail started logging starts its chain
+// with its first log file.
+func cloudTrailRecordDigestLogFile(trail CloudTrailTrail, account, key string, raw []byte, eventTime string) {
 	if !trail.LogFileValidationEnabled {
 		return
+	}
+	if trail.Logging {
+		cloudTrailOpenAccountChain(trail, account)
 	}
 	unlock := cloudTrailDigestLocks.Lock(trail.key())
 	defer unlock()
 	sum := sha256.Sum256(raw)
 	cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
-		if delivery.Digest == nil {
+		chain := cloudTrailChainOf(*delivery, trail, account)
+		if chain == nil {
 			return
 		}
-		delivery.Digest.LogFiles = append(delivery.Digest.LogFiles, cloudTrailDigestLogFile{
+		chain.LogFiles = append(chain.LogFiles, cloudTrailDigestLogFile{
 			S3Bucket: trail.S3BucketName, S3Object: key,
 			HashValue: hex.EncodeToString(sum[:]), HashAlgorithm: "SHA-256",
 			NewestEventTime: eventTime, OldestEventTime: eventTime,
@@ -227,55 +281,88 @@ func cloudTrailRecordDigestLogFile(trail CloudTrailTrail, key string, raw []byte
 	})
 }
 
-// cloudTrailSettleDigest delivers a trail's hourly digest and, while the trail
-// still logs with validation on, opens the next hour's period; otherwise the
-// chain ends with this digest.
-func cloudTrailSettleDigest(key string, due time.Time) {
+// cloudTrailSettleDigest delivers a chain's hourly digest and, while the trail
+// still logs with validation on and still covers the chain's account, opens
+// the next hour's period; otherwise the chain ends with this digest.
+func cloudTrailSettleDigest(chainKey string, due time.Time) {
+	key, account, member := strings.Cut(chainKey, "|")
 	trail, ok := cloudTrailTrails.Get(key)
 	if !ok {
-		cloudTrailCloseDigestChain(key)
+		cloudTrailDigestDue.Cancel(chainKey)
 		return
 	}
-	cloudTrailDeliverDigest(trail, due, trail.Logging && trail.LogFileValidationEnabled)
+	if !member {
+		account = trail.account()
+	}
+	next := trail.Logging && trail.LogFileValidationEnabled && (!member || trail.coversAccount(account))
+	cloudTrailDeliverDigest(trail, account, due, next)
 }
 
-// cloudTrailFinishDigestChain delivers the final digest StopLogging ends a
-// chain with, covering the log files delivered since the last digest.
+// cloudTrailFinishDigestChain delivers the final digest StopLogging ends each
+// of the trail's chains with, covering the log files delivered since the last
+// digest.
 func cloudTrailFinishDigestChain(trail CloudTrailTrail) {
-	cloudTrailDigestDue.Cancel(trail.key())
-	cloudTrailDeliverDigest(trail, time.Now().UTC().Truncate(time.Second), false)
+	end := time.Now().UTC().Truncate(time.Second)
+	for _, account := range cloudTrailChainAccounts(trail) {
+		cloudTrailDigestDue.Cancel(cloudTrailChainKey(trail, account))
+		cloudTrailDeliverDigest(trail, account, end, false)
+	}
 }
 
-// cloudTrailCloseDigestChain drops a deleted trail's chain: CloudTrail
+// cloudTrailChainAccounts lists the accounts whose chains the trail has open.
+func cloudTrailChainAccounts(trail CloudTrailTrail) []string {
+	delivery, ok := cloudTrailDeliveries.Get(trail.key())
+	if !ok {
+		return nil
+	}
+	var accounts []string
+	if delivery.Digest != nil {
+		accounts = append(accounts, trail.account())
+	}
+	for account := range delivery.MemberDigests {
+		accounts = append(accounts, account)
+	}
+	sort.Strings(accounts)
+	return accounts
+}
+
+// cloudTrailCloseDigestChains drops a deleted trail's chains: CloudTrail
 // delivers no digest for it.
-func cloudTrailCloseDigestChain(key string) {
-	cloudTrailDigestDue.Cancel(key)
-	unlock := cloudTrailDigestLocks.Lock(key)
+func cloudTrailCloseDigestChains(trail CloudTrailTrail) {
+	for _, account := range cloudTrailChainAccounts(trail) {
+		cloudTrailDigestDue.Cancel(cloudTrailChainKey(trail, account))
+	}
+	unlock := cloudTrailDigestLocks.Lock(trail.key())
 	defer unlock()
-	cloudTrailDeliveries.Upsert(key, func(delivery *CloudTrailDelivery) { delivery.Digest = nil })
+	cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
+		delivery.Digest = nil
+		delivery.MemberDigests = nil
+	})
 }
 
-// cloudTrailDeliverDigest ends the trail's open period at end and writes its
+// cloudTrailDeliverDigest ends account's open period at end and writes its
 // digest. The trail's lock covers only the swap of periods, not the write: the
 // write records events of its own, which may reach this trail.
-func cloudTrailDeliverDigest(trail CloudTrailTrail, end time.Time, next bool) {
+func cloudTrailDeliverDigest(trail CloudTrailTrail, account string, end time.Time, next bool) {
 	end = end.UTC()
 	unlock := cloudTrailDigestLocks.Lock(trail.key())
 	delivery, ok := cloudTrailDeliveries.Get(trail.key())
-	if !ok || delivery.Digest == nil {
+	open := cloudTrailChainOf(delivery, trail, account)
+	if !ok || open == nil {
 		unlock()
 		return
 	}
-	chain := *delivery.Digest
+	chain := *open
 	cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
-		delivery.Digest = nil
+		var following *cloudTrailDigestChain
 		if next {
-			delivery.Digest = &cloudTrailDigestChain{Start: end}
+			following = &cloudTrailDigestChain{Start: end}
 		}
+		cloudTrailSetChain(delivery, trail, account, following)
 	})
 	unlock()
 
-	object, hash, signature, err := cloudTrailWriteDigest(trail, chain, end)
+	object, hash, signature, err := cloudTrailWriteDigest(trail, account, chain, end)
 
 	unlock = cloudTrailDigestLocks.Lock(trail.key())
 	cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
@@ -285,7 +372,7 @@ func cloudTrailDeliverDigest(trail CloudTrailTrail, end time.Time, next bool) {
 			return
 		}
 		delivery.LatestDigestDelivery = end.Format(time.RFC3339)
-		if following := delivery.Digest; following != nil && following.Start.Equal(end) {
+		if following := cloudTrailChainOf(*delivery, trail, account); following != nil && following.Start.Equal(end) {
 			following.PreviousBucket = trail.S3BucketName
 			following.PreviousObject = object
 			following.PreviousHash = hash
@@ -294,31 +381,31 @@ func cloudTrailDeliverDigest(trail CloudTrailTrail, end time.Time, next bool) {
 	})
 	unlock()
 	if next {
-		cloudTrailDigestDue.Schedule(trail.key(), end.Add(cloudTrailDigestInterval))
+		cloudTrailDigestDue.Schedule(cloudTrailChainKey(trail, account), end.Add(cloudTrailDigestInterval))
 	}
 }
 
 // cloudTrailDigestObjectKey names a digest as cloudtrail-digest-file-structure
 // does: the Region it is delivered from, the trail's name, its home Region and
 // the digest's end time.
-func cloudTrailDigestObjectKey(trail CloudTrailTrail, end time.Time) string {
+func cloudTrailDigestObjectKey(trail CloudTrailTrail, account string, end time.Time) string {
 	return fmt.Sprintf("%sCloudTrail-Digest/%s/%04d/%02d/%02d/%s_CloudTrail-Digest_%s_%s_%s_%s.json.gz",
-		cloudTrailLogPrefix(trail), awsRegion(), end.Year(), end.Month(), end.Day(),
-		trail.account(), awsRegion(), trail.Name, trail.HomeRegion, end.Format("20060102T150405Z"))
+		cloudTrailLogPrefix(trail, account), awsRegion(), end.Year(), end.Month(), end.Day(),
+		account, awsRegion(), trail.Name, trail.HomeRegion, end.Format("20060102T150405Z"))
 }
 
 // cloudTrailWriteDigest signs the digest of chain's period and writes it to
 // the trail's bucket as cloudtrail.amazonaws.com, with its signature in the
 // object's metadata. It returns the digest's key, the hex SHA-256 of its
 // uncompressed content and its hex signature, for the next digest to chain to.
-func cloudTrailWriteDigest(trail CloudTrailTrail, chain cloudTrailDigestChain, end time.Time) (string, string, string, error) {
+func cloudTrailWriteDigest(trail CloudTrailTrail, account string, chain cloudTrailDigestChain, end time.Time) (string, string, string, error) {
 	signingKey, private, err := cloudTrailCurrentSigningKey(end)
 	if err != nil {
 		return "", "", "", err
 	}
-	object := cloudTrailDigestObjectKey(trail, end)
+	object := cloudTrailDigestObjectKey(trail, account, end)
 	digest := cloudTrailDigestFile{
-		AWSAccountID:               trail.account(),
+		AWSAccountID:               account,
 		DigestStartTime:            chain.Start.UTC().Format(time.RFC3339),
 		DigestEndTime:              end.Format(time.RFC3339),
 		DigestS3Bucket:             trail.S3BucketName,

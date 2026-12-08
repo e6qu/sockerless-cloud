@@ -89,7 +89,7 @@ func TestCloudTrailDigestsChainHourByHour(t *testing.T) {
 	var previous map[string]any
 	var previousSignature string
 	for i, end := range []time.Time{first, second} {
-		object := cloudTrailDigestObjectKey(trail, end)
+		object := cloudTrailDigestObjectKey(trail, awsAccountID(), end)
 		header, compressed := ctDigestS3(t, http.MethodGet, "/"+bucket+"/"+object, nil)
 		gz, err := gzip.NewReader(bytes.NewReader(compressed))
 		if err != nil {

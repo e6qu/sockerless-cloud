@@ -355,6 +355,10 @@ func orgEnsureDefault() {
 	})
 	orgAttachFullAWSAccess(orgRootID())
 	orgAttachFullAWSAccess(acct)
+	// cloudtrail-organization-trail-prepare: Organizations creates the
+	// management account's AWSServiceRoleForOrganizations with the
+	// organization.
+	orgEnsureServiceLinkedRole(acct)
 }
 
 // orgPolicyContentValid reports whether content is a document of the policy

@@ -227,7 +227,9 @@ Shared mechanisms, one package each:
   Member accounts hold `AWSServiceRoleForOrganizations`, and the migration
   to all features asks a created account that deleted it to recreate it.
   AWS CloudTrail keeps an event history and trails per account, a member
-  account's trail delivers its events to a bucket another account owns, and
+  account's trail delivers its events to a bucket another account owns, an
+  organization trail delivers every account's events and digests under the
+  organization's prefix, and
   an invitation's AcceptHandshake reaches both the invited and the management
   account.
   AWS Secrets Manager runs a rotation through the function's steps as

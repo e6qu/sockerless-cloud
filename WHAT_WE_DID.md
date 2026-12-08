@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS CloudTrail serves organization trails
+
+`IsOrganizationTrail` was stored and did nothing. An organization trail is
+the management account's: CreateTrail and UpdateTrail refuse it to any other
+account, and until the organization has all features, trusts CloudTrail and
+holds the management account's `AWSServiceRoleForOrganizations`, which
+Organizations now creates with the organization, as
+cloudtrail-organization-trail-prepare lists them. Every member account sees
+the trail and gets `NotOrganizationMasterAccountException` for any change
+to it. The trail delivers each account's events under
+`AWSLogs/<organization>/<account>/` and keeps a digest chain per account,
+whose digests go under the same prefix, as
+cloudtrail-creating-trail-organization and cloudtrail-digest-file-structure
+lay the bucket out.
+
 ## AWS CloudTrail keeps trails per account
 
 Every trail lived in the simulator's own account, so a member account's

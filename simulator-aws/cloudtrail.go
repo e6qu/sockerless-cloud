@@ -56,8 +56,11 @@ type CloudTrailDelivery struct {
 	LatestCloudWatchLogsDeliveryError string `json:",omitempty"`
 	LatestDigestDelivery              string `json:",omitempty"`
 	LatestDigestDeliveryError         string `json:",omitempty"`
-	// Digest is the open digest period while log file integrity validation runs.
-	Digest *cloudTrailDigestChain `json:",omitempty"`
+	// Digest is the open digest period of the trail's own account while log
+	// file integrity validation runs, and MemberDigests each member account's
+	// of an organization trail.
+	Digest        *cloudTrailDigestChain            `json:",omitempty"`
+	MemberDigests map[string]*cloudTrailDigestChain `json:",omitempty"`
 }
 
 // A channel routes events from a partner or custom Source into event data
@@ -250,6 +253,10 @@ func handleCloudTrailCreateTrail(w http.ResponseWriter, r *http.Request) {
 		cloudTrailError(w, code, message, status)
 		return
 	}
+	if code, message, status := cloudTrailOrganizationProblem(trail); code != "" {
+		cloudTrailError(w, code, message, status)
+		return
+	}
 	if code, message, status := cloudTrailDeliveryProblem(trail); code != "" {
 		cloudTrailError(w, code, message, status)
 		return
@@ -307,6 +314,9 @@ func handleCloudTrailUpdateTrail(w http.ResponseWriter, r *http.Request) {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 		return
 	}
+	if cloudTrailRefuseMember(w, r, trail) {
+		return
+	}
 	if req.S3BucketName != "" {
 		trail.S3BucketName = req.S3BucketName
 	}
@@ -314,6 +324,10 @@ func handleCloudTrailUpdateTrail(w http.ResponseWriter, r *http.Request) {
 		trail.S3KeyPrefix = strings.Trim(*req.S3KeyPrefix, "/")
 	}
 	if code, message, status := req.apply(&trail); code != "" {
+		cloudTrailError(w, code, message, status)
+		return
+	}
+	if code, message, status := cloudTrailOrganizationProblem(trail); code != "" {
 		cloudTrailError(w, code, message, status)
 		return
 	}
@@ -376,7 +390,7 @@ func handleCloudTrailGetTrailStatus(w http.ResponseWriter, r *http.Request) {
 
 func handleCloudTrailStartLogging(w http.ResponseWriter, r *http.Request) {
 	trail, ok := cloudTrailTrailFromJSON(w, r)
-	if !ok {
+	if !ok || cloudTrailRefuseMember(w, r, trail) {
 		return
 	}
 	trail.Logging = true
@@ -387,7 +401,7 @@ func handleCloudTrailStartLogging(w http.ResponseWriter, r *http.Request) {
 
 func handleCloudTrailStopLogging(w http.ResponseWriter, r *http.Request) {
 	trail, ok := cloudTrailTrailFromJSON(w, r)
-	if !ok {
+	if !ok || cloudTrailRefuseMember(w, r, trail) {
 		return
 	}
 	trail.Logging = false
@@ -542,11 +556,11 @@ func cloudTrailAfterCursor(ev CloudTrailEvent, curTime string, curSeq int64) boo
 
 func handleCloudTrailDeleteTrail(w http.ResponseWriter, r *http.Request) {
 	trail, ok := cloudTrailTrailFromJSON(w, r)
-	if !ok {
+	if !ok || cloudTrailRefuseMember(w, r, trail) {
 		return
 	}
 	cloudTrailTrails.Delete(trail.key())
-	cloudTrailCloseDigestChain(trail.key())
+	cloudTrailCloseDigestChains(trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -579,6 +593,9 @@ func handleCloudTrailPutInsightSelectors(w http.ResponseWriter, r *http.Request)
 	trail, ok := findCloudTrail(r, req.TrailName)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
+		return
+	}
+	if cloudTrailRefuseMember(w, r, trail) {
 		return
 	}
 	for _, sel := range req.InsightSelectors {
@@ -735,6 +752,9 @@ func handleCloudTrailAddTags(w http.ResponseWriter, r *http.Request) {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 		return
 	}
+	if cloudTrailRefuseMember(w, r, trail) {
+		return
+	}
 	for _, tag := range req.TagsList {
 		found := false
 		for i := range trail.Tags {
@@ -763,6 +783,9 @@ func handleCloudTrailRemoveTags(w http.ResponseWriter, r *http.Request) {
 	trail, ok := findCloudTrail(r, req.ResourceId)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
+		return
+	}
+	if cloudTrailRefuseMember(w, r, trail) {
 		return
 	}
 	for _, remove := range req.TagsList {
@@ -810,6 +833,9 @@ func handleCloudTrailPutEventSelectors(w http.ResponseWriter, r *http.Request) {
 	trail, ok := findCloudTrail(r, req.TrailName)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
+		return
+	}
+	if cloudTrailRefuseMember(w, r, trail) {
 		return
 	}
 	trail.EventSelectors = req.EventSelectors
@@ -870,15 +896,67 @@ func findCloudTrail(r *http.Request, nameOrARN string) (CloudTrailTrail, bool) {
 		return trail, true
 	}
 	for _, trail := range cloudTrailTrailsOf(account) {
-		if trail.ARN == nameOrARN {
+		if trail.ARN == nameOrARN || trail.Name == nameOrARN {
 			return trail, true
 		}
 	}
 	return CloudTrailTrail{}, false
 }
 
+// cloudTrailTrailsOf lists the trails account sees: its own and the
+// organization trails of the organization it belongs to, which
+// cloudtrail-creating-trail-organization shows in every member account.
 func cloudTrailTrailsOf(account string) []CloudTrailTrail {
-	return cloudTrailTrails.Filter(func(trail CloudTrailTrail) bool { return trail.account() == account })
+	return cloudTrailTrails.Filter(func(trail CloudTrailTrail) bool {
+		return trail.account() == account || trail.coversAccount(account)
+	})
+}
+
+// coversAccount reports whether trail is an organization trail of the
+// organization account belongs to.
+func (trail CloudTrailTrail) coversAccount(account string) bool {
+	return trail.IsOrganizationTrail && iamIsManagementAccount(trail.account()) && iamOrganizationMember(account)
+}
+
+// cloudTrailRefuseMember refuses a member account's change to an
+// organization trail: cloudtrail-creating-trail-organization leaves those to
+// the management account.
+func cloudTrailRefuseMember(w http.ResponseWriter, r *http.Request, trail CloudTrailTrail) bool {
+	if trail.account() == iamRequestAccount(r) {
+		return false
+	}
+	cloudTrailError(w, "NotOrganizationMasterAccountException",
+		"The request must be made from the management account of the organization that owns trail "+trail.ARN+".", http.StatusBadRequest)
+	return true
+}
+
+// cloudTrailOrganizationProblem refuses an organization trail the
+// organization cannot have, in the order
+// cloudtrail-organization-trail-prepare lists the requirements: an
+// organization the caller manages, all features, trusted access for
+// CloudTrail and the management account's AWSServiceRoleForOrganizations.
+func cloudTrailOrganizationProblem(trail CloudTrailTrail) (code, message string, status int) {
+	if !trail.IsOrganizationTrail {
+		return "", "", 0
+	}
+	account := trail.account()
+	o, ok := orgOrg.Get(orgSingletonKey)
+	if !ok || !iamOrganizationMember(account) {
+		return "OrganizationsNotInUseException", "This account is not a member of an organization.", http.StatusNotFound
+	}
+	if o.MasterAccountId != account {
+		return "NotOrganizationMasterAccountException", "This account is not the management account of an organization.", http.StatusBadRequest
+	}
+	if o.FeatureSet != "ALL" {
+		return "OrganizationNotInAllFeaturesModeException", "This organization is not in all features mode.", http.StatusBadRequest
+	}
+	if _, ok := orgServiceAccess.Get("cloudtrail.amazonaws.com"); !ok {
+		return "CloudTrailAccessNotEnabledException", "Trusted access for CloudTrail is not enabled in AWS Organizations.", http.StatusBadRequest
+	}
+	if _, ok := iamRolesIn(account).Get("AWSServiceRoleForOrganizations"); !ok {
+		return "NoManagementAccountSLRExistsException", "The management account does not have the service-linked role AWSServiceRoleForOrganizations.", http.StatusForbidden
+	}
+	return "", "", 0
 }
 
 // cloudTrailTrailKey keys a trail by its name within the simulator's own
@@ -1352,7 +1430,7 @@ func cloudTrailLoggingTrailKeys(trail CloudTrailTrail) []string {
 
 func cloudTrailDeliverEvent(event CloudTrailEvent) {
 	for _, trail := range cloudTrailLoggingTrails.LookupAll(cloudTrailTrails, "logging", cloudTrailLoggingTrailKeys) {
-		if trail.account() != event.account() || !cloudTrailTrailReceives(trail, event) {
+		if trail.account() != event.account() && !trail.coversAccount(event.account()) || !cloudTrailTrailReceives(trail, event) {
 			continue
 		}
 		if _, ok := s3Buckets_.Get(trail.S3BucketName); !ok {
@@ -1360,7 +1438,7 @@ func cloudTrailDeliverEvent(event CloudTrailEvent) {
 		}
 		key, raw, err := cloudTrailDeliverTo(trail, event)
 		if err == nil {
-			cloudTrailRecordDigestLogFile(trail, key, raw, event.EventTime)
+			cloudTrailRecordDigestLogFile(trail, event.account(), key, raw, event.EventTime)
 		}
 		cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
 			delivery.LatestDeliveryAttempt = event.EventTime
