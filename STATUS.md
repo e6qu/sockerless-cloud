@@ -304,7 +304,10 @@ Shared mechanisms, one package each:
   restores; each record carries eventVersion 2.7 and names the caller's
   unique ID and address and the `x-amz-request-id` and `x-amz-id-2` Amazon S3
   answered the request with. PutBucketNotificationConfiguration refuses two
-  configurations a key can satisfy both of for one event type.
+  configurations a key can satisfy both of for one event type. With
+  `EventBridgeConfiguration` on, every event type s3-ev-mapping-troubleshooting
+  maps reaches the default event bus under its detail type, with the detail
+  s3-ev-events prints.
   AWS CloudTrail trails keep every CreateTrail and UpdateTrail
   setting and deliver their log files through PutObject as
   `cloudtrail.amazonaws.com`, under the bucket policy and, with a KMS key,

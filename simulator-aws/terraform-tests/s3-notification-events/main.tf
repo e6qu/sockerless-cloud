@@ -19,9 +19,10 @@ provider "aws" {
   skip_requesting_account_id  = true
 
   endpoints {
-    iam = var.endpoint
-    s3  = var.endpoint
-    sqs = var.endpoint
+    eventbridge = var.endpoint
+    iam         = var.endpoint
+    s3          = var.endpoint
+    sqs         = var.endpoint
   }
 }
 
@@ -110,7 +111,8 @@ resource "aws_sqs_queue_policy" "events" {
 }
 
 resource "aws_s3_bucket_notification" "source" {
-  bucket = aws_s3_bucket.source.id
+  bucket      = aws_s3_bucket.source.id
+  eventbridge = true
 
   queue {
     queue_arn     = aws_sqs_queue.events.arn
@@ -132,6 +134,43 @@ resource "aws_s3_bucket_notification" "source" {
   }
 
   depends_on = [aws_sqs_queue_policy.events]
+}
+
+resource "aws_cloudwatch_event_rule" "s3" {
+  name = "tf-notify-s3-events"
+  event_pattern = jsonencode({
+    source = ["aws.s3"]
+    detail = { bucket = { name = [aws_s3_bucket.source.id] } }
+  })
+}
+
+resource "aws_sqs_queue" "bus" {
+  name = "tf-notify-bus-events"
+}
+
+resource "aws_sqs_queue_policy" "bus" {
+  queue_url = aws_sqs_queue.bus.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "events.amazonaws.com" }
+      Action    = "sqs:SendMessage"
+      Resource  = aws_sqs_queue.bus.arn
+      Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_event_rule.s3.arn } }
+    }]
+  })
+}
+
+resource "aws_cloudwatch_event_target" "s3" {
+  rule = aws_cloudwatch_event_rule.s3.name
+  arn  = aws_sqs_queue.bus.arn
+
+  depends_on = [aws_sqs_queue_policy.bus]
+}
+
+output "bus_queue_url" {
+  value = aws_sqs_queue.bus.id
 }
 
 output "queue_url" {

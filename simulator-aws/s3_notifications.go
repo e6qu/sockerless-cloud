@@ -32,6 +32,7 @@ type s3NotificationConfiguration struct {
 	TopicConfigurations   []s3TopicNotification     `xml:"TopicConfiguration"`
 	LambdaConfigurations  []s3LambdaNotification    `xml:"CloudFunctionConfiguration"`
 	LambdaConfigurations2 []s3LambdaNotificationAlt `xml:"LambdaFunctionConfiguration"`
+	EventBridge           *struct{}                 `xml:"EventBridgeConfiguration"`
 }
 
 type s3QueueNotification struct {
@@ -242,21 +243,24 @@ const s3EventVersion = "2.7"
 // requestParameters and responseElements name it.
 type s3Requester struct {
 	PrincipalID string
-	SourceIP    string
-	RequestID   string
-	HostID      string
+	// Requester is the caller's account, or the AWS service principal that
+	// made the request, as an Amazon EventBridge event names it.
+	Requester string
+	SourceIP  string
+	RequestID string
+	HostID    string
 }
 
 // s3RequesterOf names the caller by its IAM unique ID and repeats the
 // x-amz-request-id and x-amz-id-2 Amazon S3 answered the request with. An AWS
 // service calling in process is named as CloudTrail names it.
 func s3RequesterOf(r *http.Request) *s3Requester {
-	q := &s3Requester{PrincipalID: "anonymous", SourceIP: iamSourceIP(r), RequestID: sim.RequestID(r.Context()), HostID: s3HostID(r)}
+	q := &s3Requester{PrincipalID: "anonymous", Requester: "anonymous", SourceIP: iamSourceIP(r), RequestID: sim.RequestID(r.Context()), HostID: s3HostID(r)}
 	if _, id, ok := stsCallerIdentity(r); ok {
-		q.PrincipalID = id
+		q.PrincipalID, q.Requester = id, iamRequestAccount(r)
 	}
 	if service := cloudTrailInvokedBy(r); service != "" {
-		q.SourceIP = service
+		q.SourceIP, q.Requester = service, service
 	}
 	return q
 }
@@ -313,13 +317,29 @@ func s3EventNotificationRecord(bucket, key, eventName, etag string, size int64, 
 	}
 }
 
+// s3RecordObject is the s3.object member of a record s3EventNotificationRecord
+// built.
+func s3RecordObject(record map[string]any) map[string]any {
+	entity, _ := record["s3"].(map[string]any)
+	object, _ := entity["object"].(map[string]any)
+	return object
+}
+
 // s3FireObjectNotifications dispatches the bucket's stored NotificationConfiguration
 // for one object event. eventName is the concrete S3 event name without the
 // "s3:" prefix (e.g. "ObjectCreated:Put", "ObjectRemoved:Delete").
 func s3FireObjectNotifications(q *s3Requester, bucket, key, eventName, etag string, size int64, versionID string) {
-	record := s3EventNotificationRecord(bucket, key, eventName, etag, size, versionID)
+	s3Publish(q, bucket, key, eventName, s3EventNotificationRecord(bucket, key, eventName, etag, size, versionID), "")
+}
+
+// s3Publish stamps record with the request behind it and sends it to the
+// bucket's notification destinations and, when the bucket turns it on, to
+// Amazon EventBridge. storageClass is the object's, which a restore's
+// EventBridge event names.
+func s3Publish(q *s3Requester, bucket, key, eventName string, record map[string]any, storageClass string) {
 	q.stamp(record)
 	s3DispatchNotification(bucket, key, eventName, record)
+	s3SendToEventBridge(q, bucket, eventName, record, storageClass)
 }
 
 // s3NotifyVersion sends eventName for one object version, with the event
@@ -327,7 +347,6 @@ func s3FireObjectNotifications(q *s3Requester, bucket, key, eventName, etag stri
 // retention change.
 func s3NotifyVersion(q *s3Requester, bucket, key, eventName string, obj S3Object) {
 	record := s3EventNotificationRecord(bucket, key, eventName, obj.ETag, obj.Size, s3VersionLabel(obj.VersionID))
-	q.stamp(record)
 	switch eventName {
 	case "ObjectRestore:Completed":
 		storageClass := obj.StorageClass
@@ -355,7 +374,16 @@ func s3NotifyVersion(q *s3Requester, bucket, key, eventName string, obj S3Object
 		}
 		record["objectRetentionEventData"] = retention
 	}
-	s3DispatchNotification(bucket, key, eventName, record)
+	s3Publish(q, bucket, key, eventName, record, obj.StorageClass)
+}
+
+// s3NotifyAnnotation sends an ObjectAnnotation event with the objectAnnotation
+// member s3-notification-content-structure names: the annotation's name, and
+// for a put its size and ETag.
+func s3NotifyAnnotation(q *s3Requester, bucket, key, eventName string, obj S3Object, annotation map[string]any) {
+	record := s3EventNotificationRecord(bucket, key, eventName, obj.ETag, obj.Size, s3VersionLabel(obj.VersionID))
+	record["objectAnnotation"] = annotation
+	s3Publish(q, bucket, key, eventName, record, obj.StorageClass)
 }
 
 // s3NotifyPart sends a MultipartUpload event with the
@@ -363,7 +391,6 @@ func s3NotifyVersion(q *s3Requester, bucket, key, eventName string, obj S3Object
 // names.
 func s3NotifyPart(q *s3Requester, upload S3MultipartUpload, eventName string, partNumber int, partSize int64, partETag string) {
 	record := s3EventNotificationRecord(upload.Bucket, upload.Key, eventName, "", 0, "")
-	q.stamp(record)
 	data := map[string]any{"uploadId": upload.UploadID}
 	if partNumber > 0 {
 		data["partNumber"] = partNumber
@@ -371,7 +398,7 @@ func s3NotifyPart(q *s3Requester, upload S3MultipartUpload, eventName string, pa
 		data["partETag"] = strings.Trim(partETag, `"`)
 	}
 	record["multipartUploadEventData"] = data
-	s3DispatchNotification(upload.Bucket, upload.Key, eventName, record)
+	s3Publish(q, upload.Bucket, upload.Key, eventName, record, "")
 }
 
 // s3DispatchNotification sends record to every destination of the bucket's
@@ -379,12 +406,8 @@ func s3NotifyPart(q *s3Requester, upload S3MultipartUpload, eventName string, pa
 // filter admits key, naming the destination's configuration in the record's
 // configurationId.
 func s3DispatchNotification(bucket, key, eventName string, record map[string]any) {
-	body, _, _, ok := getStoredBucketSubresource(bucket, "notification")
+	cfg, ok := s3StoredNotification(bucket)
 	if !ok {
-		return
-	}
-	var cfg s3NotificationConfiguration
-	if err := xml.Unmarshal(body, &cfg); err != nil {
 		return
 	}
 
@@ -432,6 +455,18 @@ func s3DispatchNotification(bucket, key, eventName string, record map[string]any
 		}
 		s3InvokeLambda(lc.CloudFunction, []byte(message(lc.ID)))
 	}
+}
+
+func s3StoredNotification(bucket string) (s3NotificationConfiguration, bool) {
+	var cfg s3NotificationConfiguration
+	body, _, _, ok := getStoredBucketSubresource(bucket, "notification")
+	if !ok {
+		return cfg, false
+	}
+	if err := xml.Unmarshal(body, &cfg); err != nil {
+		return cfg, false
+	}
+	return cfg, true
 }
 
 // s3PublishToTopic fans an S3 event out to the topic's subscribers in-process,

@@ -503,9 +503,8 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 	s3SetObjectTags(bucket, key, mp.Tags)
 	s3ScheduleReplication(bucket, key, completed, mp.Tags)
 	completeRecord := s3EventNotificationRecord(bucket, key, "ObjectCreated:CompleteMultipartUpload", completed.ETag, completed.Size, s3VersionLabel(completed.VersionID))
-	s3RequesterOf(r).stamp(completeRecord)
 	completeRecord["multipartUploadEventData"] = map[string]any{"uploadId": uploadID}
-	s3DispatchNotification(bucket, key, "ObjectCreated:CompleteMultipartUpload", completeRecord)
+	s3Publish(s3RequesterOf(r), bucket, key, "ObjectCreated:CompleteMultipartUpload", completeRecord, "")
 
 	// Location is AWS's `https://<bucket>.s3.amazonaws.com/<key>` URL. Clients treat
 	// it as metadata and use the bucket and key, though the host resolves to AWS
@@ -959,11 +958,9 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 	s3SetObjectTags(dstBucket, dstKey, tags)
 	s3ScheduleReplication(dstBucket, dstKey, stored, tags)
 	copyRecord := s3EventNotificationRecord(dstBucket, dstKey, "ObjectCreated:Copy", stored.ETag, stored.Size, s3VersionLabel(stored.VersionID))
-	s3RequesterOf(r).stamp(copyRecord)
-	if len(s3VersionAnnotations(s3ObjectKey(srcBucket, srcKey), src.VersionID)) > 0 {
-		copyRecord["hasObjectAnnotation"] = true
-	}
-	s3DispatchNotification(dstBucket, dstKey, "ObjectCreated:Copy", copyRecord)
+	s3RecordObject(copyRecord)["hasObjectAnnotation"] =
+		len(s3VersionAnnotations(s3ObjectKey(srcBucket, srcKey), src.VersionID)) > 0
+	s3Publish(s3RequesterOf(r), dstBucket, dstKey, "ObjectCreated:Copy", copyRecord, "")
 	result := struct {
 		XMLName      xml.Name       `xml:"CopyObjectResult"`
 		Xmlns        string         `xml:"xmlns,attr"`

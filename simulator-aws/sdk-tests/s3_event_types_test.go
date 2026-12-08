@@ -15,13 +15,18 @@ import (
 )
 
 type s3ActivityRecord struct {
-	EventName           string `json:"eventName"`
-	HasObjectAnnotation bool   `json:"hasObjectAnnotation"`
-	S3                  struct {
+	EventName string `json:"eventName"`
+	S3        struct {
 		Object struct {
-			Key string `json:"key"`
+			Key                 string `json:"key"`
+			HasObjectAnnotation *bool  `json:"hasObjectAnnotation"`
 		} `json:"object"`
 	} `json:"s3"`
+	ObjectAnnotation *struct {
+		Name string `json:"name"`
+		Size *int   `json:"size"`
+		ETag string `json:"eTag"`
+	} `json:"objectAnnotation"`
 	MultipartUploadEventData *struct {
 		UploadID   string `json:"uploadId"`
 		PartNumber int    `json:"partNumber"`
@@ -119,7 +124,19 @@ func TestS3_EventNotification_ObjectActivityEvents(t *testing.T) {
 	_, extra := receiveOne(t, sqsClient(), url, 1)
 	assert.False(t, extra, "an unchanged ACL and a delete of absent tags send nothing")
 
-	assert.True(t, records["ObjectCreated:Copy copy"].HasObjectAnnotation, "the copied object has an annotation")
+	hasAnnotation := records["ObjectCreated:Copy copy"].S3.Object.HasObjectAnnotation
+	require.NotNil(t, hasAnnotation, "a copy's object block says whether the copy has annotations")
+	assert.True(t, *hasAnnotation, "the copied object has an annotation")
+	annotated := records["ObjectAnnotation:Put doc"].ObjectAnnotation
+	require.NotNil(t, annotated)
+	assert.Equal(t, "review", annotated.Name)
+	require.NotNil(t, annotated.Size)
+	assert.Equal(t, len(`{"state":"open"}`), *annotated.Size)
+	assert.NotEmpty(t, annotated.ETag)
+	removed := records["ObjectAnnotation:Delete doc"].ObjectAnnotation
+	require.NotNil(t, removed)
+	assert.Equal(t, "review", removed.Name)
+	assert.Nil(t, removed.Size, "a delete names the annotation only")
 	uploaded := records["MultipartUpload:PartUploaded parts"].MultipartUploadEventData
 	require.NotNil(t, uploaded)
 	assert.Equal(t, aws.ToString(upload.UploadId), uploaded.UploadID)

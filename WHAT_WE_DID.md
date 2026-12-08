@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 sends its events to Amazon EventBridge
+
+A bucket's `EventBridgeConfiguration` had been stored and ignored. With it on,
+Amazon S3 now puts every event type s3-ev-mapping-troubleshooting maps on the
+default event bus, whatever the queue, topic and function configurations
+choose: source `aws.s3`, the bucket's ARN as the resource, the detail type
+the page maps the event to, and the detail s3-ev-events prints — the object,
+the request ID, the caller's account (or the service principal that called),
+the source address, the API as `reason`, the deletion type, the restore's
+storage class and expiry, and the multipart, retention and annotation data.
+Amazon S3 completes a restore itself, so that event names `s3.amazonaws.com`
+as its requester. Building those events showed two record faults, both
+fixed: `hasObjectAnnotation` had sat beside the record's `s3` member instead
+of inside its `object` block, and an annotation event had carried no
+`objectAnnotation`. The docs vendoring script's title check had piped into
+`grep -q`, which under `pipefail` failed on a page with a title whenever
+`head` took SIGPIPE; one awk pass replaced it.
+
 ## Amazon S3 refuses notification filters that overlap
 
 PutBucketNotificationConfiguration had stored any set of configurations, so

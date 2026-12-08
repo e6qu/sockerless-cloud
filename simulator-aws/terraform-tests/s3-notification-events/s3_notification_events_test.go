@@ -22,7 +22,9 @@ import (
 // A copy under the filter's prefix and the failed replication of a write
 // reach the queue, each naming its configuration, as do a tagging change and
 // an aborted multipart upload under the tagging configuration's prefix. A
-// caller's record names the caller and the request. A second configuration
+// caller's record names the caller and the request. With eventbridge on, every
+// event also reaches the default bus, whose rule routes it to a second queue.
+// A second configuration
 // whose filters overlap is refused and leaves the first in place.
 func TestS3NotificationEventsTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
@@ -128,6 +130,35 @@ func TestS3NotificationEventsTerraform(t *testing.T) {
 	for _, name := range []string{"ObjectTagging:Put tagged/b.txt", "MultipartUpload:Aborted tagged/parts"} {
 		assert.Equal(t, "tagging", seen[name].S3.ConfigurationID, name)
 	}
+
+	busQueue := aws.String(outputs["bus_queue_url"].Value)
+	busEvents := map[string]string{}
+	arrived := func(name string) bool {
+		_, ok := busEvents[name]
+		return ok
+	}
+	for !arrived("Object Created in/copy.txt") || !arrived("Object Tags Added tagged/b.txt") {
+		received, err := queues.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: busQueue, MaxNumberOfMessages: 10, WaitTimeSeconds: 20})
+		require.NoError(t, err)
+		require.NotEmpty(t, received.Messages, "Amazon EventBridge delivers the bucket's events; seen %v", busEvents)
+		for _, message := range received.Messages {
+			var event struct {
+				DetailType string `json:"detail-type"`
+				Source     string `json:"source"`
+				Detail     struct {
+					Object struct {
+						Key string `json:"key"`
+					} `json:"object"`
+					Reason string `json:"reason"`
+				} `json:"detail"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(aws.ToString(message.Body)), &event))
+			assert.Equal(t, "aws.s3", event.Source)
+			busEvents[event.DetailType+" "+event.Detail.Object.Key] = event.Detail.Reason
+		}
+	}
+	assert.Equal(t, "CopyObject", busEvents["Object Created in/copy.txt"])
+	assert.Equal(t, "PutObject", busEvents["Object Created in/a.txt"])
 
 	overlapping := env.In("overlapping")
 	overlapping.Terraform(t, "init")
