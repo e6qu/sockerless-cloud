@@ -154,7 +154,7 @@ func iamEnforceRESTRoute(w http.ResponseWriter, r *http.Request, source string) 
 			gate.refuseUnsigned(w, routed)
 			return false
 		}
-		if denied, allowed := iamServicePrincipalAllowed(*src, iamRESTAuthorizationTargets(routed, gate.service, operation, labels)); !allowed {
+		if denied, allowed := iamServicePrincipalAllowed(routed, *src, iamRESTAuthorizationTargets(routed, gate.service, operation, labels)); !allowed {
 			gate.deny(w, routed, iamServicePrincipalDenial(*src, denied))
 			return false
 		}

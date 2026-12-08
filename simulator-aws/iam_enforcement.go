@@ -69,7 +69,7 @@ func iamEnforceServicePrincipal(w http.ResponseWriter, r *http.Request, src iamS
 	if !ok || iamPermissionlessAction(action) {
 		return true
 	}
-	if denied, ok := iamServicePrincipalAllowed(src, iamAuthorizationTargets(r, action)); !ok {
+	if denied, ok := iamServicePrincipalAllowed(r, src, iamAuthorizationTargets(r, action)); !ok {
 		iamWriteDeny(w, r, iamServicePrincipalDenial(src, denied))
 		return false
 	}
@@ -119,13 +119,26 @@ func iamResourceMissing(arn string) bool {
 }
 
 // iamServicePrincipalAllowed reports whether each target's resource policy
-// admits the service src names, and the first action one refuses.
-func iamServicePrincipalAllowed(src iamServiceSource, targets []iamAuthorizationTarget) (string, bool) {
+// admits the service src names, and the first action one refuses. The policy
+// sees the request's own condition keys as well as the source's, as a key
+// policy's kms:EncryptionContext condition on a service principal expects.
+func iamServicePrincipalAllowed(r *http.Request, src iamServiceSource, targets []iamAuthorizationTarget) (string, bool) {
 	for _, target := range targets {
 		if iamResourceMissing(target.resource) {
 			continue
 		}
-		if !iamAuthorizeServiceDelivery(target.resource, target.action, src) {
+		docs := iamResourcePolicyDocsForARN(target.resource)
+		if len(docs) == 0 {
+			return target.action, false
+		}
+		ctx := iamRequestConditionContext(r, "", "", "", target.action)
+		for name, values := range iamServiceInitiatedConditionContext(src) {
+			ctx[name] = values
+		}
+		for name, values := range target.context {
+			ctx[name] = values
+		}
+		if decision, _ := iamEvalDecisionForPrincipal(docs, target.action, target.resource, "service:"+src.Service, ctx); decision != "allowed" {
 			return target.action, false
 		}
 	}

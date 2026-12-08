@@ -1444,6 +1444,11 @@ export const createS3Bucket = async (bucketName: string): Promise<void> => {
   await awsRestXmlPut("s3", `/${encodeURIComponent(bucketName)}`, body);
 };
 
+// PutBucketPolicy — PUT /{bucket}?policy with the policy document as the body.
+export const putS3BucketPolicy = async (bucketName: string, policy: string): Promise<void> => {
+  await awsRestXmlPut("s3", `/${encodeURIComponent(bucketName)}?policy`, policy);
+};
+
 // DeleteBucket only succeeds on an empty bucket — the same constraint the
 // real console enforces, surfacing S3's BucketNotEmpty error rather than
 // emptying the bucket on the operator's behalf.
@@ -4476,6 +4481,34 @@ export const fetchCloudTrailEvents = async (): Promise<CloudTrailEvent[]> => {
     readOnly: event.ReadOnly ?? "",
     cloudTrailEvent: event.CloudTrailEvent ?? "",
   }));
+};
+
+// The bucket policy the CloudTrail User Guide gives a trail's bucket, which the
+// console attaches to a bucket it creates for the trail: CloudTrail reads the
+// bucket's ACL and writes the trail's log files with bucket-owner-full-control.
+export const cloudTrailBucketPolicy = (bucketName: string, trailName: string, account: string): string => {
+  const trailArn = `arn:aws:cloudtrail:${currentRegion()}:${account}:trail/${trailName}`;
+  return JSON.stringify({
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Sid: "AWSCloudTrailAclCheck20150319",
+        Effect: "Allow",
+        Principal: { Service: "cloudtrail.amazonaws.com" },
+        Action: "s3:GetBucketAcl",
+        Resource: `arn:aws:s3:::${bucketName}`,
+        Condition: { StringEquals: { "aws:SourceArn": trailArn } },
+      },
+      {
+        Sid: "AWSCloudTrailWrite20150319",
+        Effect: "Allow",
+        Principal: { Service: "cloudtrail.amazonaws.com" },
+        Action: "s3:PutObject",
+        Resource: `arn:aws:s3:::${bucketName}/AWSLogs/${account}/*`,
+        Condition: { StringEquals: { "s3:x-amz-acl": "bucket-owner-full-control", "aws:SourceArn": trailArn } },
+      },
+    ],
+  });
 };
 
 export const createCloudTrailTrail = async (name: string, s3BucketName: string): Promise<void> => {

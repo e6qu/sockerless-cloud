@@ -7,11 +7,14 @@ import SpaceBetween from "@cloudscape-design/components/space-between";
 import { AwsButton, AwsErrorAlert, AwsModal, AwsResourceTable, AwsRefreshButton, type AwsColumn } from "../console/index.js";
 import { formatEpoch } from "../console/format.js";
 import {
+  cloudTrailBucketPolicy,
   createCloudTrailTrail,
   createS3Bucket,
   deleteCloudTrailTrail,
   fetchCloudTrailEvents,
+  fetchCallerIdentity,
   fetchCloudTrailTrails,
+  putS3BucketPolicy,
   startCloudTrailLogging,
   stopCloudTrailLogging,
   type CloudTrailEvent,
@@ -66,7 +69,11 @@ function CreateTrailModal({ onClose }: { onClose: () => void }) {
   const [createBucket, setCreateBucket] = useState(true);
   const create = useMutation({
     mutationFn: async () => {
-      if (createBucket) await createS3Bucket(bucket);
+      if (createBucket) {
+        await createS3Bucket(bucket);
+        const { account } = await fetchCallerIdentity();
+        await putS3BucketPolicy(bucket, cloudTrailBucketPolicy(bucket, name, account));
+      }
       await createCloudTrailTrail(name, bucket);
       await startCloudTrailLogging(name);
     },

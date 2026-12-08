@@ -62,6 +62,7 @@ func TestAWSServiceStateSurvivesSimulatorRestart_CLI(t *testing.T) {
 			time.Now().UnixMilli(),
 		),
 		"--output", "json")), &firstLogWrite)
+	cliAllowCloudTrail(t, bucketName, "", trailName)
 	runCLI(t, awsCLI("cloudtrail", "create-trail", "--name", trailName, "--s3-bucket-name", bucketName))
 	runCLI(t, awsCLI("scheduler", "create-schedule",
 		"--name", scheduleName,

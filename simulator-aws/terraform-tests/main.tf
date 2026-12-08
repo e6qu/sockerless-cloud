@@ -1346,6 +1346,7 @@ resource "aws_acmpca_certificate_authority_certificate" "tf_root_ca" {
 }
 
 resource "aws_cloudtrail" "tf_trail" {
+  depends_on                    = [aws_s3_bucket_policy.tf_bucket_policy]
   name                          = "tf-trail"
   s3_bucket_name                = aws_s3_bucket.tf_bucket.id
   s3_key_prefix                 = "trail-logs"
@@ -1423,16 +1424,43 @@ resource "aws_s3_bucket_website_configuration" "tf_bucket_website" {
   }
 }
 
+# The bucket also receives tf-trail's log files, so it carries the two
+# statements cloudtrail-s3-bucket-policy gives a trail's bucket.
 resource "aws_s3_bucket_policy" "tf_bucket_policy" {
   bucket = aws_s3_bucket.tf_bucket.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = "*"
-      Action    = "s3:GetObject"
-      Resource  = "${aws_s3_bucket.tf_bucket.arn}/*"
-    }]
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "s3:GetObject"
+        Resource  = "${aws_s3_bucket.tf_bucket.arn}/*"
+      },
+      {
+        Sid       = "AWSCloudTrailAclCheck20150319"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:GetBucketAcl"
+        Resource  = aws_s3_bucket.tf_bucket.arn
+        Condition = {
+          StringEquals = { "aws:SourceArn" = "arn:aws:cloudtrail:us-east-1:${data.aws_caller_identity.current.account_id}:trail/tf-trail" }
+        }
+      },
+      {
+        Sid       = "AWSCloudTrailWrite20150319"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.tf_bucket.arn}/trail-logs/AWSLogs/${data.aws_caller_identity.current.account_id}/*"
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-acl"  = "bucket-owner-full-control"
+            "aws:SourceArn" = "arn:aws:cloudtrail:us-east-1:${data.aws_caller_identity.current.account_id}:trail/tf-trail"
+          }
+        }
+      },
+    ]
   })
 }
 

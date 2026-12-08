@@ -30,6 +30,17 @@ type CloudTrailTrail struct {
 	Tags             []EC2Tag
 	EventSelectors   []map[string]any
 	InsightSelectors []map[string]any
+
+	SnsTopicName               string `json:",omitempty"`
+	IncludeGlobalServiceEvents bool
+	IsMultiRegionTrail         bool   `json:",omitempty"`
+	LogFileValidationEnabled   bool   `json:",omitempty"`
+	CloudWatchLogsLogGroupArn  string `json:",omitempty"`
+	CloudWatchLogsRoleArn      string `json:",omitempty"`
+	KmsKeyId                   string `json:",omitempty"`
+	IsOrganizationTrail        bool   `json:",omitempty"`
+	// RecursiveLoggingDisabled is false for the default, RecursiveLogging true.
+	RecursiveLoggingDisabled bool `json:",omitempty"`
 }
 
 // Store delivery apart from the trail: it changes on every request, and
@@ -189,6 +200,7 @@ func handleCloudTrailCreateTrail(w http.ResponseWriter, r *http.Request) {
 		S3BucketName string
 		S3KeyPrefix  string
 		TagsList     []EC2Tag
+		cloudTrailTrailSettings
 	}
 	if !readAWSJSON(w, r, &req) {
 		return
@@ -197,26 +209,30 @@ func handleCloudTrailCreateTrail(w http.ResponseWriter, r *http.Request) {
 		cloudTrailError(w, "InvalidParameterException", "Name and S3BucketName are required", http.StatusBadRequest)
 		return
 	}
-	if _, ok := s3Buckets_.Get(req.S3BucketName); !ok {
-		cloudTrailError(w, "S3BucketDoesNotExistException", "S3 bucket does not exist", http.StatusBadRequest)
+	trail := CloudTrailTrail{
+		Name:                       req.Name,
+		S3BucketName:               req.S3BucketName,
+		S3KeyPrefix:                strings.Trim(req.S3KeyPrefix, "/"),
+		ARN:                        cloudTrailARN(req.Name),
+		HomeRegion:                 awsRegion(),
+		CreatedAt:                  time.Now().UTC().Format(time.RFC3339),
+		Tags:                       req.TagsList,
+		IncludeGlobalServiceEvents: true,
+	}
+	if code, message, status := req.apply(&trail); code != "" {
+		cloudTrailError(w, code, message, status)
 		return
 	}
-	trail := CloudTrailTrail{
-		Name:         req.Name,
-		S3BucketName: req.S3BucketName,
-		S3KeyPrefix:  strings.Trim(req.S3KeyPrefix, "/"),
-		ARN:          cloudTrailARN(req.Name),
-		HomeRegion:   awsRegion(),
-		CreatedAt:    time.Now().UTC().Format(time.RFC3339),
-		Tags:         req.TagsList,
+	if code, message, status := cloudTrailDeliveryProblem(trail); code != "" {
+		cloudTrailError(w, code, message, status)
+		return
 	}
 	cloudTrailTrails.Put(req.Name, trail)
-	writeAWSJSON(w, http.StatusOK, map[string]any{
-		"Name":         trail.Name,
-		"S3BucketName": trail.S3BucketName,
-		"S3KeyPrefix":  trail.S3KeyPrefix,
-		"TrailARN":     trail.ARN,
-	})
+	resp := cloudTrailSummary(trail)
+	delete(resp, "HomeRegion")
+	delete(resp, "HasCustomEventSelectors")
+	delete(resp, "HasInsightSelectors")
+	writeAWSJSON(w, http.StatusOK, resp)
 }
 
 func handleCloudTrailDescribeTrails(w http.ResponseWriter, r *http.Request) {
@@ -253,7 +269,8 @@ func handleCloudTrailUpdateTrail(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name         string
 		S3BucketName string
-		S3KeyPrefix  string
+		S3KeyPrefix  *string
+		cloudTrailTrailSettings
 	}
 	if !readAWSJSON(w, r, &req) {
 		return
@@ -264,23 +281,26 @@ func handleCloudTrailUpdateTrail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.S3BucketName != "" {
-		if _, ok := s3Buckets_.Get(req.S3BucketName); !ok {
-			cloudTrailError(w, "S3BucketDoesNotExistException", "S3 bucket does not exist", http.StatusBadRequest)
-			return
-		}
 		trail.S3BucketName = req.S3BucketName
 	}
-	if req.S3KeyPrefix != "" {
-		trail.S3KeyPrefix = strings.Trim(req.S3KeyPrefix, "/")
+	if req.S3KeyPrefix != nil {
+		trail.S3KeyPrefix = strings.Trim(*req.S3KeyPrefix, "/")
+	}
+	if code, message, status := req.apply(&trail); code != "" {
+		cloudTrailError(w, code, message, status)
+		return
+	}
+	if code, message, status := cloudTrailDeliveryProblem(trail); code != "" {
+		cloudTrailError(w, code, message, status)
+		return
 	}
 	cloudTrailTrails.Put(trail.Name, trail)
 	// UpdateTrailResponse has no HomeRegion member.
-	writeAWSJSON(w, http.StatusOK, map[string]any{
-		"Name":         trail.Name,
-		"S3BucketName": trail.S3BucketName,
-		"S3KeyPrefix":  trail.S3KeyPrefix,
-		"TrailARN":     trail.ARN,
-	})
+	resp := cloudTrailSummary(trail)
+	delete(resp, "HomeRegion")
+	delete(resp, "HasCustomEventSelectors")
+	delete(resp, "HasInsightSelectors")
+	writeAWSJSON(w, http.StatusOK, resp)
 }
 
 func handleCloudTrailGetTrailStatus(w http.ResponseWriter, r *http.Request) {
@@ -802,14 +822,40 @@ func findCloudTrail(nameOrARN string) (CloudTrailTrail, bool) {
 	return CloudTrailTrail{}, false
 }
 
+// cloudTrailSummary is the trail as the Trail shape describes it; CreateTrail
+// and UpdateTrail answer the same members but HomeRegion and the selector
+// flags.
 func cloudTrailSummary(trail CloudTrailTrail) map[string]any {
-	return map[string]any{
-		"Name":         trail.Name,
-		"S3BucketName": trail.S3BucketName,
-		"S3KeyPrefix":  trail.S3KeyPrefix,
-		"TrailARN":     trail.ARN,
-		"HomeRegion":   trail.HomeRegion,
+	resp := map[string]any{
+		"Name":                       trail.Name,
+		"S3BucketName":               trail.S3BucketName,
+		"TrailARN":                   trail.ARN,
+		"HomeRegion":                 trail.HomeRegion,
+		"IncludeGlobalServiceEvents": trail.IncludeGlobalServiceEvents,
+		"IsMultiRegionTrail":         trail.IsMultiRegionTrail,
+		"LogFileValidationEnabled":   trail.LogFileValidationEnabled,
+		"IsOrganizationTrail":        trail.IsOrganizationTrail,
+		"HasCustomEventSelectors":    len(trail.EventSelectors) > 0,
+		"HasInsightSelectors":        len(trail.InsightSelectors) > 0,
+		"RecursiveLogging":           !trail.RecursiveLoggingDisabled,
 	}
+	optional := map[string]string{
+		"S3KeyPrefix": trail.S3KeyPrefix, "KmsKeyId": trail.KmsKeyId,
+		"CloudWatchLogsLogGroupArn": trail.CloudWatchLogsLogGroupArn, "CloudWatchLogsRoleArn": trail.CloudWatchLogsRoleArn,
+	}
+	for name, value := range optional {
+		if value != "" {
+			resp[name] = value
+		}
+	}
+	if trail.SnsTopicName != "" {
+		resp["SnsTopicName"] = trail.SnsTopicName
+		resp["SnsTopicARN"] = trail.SnsTopicName
+		if !strings.HasPrefix(trail.SnsTopicName, "arn:") {
+			resp["SnsTopicARN"] = fmt.Sprintf("arn:aws:sns:%s:%s:%s", awsRegion(), awsAccountID(), trail.SnsTopicName)
+		}
+	}
+	return resp
 }
 
 func cloudTrailARN(name string) string {
@@ -1196,23 +1242,6 @@ func cloudTrailDeliverEvent(event CloudTrailEvent) {
 	}
 }
 
-func cloudTrailDeliverTo(trail CloudTrailTrail, event CloudTrailEvent) error {
-	body, err := cloudTrailLogBody(event)
-	if err != nil {
-		return err
-	}
-	key := s3ObjectKey(trail.S3BucketName, cloudTrailObjectKey(trail, event))
-	release := s3ObjectWriters.Lock(key)
-	defer release()
-	_, err = s3StoreObjectData(S3Object{
-		Key:          key,
-		ContentType:  "application/json",
-		LastModified: time.Now().UTC(),
-		Metadata:     map[string]string{"cloudtrail-event-id": event.EventId},
-	}, body)
-	return err
-}
-
 func cloudTrailLogBody(event CloudTrailEvent) ([]byte, error) {
 	payload := map[string]any{"Records": []map[string]any{cloudTrailEventRecord(event)}}
 	raw, err := json.Marshal(payload)
@@ -1229,20 +1258,6 @@ func cloudTrailLogBody(event CloudTrailEvent) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-func cloudTrailObjectKey(trail CloudTrailTrail, event CloudTrailEvent) string {
-	t, err := time.Parse(time.RFC3339, event.EventTime)
-	if err != nil {
-		// A malformed EventTime must not yield a year-0001 Amazon S3 key.
-		t = time.Now().UTC()
-	}
-	prefix := strings.Trim(trail.S3KeyPrefix, "/")
-	if prefix != "" {
-		prefix += "/"
-	}
-	return fmt.Sprintf("%sAWSLogs/%s/CloudTrail/%s/%04d/%02d/%02d/%s_%s.json.gz",
-		prefix, awsAccountID(), awsRegion(), t.Year(), t.Month(), t.Day(), trail.Name, event.EventId)
 }
 
 // Attributes AND together. An unsupported key never gets here

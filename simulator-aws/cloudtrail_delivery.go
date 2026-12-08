@@ -1,0 +1,165 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// cloudTrailTrailSettings are the members CreateTrail and UpdateTrail take
+// beyond the trail's name, bucket and prefix. A nil member leaves the
+// trail's setting as it is.
+type cloudTrailTrailSettings struct {
+	SnsTopicName               *string
+	IncludeGlobalServiceEvents *bool
+	IsMultiRegionTrail         *bool
+	EnableLogFileValidation    *bool
+	CloudWatchLogsLogGroupArn  *string
+	CloudWatchLogsRoleArn      *string
+	KmsKeyId                   *string
+	IsOrganizationTrail        *bool
+	RecursiveLogging           *bool
+}
+
+// apply writes the settings onto trail, resolving KmsKeyId to the key's
+// ARN as GetTrail reports it. An empty KmsKeyId turns SSE-KMS off.
+func (s cloudTrailTrailSettings) apply(trail *CloudTrailTrail) (code, message string, status int) {
+	if s.KmsKeyId != nil {
+		trail.KmsKeyId = ""
+		if *s.KmsKeyId != "" {
+			keyID, ok := resolveKMSKey(*s.KmsKeyId)
+			if !ok {
+				return "KmsKeyNotFoundException", fmt.Sprintf("KMS key %s does not exist", *s.KmsKeyId), http.StatusBadRequest
+			}
+			trail.KmsKeyId = kmsKeyArn(keyID)
+		}
+	}
+	set := func(dst *string, src *string) {
+		if src != nil {
+			*dst = *src
+		}
+	}
+	flag := func(dst *bool, src *bool) {
+		if src != nil {
+			*dst = *src
+		}
+	}
+	set(&trail.SnsTopicName, s.SnsTopicName)
+	set(&trail.CloudWatchLogsLogGroupArn, s.CloudWatchLogsLogGroupArn)
+	set(&trail.CloudWatchLogsRoleArn, s.CloudWatchLogsRoleArn)
+	flag(&trail.IncludeGlobalServiceEvents, s.IncludeGlobalServiceEvents)
+	flag(&trail.IsMultiRegionTrail, s.IsMultiRegionTrail)
+	flag(&trail.LogFileValidationEnabled, s.EnableLogFileValidation)
+	flag(&trail.IsOrganizationTrail, s.IsOrganizationTrail)
+	if s.RecursiveLogging != nil {
+		trail.RecursiveLoggingDisabled = !*s.RecursiveLogging
+	}
+	return "", "", 0
+}
+
+// cloudTrailDeliveryProblem refuses a trail CloudTrail could not deliver to:
+// a bucket that is not there, a bucket policy that does not let
+// cloudtrail.amazonaws.com read the bucket's ACL and write the trail's log
+// files with bucket-owner-full-control (cloudtrail-s3-bucket-policy), and a
+// KMS key whose policy does not let it generate data keys for the trail
+// (cloudtrail-kms-key-policy).
+func cloudTrailDeliveryProblem(trail CloudTrailTrail) (code, message string, status int) {
+	if _, ok := s3Buckets_.Get(trail.S3BucketName); !ok {
+		return "S3BucketDoesNotExistException", "S3 bucket " + trail.S3BucketName + " does not exist", http.StatusNotFound
+	}
+	src := iamServiceSource{Service: "cloudtrail.amazonaws.com", SourceArn: trail.ARN, SourceAccount: awsAccountID()}
+	docs := iamResourcePolicyDocsForARN(s3BucketARN(trail.S3BucketName))
+	ctx := iamServiceInitiatedConditionContext(src)
+	ctx["s3:x-amz-acl"] = []string{"bucket-owner-full-control"}
+	readsACL, _ := iamEvalDecisionForPrincipal(docs, "s3:GetBucketAcl", s3BucketARN(trail.S3BucketName), "service:"+src.Service, ctx)
+	writes, _ := iamEvalDecisionForPrincipal(docs, "s3:PutObject",
+		"arn:aws:s3:::"+trail.S3BucketName+"/"+cloudTrailLogPrefix(trail)+"x", "service:"+src.Service, ctx)
+	if readsACL != "allowed" || writes != "allowed" {
+		return "InsufficientS3BucketPolicyException", "Incorrect S3 bucket policy is detected for bucket: " + trail.S3BucketName, http.StatusForbidden
+	}
+	if trail.KmsKeyId == "" {
+		return "", "", 0
+	}
+	key, ok := kmsKeys.Get(trail.KmsKeyId[strings.LastIndex(trail.KmsKeyId, "/")+1:])
+	if !ok {
+		return "KmsKeyNotFoundException", "KMS key " + trail.KmsKeyId + " does not exist", http.StatusBadRequest
+	}
+	policy := key.PolicyJSON
+	if policy == "" {
+		policy = kmsDefaultKeyPolicyJSON()
+	}
+	doc, err := parseIAMPolicy(policy)
+	if err != nil {
+		return "InsufficientEncryptionPolicyException", "Insufficient permissions to access S3 bucket " + trail.S3BucketName + " or KMS key " + trail.KmsKeyId + ".", http.StatusBadRequest
+	}
+	keyCtx := iamServiceInitiatedConditionContext(src)
+	keyCtx["kms:EncryptionContext:aws:cloudtrail:arn"] = []string{trail.ARN}
+	if decision, _ := iamEvalDecisionForPrincipal([]iamPolicyDoc{doc}, "kms:GenerateDataKey", trail.KmsKeyId, "service:"+src.Service, keyCtx); decision != "allowed" {
+		return "InsufficientEncryptionPolicyException", "Insufficient permissions to access S3 bucket " + trail.S3BucketName + " or KMS key " + trail.KmsKeyId + ".", http.StatusBadRequest
+	}
+	return "", "", 0
+}
+
+// cloudTrailLogPrefix is the key prefix the trail's log files go under:
+// the trail's prefix, then AWSLogs/<account>/.
+func cloudTrailLogPrefix(trail CloudTrailTrail) string {
+	prefix := strings.Trim(trail.S3KeyPrefix, "/")
+	if prefix != "" {
+		prefix += "/"
+	}
+	return prefix + "AWSLogs/" + awsAccountID() + "/"
+}
+
+// cloudTrailObjectKey names a log file as cloudtrail-log-file-examples does:
+// <account>_CloudTrail_<region>_<YYYYMMDDTHHmmZ>_<16 characters>.json.gz,
+// under CloudTrail/<region>/<YYYY>/<MM>/<DD>/ for the delivery time.
+func cloudTrailObjectKey(trail CloudTrailTrail, at time.Time) string {
+	unique := make([]byte, 12)
+	_, _ = rand.Read(unique)
+	tag := strings.NewReplacer("+", "0", "/", "1").Replace(base64.StdEncoding.EncodeToString(unique))
+	return fmt.Sprintf("%sCloudTrail/%s/%04d/%02d/%02d/%s_CloudTrail_%s_%s_%s.json.gz",
+		cloudTrailLogPrefix(trail), awsRegion(), at.Year(), at.Month(), at.Day(),
+		awsAccountID(), awsRegion(), at.Format("20060102T1504Z"), tag)
+}
+
+// cloudTrailDeliverTo writes a log file holding event into the trail's
+// bucket as CloudTrail does: PutObject as cloudtrail.amazonaws.com on the
+// trail's behalf with the bucket-owner-full-control ACL, so the bucket
+// policy decides, and SSE-KMS under the trail's key with the trail's ARN in
+// the encryption context, so the key policy decides.
+func cloudTrailDeliverTo(trail CloudTrailTrail, event CloudTrailEvent) error {
+	body, err := cloudTrailLogBody(event)
+	if err != nil {
+		return err
+	}
+	header := http.Header{}
+	header.Set("Content-Type", "application/json")
+	header.Set("X-Amz-Acl", "bucket-owner-full-control")
+	if trail.KmsKeyId != "" {
+		encryptionContext, err := json.Marshal(map[string]string{"aws:cloudtrail:arn": trail.ARN})
+		if err != nil {
+			return err
+		}
+		header.Set(s3SSEHeader, "aws:kms")
+		header.Set(s3SSEKMSKeyHeader, trail.KmsKeyId)
+		header.Set(s3SSEContextHeader, base64.StdEncoding.EncodeToString(encryptionContext))
+	}
+	key := cloudTrailObjectKey(trail, time.Now().UTC())
+	status, _, response, err := awsCall(context.Background(),
+		awsActor{Service: "cloudtrail.amazonaws.com", Source: trail.ARN}, "s3",
+		http.MethodPut, "/"+trail.S3BucketName+"/"+(&url.URL{Path: key}).EscapedPath(), header, body)
+	if err != nil {
+		return fmt.Errorf("write s3://%s/%s: %w", trail.S3BucketName, key, err)
+	}
+	if status >= http.StatusBadRequest {
+		code, message := awsXMLError(response)
+		return fmt.Errorf("write s3://%s/%s: %s: %s", trail.S3BucketName, key, code, message)
+	}
+	return nil
+}

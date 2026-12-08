@@ -279,7 +279,11 @@ Shared mechanisms, one package each:
   a rule of the bucket's replication configuration selects, its delete
   markers, annotations and ACL changes to the destination as the replication role,
   under the source's version id, reporting PENDING, COMPLETED, FAILED and
-  REPLICA. UpdateObjectEncryption re-keys the version it addresses to a full
+  REPLICA. AWS CloudTrail trails keep every CreateTrail and UpdateTrail
+  setting and deliver their log files through PutObject as
+  `cloudtrail.amazonaws.com`, under the bucket policy and, with a KMS key,
+  under its key policy, and CreateTrail and UpdateTrail refuse a bucket or a
+  key whose policy would refuse that delivery. UpdateObjectEncryption re-keys the version it addresses to a full
   SSE-KMS key ARN of the bucket owner's account and leaves a version under
   Object Lock as it is. AWS CodeBuild uploads artifacts SSE-KMS under
   the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.

@@ -11,6 +11,7 @@ func TestCloudTrailCLI_TrailLifecycle(t *testing.T) {
 	const trail = "cli-ct-ext-trail"
 	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
 	t.Cleanup(func() { _ = awsCLI("s3api", "delete-bucket", "--bucket", bucket).Run() })
+	cliAllowCloudTrail(t, bucket, "", trail)
 	t.Cleanup(func() { _ = awsCLI("cloudtrail", "delete-trail", "--name", trail).Run() })
 
 	arn := strings.TrimSpace(runCLI(t, awsCLI("cloudtrail", "create-trail",
@@ -51,6 +52,7 @@ func TestCloudTrailCLI_TrailLifecycle(t *testing.T) {
 		t.Fatalf("after stop-logging IsLogging: got %q, want False", got)
 	}
 
+	cliAllowCloudTrail(t, bucket, "logs", trail)
 	runCLI(t, awsCLI("cloudtrail", "update-trail", "--name", trail, "--s3-key-prefix", "logs"))
 	got = strings.TrimSpace(runCLI(t, awsCLI("cloudtrail", "get-trail",
 		"--name", trail, "--query", "Trail.S3KeyPrefix", "--output", "text")))

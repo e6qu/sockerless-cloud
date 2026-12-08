@@ -58,7 +58,7 @@ func lambdaEnforcedDynamic(opFn func(*http.Request) string, resource func(*http.
 				lambdaWriteMissingAuth(w)
 				return
 			}
-			if denied, ok := iamServicePrincipalAllowed(*src, targets); !ok {
+			if denied, ok := iamServicePrincipalAllowed(r, *src, targets); !ok {
 				lambdaWriteIAMDeny(w, r, iamServicePrincipalDenial(*src, denied))
 				return
 			}

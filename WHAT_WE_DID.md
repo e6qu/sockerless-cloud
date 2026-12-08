@@ -5,6 +5,25 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS CloudTrail delivers through the bucket and key policies
+
+CreateTrail and UpdateTrail had kept only a trail's name, bucket and prefix,
+and the trail wrote its log files into the bucket directly, past any bucket
+policy, under a key the trail's name made. A trail now keeps every setting
+the two calls take, GetTrail and DescribeTrails return them with the KMS key
+as an ARN, and CreateTrail and UpdateTrail refuse a bucket that does not
+exist, a bucket policy that would not let `cloudtrail.amazonaws.com` read the
+bucket's ACL and write the trail's log files, and a key whose policy would
+not let it generate data keys for the trail. Each log file goes through
+PutObject as `cloudtrail.amazonaws.com` on the trail's behalf, with
+`bucket-owner-full-control` and, under a KMS key, SSE-KMS with the trail's
+ARN as the encryption context, under the name cloudtrail-log-file-examples
+gives. A call an AWS service makes as its own principal now meets the
+request's condition keys too, not only the source's, so a key policy's
+`kms:EncryptionContext:aws:cloudtrail:arn` condition decides. The suites'
+trails, the Terraform stack's and the console's new buckets carry the bucket
+policy the CloudTrail User Guide gives.
+
 ## Amazon S3 replicates through the bucket's replication configuration
 
 PutBucketReplication had stored a configuration that nothing read, and a
