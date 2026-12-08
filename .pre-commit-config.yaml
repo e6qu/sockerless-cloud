@@ -280,7 +280,7 @@ repos:
         always_run: false
 
       - id: simulators-dupl
-        name: simulator copy-paste Go (dupl ≥150 tokens)
+        name: simulator copy-paste Go (dupl ≥120 tokens)
         entry: bash scripts/simulators-dupl.sh
         language: system
         pass_filenames: false

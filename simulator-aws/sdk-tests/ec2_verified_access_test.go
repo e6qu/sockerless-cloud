@@ -6,6 +6,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -140,6 +141,14 @@ func TestEC2_VerifiedAccessLifecycleSDK(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	_, err = c.ModifyVerifiedAccessGroup(ctx, &ec2.ModifyVerifiedAccessGroupInput{
+		VerifiedAccessGroupId:    aws.String(grpID),
+		VerifiedAccessInstanceId: aws.String("vai-0000000000000000"),
+	})
+	var apiErr smithy.APIError
+	require.ErrorAs(t, err, &apiErr, "a group cannot move to an instance that does not exist")
+	assert.Equal(t, "InvalidVerifiedAccessInstanceId.NotFound", apiErr.ErrorCode())
+
 	const endpointPolicy = `permit(principal, action, resource) when { true };`
 	ep, err := c.CreateVerifiedAccessEndpoint(ctx, &ec2.CreateVerifiedAccessEndpointInput{
 		VerifiedAccessGroupId: aws.String(grpID),
@@ -191,6 +200,17 @@ func TestEC2_VerifiedAccessLifecycleSDK(t *testing.T) {
 		Description:              aws.String("ep-a-updated"),
 	})
 	require.NoError(t, err)
+
+	_, err = c.ModifyVerifiedAccessEndpoint(ctx, &ec2.ModifyVerifiedAccessEndpointInput{
+		VerifiedAccessEndpointId: aws.String(epID),
+		VerifiedAccessGroupId:    aws.String("vagr-0000000000000000"),
+	})
+	require.ErrorAs(t, err, &apiErr, "an endpoint cannot move to a group that does not exist")
+	assert.Equal(t, "InvalidVerifiedAccessGroupId.NotFound", apiErr.ErrorCode())
+	desc, err := c.DescribeVerifiedAccessEndpoints(ctx, &ec2.DescribeVerifiedAccessEndpointsInput{VerifiedAccessEndpointIds: []string{epID}})
+	require.NoError(t, err)
+	require.Len(t, desc.VerifiedAccessEndpoints, 1)
+	assert.Equal(t, grpID, aws.ToString(desc.VerifiedAccessEndpoints[0].VerifiedAccessGroupId), "the refused move leaves the endpoint in its group")
 
 	tgts, err := c.GetVerifiedAccessEndpointTargets(ctx, &ec2.GetVerifiedAccessEndpointTargetsInput{
 		VerifiedAccessEndpointId: aws.String(epID),

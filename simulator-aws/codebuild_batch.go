@@ -927,22 +927,29 @@ func handleCBListBuildBatchesForProject(w http.ResponseWriter, r *http.Request) 
 }
 
 func cbWriteBuildBatchIDsPage(w http.ResponseWriter, all []CBBuildBatch, project, sortOrder string, maxResults int, nextToken string) {
-	var batches []CBBuildBatch
-	for _, b := range all {
-		if project == "" || b.ProjectName == project {
-			batches = append(batches, b)
+	cbWriteIDsPage(w, all, func(b CBBuildBatch) (string, int64, string) { return b.ProjectName, b.Seq, b.ID }, project, sortOrder, maxResults, nextToken)
+}
+
+// cbWriteIDsPage writes one page of the ids of the items in project, or of every item when project is empty, in start order.
+func cbWriteIDsPage[T any](w http.ResponseWriter, all []T, fields func(T) (project string, seq int64, id string), project, sortOrder string, maxResults int, nextToken string) {
+	var matched []T
+	for _, it := range all {
+		if p, _, _ := fields(it); project == "" || p == project {
+			matched = append(matched, it)
 		}
 	}
 	descending := !strings.EqualFold(sortOrder, "ASCENDING")
-	page, nextTok, pageOK := awsKeyPage(w, cbBadToken, batches, func(b CBBuildBatch) string {
-		return cbOrderKey(listq.IntKey(b.Seq), descending)
+	page, nextTok, pageOK := awsKeyPage(w, cbBadToken, matched, func(it T) string {
+		_, seq, _ := fields(it)
+		return cbOrderKey(listq.IntKey(seq), descending)
 	}, nextToken, maxResults, 100)
 	if !pageOK {
 		return
 	}
 	ids := make([]string, 0, len(page))
-	for _, b := range page {
-		ids = append(ids, b.ID)
+	for _, it := range page {
+		_, _, id := fields(it)
+		ids = append(ids, id)
 	}
 	resp := map[string]any{"ids": ids}
 	if nextTok != "" {

@@ -462,8 +462,7 @@ func handleGetAssociatedEnclaveCertificateIamRoles(w http.ResponseWriter, r *htt
 
 func handleExportClientVpnClientCertificateRevocationList(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	crl, ok := ec2ClientVpnCertCRLs.Get(epID)
@@ -485,8 +484,7 @@ func handleExportClientVpnClientCertificateRevocationList(w http.ResponseWriter,
 
 func handleImportClientVpnClientCertificateRevocationList(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	pem := r.FormValue("CertificateRevocationList")
@@ -498,9 +496,8 @@ func handleImportClientVpnClientCertificateRevocationList(w http.ResponseWriter,
 
 func handleExportClientVpnClientConfiguration(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	ep, ok := ec2ClientVpnEndpoint.Get(epID)
+	ep, ok := ec2ClientVpnEndpointFor(w, epID)
 	if !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
 		return
 	}
 	// Build the .ovpn file from the endpoint's DNS name, port and transport.

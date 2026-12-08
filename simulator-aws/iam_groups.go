@@ -78,20 +78,27 @@ func registerIAMGroups(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func iamPolicyDocsForRole(acct string, roleName string) []iamPolicyDoc {
+	return iamPolicyDocsOf(roleName, iamRolePoliciesIn(acct), iamAttachedPoliciesIn(acct),
+		func(p IAMRolePolicy) (string, string) { return p.RoleName, p.PolicyDocument },
+		func(a IAMAttachedPolicy) (string, string) { return a.RoleName, a.PolicyArn })
+}
+
+// iamPolicyDocsOf collects the parsed inline policies and attached managed policies of one principal.
+func iamPolicyDocsOf[I, A any](owner string, inline sim.Store[I], attached sim.Store[A], inlineDoc func(I) (owner, doc string), attachedArn func(A) (owner, arn string)) []iamPolicyDoc {
 	var docs []iamPolicyDoc
-	for _, row := range iamRolePoliciesIn(acct).ListPrefix(iamOwnedKeyPrefix(roleName)) {
-		if rp := row.Item; rp.RoleName == roleName {
-			if doc, err := parseIAMPolicy(rp.PolicyDocument); err == nil {
+	for _, row := range inline.ListPrefix(iamOwnedKeyPrefix(owner)) {
+		if o, raw := inlineDoc(row.Item); o == owner {
+			if doc, err := parseIAMPolicy(raw); err == nil {
 				docs = append(docs, doc)
 			}
 		}
 	}
-	for _, row := range iamAttachedPoliciesIn(acct).ListPrefix(iamOwnedKeyPrefix(roleName)) {
-		ap := row.Item
-		if ap.RoleName != roleName {
+	for _, row := range attached.ListPrefix(iamOwnedKeyPrefix(owner)) {
+		o, arn := attachedArn(row.Item)
+		if o != owner {
 			continue
 		}
-		if mp, ok := iamReadPolicy(ap.PolicyArn); ok {
+		if mp, ok := iamReadPolicy(arn); ok {
 			if doc, err := parseIAMPolicy(mp.PolicyDocument); err == nil {
 				docs = append(docs, doc)
 			}
@@ -182,26 +189,9 @@ func iamOwnedKeyPrefix(owner string) string {
 }
 
 func iamPolicyDocsForGroup(acct string, groupName string) []iamPolicyDoc {
-	var docs []iamPolicyDoc
-	for _, row := range iamGroupPoliciesIn(acct).ListPrefix(iamOwnedKeyPrefix(groupName)) {
-		if gp := row.Item; gp.GroupName == groupName {
-			if doc, err := parseIAMPolicy(gp.PolicyDocument); err == nil {
-				docs = append(docs, doc)
-			}
-		}
-	}
-	for _, row := range iamGroupAttachedIn(acct).ListPrefix(iamOwnedKeyPrefix(groupName)) {
-		ga := row.Item
-		if ga.GroupName != groupName {
-			continue
-		}
-		if mp, ok := iamReadPolicy(ga.PolicyArn); ok {
-			if doc, err := parseIAMPolicy(mp.PolicyDocument); err == nil {
-				docs = append(docs, doc)
-			}
-		}
-	}
-	return docs
+	return iamPolicyDocsOf(groupName, iamGroupPoliciesIn(acct), iamGroupAttachedIn(acct),
+		func(p IAMGroupPolicy) (string, string) { return p.GroupName, p.PolicyDocument },
+		func(a IAMGroupAttachedPolicy) (string, string) { return a.GroupName, a.PolicyArn })
 }
 
 func iamGroupArn(acct string, name, path string) string {

@@ -779,102 +779,15 @@ func handleCFListDistributions(w http.ResponseWriter, r *http.Request) {
 	cfWriteXML(w, http.StatusOK, list)
 }
 
-func handleCFCreateOAC(w http.ResponseWriter, r *http.Request) {
-	var cfg CFOriginAccessControlConfig
-	if !cfDecodeXML(w, r, "OriginAccessControlConfig", &cfg) {
-		return
-	}
-	if cfg.Name == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "Name is required")
-		return
-	}
-	if cfg.SigningProtocol == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "SigningProtocol is required")
-		return
-	}
-	if cfg.SigningBehavior == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "SigningBehavior is required")
-		return
-	}
-	if cfg.OriginAccessControlOriginType == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "OriginAccessControlOriginType is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("E")
-	etag := cfETag()
-	oac := CFOriginAccessControl{
-		Xmlns:                     cfNamespace,
-		Id:                        id,
-		OriginAccessControlConfig: cfg,
-	}
-	cfOriginAccessControls.Put(id, cfStoredOAC{OAC: oac, ETag: etag})
-	w.Header().Set("ETag", etag)
-	// external: the SDK reads the ID from the body.
-	w.Header().Set("Location", fmt.Sprintf("https://cloudfront.amazonaws.com/%s/origin-access-control/%s", cfAPIVersion, id))
-	cfWriteXML(w, http.StatusCreated, oac)
-}
+var handleCFCreateOAC = cfOACResource.create
 
-func handleCFGetOAC(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfOriginAccessControls.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchOriginAccessControl", "The specified origin access control does not exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.OAC)
-}
+var handleCFGetOAC = cfOACResource.get
 
-func handleCFGetOACConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfOriginAccessControls.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchOriginAccessControl", "The specified origin access control does not exist.")
-		return
-	}
-	cfg := stored.OAC.OriginAccessControlConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
+var handleCFGetOACConfig = cfOACResource.getConfig
 
-func handleCFUpdateOAC(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfOriginAccessControls.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchOriginAccessControl", "The specified origin access control does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFOriginAccessControlConfig
-	if !cfDecodeXML(w, r, "OriginAccessControlConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.OAC.OriginAccessControlConfig = cfg
-	stored.ETag = newETag
-	cfOriginAccessControls.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.OAC)
-}
+var handleCFUpdateOAC = cfOACResource.update
 
-func handleCFDeleteOAC(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfOriginAccessControls.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchOriginAccessControl", "The specified origin access control does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfOriginAccessControls.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFDeleteOAC = cfOACResource.delete
 
 func cfDistributionIDFromARN(arn string) string {
 	id, _ := awsARNResourceID(arn, "distribution")

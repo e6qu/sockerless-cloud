@@ -852,6 +852,22 @@ func handleDescribeRegions(w http.ResponseWriter, r *http.Request) {
 </DescribeRegionsResponse>`, ec2Xmlns(), sim.NewUUID(), region, region)
 }
 
+// ec2SelectByID answers the resources a describe's ID list names, or every
+// resource when it names none. An ID that names nothing is left out.
+func ec2SelectByID[T any](r *http.Request, param string, store sim.Store[T]) []T {
+	ids := ec2ParamList(r, param)
+	if len(ids) == 0 {
+		return store.List()
+	}
+	var out []T
+	for _, id := range ids {
+		if v, ok := store.Get(id); ok {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func ec2ParamList(r *http.Request, prefix string) []string {
 	var values []string
 	for i := 1; ; i++ {

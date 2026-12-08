@@ -47,6 +47,22 @@ func TestEC2_LocalGateway(t *testing.T) {
 	require.Len(t, descRT.LocalGatewayRouteTables, 1)
 	assert.Equal(t, rtID, aws.ToString(descRT.LocalGatewayRouteTables[0].LocalGatewayRouteTableId))
 
+	rt2Out, err := client.CreateLocalGatewayRouteTable(ctx, &ec2.CreateLocalGatewayRouteTableInput{LocalGatewayId: aws.String(lgwID)})
+	require.NoError(t, err)
+	rt2ID := aws.ToString(rt2Out.LocalGatewayRouteTable.LocalGatewayRouteTableId)
+	t.Cleanup(func() {
+		_, _ = client.DeleteLocalGatewayRouteTable(ctx, &ec2.DeleteLocalGatewayRouteTableInput{LocalGatewayRouteTableId: aws.String(rt2ID)})
+	})
+	both, err := client.DescribeLocalGatewayRouteTables(ctx, &ec2.DescribeLocalGatewayRouteTablesInput{
+		LocalGatewayRouteTableIds: []string{rtID, rt2ID},
+	})
+	require.NoError(t, err)
+	var bothIDs []string
+	for _, rt := range both.LocalGatewayRouteTables {
+		bothIDs = append(bothIDs, aws.ToString(rt.LocalGatewayRouteTableId))
+	}
+	assert.ElementsMatch(t, []string{rtID, rt2ID}, bothIDs, "the describe answers every ID it names")
+
 	vigOut, err := client.CreateLocalGatewayVirtualInterfaceGroup(ctx, &ec2.CreateLocalGatewayVirtualInterfaceGroupInput{
 		LocalGatewayId: aws.String(lgwID),
 		LocalBgpAsn:    aws.Int32(65000),

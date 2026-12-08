@@ -149,29 +149,10 @@ func ipPermsXML(element string, perms []EC2IpPermission) string {
 }
 
 func handleDescribeSecurityGroups(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "GroupId")
-	names := ec2ParamList(r, "GroupName")
-	filters := ec2Filters(r)
-
-	var items strings.Builder
-	for _, sg := range ec2SecurityGroups.List() {
-		if len(ids) > 0 && !ec2StrInValues(sg.GroupId, ids) {
-			continue
-		}
-		if len(names) > 0 && !ec2StrInValues(sg.GroupName, names) {
-			continue
-		}
-		if !ec2SecurityGroupMatchesFilters(sg, filters) {
-			continue
-		}
-		items.WriteString(sgItemXML(sg))
-	}
-
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeSecurityGroupsResponse %s>
-  <requestId>%s</requestId>
-  <securityGroupInfo>%s</securityGroupInfo>
-</DescribeSecurityGroupsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2SecurityGroups.List(), []ec2ParamKey[EC2SecurityGroup]{
+		{"GroupId", func(sg EC2SecurityGroup) string { return sg.GroupId }},
+		{"GroupName", func(sg EC2SecurityGroup) string { return sg.GroupName }},
+	}, ec2SecurityGroupMatchesFilters, sgItemXML, "DescribeSecurityGroups", "securityGroupInfo")
 }
 
 func ec2SecurityGroupMatchesFilters(sg EC2SecurityGroup, filters map[string][]string) bool {

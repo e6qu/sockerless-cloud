@@ -857,15 +857,19 @@ func handleDescribeFleetHistory(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidFleetId.NotFound", fmt.Sprintf("The fleet ID %q does not exist", id), http.StatusBadRequest)
 		return
 	}
+	writeEC2FleetHistory(w, "DescribeFleetHistory", "fleetId", "EC2 Fleet", id, f.CreateTime, f.InstanceIds)
+}
+
+func writeEC2FleetHistory(w http.ResponseWriter, action, idElem, fleetKind, id, createTime string, instanceIds []string) {
 	now := ec2NowMilli()
 	var records strings.Builder
-	fmt.Fprintf(&records, "<item><timestamp>%s</timestamp><eventType>fleetRequestChange</eventType><eventInformation><eventSubType>active</eventSubType><eventDescription>EC2 Fleet %s is in the active state.</eventDescription></eventInformation></item>", f.CreateTime, id)
-	for _, iid := range f.InstanceIds {
+	fmt.Fprintf(&records, "<item><timestamp>%s</timestamp><eventType>fleetRequestChange</eventType><eventInformation><eventSubType>active</eventSubType><eventDescription>%s %s is in the active state.</eventDescription></eventInformation></item>", createTime, fleetKind, id)
+	for _, iid := range instanceIds {
 		fmt.Fprintf(&records, "<item><timestamp>%s</timestamp><eventType>instanceChange</eventType><eventInformation><eventSubType>launched</eventSubType><instanceId>%s</instanceId></eventInformation></item>", now, iid)
 	}
 	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeFleetHistoryResponse %s><requestId>%s</requestId><fleetId>%s</fleetId><startTime>%s</startTime><lastEvaluatedTime>%s</lastEvaluatedTime><historyRecordSet>%s</historyRecordSet></DescribeFleetHistoryResponse>`,
-		ec2Xmlns(), sim.NewUUID(), id, f.CreateTime, now, records.String())
+	fmt.Fprintf(w, `<%sResponse %s><requestId>%s</requestId><%s>%s</%s><startTime>%s</startTime><lastEvaluatedTime>%s</lastEvaluatedTime><historyRecordSet>%s</historyRecordSet></%sResponse>`,
+		action, ec2Xmlns(), sim.NewUUID(), idElem, id, idElem, createTime, now, records.String(), action)
 }
 
 func handleModifyFleet(w http.ResponseWriter, r *http.Request) {
@@ -884,28 +888,41 @@ func handleModifyFleet(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDeleteFleets(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "FleetId")
+	ec2EndFleets(w, r, ec2FleetEnding{
+		action: "DeleteFleets", idParam: "FleetId", idElem: "fleetId", stateElem: "FleetState",
+		missingCode: "fleetIdDoesNotExist", missingMsg: "The fleet ID %s does not exist",
+		successSet: "successfulFleetDeletionSet", failedSet: "unsuccessfulFleetDeletionSet",
+		runningState: "deleted-running", terminatingState: "deleted-terminating",
+	}, ec2Fleets, func(f *EC2Fleet) (*string, []string) { return &f.FleetState, f.InstanceIds })
+}
+
+type ec2FleetEnding struct {
+	action, idParam, idElem, stateElem, missingCode, missingMsg, successSet, failedSet, runningState, terminatingState string
+}
+
+// ec2EndFleets deletes EC2 Fleets or cancels Spot Fleet requests, which differ only in their wire names.
+func ec2EndFleets[T any](w http.ResponseWriter, r *http.Request, e ec2FleetEnding, store sim.Store[T], fields func(*T) (state *string, instanceIds []string)) {
 	terminate := r.FormValue("TerminateInstances") == "true"
 	var success, failed strings.Builder
-	for _, id := range ids {
-		f, ok := ec2Fleets.Get(id)
+	for _, id := range ec2ParamList(r, e.idParam) {
+		f, ok := store.Get(id)
 		if !ok {
-			fmt.Fprintf(&failed, "<item><fleetId>%s</fleetId><error><code>fleetIdDoesNotExist</code><message>The fleet ID %s does not exist</message></error></item>", id, id)
+			fmt.Fprintf(&failed, "<item><%s>%s</%s><error><code>%s</code><message>"+e.missingMsg+"</message></error></item>", e.idElem, id, e.idElem, e.missingCode, id)
 			continue
 		}
-		prev := f.FleetState
-		newState := "deleted-running"
+		state, instanceIds := fields(&f)
+		prev := *state
+		*state = e.runningState
 		if terminate {
-			newState = "deleted-terminating"
-			ec2TerminateFleetInstances(r.Context(), f.InstanceIds)
+			*state = e.terminatingState
+			ec2TerminateFleetInstances(r.Context(), instanceIds)
 		}
-		f.FleetState = newState
-		ec2Fleets.Put(id, f)
-		fmt.Fprintf(&success, "<item><currentFleetState>%s</currentFleetState><previousFleetState>%s</previousFleetState><fleetId>%s</fleetId></item>", newState, prev, id)
+		store.Put(id, f)
+		fmt.Fprintf(&success, "<item><current%s>%s</current%s><previous%s>%s</previous%s><%s>%s</%s></item>", e.stateElem, *state, e.stateElem, e.stateElem, prev, e.stateElem, e.idElem, id, e.idElem)
 	}
 	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DeleteFleetsResponse %s><requestId>%s</requestId><successfulFleetDeletionSet>%s</successfulFleetDeletionSet><unsuccessfulFleetDeletionSet>%s</unsuccessfulFleetDeletionSet></DeleteFleetsResponse>`,
-		ec2Xmlns(), sim.NewUUID(), success.String(), failed.String())
+	fmt.Fprintf(w, `<%sResponse %s><requestId>%s</requestId><%s>%s</%s><%s>%s</%s></%sResponse>`,
+		e.action, ec2Xmlns(), sim.NewUUID(), e.successSet, success.String(), e.successSet, e.failedSet, failed.String(), e.failedSet, e.action)
 }
 
 func handleRequestSpotInstances(w http.ResponseWriter, r *http.Request) {
@@ -1191,15 +1208,7 @@ func handleDescribeSpotFleetRequestHistory(w http.ResponseWriter, r *http.Reques
 		ec2ErrorXML(w, "InvalidSpotFleetRequestId.NotFound", fmt.Sprintf("The spot fleet request ID %q does not exist", id), http.StatusBadRequest)
 		return
 	}
-	now := ec2NowMilli()
-	var records strings.Builder
-	fmt.Fprintf(&records, "<item><timestamp>%s</timestamp><eventType>fleetRequestChange</eventType><eventInformation><eventSubType>active</eventSubType><eventDescription>Spot Fleet %s is in the active state.</eventDescription></eventInformation></item>", sfr.CreateTime, id)
-	for _, iid := range sfr.InstanceIds {
-		fmt.Fprintf(&records, "<item><timestamp>%s</timestamp><eventType>instanceChange</eventType><eventInformation><eventSubType>launched</eventSubType><instanceId>%s</instanceId></eventInformation></item>", now, iid)
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeSpotFleetRequestHistoryResponse %s><requestId>%s</requestId><spotFleetRequestId>%s</spotFleetRequestId><startTime>%s</startTime><lastEvaluatedTime>%s</lastEvaluatedTime><historyRecordSet>%s</historyRecordSet></DescribeSpotFleetRequestHistoryResponse>`,
-		ec2Xmlns(), sim.NewUUID(), id, sfr.CreateTime, now, records.String())
+	writeEC2FleetHistory(w, "DescribeSpotFleetRequestHistory", "spotFleetRequestId", "Spot Fleet", id, sfr.CreateTime, sfr.InstanceIds)
 }
 
 func handleModifySpotFleetRequest(w http.ResponseWriter, r *http.Request) {
@@ -1221,28 +1230,12 @@ func handleModifySpotFleetRequest(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCancelSpotFleetRequests(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "SpotFleetRequestId")
-	terminate := r.FormValue("TerminateInstances") == "true"
-	var success, failed strings.Builder
-	for _, id := range ids {
-		sfr, ok := ec2SpotFleetRequests.Get(id)
-		if !ok {
-			fmt.Fprintf(&failed, "<item><spotFleetRequestId>%s</spotFleetRequestId><error><code>InvalidSpotFleetRequestId.NotFound</code><message>The spot fleet request ID %s does not exist</message></error></item>", id, id)
-			continue
-		}
-		prev := sfr.SpotFleetRequestState
-		newState := "cancelled_running"
-		if terminate {
-			newState = "cancelled_terminating"
-			ec2TerminateFleetInstances(r.Context(), sfr.InstanceIds)
-		}
-		sfr.SpotFleetRequestState = newState
-		ec2SpotFleetRequests.Put(id, sfr)
-		fmt.Fprintf(&success, "<item><currentSpotFleetRequestState>%s</currentSpotFleetRequestState><previousSpotFleetRequestState>%s</previousSpotFleetRequestState><spotFleetRequestId>%s</spotFleetRequestId></item>", newState, prev, id)
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<CancelSpotFleetRequestsResponse %s><requestId>%s</requestId><successfulFleetRequestSet>%s</successfulFleetRequestSet><unsuccessfulFleetRequestSet>%s</unsuccessfulFleetRequestSet></CancelSpotFleetRequestsResponse>`,
-		ec2Xmlns(), sim.NewUUID(), success.String(), failed.String())
+	ec2EndFleets(w, r, ec2FleetEnding{
+		action: "CancelSpotFleetRequests", idParam: "SpotFleetRequestId", idElem: "spotFleetRequestId", stateElem: "SpotFleetRequestState",
+		missingCode: "InvalidSpotFleetRequestId.NotFound", missingMsg: "The spot fleet request ID %s does not exist",
+		successSet: "successfulFleetRequestSet", failedSet: "unsuccessfulFleetRequestSet",
+		runningState: "cancelled_running", terminatingState: "cancelled_terminating",
+	}, ec2SpotFleetRequests, func(s *EC2SpotFleetRequest) (*string, []string) { return &s.SpotFleetRequestState, s.InstanceIds })
 }
 
 func handleCreateSpotDatafeedSubscription(w http.ResponseWriter, r *http.Request) {

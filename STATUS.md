@@ -510,7 +510,7 @@ a gate whose scan set can go empty exits non-zero.
   `check-locked-helpers.sh`, `check-casefold-slice.sh`,
   `check-repo-config-sane.sh`, `scan-mux-overlap.sh`, the generated surface
   tables, the shard-coverage checks, `simulators-deadcode.sh`,
-  `simulators-dupl.sh` (zero clone groups at 150 tokens),
+  `simulators-dupl.sh` (zero clone groups at 120 tokens),
   `simulators-knip.sh`, `gofmt`, `golangci-lint`, `shellcheck`,
   `terraform fmt`, workflow timeouts and concurrency, and the
   required-status-check manifest, which a pre-push hook also compares against

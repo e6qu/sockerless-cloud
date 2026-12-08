@@ -119,25 +119,8 @@ func handleRDSCreateEventSubscription(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRDSDescribeEventSubscriptions(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("SubscriptionName")
-	matched := false
-	var b strings.Builder
-	b.WriteString("<EventSubscriptionsList>")
-	for _, s := range rdsEventSubscriptions.List() {
-		if wanted != "" && s.SubscriptionName != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderRDSEventSubscription(s))
-	}
-	if wanted != "" && !matched {
-		rdsErrorXML(w, "SubscriptionNotFound",
-			fmt.Sprintf("EventSubscription %q not found", wanted),
-			http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</EventSubscriptionsList>")
-	rdsXMLResponse(w, "DescribeEventSubscriptions", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(rdsQuery, w, r, rdsEventSubscriptions.List(), "SubscriptionName", func(it RDSEventSubscription) string { return it.SubscriptionName }, renderRDSEventSubscription,
+		"DescribeEventSubscriptions", "EventSubscriptionsList", "SubscriptionNotFound", "EventSubscription")
 }
 
 func handleRDSModifyEventSubscription(w http.ResponseWriter, r *http.Request) {

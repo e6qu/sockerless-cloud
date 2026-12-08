@@ -254,66 +254,24 @@ func eipItemXML(e EC2ElasticIP) string {
 	return b.String()
 }
 
+var ec2ElasticIPFilterFields = map[string]func(EC2ElasticIP) string{
+	"allocation-id":        func(e EC2ElasticIP) string { return e.AllocationId },
+	"public-ip":            func(e EC2ElasticIP) string { return e.PublicIp },
+	"instance-id":          func(e EC2ElasticIP) string { return e.InstanceId },
+	"network-interface-id": func(e EC2ElasticIP) string { return e.NetworkInterfaceId },
+	"association-id":       func(e EC2ElasticIP) string { return e.AssociationId },
+	"domain":               func(e EC2ElasticIP) string { return e.Domain },
+}
+
 func ec2ElasticIPMatchesFilters(e EC2ElasticIP, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "allocation-id":
-			if !ec2StrInValues(e.AllocationId, vals) {
-				return false
-			}
-		case "public-ip":
-			if !ec2StrInValues(e.PublicIp, vals) {
-				return false
-			}
-		case "instance-id":
-			if !ec2StrInValues(e.InstanceId, vals) {
-				return false
-			}
-		case "network-interface-id":
-			if !ec2StrInValues(e.NetworkInterfaceId, vals) {
-				return false
-			}
-		case "association-id":
-			if !ec2StrInValues(e.AssociationId, vals) {
-				return false
-			}
-		case "domain":
-			if !ec2StrInValues(e.Domain, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, e.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(e, filters, ec2ElasticIPFilterFields, e.Tags)
 }
 
 func handleDescribeAddresses(w http.ResponseWriter, r *http.Request) {
-	allocIDs := ec2ParamList(r, "AllocationId")
-	publicIPs := ec2ParamList(r, "PublicIp")
-	filters := ec2Filters(r)
-
-	var items strings.Builder
-	for _, e := range ec2ElasticIPs.List() {
-		if len(allocIDs) > 0 && !ec2StrInValues(e.AllocationId, allocIDs) {
-			continue
-		}
-		if len(publicIPs) > 0 && !ec2StrInValues(e.PublicIp, publicIPs) {
-			continue
-		}
-		if !ec2ElasticIPMatchesFilters(e, filters) {
-			continue
-		}
-		items.WriteString(eipItemXML(e))
-	}
-
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeAddressesResponse %s>
-  <requestId>%s</requestId>
-  <addressesSet>%s</addressesSet>
-</DescribeAddressesResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2ElasticIPs.List(), []ec2ParamKey[EC2ElasticIP]{
+		{"AllocationId", func(e EC2ElasticIP) string { return e.AllocationId }},
+		{"PublicIp", func(e EC2ElasticIP) string { return e.PublicIp }},
+	}, ec2ElasticIPMatchesFilters, eipItemXML, "DescribeAddresses", "addressesSet")
 }
 
 func handleReleaseAddress(w http.ResponseWriter, r *http.Request) {

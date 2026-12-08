@@ -40,13 +40,7 @@ type CRInstanceStatus struct {
 }
 
 // CRInstanceList mirrors the Discovery ListInstancesResponse schema.
-type CRInstanceList struct {
-	APIVersion  string       `json:"apiVersion"`
-	Kind        string       `json:"kind"`
-	Metadata    *CRListMeta  `json:"metadata,omitempty"`
-	Items       []CRInstance `json:"items"`
-	Unreachable []string     `json:"unreachable,omitempty"`
-}
+type CRInstanceList = knativeList[CRInstance]
 
 // CRWorkerPool is the Knative rendering of a Cloud Run worker pool.
 type CRWorkerPool struct {
@@ -81,13 +75,7 @@ type CRInstanceSplit struct {
 }
 
 // CRWorkerPoolList mirrors the Discovery ListWorkerPoolsResponse schema.
-type CRWorkerPoolList struct {
-	APIVersion  string         `json:"apiVersion"`
-	Kind        string         `json:"kind"`
-	Metadata    *CRListMeta    `json:"metadata,omitempty"`
-	Items       []CRWorkerPool `json:"items"`
-	Unreachable []string       `json:"unreachable,omitempty"`
-}
+type CRWorkerPoolList = knativeList[CRWorkerPool]
 
 // cloudRunAcceleratorNodeSelectorKey is the nodeSelector key Cloud Run's v1 API
 // carries the GPU accelerator under; v2 models the same choice as the typed
@@ -404,15 +392,8 @@ func registerCloudRunV1InstancesWorkerPools(srv *sim.Server) {
 	srv.HandleFunc("GET /apis/run.googleapis.com/v1/namespaces/{namespace}/instances", func(w http.ResponseWriter, r *http.Request) {
 		namespace := sim.PathParam(r, "namespace")
 		prefix := fmt.Sprintf("projects/%s/locations/%s/instances/", namespace, cloudRunDefaultLocation)
-		page, next, ok := knativeProjectedPage(w, r, crv2Instances, prefix, func(v InstanceV2) string { return v.Name }, cloudRunV2InstanceToV1,
+		knativeServeList(w, r, "InstanceList", crv2Instances, prefix, func(v InstanceV2) string { return v.Name }, cloudRunV2InstanceToV1,
 			func(v CRInstance) map[string]string { return v.Metadata.Labels }, func(v CRInstance) string { return v.Metadata.Name })
-		if !ok {
-			return
-		}
-		sim.WriteJSON(w, http.StatusOK, CRInstanceList{
-			APIVersion: "run.googleapis.com/v1", Kind: "InstanceList",
-			Metadata: knativeListMeta(next), Items: page,
-		})
 	})
 
 	srv.HandleFunc("PUT /apis/run.googleapis.com/v1/namespaces/{namespace}/instances/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -552,15 +533,8 @@ func registerCloudRunV1InstancesWorkerPools(srv *sim.Server) {
 	srv.HandleFunc("GET /apis/run.googleapis.com/v1/namespaces/{namespace}/workerpools", func(w http.ResponseWriter, r *http.Request) {
 		namespace := sim.PathParam(r, "namespace")
 		prefix := fmt.Sprintf("projects/%s/locations/%s/workerPools/", namespace, cloudRunDefaultLocation)
-		page, next, ok := knativeProjectedPage(w, r, crv2WorkerPools, prefix, func(v WorkerPoolV2) string { return v.Name }, cloudRunV2WorkerPoolToV1,
+		knativeServeList(w, r, "WorkerPoolList", crv2WorkerPools, prefix, func(v WorkerPoolV2) string { return v.Name }, cloudRunV2WorkerPoolToV1,
 			func(v CRWorkerPool) map[string]string { return v.Metadata.Labels }, func(v CRWorkerPool) string { return v.Metadata.Name })
-		if !ok {
-			return
-		}
-		sim.WriteJSON(w, http.StatusOK, CRWorkerPoolList{
-			APIVersion: "run.googleapis.com/v1", Kind: "WorkerPoolList",
-			Metadata: knativeListMeta(next), Items: page,
-		})
 	})
 
 	srv.HandleFunc("PUT /apis/run.googleapis.com/v1/namespaces/{namespace}/workerpools/{name}", func(w http.ResponseWriter, r *http.Request) {

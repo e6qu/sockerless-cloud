@@ -854,23 +854,8 @@ func handleECCreateGlobalReplGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleECDescribeGlobalReplGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("GlobalReplicationGroupId")
-	var b strings.Builder
-	b.WriteString("<GlobalReplicationGroups>")
-	matched := false
-	for _, g := range ecGlobalReplGroups.List() {
-		if wanted != "" && g.GlobalReplicationGroupId != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderECGlobalReplGroup(g))
-	}
-	if wanted != "" && !matched {
-		ecErrorXML(w, "GlobalReplicationGroupNotFoundFault", fmt.Sprintf("Global replication group %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</GlobalReplicationGroups>")
-	ecXMLResponse(w, "DescribeGlobalReplicationGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(ecQuery, w, r, ecGlobalReplGroups.List(), "GlobalReplicationGroupId", func(it ECGlobalReplicationGroup) string { return it.GlobalReplicationGroupId }, renderECGlobalReplGroup,
+		"DescribeGlobalReplicationGroups", "GlobalReplicationGroups", "GlobalReplicationGroupNotFoundFault", "Global replication group")
 }
 
 // Writes the updated group back.

@@ -544,3 +544,44 @@ func gluePage[T any](w http.ResponseWriter, r *http.Request, list func() []T, ke
 	}
 	glueWriteJSON(w, http.StatusOK, resp)
 }
+
+func glueListItems[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], key func(T) string, field string, defaultMax int) {
+	gluePage(w, r, store.List, key, func(it T) any { return it }, field, defaultMax)
+}
+
+func glueWriteBatchGet[T any](w http.ResponseWriter, names []string, get func(string) (T, bool), foundField, missingField string) {
+	var found []T
+	var missing []string
+	for _, name := range names {
+		if it, ok := get(name); ok {
+			found = append(found, it)
+		} else {
+			missing = append(missing, name)
+		}
+	}
+	resp := map[string]any{}
+	if len(found) > 0 {
+		resp[foundField] = found
+	}
+	if len(missing) > 0 {
+		resp[missingField] = missing
+	}
+	glueWriteJSON(w, http.StatusOK, resp)
+}
+
+// glueDeleteWithChildren deletes a parent and every child whose childKey reports it belongs to that parent.
+func glueDeleteWithChildren[P, C any](w http.ResponseWriter, key, kind, respField string, parents sim.Store[P], children sim.Store[C], childKey func(C) (string, bool)) {
+	glueMu.Lock()
+	defer glueMu.Unlock()
+	if _, ok := parents.Get(key); !ok {
+		glueWriteError(w, "EntityNotFoundException", kind+" not found: "+key)
+		return
+	}
+	parents.Delete(key)
+	for _, c := range children.List() {
+		if k, ok := childKey(c); ok {
+			children.Delete(k)
+		}
+	}
+	glueWriteJSON(w, http.StatusOK, map[string]any{respField: key})
+}

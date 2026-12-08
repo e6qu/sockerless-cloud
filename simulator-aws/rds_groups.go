@@ -114,25 +114,8 @@ func handleRDSCreateSubnetGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRDSDescribeSubnetGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("DBSubnetGroupName")
-	matched := false
-	var b strings.Builder
-	b.WriteString("<DBSubnetGroups>")
-	for _, g := range rdsSubnetGroups.List() {
-		if wanted != "" && g.DBSubnetGroupName != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderRDSSubnetGroup(g))
-	}
-	if wanted != "" && !matched {
-		rdsErrorXML(w, "DBSubnetGroupNotFoundFault",
-			fmt.Sprintf("DBSubnetGroup %q not found", wanted),
-			http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</DBSubnetGroups>")
-	rdsXMLResponse(w, "DescribeDBSubnetGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(rdsQuery, w, r, rdsSubnetGroups.List(), "DBSubnetGroupName", func(it RDSSubnetGroup) string { return it.DBSubnetGroupName }, renderRDSSubnetGroup,
+		"DescribeDBSubnetGroups", "DBSubnetGroups", "DBSubnetGroupNotFoundFault", "DBSubnetGroup")
 }
 
 func handleRDSModifySubnetGroup(w http.ResponseWriter, r *http.Request) {
@@ -204,48 +187,32 @@ func renderRDSParamGroup(g RDSParamGroup) string {
 }
 
 func handleRDSCreateParamGroup(w http.ResponseWriter, r *http.Request) {
-	name := r.FormValue("DBParameterGroupName")
-	family := r.FormValue("DBParameterGroupFamily")
-	if name == "" || family == "" {
-		rdsErrorXML(w, "MissingParameter", "DBParameterGroupName and DBParameterGroupFamily are required", http.StatusBadRequest, sim.RequestID(r.Context()))
+	rdsCreateParameterGroup(w, r, "DBParameterGroupName", "DB parameter group already exists", "CreateDBParameterGroup", rdsParamGroups,
+		func(name, family string) RDSParamGroup {
+			return RDSParamGroup{DBParameterGroupName: name, DBParameterGroupFamily: family, Description: r.FormValue("Description"),
+				ARN: rdsParamGroupARN(name), Tags: parseAWSQueryTagMap(r, "Tags.Tag")}
+		}, renderRDSParamGroup)
+}
+
+// rdsCreateParameterGroup creates a DB parameter group or a DB cluster parameter group.
+func rdsCreateParameterGroup[T any](w http.ResponseWriter, r *http.Request, nameParam, existsMsg, action string, store sim.Store[T], build func(name, family string) T, render func(T) string) {
+	if !rdsRequireParams(w, r, nameParam, "DBParameterGroupFamily", "Description") {
 		return
 	}
-	if _, ok := rdsParamGroups.Get(name); ok {
-		rdsErrorXML(w, "DBParameterGroupAlreadyExists", "DB parameter group already exists", http.StatusBadRequest, sim.RequestID(r.Context()))
+	name := r.FormValue(nameParam)
+	if _, ok := store.Get(name); ok {
+		rdsErrorXML(w, "DBParameterGroupAlreadyExists", existsMsg, http.StatusBadRequest, sim.RequestID(r.Context()))
 		return
 	}
-	g := RDSParamGroup{
-		DBParameterGroupName:   name,
-		DBParameterGroupFamily: family,
-		Description:            r.FormValue("Description"),
-		ARN:                    rdsParamGroupARN(name),
-		Tags:                   parseAWSQueryTagMap(r, "Tags.Tag"),
-	}
-	rdsParamGroups.Put(name, g)
-	rdsXMLResponse(w, "CreateDBParameterGroup", renderRDSParamGroup(g), sim.RequestID(r.Context()))
+	g := build(name, r.FormValue("DBParameterGroupFamily"))
+	store.Put(name, g)
+	rdsXMLResponse(w, action, render(g), sim.RequestID(r.Context()))
 }
 
 func handleRDSDescribeParamGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("DBParameterGroupName")
-	rdsEnsureOfferedDefaultParameterGroup(wanted)
-	matched := false
-	var b strings.Builder
-	b.WriteString("<DBParameterGroups>")
-	for _, g := range rdsParamGroups.List() {
-		if wanted != "" && g.DBParameterGroupName != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderRDSParamGroup(g))
-	}
-	if wanted != "" && !matched {
-		rdsErrorXML(w, "DBParameterGroupNotFound",
-			fmt.Sprintf("DBParameterGroup %q not found", wanted),
-			http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</DBParameterGroups>")
-	rdsXMLResponse(w, "DescribeDBParameterGroups", b.String(), sim.RequestID(r.Context()))
+	rdsEnsureOfferedDefaultParameterGroup(r.FormValue("DBParameterGroupName"))
+	awsQueryDescribeNamed(rdsQuery, w, r, rdsParamGroups.List(), "DBParameterGroupName", func(it RDSParamGroup) string { return it.DBParameterGroupName }, renderRDSParamGroup,
+		"DescribeDBParameterGroups", "DBParameterGroups", "DBParameterGroupNotFound", "DBParameterGroup")
 }
 
 func handleRDSDeleteParamGroup(w http.ResponseWriter, r *http.Request) {
@@ -291,50 +258,16 @@ func renderRDSClusterParamGroup(g RDSClusterParamGroup) string {
 }
 
 func handleRDSCreateClusterParamGroup(w http.ResponseWriter, r *http.Request) {
-	name := r.FormValue("DBClusterParameterGroupName")
-	family := r.FormValue("DBParameterGroupFamily")
-	if name == "" || family == "" {
-		rdsErrorXML(w, "MissingParameter",
-			"DBClusterParameterGroupName and DBParameterGroupFamily are required",
-			http.StatusBadRequest, sim.RequestID(r.Context()))
-		return
-	}
-	if _, ok := rdsClusterParamGroups.Get(name); ok {
-		rdsErrorXML(w, "DBParameterGroupAlreadyExists",
-			"DB cluster parameter group already exists", http.StatusBadRequest, sim.RequestID(r.Context()))
-		return
-	}
-	g := RDSClusterParamGroup{
-		DBClusterParameterGroupName: name,
-		DBParameterGroupFamily:      family,
-		Description:                 r.FormValue("Description"),
-		ARN:                         rdsClusterParamGroupARN(name),
-		Tags:                        parseAWSQueryTagMap(r, "Tags.Tag"),
-	}
-	rdsClusterParamGroups.Put(name, g)
-	rdsXMLResponse(w, "CreateDBClusterParameterGroup", renderRDSClusterParamGroup(g), sim.RequestID(r.Context()))
+	rdsCreateParameterGroup(w, r, "DBClusterParameterGroupName", "DB cluster parameter group already exists", "CreateDBClusterParameterGroup", rdsClusterParamGroups,
+		func(name, family string) RDSClusterParamGroup {
+			return RDSClusterParamGroup{DBClusterParameterGroupName: name, DBParameterGroupFamily: family, Description: r.FormValue("Description"),
+				ARN: rdsClusterParamGroupARN(name), Tags: parseAWSQueryTagMap(r, "Tags.Tag")}
+		}, renderRDSClusterParamGroup)
 }
 
 func handleRDSDescribeClusterParamGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("DBClusterParameterGroupName")
-	matched := false
-	var b strings.Builder
-	b.WriteString("<DBClusterParameterGroups>")
-	for _, g := range rdsClusterParamGroups.List() {
-		if wanted != "" && g.DBClusterParameterGroupName != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderRDSClusterParamGroup(g))
-	}
-	if wanted != "" && !matched {
-		rdsErrorXML(w, "DBParameterGroupNotFound",
-			fmt.Sprintf("DBClusterParameterGroup %q not found", wanted),
-			http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</DBClusterParameterGroups>")
-	rdsXMLResponse(w, "DescribeDBClusterParameterGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(rdsQuery, w, r, rdsClusterParamGroups.List(), "DBClusterParameterGroupName", func(it RDSClusterParamGroup) string { return it.DBClusterParameterGroupName }, renderRDSClusterParamGroup,
+		"DescribeDBClusterParameterGroups", "DBClusterParameterGroups", "DBParameterGroupNotFound", "DBClusterParameterGroup")
 }
 
 func handleRDSDeleteClusterParamGroup(w http.ResponseWriter, r *http.Request) {
@@ -408,25 +341,8 @@ func handleRDSCreateOptionGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRDSDescribeOptionGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("OptionGroupName")
-	matched := false
-	var b strings.Builder
-	b.WriteString("<OptionGroupsList>")
-	for _, g := range rdsOptionGroups.List() {
-		if wanted != "" && g.OptionGroupName != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderRDSOptionGroup(g))
-	}
-	if wanted != "" && !matched {
-		rdsErrorXML(w, "OptionGroupNotFoundFault",
-			fmt.Sprintf("OptionGroup %q not found", wanted),
-			http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</OptionGroupsList>")
-	rdsXMLResponse(w, "DescribeOptionGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(rdsQuery, w, r, rdsOptionGroups.List(), "OptionGroupName", func(it RDSOptionGroup) string { return it.OptionGroupName }, renderRDSOptionGroup,
+		"DescribeOptionGroups", "OptionGroupsList", "OptionGroupNotFoundFault", "OptionGroup")
 }
 
 func handleRDSDeleteOptionGroup(w http.ResponseWriter, r *http.Request) {
@@ -500,4 +416,15 @@ func rdsRenderOrderableOption(engine, version, class string, azs []string) strin
 	b.WriteString("</AvailabilityZones>")
 	b.WriteString("</OrderableDBInstanceOption>")
 	return b.String()
+}
+
+// rdsRequireParams refuses the first parameter the request leaves blank.
+func rdsRequireParams(w http.ResponseWriter, r *http.Request, names ...string) bool {
+	for _, name := range names {
+		if r.FormValue(name) == "" {
+			rdsErrorXML(w, "MissingParameter", fmt.Sprintf("The parameter %s must be provided.", name), http.StatusBadRequest, sim.RequestID(r.Context()))
+			return false
+		}
+	}
+	return true
 }

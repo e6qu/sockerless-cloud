@@ -69,29 +69,7 @@ func handleGlueGetConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGlueGetConnections(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		NextToken  string `json:"NextToken"`
-		MaxResults *int   `json:"MaxResults"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	all := glueConnections.List()
-	maxR := 0
-	if req.MaxResults != nil {
-		maxR = *req.MaxResults
-	}
-	page, nextTok, pageOK := awsKeyPage(w, glueBadToken, all, func(it GlueConnection) string { return it.Name }, req.NextToken, maxR, 25)
-	if !pageOK {
-		return
-	}
-	resp := map[string]any{"ConnectionList": page}
-	if nextTok != "" {
-		resp["NextToken"] = nextTok
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueListItems(w, r, glueConnections, func(it GlueConnection) string { return it.Name }, "ConnectionList", 25)
 }
 
 func handleGlueUpdateConnection(w http.ResponseWriter, r *http.Request) {
@@ -196,28 +174,7 @@ func handleGlueGetSecurityConfiguration(w http.ResponseWriter, r *http.Request) 
 }
 
 func handleGlueGetSecurityConfigurations(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		NextToken  string `json:"NextToken"`
-		MaxResults *int   `json:"MaxResults"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-	all := glueSecConfigs.List()
-	maxR := 0
-	if req.MaxResults != nil {
-		maxR = *req.MaxResults
-	}
-	page, nextTok, pageOK := awsKeyPage(w, glueBadToken, all, func(it GlueSecurityConfiguration) string { return it.Name }, req.NextToken, maxR, 100)
-	if !pageOK {
-		return
-	}
-	resp := map[string]any{"SecurityConfigurations": page}
-	if nextTok != "" {
-		resp["NextToken"] = nextTok
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueListItems(w, r, glueSecConfigs, func(it GlueSecurityConfiguration) string { return it.Name }, "SecurityConfigurations", 100)
 }
 
 func handleGlueDeleteSecurityConfiguration(w http.ResponseWriter, r *http.Request) {

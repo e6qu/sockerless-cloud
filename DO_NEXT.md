@@ -42,9 +42,13 @@
 - **Core-service gaps.** Azure Managed Disks as block devices (BUG-3931),
   Cloud Monitoring (BUG-3522) and Filestore; the managed caches' remaining
   gaps (BUG-3835, BUG-3840 and BUG-3845).
-- **M4: the remaining cleanups.** The AWS ARN builder; placement for the sites BUG-3609 names; clearing the 39
-  clone groups `dupl` finds at 120 tokens, then lowering
-  `scripts/simulators-dupl.sh` to 120.
+- **M4: the remaining cleanups.** The AWS ARN builder; placement for the
+  sites BUG-3609 names; measuring the clone groups `dupl` finds at 100 tokens.
+- **Gaps the copy-paste cleanup surfaced.** AWS Glue crawlers that crawl
+  (BUG-4096), CloudWatch M-of-N alarms (BUG-4101), CloudFront in-use
+  refusals and paging (BUG-4097), API Gateway REST API members (BUG-4098),
+  EC2 unknown-ID refusals (BUG-4099) and RDS and ElastiCache describe paging
+  (BUG-4100).
 - **After M3's libraries** — every PLAN M3 item has landed; the
   CloudWatch metric details BUG-4053 lists; the AWS Secrets Manager rotation details still open
   (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key
@@ -59,9 +63,8 @@
   tier facts BUG-4020 list, and the S3 Lifecycle refusals and event samples
   BUG-4089 lists, a replicating rule's S3 Replication metrics (BUG-4090), and
   the public access refusals BUG-4091 and the SSE-C refusals BUG-4092 list.
-  Redeliver failed CloudTrail digests as backfill digests and deliver the
-  StopLogging event before the final digest (BUG-4077), and capture a live
-  digest's key details (BUG-4078).
+  Capture whether CloudTrail redelivers a failed digest (BUG-4077) and a
+  live digest's key details (BUG-4078).
 - **Key services.** Serve `CKM_AES_KEY_WRAP_PAD` and capture the symmetric key refusals (BUG-3999),
   the `aws-cn` partition for SM2 (BUG-3997), real multi-Region KMS replicas
   (BUG-4001); capture the refusals BUG-3998 and BUG-4009 list.

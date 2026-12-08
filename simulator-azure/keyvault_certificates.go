@@ -541,10 +541,8 @@ func handleKVMergeCertificate(w http.ResponseWriter, r *http.Request, vault, nam
 }
 
 func handleKVGetCertificate(w http.ResponseWriter, r *http.Request, vault, name, version string) {
-	rec, ok := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "CertificateNotFound", http.StatusNotFound,
-			"A certificate with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveCertificate(w, vault, name)
+	if !ok {
 		return
 	}
 	v, ok := rec.findVersion(version)
@@ -566,39 +564,27 @@ type kvCertListItem struct {
 }
 
 func handleKVListCertificates(w http.ResponseWriter, r *http.Request, vault string) {
-	all := keyVaultCertificatesIn(vault)
-	items := make([]kvCertListItem, 0, len(all))
-	for _, c := range all {
-		if !c.isDeleted() {
-			v, ok := c.latest()
-			if !ok {
-				continue
-			}
-			items = append(items, kvCertListItem{ID: buildKVURL(r, vault, "certificates", c.Name, ""), Attributes: v.Attributes.inVault(vault), Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, key: c.Name})
-		}
-	}
-	kvWritePage(w, r, items, func(c kvCertListItem) string { return c.key })
+	items := kvLiveItems(keyVaultCertificatesIn(vault), func(c kvCertStored, v kvCertVersion) kvCertListItem {
+		return kvCertListItem{ID: buildKVURL(r, vault, "certificates", c.Name, ""), Attributes: v.Attributes.inVault(vault), Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, key: c.Name}
+	})
+	kvWritePage(w, r, items)
 }
 
 func handleKVListCertificateVersions(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "CertificateNotFound", http.StatusNotFound,
-			"A certificate with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveCertificate(w, vault, name)
+	if !ok {
 		return
 	}
-	items := kvVersionItems(rec.Versions, rec.latest, func(v kvCertVersion) int64 { return v.Attributes.Created },
+	items := kvVersionItems(rec.Versions, rec.latest,
 		func(v kvCertVersion, order string) kvCertListItem {
 			return kvCertListItem{ID: v.ID, Attributes: v.Attributes.inVault(vault), Tags: v.Tags, X509Thumbprint: v.X509Thumbprint, key: order}
 		})
-	kvWritePage(w, r, items, func(c kvCertListItem) string { return c.key })
+	kvWritePage(w, r, items)
 }
 
 func handleKVUpdateCertificate(w http.ResponseWriter, r *http.Request, vault, name, version string) {
-	rec, ok := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "CertificateNotFound", http.StatusNotFound,
-			"A certificate with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveCertificate(w, vault, name)
+	if !ok {
 		return
 	}
 	var body struct {
@@ -683,10 +669,8 @@ func handleKVDeleteCertificateOperation(w http.ResponseWriter, r *http.Request, 
 }
 
 func handleKVDeleteCertificate(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "CertificateNotFound", http.StatusNotFound,
-			"A certificate with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveCertificate(w, vault, name)
+	if !ok {
 		return
 	}
 	now := time.Now().Unix()
@@ -746,10 +730,8 @@ func deletedCertificateBundle(rec kvCertStored) map[string]any {
 }
 
 func handleKVBackupCertificate(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "CertificateNotFound", http.StatusNotFound,
-			"A certificate with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveCertificate(w, vault, name)
+	if !ok {
 		return
 	}
 	if k, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name)); ok && kvKeyRecordManaged(k) {
@@ -1070,10 +1052,8 @@ func kvDerivedCertPolicy(v KeyVaultCertificate) kvCertPolicy {
 // policy derived from the certificate itself when it was imported without
 // one.
 func handleKVGetCertificatePolicy(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "CertificateNotFound", http.StatusNotFound,
-			"A certificate with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveCertificate(w, vault, name)
+	if !ok {
 		return
 	}
 	v, ok := rec.latest()
@@ -1094,10 +1074,8 @@ func handleKVGetCertificatePolicy(w http.ResponseWriter, r *http.Request, vault,
 // over the certificate's current policy and stores the result on the current
 // version.
 func handleKVUpdateCertificatePolicy(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultCertificates.Get(keyVaultCertKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "CertificateNotFound", http.StatusNotFound,
-			"A certificate with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveCertificate(w, vault, name)
+	if !ok {
 		return
 	}
 	var patch kvCertPolicy
@@ -1215,3 +1193,7 @@ func updateCertificateFields(c *KeyVaultCertificate, attrs *kvAttrsPatch, tags m
 		c.Tags = tags
 	}
 }
+
+func (i kvCertListItem) pageKey() string { return i.key }
+
+func (v kvCertVersion) createdAt() int64 { return v.Attributes.Created }

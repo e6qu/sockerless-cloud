@@ -5,6 +5,37 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## The copy-paste gate holds at 120 tokens
+
+`scripts/simulators-dupl.sh` passed at 150 tokens while `dupl` found 39 clone
+groups at 120: handlers that differed only in the store they read, the error
+they answered and the element they wrote. Each group became one helper the
+copies call: in AWS, `awsQueryDescribeNamed` for the awsQuery describes of
+Amazon RDS and Amazon ElastiCache, `cfConfigResource` for the ten CloudFront
+configuration resources, `ec2DescribeSelected`, `ec2Find`, `ec2SelectByID` and
+the filter-field tables for Amazon EC2, and batch-get, list-page and
+delete-with-children helpers for AWS Glue and AWS CodeBuild; in Google Cloud,
+`knativeList` for the Cloud Run Admin API v1 lists; in Azure, `armWritePage`,
+`kvLiveRecord` and `kvLiveItems` for ARM and Key Vault lists and lookups. The
+gate now runs at 120 tokens.
+
+`dupl` ignores identifier names, so a homogeneous struct literal or a run of
+same-shaped registrations counts as a clone. Route registrations stay literal:
+`scripts/classify-sim-handlers.go` resolves a route only from literals,
+constants and a direct caller's literal prefix, and a route a helper builds
+from a struct of handlers drops out of the surface tables. The Microsoft Graph
+application and service principal registrars split into a CRUD registrar and a
+credential registrar, each called with the version literal.
+
+Folding the copies together also fixed what one copy did and its twin did
+not: the CBOR PutMetricAlarm path refuses a missing `ComparisonOperator` as
+the JSON path did, both parameter group creates require `Description` as the
+model marks it, the local gateway and declarative policies report describes
+read every ID in their lists instead of the first, and
+ModifyVerifiedAccessGroup and ModifyVerifiedAccessEndpoint refuse an instance
+or group that does not exist, as the creates do. The gaps the reading turned
+up are BUG-4096 to BUG-4101.
+
 ## Amazon EC2 tags reach every resource that carries them
 
 CreateTags wrote tags on nine resource kinds and DeleteTags and DescribeTags

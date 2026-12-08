@@ -628,22 +628,8 @@ func registerContainerAppEnvironmentCertificates(srv *sim.Server, envs sim.Store
 			return
 		}
 		certName := sim.PathParam(r, "certificateName")
-		id := envID + "/certificates/" + certName
-		cert, ok := acaEnvCertificates.Get(id)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Certificate '%s' not found.", certName)
-			return
-		}
-		var req Certificate
-		if err := sim.ReadJSON(r, &req); err != nil {
-			AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		if req.Tags != nil {
-			cert.Tags = req.Tags
-		}
-		acaEnvCertificates.Put(id, cert)
-		sim.WriteJSON(w, http.StatusOK, cert)
+		acaPatchTags(w, r, acaEnvCertificates, envID+"/certificates/"+certName, "Certificate '"+certName+"' not found.",
+			func(c *Certificate) *map[string]string { return &c.Tags })
 	})
 
 	srv.HandleFunc("DELETE "+armBase+"/certificates/{certificateName}", func(w http.ResponseWriter, r *http.Request) {
@@ -730,22 +716,8 @@ func registerContainerAppEnvironmentCertificates(srv *sim.Server, envs sim.Store
 			return
 		}
 		certName := sim.PathParam(r, "managedCertificateName")
-		id := envID + "/managedCertificates/" + certName
-		cert, ok := acaEnvManagedCertificates.Get(id)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Managed certificate '%s' not found.", certName)
-			return
-		}
-		var req ManagedCertificate
-		if err := sim.ReadJSON(r, &req); err != nil {
-			AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		if req.Tags != nil {
-			cert.Tags = req.Tags
-		}
-		acaEnvManagedCertificates.Put(id, cert)
-		sim.WriteJSON(w, http.StatusOK, cert)
+		acaPatchTags(w, r, acaEnvManagedCertificates, envID+"/managedCertificates/"+certName, "Managed certificate '"+certName+"' not found.",
+			func(c *ManagedCertificate) *map[string]string { return &c.Tags })
 	})
 
 	srv.HandleFunc("DELETE "+armBase+"/managedCertificates/{managedCertificateName}", func(w http.ResponseWriter, r *http.Request) {
@@ -849,4 +821,24 @@ func acaWorkloadNetwork(ctx context.Context, envID string) (azureWorkloadNetwork
 	}
 	network, err := azurePlatformNetwork(ctx)
 	return network, "", err
+}
+
+// acaPatchTags applies a PATCH body's tags, the only member the update
+// changes, to a stored resource.
+func acaPatchTags[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], id, notFound string, tags func(*T) *map[string]string) {
+	res, ok := store.Get(id)
+	if !ok {
+		AzureError(w, "ResourceNotFound", notFound, http.StatusNotFound)
+		return
+	}
+	var req T
+	if err := sim.ReadJSON(r, &req); err != nil {
+		AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	if t := *tags(&req); t != nil {
+		*tags(&res) = t
+	}
+	store.Put(id, res)
+	sim.WriteJSON(w, http.StatusOK, res)
 }

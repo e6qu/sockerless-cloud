@@ -1425,15 +1425,7 @@ func registerVirtualMachines(srv *sim.Server) {
 				all[i] = virtualMachineWithInstanceView(all[i])
 			}
 		}
-		page, next, pageOK := armPage(w, r, all, func(vm VirtualMachine) string { return vm.ID })
-		if !pageOK {
-			return
-		}
-		out := map[string]any{"value": page}
-		if next != "" {
-			out["nextLink"] = armNextLink(r, next)
-		}
-		sim.WriteJSON(w, http.StatusOK, out)
+		armWritePage(w, r, all, func(vm VirtualMachine) string { return vm.ID })
 	})
 
 	srv.HandleFunc("DELETE "+armBase+"/virtualMachines/{vmName}", func(w http.ResponseWriter, r *http.Request) {

@@ -508,91 +508,15 @@ func registerCloudFrontExtras2(srv *sim.Server) {
 	mux.HandleFunc("DELETE /"+v+"/anycast-ip-list/{Id}", cloudTrailRecordedREST("DeleteAnycastIpList", "cloudfront.amazonaws.com", anycastRes, handleCFDeleteAnycastIpList))
 }
 
-func handleCFCreateFLE(w http.ResponseWriter, r *http.Request) {
-	var cfg CFFieldLevelEncryptionConfig
-	if !cfDecodeXML(w, r, "FieldLevelEncryptionConfig", &cfg) {
-		return
-	}
-	if cfg.CallerReference == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "CallerReference is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("FLE")
-	etag := cfETag()
-	fle := CFFieldLevelEncryption{
-		Xmlns:                      cfNamespace,
-		Id:                         id,
-		LastModifiedTime:           cfNowISO(),
-		FieldLevelEncryptionConfig: cfg,
-	}
-	cfFLEConfigs.Put(id, cfStoredFLE{FLE: fle, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/field-level-encryption/"+id)
-	cfWriteXML(w, http.StatusCreated, fle)
-}
+var handleCFCreateFLE = cfFLEResource.create
 
-func handleCFGetFLE(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEConfigs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionConfig", "The specified configuration for field-level encryption doesn't exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.FLE)
-}
+var handleCFGetFLE = cfFLEResource.get
 
-func handleCFGetFLEConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEConfigs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionConfig", "The specified configuration for field-level encryption doesn't exist.")
-		return
-	}
-	cfg := stored.FLE.FieldLevelEncryptionConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
+var handleCFGetFLEConfig = cfFLEResource.getConfig
 
-func handleCFUpdateFLE(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEConfigs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionConfig", "The specified configuration for field-level encryption doesn't exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFFieldLevelEncryptionConfig
-	if !cfDecodeXML(w, r, "FieldLevelEncryptionConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.FLE.FieldLevelEncryptionConfig = cfg
-	stored.FLE.LastModifiedTime = cfNowISO()
-	stored.ETag = newETag
-	cfFLEConfigs.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.FLE)
-}
+var handleCFUpdateFLE = cfFLEResource.update
 
-func handleCFDeleteFLE(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEConfigs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionConfig", "The specified configuration for field-level encryption doesn't exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfFLEConfigs.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFDeleteFLE = cfFLEResource.delete
 
 func handleCFListFLE(w http.ResponseWriter, _ *http.Request) {
 	items := []CFFieldLevelEncryptionSummary{}
@@ -613,91 +537,15 @@ func handleCFListFLE(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func handleCFCreateFLEProfile(w http.ResponseWriter, r *http.Request) {
-	var cfg CFFieldLevelEncryptionProfileConfig
-	if !cfDecodeXML(w, r, "FieldLevelEncryptionProfileConfig", &cfg) {
-		return
-	}
-	if cfg.CallerReference == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "CallerReference is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("FLEP")
-	etag := cfETag()
-	profile := CFFieldLevelEncryptionProfile{
-		Xmlns:                             cfNamespace,
-		Id:                                id,
-		LastModifiedTime:                  cfNowISO(),
-		FieldLevelEncryptionProfileConfig: cfg,
-	}
-	cfFLEProfiles.Put(id, cfStoredFLEProfile{Profile: profile, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/field-level-encryption-profile/"+id)
-	cfWriteXML(w, http.StatusCreated, profile)
-}
+var handleCFCreateFLEProfile = cfFLEProfileResource.create
 
-func handleCFGetFLEProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEProfiles.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionProfile", "The specified profile for field-level encryption doesn't exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.Profile)
-}
+var handleCFGetFLEProfile = cfFLEProfileResource.get
 
-func handleCFGetFLEProfileConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEProfiles.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionProfile", "The specified profile for field-level encryption doesn't exist.")
-		return
-	}
-	cfg := stored.Profile.FieldLevelEncryptionProfileConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
+var handleCFGetFLEProfileConfig = cfFLEProfileResource.getConfig
 
-func handleCFUpdateFLEProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEProfiles.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionProfile", "The specified profile for field-level encryption doesn't exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFFieldLevelEncryptionProfileConfig
-	if !cfDecodeXML(w, r, "FieldLevelEncryptionProfileConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.Profile.FieldLevelEncryptionProfileConfig = cfg
-	stored.Profile.LastModifiedTime = cfNowISO()
-	stored.ETag = newETag
-	cfFLEProfiles.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.Profile)
-}
+var handleCFUpdateFLEProfile = cfFLEProfileResource.update
 
-func handleCFDeleteFLEProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEProfiles.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionProfile", "The specified profile for field-level encryption doesn't exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfFLEProfiles.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFDeleteFLEProfile = cfFLEProfileResource.delete
 
 func handleCFListFLEProfiles(w http.ResponseWriter, _ *http.Request) {
 	items := []CFFieldLevelEncryptionProfileSummary{}

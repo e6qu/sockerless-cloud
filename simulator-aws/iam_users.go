@@ -422,26 +422,9 @@ func iamUserXML(u IAMUser) string {
 // iamPolicyDocsForUser collects a user's effective policy documents: inline
 // (PutUserPolicy) plus attached managed (AttachUserPolicy → managed policy doc).
 func iamPolicyDocsForUser(acct string, userName string) []iamPolicyDoc {
-	var docs []iamPolicyDoc
-	for _, row := range iamUserPoliciesIn(acct).ListPrefix(iamOwnedKeyPrefix(userName)) {
-		if p := row.Item; p.UserName == userName {
-			if doc, err := parseIAMPolicy(p.PolicyDocument); err == nil {
-				docs = append(docs, doc)
-			}
-		}
-	}
-	for _, row := range iamUserAttachedIn(acct).ListPrefix(iamOwnedKeyPrefix(userName)) {
-		ap := row.Item
-		if ap.UserName != userName {
-			continue
-		}
-		if mp, ok := iamReadPolicy(ap.PolicyArn); ok {
-			if doc, err := parseIAMPolicy(mp.PolicyDocument); err == nil {
-				docs = append(docs, doc)
-			}
-		}
-	}
-	return docs
+	return iamPolicyDocsOf(userName, iamUserPoliciesIn(acct), iamUserAttachedIn(acct),
+		func(p IAMUserPolicy) (string, string) { return p.UserName, p.PolicyDocument },
+		func(a IAMUserAttachedPolicy) (string, string) { return a.UserName, a.PolicyArn })
 }
 
 func iamRandomB32(n int) string {

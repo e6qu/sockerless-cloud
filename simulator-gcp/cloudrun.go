@@ -141,13 +141,7 @@ type CRCondition struct {
 }
 
 // CRServiceList mirrors the Discovery ListServicesResponse schema.
-type CRServiceList struct {
-	APIVersion  string      `json:"apiVersion"`
-	Kind        string      `json:"kind"`
-	Metadata    *CRListMeta `json:"metadata,omitempty"`
-	Items       []CRService `json:"items"`
-	Unreachable []string    `json:"unreachable,omitempty"`
-}
+type CRServiceList = knativeList[CRService]
 
 // CRConfiguration is the Knative Configuration Cloud Run creates per Service,
 // which owns the Service's sequence of Revisions; its shape follows the
@@ -255,37 +249,13 @@ type CRResourceRecord struct {
 // serving.knative.dev List responses carry their paging cursor in
 // `metadata.continue`, and the regions a partial list could not reach in
 // `unreachable`.
-type CRConfigurationList struct {
-	APIVersion  string            `json:"apiVersion"`
-	Kind        string            `json:"kind"`
-	Metadata    *CRListMeta       `json:"metadata,omitempty"`
-	Items       []CRConfiguration `json:"items"`
-	Unreachable []string          `json:"unreachable,omitempty"`
-}
+type CRConfigurationList = knativeList[CRConfiguration]
 
-type CRRevisionList struct {
-	APIVersion  string       `json:"apiVersion"`
-	Kind        string       `json:"kind"`
-	Metadata    *CRListMeta  `json:"metadata,omitempty"`
-	Items       []CRRevision `json:"items"`
-	Unreachable []string     `json:"unreachable,omitempty"`
-}
+type CRRevisionList = knativeList[CRRevision]
 
-type CRRouteList struct {
-	APIVersion  string      `json:"apiVersion"`
-	Kind        string      `json:"kind"`
-	Metadata    *CRListMeta `json:"metadata,omitempty"`
-	Items       []CRRoute   `json:"items"`
-	Unreachable []string    `json:"unreachable,omitempty"`
-}
+type CRRouteList = knativeList[CRRoute]
 
-type CRDomainMappingList struct {
-	APIVersion  string            `json:"apiVersion"`
-	Kind        string            `json:"kind"`
-	Metadata    *CRListMeta       `json:"metadata,omitempty"`
-	Items       []CRDomainMapping `json:"items"`
-	Unreachable []string          `json:"unreachable,omitempty"`
-}
+type CRDomainMappingList = knativeList[CRDomainMapping]
 
 // knativeResource is implemented by the serving.knative.dev and
 // domains.cloudrun.com resources whose collections share the Knative list

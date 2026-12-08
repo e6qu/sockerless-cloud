@@ -331,23 +331,8 @@ func handleRDSCreateProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRDSDescribeProxies(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("DBProxyName")
-	matched := false
-	var b strings.Builder
-	b.WriteString("<DBProxies>")
-	for _, p := range rdsProxies.List() {
-		if wanted != "" && p.DBProxyName != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderRDSProxyMember(p))
-	}
-	b.WriteString("</DBProxies>")
-	if wanted != "" && !matched {
-		rdsErrorXML(w, "DBProxyNotFoundFault", fmt.Sprintf("DBProxy %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	rdsXMLResponse(w, "DescribeDBProxies", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(rdsQuery, w, r, rdsProxies.List(), "DBProxyName", func(it RDSProxy) string { return it.DBProxyName }, renderRDSProxyMember,
+		"DescribeDBProxies", "DBProxies", "DBProxyNotFoundFault", "DBProxy")
 }
 
 func handleRDSModifyProxy(w http.ResponseWriter, r *http.Request) {
@@ -862,23 +847,8 @@ func handleRDSCreateSecurityGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRDSDescribeSecurityGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("DBSecurityGroupName")
-	matched := false
-	var b strings.Builder
-	b.WriteString("<DBSecurityGroups>")
-	for _, g := range rdsDBSecurityGroups.List() {
-		if wanted != "" && g.DBSecurityGroupName != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderRDSDBSecurityGroup(g))
-	}
-	b.WriteString("</DBSecurityGroups>")
-	if wanted != "" && !matched {
-		rdsErrorXML(w, "DBSecurityGroupNotFound", fmt.Sprintf("DBSecurityGroup %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	rdsXMLResponse(w, "DescribeDBSecurityGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(rdsQuery, w, r, rdsDBSecurityGroups.List(), "DBSecurityGroupName", func(it RDSDBSecurityGroup) string { return it.DBSecurityGroupName }, renderRDSDBSecurityGroup,
+		"DescribeDBSecurityGroups", "DBSecurityGroups", "DBSecurityGroupNotFound", "DBSecurityGroup")
 }
 
 func handleRDSDeleteSecurityGroup(w http.ResponseWriter, r *http.Request) {

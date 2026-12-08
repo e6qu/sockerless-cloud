@@ -413,22 +413,16 @@ func registerContainerApps(srv *sim.Server) {
 	// GET omits secrets; listsecrets returns them. The middleware lowercases the
 	// action before dispatch.
 	srv.HandleFunc("POST "+basePath+"/jobs/{jobName}/listsecrets", func(w http.ResponseWriter, r *http.Request) {
-		sub := sim.PathParam(r, "subscriptionId")
-		rg := sim.PathParam(r, "resourceGroupName")
-		name := sim.PathParam(r, "jobName")
-		resourceID := armResourceID(sub, rg, "Microsoft.App", "jobs", name)
-		job, ok := jobs.Get(resourceID)
+		job, ok := acaResourceOr404(w, r, jobs, "jobs", "jobName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The Resource 'Microsoft.App/jobs/%s' under resource group '%s' was not found.", name, rg)
 			return
 		}
-		secrets := []JobSecret{}
-		// SecretsCollection.value is required: keep [] rather than null.
-		if job.Properties.Configuration != nil && job.Properties.Configuration.Secrets != nil {
+		var secrets []JobSecret
+		if job.Properties.Configuration != nil {
 			secrets = job.Properties.Configuration.Secrets
 		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": secrets})
+		// SecretsCollection.value is required: keep [] rather than null.
+		azureWriteList(w, secrets)
 	})
 
 	// Azure answers 202 with the operation headers and an empty body for an
@@ -647,4 +641,14 @@ type acaLogSink struct {
 
 func (s *acaLogSink) WriteLog(line sim.LogLine) {
 	acaConsoleLog(s.job.Properties.EnvironmentID, s.job.ID, line, monitorLogRow{"ContainerGroupName_s": s.job.Name})
+}
+
+func acaResourceOr404[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], typ, nameParam string) (T, bool) {
+	rg, name := sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, nameParam)
+	res, ok := store.Get(armResourceID(sim.PathParam(r, "subscriptionId"), rg, "Microsoft.App", typ, name))
+	if !ok {
+		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
+			"The Resource 'Microsoft.App/%s/%s' under resource group '%s' was not found.", typ, name, rg)
+	}
+	return res, ok
 }

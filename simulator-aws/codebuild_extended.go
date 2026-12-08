@@ -551,28 +551,7 @@ func handleCBListSandboxesForProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func cbWriteSandboxIDsPage(w http.ResponseWriter, all []CBSandbox, project, sortOrder string, maxResults int, nextToken string) {
-	var boxes []CBSandbox
-	for _, sb := range all {
-		if project == "" || sb.ProjectName == project {
-			boxes = append(boxes, sb)
-		}
-	}
-	descending := !strings.EqualFold(sortOrder, "ASCENDING")
-	page, nextTok, pageOK := awsKeyPage(w, cbBadToken, boxes, func(sb CBSandbox) string {
-		return cbOrderKey(listq.IntKey(sb.Seq), descending)
-	}, nextToken, maxResults, 100)
-	if !pageOK {
-		return
-	}
-	ids := make([]string, 0, len(page))
-	for _, sb := range page {
-		ids = append(ids, sb.ID)
-	}
-	resp := map[string]any{"ids": ids}
-	if nextTok != "" {
-		resp["nextToken"] = nextTok
-	}
-	cbWriteJSON(w, http.StatusOK, resp)
+	cbWriteIDsPage(w, all, func(sb CBSandbox) (string, int64, string) { return sb.ProjectName, sb.Seq, sb.ID }, project, sortOrder, maxResults, nextToken)
 }
 
 func cbResolveSandbox(idOrARN string) (CBSandbox, bool) {

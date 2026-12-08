@@ -313,10 +313,8 @@ func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name strin
 }
 
 func handleKVGetKey(w http.ResponseWriter, r *http.Request, vault, name, version string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	v, ok := rec.findVersion(version)
@@ -338,39 +336,27 @@ type kvKeyListItem struct {
 }
 
 func handleKVListKeys(w http.ResponseWriter, r *http.Request, vault string) {
-	all := keyVaultKeysIn(vault)
-	items := make([]kvKeyListItem, 0, len(all))
-	for _, k := range all {
-		if !k.isDeleted() {
-			v, ok := k.latest()
-			if !ok {
-				continue
-			}
-			items = append(items, kvKeyListItem{ID: buildKVURL(r, vault, "keys", k.Name, ""), Attributes: v.Attributes.inVault(vault), Tags: v.Tags, Managed: v.Managed, key: k.Name})
-		}
-	}
-	kvWritePage(w, r, items, func(k kvKeyListItem) string { return k.key })
+	items := kvLiveItems(keyVaultKeysIn(vault), func(k kvKeyStored, v kvKeyVersion) kvKeyListItem {
+		return kvKeyListItem{ID: buildKVURL(r, vault, "keys", k.Name, ""), Attributes: v.Attributes.inVault(vault), Tags: v.Tags, Managed: v.Managed, key: k.Name}
+	})
+	kvWritePage(w, r, items)
 }
 
 func handleKVListKeyVersions(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
-	items := kvVersionItems(rec.Versions, rec.latest, func(v kvKeyVersion) int64 { return v.Attributes.Created },
+	items := kvVersionItems(rec.Versions, rec.latest,
 		func(v kvKeyVersion, order string) kvKeyListItem {
 			return kvKeyListItem{ID: v.ID, Attributes: v.Attributes.inVault(vault), Tags: v.Tags, Managed: v.Managed, key: order}
 		})
-	kvWritePage(w, r, items, func(k kvKeyListItem) string { return k.key })
+	kvWritePage(w, r, items)
 }
 
 func handleKVUpdateKey(w http.ResponseWriter, r *http.Request, vault, name, version string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	if kvKeyWriteRefused(w, vault, name, "update") {
@@ -415,10 +401,8 @@ func handleKVUpdateKey(w http.ResponseWriter, r *http.Request, vault, name, vers
 }
 
 func handleKVDeleteKey(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	if kvKeyWriteRefused(w, vault, name, "delete") {
@@ -475,10 +459,8 @@ func deletedKeyBundle(rec kvKeyStored) map[string]any {
 }
 
 func handleKVBackupKey(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	blob, err := json.Marshal(rec)
@@ -626,10 +608,8 @@ func handleKVRecoverDeletedKey(w http.ResponseWriter, r *http.Request, vault, na
 // what Key Vault's rotation produces. When the key's rotation policy sets
 // attributes.expiryTime, the new version's expiry is stamped from it.
 func handleKVRotateKey(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	if kvKeyWriteRefused(w, vault, name, "rotate") {
@@ -743,10 +723,8 @@ func kvDefaultRotationPolicy(created int64) map[string]any {
 // (GET /keys/{name}/rotationpolicy): the stored policy document, or the
 // service's baseline policy when none was ever configured.
 func handleKVGetKeyRotationPolicy(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	policy := rec.RotationPolicy
@@ -760,10 +738,8 @@ func handleKVGetKeyRotationPolicy(w http.ResponseWriter, r *http.Request, vault,
 // (PUT /keys/{name}/rotationpolicy): stores the client's policy document and
 // echoes it back with the policy identifier and updated timestamps stamped.
 func handleKVUpdateKeyRotationPolicy(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	if kvKeyWriteRefused(w, vault, name, "setRotationPolicy") {
@@ -840,3 +816,29 @@ func updateKVKeyVersion(v *kvKeyVersion, attrs *kvAttrsPatch, keyOps []string, t
 		v.JsonWebKey["key_ops"] = keyOps
 	}
 }
+
+func kvLiveCertificate(w http.ResponseWriter, vault, name string) (kvCertStored, bool) {
+	return kvLiveRecord(w, keyVaultCertificates, keyVaultCertKey(vault, name), "CertificateNotFound", "certificate", name)
+}
+
+func kvLiveKey(w http.ResponseWriter, vault, name string) (kvKeyStored, bool) {
+	return kvLiveRecord(w, keyVaultKeys, keyVaultKeyKey(vault, name), "KeyNotFound", "key", name)
+}
+
+func kvLiveSecret(w http.ResponseWriter, vault, name string) (kvSecretStored, bool) {
+	return kvLiveRecord(w, keyVaultData, keyVaultSecretKey(vault, name), "SecretNotFound", "secret", name)
+}
+
+// kvLiveRecord answers 404 for an object that is missing or soft-deleted.
+func kvLiveRecord[S interface{ isDeleted() bool }](w http.ResponseWriter, store sim.Store[S], key, code, kind, name string) (S, bool) {
+	rec, ok := store.Get(key)
+	if !ok || rec.isDeleted() {
+		AzureErrorf(w, code, http.StatusNotFound, "A %s with (name/id) %q was not found in this key vault.", kind, name)
+		return rec, false
+	}
+	return rec, true
+}
+
+func (i kvKeyListItem) pageKey() string { return i.key }
+
+func (v kvKeyVersion) createdAt() int64 { return v.Attributes.Created }

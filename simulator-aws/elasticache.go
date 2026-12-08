@@ -322,23 +322,8 @@ func handleECCreateSubnetGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleECDescribeSubnetGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("CacheSubnetGroupName")
-	var b strings.Builder
-	b.WriteString("<CacheSubnetGroups>")
-	matched := false
-	for _, g := range ecSubnetGrps.List() {
-		if wanted != "" && g.Name != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderECSubnetGroup(g))
-	}
-	if wanted != "" && !matched {
-		ecErrorXML(w, "CacheSubnetGroupNotFoundFault", fmt.Sprintf("Cache subnet group %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</CacheSubnetGroups>")
-	ecXMLResponse(w, "DescribeCacheSubnetGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(ecQuery, w, r, ecSubnetGrps.List(), "CacheSubnetGroupName", func(it ECSubnetGroup) string { return it.Name }, renderECSubnetGroup,
+		"DescribeCacheSubnetGroups", "CacheSubnetGroups", "CacheSubnetGroupNotFoundFault", "Cache subnet group")
 }
 
 func handleECModifySubnetGroup(w http.ResponseWriter, r *http.Request) {
@@ -402,23 +387,8 @@ func handleECCreateParamGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleECDescribeParamGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("CacheParameterGroupName")
-	var b strings.Builder
-	b.WriteString("<CacheParameterGroups>")
-	matched := false
-	for _, g := range ecParamGroups.List() {
-		if wanted != "" && g.Name != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderECParamGroup(g))
-	}
-	if wanted != "" && !matched {
-		ecErrorXML(w, "CacheParameterGroupNotFound", fmt.Sprintf("Cache parameter group %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</CacheParameterGroups>")
-	ecXMLResponse(w, "DescribeCacheParameterGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(ecQuery, w, r, ecParamGroups.List(), "CacheParameterGroupName", func(it ECParameterGroup) string { return it.Name }, renderECParamGroup,
+		"DescribeCacheParameterGroups", "CacheParameterGroups", "CacheParameterGroupNotFound", "Cache parameter group")
 }
 
 func handleECDeleteParamGroup(w http.ResponseWriter, r *http.Request) {

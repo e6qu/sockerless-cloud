@@ -328,9 +328,9 @@ planned.
   `gcpColumnPageOf`. `listq.OffsetPage` and `TokenPage` stayed, now used by
   AWS Glue, AWS Budgets and DynamoDB `ExecuteStatement`.
 - **Tighten the copy-paste gate stepwise.** `scripts/simulators-dupl.sh`
-  holds zero groups at 150 tokens (*landed*); at 120 tokens it finds 32
-  groups in AWS, 2 in Google Cloud and 5 in Azure, which the next step
-  clears before lowering the threshold again.
+  holds zero groups at 120 tokens (*landed*): the shared describe, batch-get,
+  config-resource, list-page and lookup helpers replaced the copies. The next
+  step measures the groups at 100 tokens before lowering it again.
 
 ### M5 — Distributed
 

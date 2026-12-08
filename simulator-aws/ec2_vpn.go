@@ -573,40 +573,17 @@ func handleDescribeVpnConnections(w http.ResponseWriter, r *http.Request) {
 		func(it EC2VpnConnection) string { return it.VpnConnectionId }, ec2VpnConnectionMatchesFilters, ec2VpnConnectionFieldsXML, "DescribeVpnConnections", "vpnConnectionSet")
 }
 
+var ec2VpnConnectionFilterFields = map[string]func(EC2VpnConnection) string{
+	"vpn-connection-id":   func(conn EC2VpnConnection) string { return conn.VpnConnectionId },
+	"state":               func(conn EC2VpnConnection) string { return conn.State },
+	"type":                func(conn EC2VpnConnection) string { return conn.Type },
+	"customer-gateway-id": func(conn EC2VpnConnection) string { return conn.CustomerGatewayId },
+	"vpn-gateway-id":      func(conn EC2VpnConnection) string { return conn.VpnGatewayId },
+	"transit-gateway-id":  func(conn EC2VpnConnection) string { return conn.TransitGatewayId },
+}
+
 func ec2VpnConnectionMatchesFilters(conn EC2VpnConnection, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "vpn-connection-id":
-			if !ec2StrInValues(conn.VpnConnectionId, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(conn.State, vals) {
-				return false
-			}
-		case "type":
-			if !ec2StrInValues(conn.Type, vals) {
-				return false
-			}
-		case "customer-gateway-id":
-			if !ec2StrInValues(conn.CustomerGatewayId, vals) {
-				return false
-			}
-		case "vpn-gateway-id":
-			if !ec2StrInValues(conn.VpnGatewayId, vals) {
-				return false
-			}
-		case "transit-gateway-id":
-			if !ec2StrInValues(conn.TransitGatewayId, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, conn.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(conn, filters, ec2VpnConnectionFilterFields, conn.Tags)
 }
 
 func handleModifyVpnConnection(w http.ResponseWriter, r *http.Request) {
@@ -943,9 +920,8 @@ func ec2ClientVpnEndpointMatchesFilters(ep EC2ClientVpnEndpoint, filters map[str
 
 func handleModifyClientVpnEndpoint(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("ClientVpnEndpointId")
-	ep, ok := ec2ClientVpnEndpoint.Get(id)
+	ep, ok := ec2ClientVpnEndpointFor(w, id)
 	if !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
 	if r.FormValue("Description") != "" {
@@ -982,8 +958,7 @@ func handleDeleteClientVpnEndpoint(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter ClientVpnEndpointId", http.StatusBadRequest)
 		return
 	}
-	if _, ok := ec2ClientVpnEndpoint.Get(id); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", id), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, id); !ok {
 		return
 	}
 	ec2ClientVpnEndpoint.Delete(id)
@@ -994,8 +969,7 @@ func handleDeleteClientVpnEndpoint(w http.ResponseWriter, r *http.Request) {
 
 func handleCreateClientVpnRoute(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	cidr := r.FormValue("DestinationCidrBlock")
@@ -1021,8 +995,7 @@ func handleCreateClientVpnRoute(w http.ResponseWriter, r *http.Request) {
 
 func handleDescribeClientVpnRoutes(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	var items strings.Builder
@@ -1046,27 +1019,33 @@ func handleDescribeClientVpnRoutes(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDeleteClientVpnRoute(w http.ResponseWriter, r *http.Request) {
+	ec2RemoveClientVpnRows(w, r, ec2ClientVpnRoutes, "DestinationCidrBlock", "TargetVpcSubnetId",
+		func(rt EC2ClientVpnRoute) (string, string, string) {
+			return rt.ClientVpnEndpointId, rt.DestinationCidr, rt.TargetSubnet
+		},
+		"DeleteClientVpnRoute", "deleting")
+}
+
+// ec2RemoveClientVpnRows deletes every row of an endpoint for the destination CIDR, narrowed to one target when the
+// request names it; rows are keyed endpoint|cidr|target.
+func ec2RemoveClientVpnRows[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], cidrParam, targetParam string, fields func(T) (endpoint, cidr, target string), action, status string) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	cidr := r.FormValue("DestinationCidrBlock")
-	subnet := r.FormValue("TargetVpcSubnetId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	cidr := r.FormValue(cidrParam)
+	target := r.FormValue(targetParam)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
-	// Delete every matching route regardless of its subnet.
-	for _, rt := range ec2ClientVpnRoutes.List() {
-		if rt.ClientVpnEndpointId == epID && rt.DestinationCidr == cidr && (subnet == "" || rt.TargetSubnet == subnet) {
-			ec2ClientVpnRoutes.Delete(epID + "|" + rt.DestinationCidr + "|" + rt.TargetSubnet)
+	for _, row := range store.List() {
+		if ep, c, t := fields(row); ep == epID && c == cidr && (target == "" || t == target) {
+			store.Delete(epID + "|" + c + "|" + t)
 		}
 	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DeleteClientVpnRouteResponse %s><requestId>%s</requestId><status><code>deleting</code></status></DeleteClientVpnRouteResponse>`, ec2Xmlns(), sim.NewUUID())
+	ec2WriteResponse(w, action, "<status><code>"+status+"</code></status>")
 }
 
 func handleAuthorizeClientVpnIngress(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	cidr := r.FormValue("TargetNetworkCidr")
@@ -1089,26 +1068,15 @@ func handleAuthorizeClientVpnIngress(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRevokeClientVpnIngress(w http.ResponseWriter, r *http.Request) {
-	epID := r.FormValue("ClientVpnEndpointId")
-	cidr := r.FormValue("TargetNetworkCidr")
-	groupID := r.FormValue("AccessGroupId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
-		return
-	}
-	for _, rule := range ec2ClientVpnAuth.List() {
-		if rule.ClientVpnEndpointId == epID && rule.DestinationCidr == cidr && (groupID == "" || rule.GroupId == groupID) {
-			ec2ClientVpnAuth.Delete(epID + "|" + rule.DestinationCidr + "|" + rule.GroupId)
-		}
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<RevokeClientVpnIngressResponse %s><requestId>%s</requestId><status><code>revoking</code></status></RevokeClientVpnIngressResponse>`, ec2Xmlns(), sim.NewUUID())
+	ec2RemoveClientVpnRows(w, r, ec2ClientVpnAuth, "TargetNetworkCidr", "AccessGroupId",
+		func(rule EC2ClientVpnAuthRule) (string, string, string) {
+			return rule.ClientVpnEndpointId, rule.DestinationCidr, rule.GroupId
+		}, "RevokeClientVpnIngress", "revoking")
 }
 
 func handleDescribeClientVpnAuthorizationRules(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	var items strings.Builder
@@ -1137,9 +1105,8 @@ func handleDescribeClientVpnAuthorizationRules(w http.ResponseWriter, r *http.Re
 func handleAssociateClientVpnTargetNetwork(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
 	subnetID := r.FormValue("SubnetId")
-	ep, ok := ec2ClientVpnEndpoint.Get(epID)
+	ep, ok := ec2ClientVpnEndpointFor(w, epID)
 	if !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
 		return
 	}
 	if subnetID == "" {
@@ -1184,8 +1151,7 @@ func handleDisassociateClientVpnTargetNetwork(w http.ResponseWriter, r *http.Req
 
 func handleDescribeClientVpnTargetNetworks(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	assocIDs := ec2ParamList(r, "AssociationIds")
@@ -1219,8 +1185,7 @@ func handleDescribeClientVpnTargetNetworks(w http.ResponseWriter, r *http.Reques
 func handleApplySecurityGroupsToClientVpnTargetNetwork(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
 	vpcID := r.FormValue("VpcId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	sgs := ec2ParamList(r, "SecurityGroupId")
@@ -1242,8 +1207,7 @@ func handleApplySecurityGroupsToClientVpnTargetNetwork(w http.ResponseWriter, r 
 
 func handleDescribeClientVpnConnections(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	// No client connects to the simulated endpoint.
@@ -1254,8 +1218,7 @@ func handleDescribeClientVpnConnections(w http.ResponseWriter, r *http.Request) 
 
 func handleTerminateClientVpnConnections(w http.ResponseWriter, r *http.Request) {
 	epID := r.FormValue("ClientVpnEndpointId")
-	if _, ok := ec2ClientVpnEndpoint.Get(epID); !ok {
-		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", epID), http.StatusBadRequest)
+	if _, ok := ec2ClientVpnEndpointFor(w, epID); !ok {
 		return
 	}
 	username := r.FormValue("Username")
@@ -1271,4 +1234,12 @@ func handleTerminateClientVpnConnections(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<TerminateClientVpnConnectionsResponse %s><requestId>%s</requestId><clientVpnEndpointId>%s</clientVpnEndpointId>%s<connectionStatuses>%s</connectionStatuses></TerminateClientVpnConnectionsResponse>`,
 		ec2Xmlns(), sim.NewUUID(), epID, usernameXML, statuses.String())
+}
+
+func ec2ClientVpnEndpointFor(w http.ResponseWriter, id string) (EC2ClientVpnEndpoint, bool) {
+	ep, ok := ec2ClientVpnEndpoint.Get(id)
+	if !ok {
+		ec2ErrorXML(w, "InvalidClientVpnEndpointId.NotFound", fmt.Sprintf("The Client VPN endpoint '%s' does not exist", id), http.StatusBadRequest)
+	}
+	return ep, ok
 }

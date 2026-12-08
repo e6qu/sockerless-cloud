@@ -1361,14 +1361,7 @@ func registerStaticSiteDatabaseConnections(srv *sim.Server, pattern, scope strin
 	if buildScoped {
 		resType = "Microsoft.Web/staticSites/builds/databaseConnections"
 	}
-	scopeOr404 := func(w http.ResponseWriter, r *http.Request) (string, bool) {
-		if buildScoped {
-			b, ok := staticSiteBuildOr404(w, r)
-			return b.ID, ok
-		}
-		ss, ok := staticSiteOr404(w, r)
-		return ss.ID, ok
-	}
+	scopeOr404 := staticSiteScopeOr404(buildScoped)
 	redact := func(c DatabaseConnection) DatabaseConnection {
 		c.Properties.ConnectionString = ""
 		return c
@@ -1514,26 +1507,13 @@ func registerStaticSiteLinkedBackends(srv *sim.Server, pattern, scope string) {
 	if buildScoped {
 		resType = "Microsoft.Web/staticSites/builds/linkedBackends"
 	}
-	scopeOr404 := func(w http.ResponseWriter, r *http.Request) (string, bool) {
-		if buildScoped {
-			b, ok := staticSiteBuildOr404(w, r)
-			return b.ID, ok
-		}
-		ss, ok := staticSiteOr404(w, r)
-		return ss.ID, ok
-	}
+	scopeOr404 := staticSiteScopeOr404(buildScoped)
 	srv.HandleFunc("GET "+pattern+"/linkedBackends", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
 		if !ok {
 			return
 		}
-		prefix := scopeID + "/linkedBackends/"
-		out := webStaticSiteBackends.Filter(func(b StaticSiteLinkedBackendARMResource) bool { return strings.HasPrefix(b.ID, prefix) })
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		if out == nil {
-			out = []StaticSiteLinkedBackendARMResource{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+		staticSiteWriteChildren(w, webStaticSiteBackends, scopeID+"/linkedBackends/", func(b StaticSiteLinkedBackendARMResource) string { return b.ID })
 	})
 	srv.HandleFunc("GET "+pattern+"/linkedBackends/{linkedBackendName}", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
@@ -1621,26 +1601,13 @@ func registerStaticSiteUserProvidedFunctionApps(srv *sim.Server, pattern, scope 
 	if buildScoped {
 		resType = "Microsoft.Web/staticSites/builds/userProvidedFunctionApps"
 	}
-	scopeOr404 := func(w http.ResponseWriter, r *http.Request) (string, bool) {
-		if buildScoped {
-			b, ok := staticSiteBuildOr404(w, r)
-			return b.ID, ok
-		}
-		ss, ok := staticSiteOr404(w, r)
-		return ss.ID, ok
-	}
+	scopeOr404 := staticSiteScopeOr404(buildScoped)
 	srv.HandleFunc("GET "+pattern+"/userProvidedFunctionApps", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
 		if !ok {
 			return
 		}
-		prefix := scopeID + "/userProvidedFunctionApps/"
-		out := webStaticSiteFnApps.Filter(func(f StaticSiteUserProvidedFunctionAppARMResource) bool { return strings.HasPrefix(f.ID, prefix) })
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		if out == nil {
-			out = []StaticSiteUserProvidedFunctionAppARMResource{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+		staticSiteWriteChildren(w, webStaticSiteFnApps, scopeID+"/userProvidedFunctionApps/", func(f StaticSiteUserProvidedFunctionAppARMResource) string { return f.ID })
 	})
 	srv.HandleFunc("GET "+pattern+"/userProvidedFunctionApps/{functionAppName}", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
@@ -1880,4 +1847,23 @@ jobs:
 			"contents": contents,
 		},
 	})
+}
+
+// staticSiteScopeOr404 resolves the static site, or its build when
+// buildScoped, that owns a child resource.
+func staticSiteScopeOr404(buildScoped bool) func(http.ResponseWriter, *http.Request) (string, bool) {
+	return func(w http.ResponseWriter, r *http.Request) (string, bool) {
+		if buildScoped {
+			b, ok := staticSiteBuildOr404(w, r)
+			return b.ID, ok
+		}
+		ss, ok := staticSiteOr404(w, r)
+		return ss.ID, ok
+	}
+}
+
+func staticSiteWriteChildren[T any](w http.ResponseWriter, store sim.Store[T], prefix string, id func(T) string) {
+	out := store.Filter(func(c T) bool { return strings.HasPrefix(id(c), prefix) })
+	sort.Slice(out, func(i, j int) bool { return id(out[i]) < id(out[j]) })
+	azureWriteList(w, out)
 }

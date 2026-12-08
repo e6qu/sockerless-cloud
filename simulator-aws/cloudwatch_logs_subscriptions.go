@@ -720,27 +720,5 @@ func handleCWDescribeSubscriptionFilters(w http.ResponseWriter, r *http.Request)
 }
 
 func handleCWDeleteSubscriptionFilter(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		LogGroupName string `json:"logGroupName"`
-		FilterName   string `json:"filterName"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.LogGroupName == "" || req.FilterName == "" {
-		AWSError(w, "InvalidParameterException", "logGroupName and filterName are required", http.StatusBadRequest)
-		return
-	}
-	if _, ok := cwLogGroups.Get(req.LogGroupName); !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"The specified log group does not exist: %s", req.LogGroupName)
-		return
-	}
-	if !cwSubscriptionFilters.Delete(cwFilterKey(req.LogGroupName, req.FilterName)) {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"The specified subscription filter does not exist: %s", req.FilterName)
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{})
+	cwDeleteGroupFilter(w, r, cwSubscriptionFilters.Delete, "subscription filter")
 }

@@ -150,6 +150,20 @@ func apigwReadPatches(w http.ResponseWriter, r *http.Request) ([]apigwPatchOp, b
 	return req.PatchOperations, true
 }
 
+func apigwPatchNameDescription(ops []apigwPatchOp, name, description *string) {
+	for _, op := range ops {
+		if op.Op != "replace" && op.Op != "add" {
+			continue
+		}
+		switch strings.TrimPrefix(op.Path, "/") {
+		case "name":
+			*name = op.Value
+		case "description":
+			*description = op.Value
+		}
+	}
+}
+
 func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
 	id := sim.PathParam(r, "restApiId")
 	api, ok := apigwRestApis.Get(id)
@@ -161,17 +175,7 @@ func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "name":
-			api.Name = op.Value
-		case "description":
-			api.Description = op.Value
-		}
-	}
+	apigwPatchNameDescription(ops, &api.Name, &api.Description)
 	apigwRestApis.Put(id, api)
 	sim.WriteJSON(w, http.StatusOK, api)
 }
@@ -441,17 +445,7 @@ func handleAPIGWUpdateVpcLink(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "name":
-			v.Name = op.Value
-		case "description":
-			v.Description = op.Value
-		}
-	}
+	apigwPatchNameDescription(ops, &v.Name, &v.Description)
 	apigwV1VpcLinks.Put(id, v)
 	sim.WriteJSON(w, http.StatusOK, v)
 }

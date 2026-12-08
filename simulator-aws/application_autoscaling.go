@@ -381,28 +381,31 @@ func handleAppASDeleteScalingPolicy(w http.ResponseWriter, r *http.Request) {
 
 // appASDescribePage serves DescribeScalingPolicies and
 // DescribeScheduledActions, which differ only in store, name and response key.
-func appASDescribePage[T any](
-	w http.ResponseWriter, store sim.Store[T], respKey, namespace, resourceID, dimension string,
-	wantNames map[string]bool, maxResults *int32, nextToken string,
-	nameOf, nsOf, ridOf, dimOf func(T) string, toJSON func(T) map[string]any,
+// appASDescribePage reads a describe request and writes one page of the resources in its namespace that match the
+// names it lists and its resource and dimension.
+func appASDescribePage[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], respKey string,
+	names func(appASDescribeRequest) []string, fields func(T) (name, namespace, resourceID, dimension string), toJSON func(T) map[string]any,
 ) {
+	req, ok := appASReadDescribeRequest(w, r)
+	if !ok {
+		return
+	}
+	wantNames := map[string]bool{}
+	for _, n := range names(req) {
+		wantNames[n] = true
+	}
 	matched := store.Filter(func(x T) bool {
-		if nsOf(x) != namespace {
-			return false
-		}
-		if len(wantNames) > 0 && !wantNames[nameOf(x)] {
-			return false
-		}
-		if resourceID != "" && ridOf(x) != resourceID {
-			return false
-		}
-		if dimension != "" && dimOf(x) != dimension {
-			return false
-		}
-		return true
+		name, ns, rid, dim := fields(x)
+		return ns == req.ServiceNamespace &&
+			(len(wantNames) == 0 || wantNames[name]) &&
+			(req.ResourceId == "" || rid == req.ResourceId) &&
+			(req.ScalableDimension == "" || dim == req.ScalableDimension)
 	})
-	key := func(x T) string { return nameOf(x) + "\x00" + ridOf(x) + "\x00" + dimOf(x) }
-	page, next, pageOK := awsKeyPage(w, appASBadToken, matched, key, nextToken, awsMaxResults(maxResults), 0)
+	key := func(x T) string {
+		name, _, rid, dim := fields(x)
+		return name + "\x00" + rid + "\x00" + dim
+	}
+	page, next, pageOK := awsKeyPage(w, appASBadToken, matched, key, req.NextToken, awsMaxResults(req.MaxResults), 0)
 	if !pageOK {
 		return
 	}
@@ -418,21 +421,11 @@ func appASDescribePage[T any](
 }
 
 func handleAppASDescribeScalingPolicies(w http.ResponseWriter, r *http.Request) {
-	req, ok := appASReadDescribeRequest(w, r)
-	if !ok {
-		return
-	}
-	wantNames := map[string]bool{}
-	for _, n := range req.PolicyNames {
-		wantNames[n] = true
-	}
-	appASDescribePage(w, appScalingPolicies, "ScalingPolicies",
-		req.ServiceNamespace, req.ResourceId, req.ScalableDimension, wantNames, req.MaxResults, req.NextToken,
-		func(it AppScalingPolicy) string { return it.PolicyName },
-		func(it AppScalingPolicy) string { return it.ServiceNamespace },
-		func(it AppScalingPolicy) string { return it.ResourceId },
-		func(it AppScalingPolicy) string { return it.ScalableDimension },
-		scalingPolicyToJSON)
+	appASDescribePage(w, r, appScalingPolicies, "ScalingPolicies",
+		func(req appASDescribeRequest) []string { return req.PolicyNames },
+		func(it AppScalingPolicy) (string, string, string, string) {
+			return it.PolicyName, it.ServiceNamespace, it.ResourceId, it.ScalableDimension
+		}, scalingPolicyToJSON)
 }
 
 func scalingPolicyToJSON(p AppScalingPolicy) map[string]any {
@@ -627,21 +620,11 @@ func handleAppASDeleteScheduledAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAppASDescribeScheduledActions(w http.ResponseWriter, r *http.Request) {
-	req, ok := appASReadDescribeRequest(w, r)
-	if !ok {
-		return
-	}
-	wantNames := map[string]bool{}
-	for _, n := range req.ScheduledActionNames {
-		wantNames[n] = true
-	}
-	appASDescribePage(w, appScheduledActions, "ScheduledActions",
-		req.ServiceNamespace, req.ResourceId, req.ScalableDimension, wantNames, req.MaxResults, req.NextToken,
-		func(it AppScheduledAction) string { return it.ScheduledActionName },
-		func(it AppScheduledAction) string { return it.ServiceNamespace },
-		func(it AppScheduledAction) string { return it.ResourceId },
-		func(it AppScheduledAction) string { return it.ScalableDimension },
-		scheduledActionToJSON)
+	appASDescribePage(w, r, appScheduledActions, "ScheduledActions",
+		func(req appASDescribeRequest) []string { return req.ScheduledActionNames },
+		func(it AppScheduledAction) (string, string, string, string) {
+			return it.ScheduledActionName, it.ServiceNamespace, it.ResourceId, it.ScalableDimension
+		}, scheduledActionToJSON)
 }
 
 func scheduledActionToJSON(a AppScheduledAction) map[string]any {

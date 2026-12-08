@@ -254,14 +254,7 @@ func lgwBodyXML(g EC2LocalGateway) string {
 
 func handleDescribeLocalGateways(w http.ResponseWriter, r *http.Request) {
 	ensureSeedLocalGateway()
-	var gateways []EC2LocalGateway
-	if id := r.FormValue("LocalGatewayId.1"); id != "" {
-		if g, ok := ec2LocalGateways.Get(id); ok {
-			gateways = append(gateways, g)
-		}
-	} else {
-		gateways = ec2LocalGateways.List()
-	}
+	gateways := ec2SelectByID(r, "LocalGatewayId", ec2LocalGateways)
 	var items strings.Builder
 	for _, g := range gateways {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwBodyXML(g))
@@ -302,9 +295,8 @@ func handleCreateLocalGatewayRouteTable(w http.ResponseWriter, r *http.Request) 
 
 func handleDeleteLocalGatewayRouteTable(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("LocalGatewayRouteTableId")
-	rt, ok := ec2LocalGatewayRouteTables.Get(id)
+	rt, ok := ec2LocalGatewayRouteTableFor(w, id)
 	if !ok {
-		ec2ErrorXML(w, "InvalidLocalGatewayRouteTableID.NotFound", "The local gateway route table ID '"+id+"' does not exist", http.StatusBadRequest)
 		return
 	}
 	rt.State = "deleted"
@@ -313,14 +305,7 @@ func handleDeleteLocalGatewayRouteTable(w http.ResponseWriter, r *http.Request) 
 }
 
 func handleDescribeLocalGatewayRouteTables(w http.ResponseWriter, r *http.Request) {
-	var tables []EC2LocalGatewayRouteTable
-	if id := r.FormValue("LocalGatewayRouteTableId.1"); id != "" {
-		if rt, ok := ec2LocalGatewayRouteTables.Get(id); ok {
-			tables = append(tables, rt)
-		}
-	} else {
-		tables = ec2LocalGatewayRouteTables.List()
-	}
+	tables := ec2SelectByID(r, "LocalGatewayRouteTableId", ec2LocalGatewayRouteTables)
 	var items strings.Builder
 	for _, rt := range tables {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwRouteTableBodyXML(rt))
@@ -389,14 +374,7 @@ func handleDeleteLocalGatewayVirtualInterface(w http.ResponseWriter, r *http.Req
 
 func handleDescribeLocalGatewayVirtualInterfaces(w http.ResponseWriter, r *http.Request) {
 	ensureSeedLocalGateway()
-	var vifs []EC2LocalGatewayVirtualInterface
-	if id := r.FormValue("LocalGatewayVirtualInterfaceId.1"); id != "" {
-		if v, ok := ec2LocalGatewayVifs.Get(id); ok {
-			vifs = append(vifs, v)
-		}
-	} else {
-		vifs = ec2LocalGatewayVifs.List()
-	}
+	vifs := ec2SelectByID(r, "LocalGatewayVirtualInterfaceId", ec2LocalGatewayVifs)
 	var items strings.Builder
 	for _, v := range vifs {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwVifBodyXML(v))
@@ -450,14 +428,7 @@ func handleDeleteLocalGatewayVirtualInterfaceGroup(w http.ResponseWriter, r *htt
 
 func handleDescribeLocalGatewayVirtualInterfaceGroups(w http.ResponseWriter, r *http.Request) {
 	ensureSeedLocalGateway()
-	var groups []EC2LocalGatewayVirtualInterfaceGroup
-	if id := r.FormValue("LocalGatewayVirtualInterfaceGroupId.1"); id != "" {
-		if grp, ok := ec2LocalGatewayVifGroups.Get(id); ok {
-			groups = append(groups, grp)
-		}
-	} else {
-		groups = ec2LocalGatewayVifGroups.List()
-	}
+	groups := ec2SelectByID(r, "LocalGatewayVirtualInterfaceGroupId", ec2LocalGatewayVifGroups)
 	var items strings.Builder
 	for _, grp := range groups {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwVifGroupBodyXML(grp))
@@ -473,14 +444,12 @@ func lgwVigAssocBodyXML(a EC2LocalGatewayRouteTableVigAssociation) string {
 
 func handleCreateLocalGatewayVigAssociation(w http.ResponseWriter, r *http.Request) {
 	rtID := r.FormValue("LocalGatewayRouteTableId")
-	rt, ok := ec2LocalGatewayRouteTables.Get(rtID)
+	rt, ok := ec2LocalGatewayRouteTableFor(w, rtID)
 	if !ok {
-		ec2ErrorXML(w, "InvalidLocalGatewayRouteTableID.NotFound", "The local gateway route table ID '"+rtID+"' does not exist", http.StatusBadRequest)
 		return
 	}
 	grpID := r.FormValue("LocalGatewayVirtualInterfaceGroupId")
-	if _, ok := ec2LocalGatewayVifGroups.Get(grpID); !ok {
-		ec2ErrorXML(w, "InvalidLocalGatewayVirtualInterfaceGroupID.NotFound", "The local gateway virtual interface group ID '"+grpID+"' does not exist", http.StatusBadRequest)
+	if _, ok := ec2Find(w, ec2LocalGatewayVifGroups, grpID, "InvalidLocalGatewayVirtualInterfaceGroupID.NotFound", "The local gateway virtual interface group ID '%s' does not exist"); !ok {
 		return
 	}
 	id := ec2ID("lgw-vif-grp-assoc")
@@ -510,14 +479,7 @@ func handleDeleteLocalGatewayVigAssociation(w http.ResponseWriter, r *http.Reque
 }
 
 func handleDescribeLocalGatewayVigAssociations(w http.ResponseWriter, r *http.Request) {
-	var assocs []EC2LocalGatewayRouteTableVigAssociation
-	if id := r.FormValue("LocalGatewayRouteTableVirtualInterfaceGroupAssociationId.1"); id != "" {
-		if a, ok := ec2LocalGatewayVigAssocs.Get(id); ok {
-			assocs = append(assocs, a)
-		}
-	} else {
-		assocs = ec2LocalGatewayVigAssocs.List()
-	}
+	assocs := ec2SelectByID(r, "LocalGatewayRouteTableVirtualInterfaceGroupAssociationId", ec2LocalGatewayVigAssocs)
 	var items strings.Builder
 	for _, a := range assocs {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwVigAssocBodyXML(a))
@@ -533,14 +495,12 @@ func lgwVpcAssocBodyXML(a EC2LocalGatewayRouteTableVpcAssociation) string {
 
 func handleCreateLocalGatewayVpcAssociation(w http.ResponseWriter, r *http.Request) {
 	rtID := r.FormValue("LocalGatewayRouteTableId")
-	rt, ok := ec2LocalGatewayRouteTables.Get(rtID)
+	rt, ok := ec2LocalGatewayRouteTableFor(w, rtID)
 	if !ok {
-		ec2ErrorXML(w, "InvalidLocalGatewayRouteTableID.NotFound", "The local gateway route table ID '"+rtID+"' does not exist", http.StatusBadRequest)
 		return
 	}
 	vpcID := r.FormValue("VpcId")
-	if _, ok := ec2Vpcs.Get(vpcID); !ok {
-		ec2ErrorXML(w, "InvalidVpcID.NotFound", "The vpc ID '"+vpcID+"' does not exist", http.StatusBadRequest)
+	if _, ok := ec2Find(w, ec2Vpcs, vpcID, "InvalidVpcID.NotFound", "The vpc ID '%s' does not exist"); !ok {
 		return
 	}
 	id := ec2ID("lgw-vpc-assoc")
@@ -570,14 +530,7 @@ func handleDeleteLocalGatewayVpcAssociation(w http.ResponseWriter, r *http.Reque
 }
 
 func handleDescribeLocalGatewayVpcAssociations(w http.ResponseWriter, r *http.Request) {
-	var assocs []EC2LocalGatewayRouteTableVpcAssociation
-	if id := r.FormValue("LocalGatewayRouteTableVpcAssociationId.1"); id != "" {
-		if a, ok := ec2LocalGatewayVpcAssocs.Get(id); ok {
-			assocs = append(assocs, a)
-		}
-	} else {
-		assocs = ec2LocalGatewayVpcAssocs.List()
-	}
+	assocs := ec2SelectByID(r, "LocalGatewayRouteTableVpcAssociationId", ec2LocalGatewayVpcAssocs)
 	var items strings.Builder
 	for _, a := range assocs {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwVpcAssocBodyXML(a))
@@ -684,14 +637,7 @@ func handleDeleteCapacityManagerDataExport(w http.ResponseWriter, r *http.Reques
 }
 
 func handleDescribeCapacityManagerDataExports(w http.ResponseWriter, r *http.Request) {
-	var exports []EC2CapacityManagerDataExport
-	if id := r.FormValue("CapacityManagerDataExportId.1"); id != "" {
-		if e, ok := ec2CapacityManagerDataExports.Get(id); ok {
-			exports = append(exports, e)
-		}
-	} else {
-		exports = ec2CapacityManagerDataExports.List()
-	}
+	exports := ec2SelectByID(r, "CapacityManagerDataExportId", ec2CapacityManagerDataExports)
 	var items strings.Builder
 	for _, e := range exports {
 		fmt.Fprintf(&items, "<item>%s</item>", capacityManagerDataExportBodyXML(e))
@@ -838,14 +784,7 @@ func handleCancelDeclarativePoliciesReport(w http.ResponseWriter, r *http.Reques
 }
 
 func handleDescribeDeclarativePoliciesReports(w http.ResponseWriter, r *http.Request) {
-	var reports []EC2DeclarativePoliciesReport
-	if id := r.FormValue("ReportId.1"); id != "" {
-		if rp, ok := ec2DeclarativePoliciesReports.Get(id); ok {
-			reports = append(reports, rp)
-		}
-	} else {
-		reports = ec2DeclarativePoliciesReports.List()
-	}
+	reports := ec2SelectByID(r, "ReportId", ec2DeclarativePoliciesReports)
 	// A running report moves to complete on the next read.
 	var items strings.Builder
 	for i := range reports {
@@ -1041,4 +980,12 @@ func ec2NumberedList(r *http.Request, prefix string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+func ec2LocalGatewayRouteTableFor(w http.ResponseWriter, id string) (EC2LocalGatewayRouteTable, bool) {
+	rt, ok := ec2LocalGatewayRouteTables.Get(id)
+	if !ok {
+		ec2ErrorXML(w, "InvalidLocalGatewayRouteTableID.NotFound", "The local gateway route table ID '"+id+"' does not exist", http.StatusBadRequest)
+	}
+	return rt, ok
 }

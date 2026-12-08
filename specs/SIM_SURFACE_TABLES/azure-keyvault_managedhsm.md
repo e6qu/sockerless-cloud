@@ -21,8 +21,8 @@ The extractor reads the route out of a single string literal, so a registration 
 | `PATCH /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/managedHSMs/{name}` | ✓ `simulator-azure/keyvault_managedhsm.go:143::upsert` | ✓ (direct; see coverage matrix) | ✗ (coverage matrix row missing) | n/a | |
 | `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/managedHSMs/{name}` | ✓ `simulator-azure/keyvault_managedhsm.go:146::func` | ✓ (direct; see coverage matrix) | ✗ (coverage matrix row missing) | n/a | |
 | `DELETE /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/managedHSMs/{name}` | ✓ `simulator-azure/keyvault_managedhsm.go:160::func` | ✓ (direct; see coverage matrix) | ✗ (coverage matrix row missing) | n/a | |
-| `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/managedHSMs` | ✓ `simulator-azure/keyvault_managedhsm.go:203::list` | ✓ (direct; see coverage matrix) | ✗ (coverage matrix row missing) | n/a | |
-| `GET /subscriptions/{subscriptionId}/providers/Microsoft.KeyVault/managedHSMs` | ✓ `simulator-azure/keyvault_managedhsm.go:204::list` | ✓ (direct; see coverage matrix) | ✗ (coverage matrix row missing) | n/a | |
+| `GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault/managedHSMs` | ✓ `simulator-azure/keyvault_managedhsm.go:195::list` | ✓ (direct; see coverage matrix) | ✗ (coverage matrix row missing) | n/a | |
+| `GET /subscriptions/{subscriptionId}/providers/Microsoft.KeyVault/managedHSMs` | ✓ `simulator-azure/keyvault_managedhsm.go:196::list` | ✓ (direct; see coverage matrix) | ✗ (coverage matrix row missing) | n/a | |
 
 ## Coverage status
 

@@ -133,10 +133,8 @@ func kvKeyOperationRefusal(a KeyVaultAttrs, operation string, now time.Time) (in
 }
 
 func handleKVCryptoKey(w http.ResponseWriter, r *http.Request, vault, name, version, operation string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	keyVersion, ok := rec.findVersion(version)

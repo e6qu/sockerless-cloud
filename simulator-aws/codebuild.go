@@ -1361,26 +1361,20 @@ func handleCBBatchGetBuilds(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
+	cbWriteBatchGet(w, req.IDs, cbBuilds.Get, "builds", "buildsNotFound")
+}
 
-	var found []CBBuild
-	var notFound []string
-	for _, id := range req.IDs {
-		if b, ok := cbBuilds.Get(id); ok {
-			found = append(found, b)
+func cbWriteBatchGet[T any](w http.ResponseWriter, keys []string, get func(string) (T, bool), foundField, missingField string) {
+	found := []T{}
+	missing := []string{}
+	for _, k := range keys {
+		if it, ok := get(k); ok {
+			found = append(found, it)
 		} else {
-			notFound = append(notFound, id)
+			missing = append(missing, k)
 		}
 	}
-	if found == nil {
-		found = []CBBuild{}
-	}
-	if notFound == nil {
-		notFound = []string{}
-	}
-	cbWriteJSON(w, http.StatusOK, map[string]any{
-		"builds":         found,
-		"buildsNotFound": notFound,
-	})
+	cbWriteJSON(w, http.StatusOK, map[string]any{foundField: found, missingField: missing})
 }
 
 func handleCBListBuildsForProject(w http.ResponseWriter, r *http.Request) {
@@ -1574,26 +1568,7 @@ func handleCBBatchGetReportGroups(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-
-	var found []CBReportGroup
-	var notFound []string
-	for _, arn := range req.ReportGroupArns {
-		if rg, ok := cbReportGrps.Get(arn); ok {
-			found = append(found, rg)
-		} else {
-			notFound = append(notFound, arn)
-		}
-	}
-	if found == nil {
-		found = []CBReportGroup{}
-	}
-	if notFound == nil {
-		notFound = []string{}
-	}
-	cbWriteJSON(w, http.StatusOK, map[string]any{
-		"reportGroups":         found,
-		"reportGroupsNotFound": notFound,
-	})
+	cbWriteBatchGet(w, req.ReportGroupArns, cbReportGrps.Get, "reportGroups", "reportGroupsNotFound")
 }
 
 func handleCBListReports(w http.ResponseWriter, r *http.Request) {
@@ -1661,26 +1636,7 @@ func handleCBBatchGetReports(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-
-	var found []CBReport
-	var notFound []string
-	for _, arn := range req.ReportArns {
-		if rep, ok := cbReports.Get(arn); ok {
-			found = append(found, rep)
-		} else {
-			notFound = append(notFound, arn)
-		}
-	}
-	if found == nil {
-		found = []CBReport{}
-	}
-	if notFound == nil {
-		notFound = []string{}
-	}
-	cbWriteJSON(w, http.StatusOK, map[string]any{
-		"reports":         found,
-		"reportsNotFound": notFound,
-	})
+	cbWriteBatchGet(w, req.ReportArns, cbReports.Get, "reports", "reportsNotFound")
 }
 
 func handleCBImportSourceCredentials(w http.ResponseWriter, r *http.Request) {

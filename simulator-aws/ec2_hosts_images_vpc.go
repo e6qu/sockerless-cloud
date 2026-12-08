@@ -382,40 +382,17 @@ func handleDescribeHosts(w http.ResponseWriter, r *http.Request) {
 // DescribeHosts uses ec2Filters' wire shape.
 func ec2HostFilters(r *http.Request) map[string][]string { return ec2Filters(r) }
 
+var ec2HostFilterFields = map[string]func(EC2Host) string{
+	"availability-zone":    func(h EC2Host) string { return h.AvailabilityZone },
+	"availability-zone-id": func(h EC2Host) string { return h.AvailabilityZoneId },
+	"instance-type":        func(h EC2Host) string { return h.InstanceType },
+	"state":                func(h EC2Host) string { return h.State },
+	"auto-placement":       func(h EC2Host) string { return h.AutoPlacement },
+	"client-token":         func(h EC2Host) string { return h.ClientToken },
+}
+
 func ec2HostMatchesFilters(h EC2Host, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "availability-zone":
-			if !ec2StrInValues(h.AvailabilityZone, vals) {
-				return false
-			}
-		case "availability-zone-id":
-			if !ec2StrInValues(h.AvailabilityZoneId, vals) {
-				return false
-			}
-		case "instance-type":
-			if !ec2StrInValues(h.InstanceType, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(h.State, vals) {
-				return false
-			}
-		case "auto-placement":
-			if !ec2StrInValues(h.AutoPlacement, vals) {
-				return false
-			}
-		case "client-token":
-			if !ec2StrInValues(h.ClientToken, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, h.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(h, filters, ec2HostFilterFields, h.Tags)
 }
 
 func handleModifyHosts(w http.ResponseWriter, r *http.Request) {

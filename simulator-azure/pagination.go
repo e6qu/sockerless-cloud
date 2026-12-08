@@ -27,8 +27,8 @@ func kvPage[T any](w http.ResponseWriter, r *http.Request, items []T, key func(T
 }
 
 // kvWritePage answers one page of items as a Key Vault list result.
-func kvWritePage[T any](w http.ResponseWriter, r *http.Request, items []T, key func(T) string) {
-	page, next, pageOK := kvPage(w, r, items, key)
+func kvWritePage[T interface{ pageKey() string }](w http.ResponseWriter, r *http.Request, items []T) {
+	page, next, pageOK := kvPage(w, r, items, T.pageKey)
 	if !pageOK {
 		return
 	}
@@ -41,7 +41,7 @@ func kvWritePage[T any](w http.ResponseWriter, r *http.Request, items []T, key f
 
 // kvVersionItems lists a record's versions, or its latest alone for a record
 // that keeps a single version inline, each with its order in the list.
-func kvVersionItems[V, I any](versions []V, latest func() (V, bool), created func(V) int64, item func(V, string) I) []I {
+func kvVersionItems[V interface{ createdAt() int64 }, I any](versions []V, latest func() (V, bool), item func(V, string) I) []I {
 	if len(versions) == 0 {
 		if v, ok := latest(); ok {
 			versions = []V{v}
@@ -49,7 +49,26 @@ func kvVersionItems[V, I any](versions []V, latest func() (V, bool), created fun
 	}
 	items := make([]I, 0, len(versions))
 	for i, v := range versions {
-		items = append(items, item(v, kvVersionOrder(created(v), i)))
+		items = append(items, item(v, kvVersionOrder(v.createdAt(), i)))
+	}
+	return items
+}
+
+type kvVersionedRecord[V any] interface {
+	isDeleted() bool
+	latest() (V, bool)
+}
+
+// kvLiveItems lists each record that is not deleted by its latest version.
+func kvLiveItems[S kvVersionedRecord[V], V, I any](all []S, item func(S, V) I) []I {
+	items := make([]I, 0, len(all))
+	for _, rec := range all {
+		if rec.isDeleted() {
+			continue
+		}
+		if v, ok := rec.latest(); ok {
+			items = append(items, item(rec, v))
+		}
 	}
 	return items
 }
@@ -117,6 +136,19 @@ func azurePage[T any](w http.ResponseWriter, r *http.Request, keyed []azureKeyed
 // For a list whose names repeat across resource groups.
 func azureNameIDKey(name, id string) string {
 	return name + "\x00" + id
+}
+
+// armWritePage answers one page of items as an ARM list result.
+func armWritePage[T any](w http.ResponseWriter, r *http.Request, items []T, key func(T) string) {
+	page, next, ok := armPage(w, r, items, key)
+	if !ok {
+		return
+	}
+	out := map[string]any{"value": page}
+	if next != "" {
+		out["nextLink"] = armNextLink(r, next)
+	}
+	sim.WriteJSON(w, http.StatusOK, out)
 }
 
 func armNextLink(r *http.Request, skipToken string) string {

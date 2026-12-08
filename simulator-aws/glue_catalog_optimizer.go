@@ -523,23 +523,7 @@ func handleGlueBatchGetCrawlers(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	var found []GlueCrawler
-	var notFound []string
-	for _, name := range req.CrawlerNames {
-		if c, ok := glueCrawlers.Get(name); ok {
-			found = append(found, c)
-		} else {
-			notFound = append(notFound, name)
-		}
-	}
-	resp := map[string]any{}
-	if len(found) > 0 {
-		resp["Crawlers"] = found
-	}
-	if len(notFound) > 0 {
-		resp["CrawlersNotFound"] = notFound
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueWriteBatchGet(w, req.CrawlerNames, glueCrawlers.Get, "Crawlers", "CrawlersNotFound")
 }
 
 func handleGlueBatchGetJobs(w http.ResponseWriter, r *http.Request) {
@@ -550,23 +534,10 @@ func handleGlueBatchGetJobs(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	var found []glueJobWire
-	var notFound []string
-	for _, name := range req.JobNames {
-		if j, ok := glueJobs.Get(name); ok {
-			found = append(found, glueJobWire{j})
-		} else {
-			notFound = append(notFound, name)
-		}
-	}
-	resp := map[string]any{}
-	if len(found) > 0 {
-		resp["Jobs"] = found
-	}
-	if len(notFound) > 0 {
-		resp["JobsNotFound"] = notFound
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueWriteBatchGet(w, req.JobNames, func(name string) (glueJobWire, bool) {
+		j, ok := glueJobs.Get(name)
+		return glueJobWire{j}, ok
+	}, "Jobs", "JobsNotFound")
 }
 
 func handleGlueBatchGetTriggers(w http.ResponseWriter, r *http.Request) {
@@ -577,23 +548,7 @@ func handleGlueBatchGetTriggers(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	var found []GlueTrigger
-	var notFound []string
-	for _, name := range req.TriggerNames {
-		if t, ok := glueTriggers.Get(name); ok {
-			found = append(found, t)
-		} else {
-			notFound = append(notFound, name)
-		}
-	}
-	resp := map[string]any{}
-	if len(found) > 0 {
-		resp["Triggers"] = found
-	}
-	if len(notFound) > 0 {
-		resp["TriggersNotFound"] = notFound
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueWriteBatchGet(w, req.TriggerNames, glueTriggers.Get, "Triggers", "TriggersNotFound")
 }
 
 func handleGlueBatchGetWorkflows(w http.ResponseWriter, r *http.Request) {
@@ -604,23 +559,7 @@ func handleGlueBatchGetWorkflows(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	var found []GlueWorkflow
-	var missing []string
-	for _, name := range req.Names {
-		if wf, ok := glueWorkflows.Get(name); ok {
-			found = append(found, wf)
-		} else {
-			missing = append(missing, name)
-		}
-	}
-	resp := map[string]any{}
-	if len(found) > 0 {
-		resp["Workflows"] = found
-	}
-	if len(missing) > 0 {
-		resp["MissingWorkflows"] = missing
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueWriteBatchGet(w, req.Names, glueWorkflows.Get, "Workflows", "MissingWorkflows")
 }
 
 // handleGlueBatchGetCustomEntityTypes reports every requested name as not found;

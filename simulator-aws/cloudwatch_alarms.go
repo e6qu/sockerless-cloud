@@ -209,53 +209,46 @@ func registerCloudWatchAlarmsJSON(r *AWSRouter) {
 	r.Register("GraniteServiceVersion20100801.DeleteAlarms", handleCWJSONDeleteAlarms)
 }
 
-func handleCWJSONPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		AlarmName               string                 `json:"AlarmName"`
-		AlarmDescription        string                 `json:"AlarmDescription"`
-		Namespace               string                 `json:"Namespace"`
-		MetricName              string                 `json:"MetricName"`
-		Dimensions              []CWDimension          `json:"Dimensions"`
-		Statistic               string                 `json:"Statistic"`
-		ExtendedStatistic       string                 `json:"ExtendedStatistic"`
-		Period                  int32                  `json:"Period"`
-		EvaluationPeriods       int32                  `json:"EvaluationPeriods"`
-		Threshold               float64                `json:"Threshold"`
-		ComparisonOperator      string                 `json:"ComparisonOperator"`
-		TreatMissingData        string                 `json:"TreatMissingData"`
-		Unit                    string                 `json:"Unit"`
-		ActionsEnabled          *bool                  `json:"ActionsEnabled"`
-		AlarmActions            []string               `json:"AlarmActions"`
-		OKActions               []string               `json:"OKActions"`
-		InsufficientDataActions []string               `json:"InsufficientDataActions"`
-		Tags                    []cwTagKV              `json:"Tags"`
-		ActionConfiguration     *cwActionConfiguration `json:"ActionConfiguration"`
-		Metrics                 []CWMetricDataQuery    `json:"Metrics"`
-		ThresholdMetricId       string                 `json:"ThresholdMetricId"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidParameterValue", "invalid request body", http.StatusBadRequest)
-		return
-	}
+type cwPutMetricAlarmInput struct {
+	AlarmName               string                 `json:"AlarmName" cbor:"AlarmName"`
+	AlarmDescription        string                 `json:"AlarmDescription" cbor:"AlarmDescription"`
+	Namespace               string                 `json:"Namespace" cbor:"Namespace"`
+	MetricName              string                 `json:"MetricName" cbor:"MetricName"`
+	Dimensions              []CWDimension          `json:"Dimensions" cbor:"Dimensions"`
+	Statistic               string                 `json:"Statistic" cbor:"Statistic"`
+	ExtendedStatistic       string                 `json:"ExtendedStatistic" cbor:"ExtendedStatistic"`
+	Period                  int32                  `json:"Period" cbor:"Period"`
+	EvaluationPeriods       int32                  `json:"EvaluationPeriods" cbor:"EvaluationPeriods"`
+	Threshold               float64                `json:"Threshold" cbor:"Threshold"`
+	ComparisonOperator      string                 `json:"ComparisonOperator" cbor:"ComparisonOperator"`
+	TreatMissingData        string                 `json:"TreatMissingData" cbor:"TreatMissingData"`
+	Unit                    string                 `json:"Unit" cbor:"Unit"`
+	ActionsEnabled          *bool                  `json:"ActionsEnabled" cbor:"ActionsEnabled"`
+	AlarmActions            []string               `json:"AlarmActions" cbor:"AlarmActions"`
+	OKActions               []string               `json:"OKActions" cbor:"OKActions"`
+	InsufficientDataActions []string               `json:"InsufficientDataActions" cbor:"InsufficientDataActions"`
+	Tags                    []cwTagKV              `json:"Tags" cbor:"Tags"`
+	ActionConfiguration     *cwActionConfiguration `json:"ActionConfiguration" cbor:"ActionConfiguration"`
+	Metrics                 []CWMetricDataQuery    `json:"Metrics" cbor:"Metrics"`
+	ThresholdMetricId       string                 `json:"ThresholdMetricId" cbor:"ThresholdMetricId"`
+}
+
+// cwPutMetricAlarm validates and stores an alarm, answering the refusal's code and message, or "" when it stored it.
+func cwPutMetricAlarm(req cwPutMetricAlarmInput) (string, string) {
 	if req.AlarmName == "" {
-		AWSError(w, "MissingParameter", "The parameter AlarmName is required.", http.StatusBadRequest)
-		return
+		return "MissingParameter", "The parameter AlarmName is required."
 	}
 	if req.ComparisonOperator == "" {
-		AWSError(w, "MissingParameter", "The parameter ComparisonOperator is required.", http.StatusBadRequest)
-		return
+		return "MissingParameter", "The parameter ComparisonOperator is required."
 	}
 	if code, msg, ok := cwValidateMetricAlarm(req.MetricName, req.Period, req.EvaluationPeriods, req.Statistic, req.ExtendedStatistic); !ok {
-		AWSError(w, code, msg, http.StatusBadRequest)
-		return
+		return code, msg
 	}
 	if code, msg, ok := cwValidateAlarmMetrics(req.Metrics, req.ThresholdMetricId, req.ComparisonOperator, req.MetricName); !ok {
-		AWSError(w, code, msg, http.StatusBadRequest)
-		return
+		return code, msg
 	}
 	if code, msg, ok := cwValidateActionConfiguration(req.ActionConfiguration); !ok {
-		AWSError(w, code, msg, http.StatusBadRequest)
-		return
+		return code, msg
 	}
 	actionsEnabled := true
 	if req.ActionsEnabled != nil {
@@ -285,6 +278,19 @@ func handleCWJSONPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
 		Metrics:                 req.Metrics,
 		ThresholdMetricId:       req.ThresholdMetricId,
 	})
+	return "", ""
+}
+
+func handleCWJSONPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
+	var req cwPutMetricAlarmInput
+	if err := sim.ReadJSON(r, &req); err != nil {
+		AWSError(w, "InvalidParameterValue", "invalid request body", http.StatusBadRequest)
+		return
+	}
+	if code, msg := cwPutMetricAlarm(req); code != "" {
+		AWSError(w, code, msg, http.StatusBadRequest)
+		return
+	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -421,77 +427,15 @@ func handleCWCBORPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
 		cwWriteCBORError(w, "InvalidParameterValue", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	var req struct {
-		AlarmName               string                 `cbor:"AlarmName"`
-		AlarmDescription        string                 `cbor:"AlarmDescription"`
-		Namespace               string                 `cbor:"Namespace"`
-		MetricName              string                 `cbor:"MetricName"`
-		Dimensions              []CWDimension          `cbor:"Dimensions"`
-		Statistic               string                 `cbor:"Statistic"`
-		ExtendedStatistic       string                 `cbor:"ExtendedStatistic"`
-		Period                  int32                  `cbor:"Period"`
-		EvaluationPeriods       int32                  `cbor:"EvaluationPeriods"`
-		Threshold               float64                `cbor:"Threshold"`
-		ComparisonOperator      string                 `cbor:"ComparisonOperator"`
-		TreatMissingData        string                 `cbor:"TreatMissingData"`
-		Unit                    string                 `cbor:"Unit"`
-		ActionsEnabled          *bool                  `cbor:"ActionsEnabled"`
-		AlarmActions            []string               `cbor:"AlarmActions"`
-		OKActions               []string               `cbor:"OKActions"`
-		InsufficientDataActions []string               `cbor:"InsufficientDataActions"`
-		Tags                    []cwTagKV              `cbor:"Tags"`
-		ActionConfiguration     *cwActionConfiguration `cbor:"ActionConfiguration"`
-		Metrics                 []CWMetricDataQuery    `cbor:"Metrics"`
-		ThresholdMetricId       string                 `cbor:"ThresholdMetricId"`
-	}
+	var req cwPutMetricAlarmInput
 	if err := cbor.Unmarshal(raw, &req); err != nil {
 		cwWriteCBORError(w, "InvalidParameterValue", "Invalid CBOR request", http.StatusBadRequest)
 		return
 	}
-	if req.AlarmName == "" {
-		cwWriteCBORError(w, "MissingParameter", "The parameter AlarmName is required.", http.StatusBadRequest)
-		return
-	}
-	if code, msg, ok := cwValidateMetricAlarm(req.MetricName, req.Period, req.EvaluationPeriods, req.Statistic, req.ExtendedStatistic); !ok {
+	if code, msg := cwPutMetricAlarm(req); code != "" {
 		cwWriteCBORError(w, code, msg, http.StatusBadRequest)
 		return
 	}
-	if code, msg, ok := cwValidateAlarmMetrics(req.Metrics, req.ThresholdMetricId, req.ComparisonOperator, req.MetricName); !ok {
-		cwWriteCBORError(w, code, msg, http.StatusBadRequest)
-		return
-	}
-	if code, msg, ok := cwValidateActionConfiguration(req.ActionConfiguration); !ok {
-		cwWriteCBORError(w, code, msg, http.StatusBadRequest)
-		return
-	}
-	actionsEnabled := true
-	if req.ActionsEnabled != nil {
-		actionsEnabled = *req.ActionsEnabled
-	}
-	cwStoreMetricAlarm(CWAlarm{
-		AlarmName:               req.AlarmName,
-		AlarmArn:                cwAlarmArn(req.AlarmName),
-		AlarmDescription:        req.AlarmDescription,
-		Namespace:               req.Namespace,
-		MetricName:              req.MetricName,
-		Dimensions:              req.Dimensions,
-		Statistic:               req.Statistic,
-		ExtendedStatistic:       req.ExtendedStatistic,
-		Period:                  req.Period,
-		EvaluationPeriods:       req.EvaluationPeriods,
-		Threshold:               req.Threshold,
-		ComparisonOperator:      req.ComparisonOperator,
-		TreatMissingData:        req.TreatMissingData,
-		Unit:                    req.Unit,
-		ActionsEnabled:          actionsEnabled,
-		AlarmActions:            req.AlarmActions,
-		OKActions:               req.OKActions,
-		InsufficientDataActions: req.InsufficientDataActions,
-		Tags:                    cwResolveAlarmTags(req.Tags, req.AlarmName),
-		ActionConfiguration:     req.ActionConfiguration,
-		Metrics:                 req.Metrics,
-		ThresholdMetricId:       req.ThresholdMetricId,
-	})
 	cwWriteCBOR(w, map[string]any{})
 }
 

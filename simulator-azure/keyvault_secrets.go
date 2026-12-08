@@ -226,10 +226,8 @@ func kvWriteSecretRead(w http.ResponseWriter, r *http.Request, vault, name strin
 // handleKVGetSecretVersion reads a specific version. Path:
 // `/secrets/{name}/{version}`.
 func handleKVGetSecretVersion(w http.ResponseWriter, r *http.Request, vault, name, version string) {
-	rec, ok := keyVaultData.Get(keyVaultSecretKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
-			"A secret with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveSecret(w, vault, name)
+	if !ok {
 		return
 	}
 	v, found := rec.findVersion(version)
@@ -365,10 +363,8 @@ func handleKVListSecrets(w http.ResponseWriter, r *http.Request, vault string) {
 // SecretListResult of every version of a named secret.
 // Path: `/secrets/{name}/versions`.
 func handleKVListSecretVersions(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultData.Get(keyVaultSecretKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
-			"A secret with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveSecret(w, vault, name)
+	if !ok {
 		return
 	}
 	type ordered struct {
@@ -454,10 +450,8 @@ func handleKVListDeletedSecrets(w http.ResponseWriter, r *http.Request, vault st
 }
 
 func handleKVBackupSecret(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultData.Get(keyVaultSecretKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
-			"A secret with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveSecret(w, vault, name)
+	if !ok {
 		return
 	}
 	blob, err := json.Marshal(rec)

@@ -323,47 +323,9 @@ func handleModifyFpgaImageAttribute(w http.ResponseWriter, r *http.Request) {
 	op := r.FormValue("OperationType")
 	switch op {
 	case "add":
-		for _, uid := range ec2ParamList(r, "UserId") {
-			img.LoadPermissions = ec2AddLoadPermission(img.LoadPermissions, EC2LoadPermission{UserId: uid})
-		}
-		for _, grp := range ec2ParamList(r, "UserGroup") {
-			img.LoadPermissions = ec2AddLoadPermission(img.LoadPermissions, EC2LoadPermission{Group: grp})
-			if grp == "all" {
-				img.Public = true
-			}
-		}
-		for i := 1; ; i++ {
-			uid := r.FormValue(fmt.Sprintf("LoadPermission.Add.Item.%d.UserId", i))
-			grp := r.FormValue(fmt.Sprintf("LoadPermission.Add.Item.%d.Group", i))
-			if uid == "" && grp == "" {
-				break
-			}
-			img.LoadPermissions = ec2AddLoadPermission(img.LoadPermissions, EC2LoadPermission{UserId: uid, Group: grp})
-			if grp == "all" {
-				img.Public = true
-			}
-		}
+		ec2ApplyLoadPermissions(r, &img, "Add", ec2AddLoadPermission, true)
 	case "remove":
-		for _, uid := range ec2ParamList(r, "UserId") {
-			img.LoadPermissions = ec2RemoveLoadPermission(img.LoadPermissions, EC2LoadPermission{UserId: uid})
-		}
-		for _, grp := range ec2ParamList(r, "UserGroup") {
-			img.LoadPermissions = ec2RemoveLoadPermission(img.LoadPermissions, EC2LoadPermission{Group: grp})
-			if grp == "all" {
-				img.Public = false
-			}
-		}
-		for i := 1; ; i++ {
-			uid := r.FormValue(fmt.Sprintf("LoadPermission.Remove.Item.%d.UserId", i))
-			grp := r.FormValue(fmt.Sprintf("LoadPermission.Remove.Item.%d.Group", i))
-			if uid == "" && grp == "" {
-				break
-			}
-			img.LoadPermissions = ec2RemoveLoadPermission(img.LoadPermissions, EC2LoadPermission{UserId: uid, Group: grp})
-			if grp == "all" {
-				img.Public = false
-			}
-		}
+		ec2ApplyLoadPermissions(r, &img, "Remove", ec2RemoveLoadPermission, false)
 	}
 	img.UpdateTime = ec2NowRFC3339Milli()
 	ec2FpgaImages.Put(id, img)
@@ -688,4 +650,29 @@ func handleDescribeStoreImageTasks(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DescribeStoreImageTasksResponse %s><requestId>%s</requestId><storeImageTaskResultSet>%s</storeImageTaskResultSet>%s</DescribeStoreImageTasksResponse>`,
 		ec2Xmlns(), sim.NewUUID(), items.String(), nextTokenXML)
+}
+
+// ec2ApplyLoadPermissions adds or removes the load permissions an FPGA image attribute request names, both as
+// UserId/UserGroup lists and as LoadPermission.<verb> items; the all group sets the image's public flag.
+func ec2ApplyLoadPermissions(r *http.Request, img *EC2FpgaImage, verb string, apply func([]EC2LoadPermission, EC2LoadPermission) []EC2LoadPermission, public bool) {
+	add := func(p EC2LoadPermission) {
+		img.LoadPermissions = apply(img.LoadPermissions, p)
+		if p.Group == "all" {
+			img.Public = public
+		}
+	}
+	for _, uid := range ec2ParamList(r, "UserId") {
+		add(EC2LoadPermission{UserId: uid})
+	}
+	for _, grp := range ec2ParamList(r, "UserGroup") {
+		add(EC2LoadPermission{Group: grp})
+	}
+	for i := 1; ; i++ {
+		uid := r.FormValue(fmt.Sprintf("LoadPermission.%s.Item.%d.UserId", verb, i))
+		grp := r.FormValue(fmt.Sprintf("LoadPermission.%s.Item.%d.Group", verb, i))
+		if uid == "" && grp == "" {
+			break
+		}
+		add(EC2LoadPermission{UserId: uid, Group: grp})
+	}
 }

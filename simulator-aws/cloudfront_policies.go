@@ -295,91 +295,15 @@ func registerCloudFrontPolicies(srv *sim.Server) {
 	mux.HandleFunc("DELETE /"+cfAPIVersion+"/response-headers-policy/{id}", cloudTrailRecordedREST("DeleteResponseHeadersPolicy", "cloudfront.amazonaws.com", responseHeadersPolicyResource, handleCFDeleteRHP))
 }
 
-func handleCFCreateCachePolicy(w http.ResponseWriter, r *http.Request) {
-	var cfg CFCachePolicyConfig
-	if !cfDecodeXML(w, r, "CachePolicyConfig", &cfg) {
-		return
-	}
-	if cfg.Name == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "Name is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("CP")
-	etag := cfETag()
-	policy := CFCachePolicy{
-		Xmlns:             cfNamespace,
-		Id:                id,
-		LastModifiedTime:  cfNowISO(),
-		CachePolicyConfig: cfg,
-	}
-	cfCachePolicies.Put(id, cfStoredCachePolicy{Policy: policy, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/cache-policy/"+id)
-	cfWriteXML(w, http.StatusCreated, policy)
-}
+var handleCFCreateCachePolicy = cfCachePolicyResource.create
 
-func handleCFGetCachePolicy(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfCachePolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchCachePolicy", "The specified cache policy does not exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.Policy)
-}
+var handleCFGetCachePolicy = cfCachePolicyResource.get
 
-func handleCFGetCachePolicyConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfCachePolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchCachePolicy", "The specified cache policy does not exist.")
-		return
-	}
-	cfg := stored.Policy.CachePolicyConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
+var handleCFGetCachePolicyConfig = cfCachePolicyResource.getConfig
 
-func handleCFUpdateCachePolicy(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfCachePolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchCachePolicy", "The specified cache policy does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFCachePolicyConfig
-	if !cfDecodeXML(w, r, "CachePolicyConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.Policy.CachePolicyConfig = cfg
-	stored.Policy.LastModifiedTime = cfNowISO()
-	stored.ETag = newETag
-	cfCachePolicies.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.Policy)
-}
+var handleCFUpdateCachePolicy = cfCachePolicyResource.update
 
-func handleCFDeleteCachePolicy(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfCachePolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchCachePolicy", "The specified cache policy does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfCachePolicies.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFDeleteCachePolicy = cfCachePolicyResource.delete
 
 func handleCFListCachePolicies(w http.ResponseWriter, r *http.Request) {
 	items := []CFCachePolicySummary{}
@@ -395,91 +319,15 @@ func handleCFListCachePolicies(w http.ResponseWriter, r *http.Request) {
 	cfWriteXML(w, http.StatusOK, list)
 }
 
-func handleCFCreateORP(w http.ResponseWriter, r *http.Request) {
-	var cfg CFOriginRequestPolicyConfig
-	if !cfDecodeXML(w, r, "OriginRequestPolicyConfig", &cfg) {
-		return
-	}
-	if cfg.Name == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "Name is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("ORP")
-	etag := cfETag()
-	policy := CFOriginRequestPolicy{
-		Xmlns:                     cfNamespace,
-		Id:                        id,
-		LastModifiedTime:          cfNowISO(),
-		OriginRequestPolicyConfig: cfg,
-	}
-	cfOriginRequestPolicies.Put(id, cfStoredOriginRequestPolicy{Policy: policy, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/origin-request-policy/"+id)
-	cfWriteXML(w, http.StatusCreated, policy)
-}
+var handleCFCreateORP = cfORPResource.create
 
-func handleCFGetORP(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfOriginRequestPolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchOriginRequestPolicy", "The specified origin request policy does not exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.Policy)
-}
+var handleCFGetORP = cfORPResource.get
 
-func handleCFGetORPConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfOriginRequestPolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchOriginRequestPolicy", "The specified origin request policy does not exist.")
-		return
-	}
-	cfg := stored.Policy.OriginRequestPolicyConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
+var handleCFGetORPConfig = cfORPResource.getConfig
 
-func handleCFUpdateORP(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfOriginRequestPolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchOriginRequestPolicy", "The specified origin request policy does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFOriginRequestPolicyConfig
-	if !cfDecodeXML(w, r, "OriginRequestPolicyConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.Policy.OriginRequestPolicyConfig = cfg
-	stored.Policy.LastModifiedTime = cfNowISO()
-	stored.ETag = newETag
-	cfOriginRequestPolicies.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.Policy)
-}
+var handleCFUpdateORP = cfORPResource.update
 
-func handleCFDeleteORP(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfOriginRequestPolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchOriginRequestPolicy", "The specified origin request policy does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfOriginRequestPolicies.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFDeleteORP = cfORPResource.delete
 
 func handleCFListORPs(w http.ResponseWriter, r *http.Request) {
 	items := []CFOriginRequestPolicySummary{}
@@ -495,91 +343,15 @@ func handleCFListORPs(w http.ResponseWriter, r *http.Request) {
 	cfWriteXML(w, http.StatusOK, list)
 }
 
-func handleCFCreateRHP(w http.ResponseWriter, r *http.Request) {
-	var cfg CFResponseHeadersPolicyConfig
-	if !cfDecodeXML(w, r, "ResponseHeadersPolicyConfig", &cfg) {
-		return
-	}
-	if cfg.Name == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "Name is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("RHP")
-	etag := cfETag()
-	policy := CFResponseHeadersPolicy{
-		Xmlns:                       cfNamespace,
-		Id:                          id,
-		LastModifiedTime:            cfNowISO(),
-		ResponseHeadersPolicyConfig: cfg,
-	}
-	cfResponseHeadersPolicies.Put(id, cfStoredResponseHeadersPolicy{Policy: policy, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/response-headers-policy/"+id)
-	cfWriteXML(w, http.StatusCreated, policy)
-}
+var handleCFCreateRHP = cfRHPResource.create
 
-func handleCFGetRHP(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfResponseHeadersPolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchResponseHeadersPolicy", "The specified response headers policy does not exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.Policy)
-}
+var handleCFGetRHP = cfRHPResource.get
 
-func handleCFGetRHPConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfResponseHeadersPolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchResponseHeadersPolicy", "The specified response headers policy does not exist.")
-		return
-	}
-	cfg := stored.Policy.ResponseHeadersPolicyConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
+var handleCFGetRHPConfig = cfRHPResource.getConfig
 
-func handleCFUpdateRHP(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfResponseHeadersPolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchResponseHeadersPolicy", "The specified response headers policy does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFResponseHeadersPolicyConfig
-	if !cfDecodeXML(w, r, "ResponseHeadersPolicyConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.Policy.ResponseHeadersPolicyConfig = cfg
-	stored.Policy.LastModifiedTime = cfNowISO()
-	stored.ETag = newETag
-	cfResponseHeadersPolicies.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.Policy)
-}
+var handleCFUpdateRHP = cfRHPResource.update
 
-func handleCFDeleteRHP(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfResponseHeadersPolicies.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchResponseHeadersPolicy", "The specified response headers policy does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfResponseHeadersPolicies.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFDeleteRHP = cfRHPResource.delete
 
 func handleCFListRHPs(w http.ResponseWriter, r *http.Request) {
 	items := []CFResponseHeadersPolicySummary{}

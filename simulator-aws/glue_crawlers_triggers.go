@@ -178,6 +178,10 @@ func handleGlueDeleteCrawler(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGlueStartCrawler(w http.ResponseWriter, r *http.Request) {
+	glueCrawlerTransition(w, r, true, "CrawlerRunningException", "Crawler is already running: ", "RUNNING")
+}
+
+func glueCrawlerTransition(w http.ResponseWriter, r *http.Request, refuseWhenRunning bool, refuseCode, refuseMsg, next string) {
 	var req struct {
 		Name string `json:"Name"`
 	}
@@ -194,41 +198,18 @@ func handleGlueStartCrawler(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Crawler not found: "+req.Name)
 		return
 	}
-	if crawler.State == "RUNNING" {
-		glueWriteError(w, "CrawlerRunningException", "Crawler is already running: "+req.Name)
+	if (crawler.State == "RUNNING") == refuseWhenRunning {
+		glueWriteError(w, refuseCode, refuseMsg+req.Name)
 		return
 	}
-	crawler.State = "RUNNING"
+	crawler.State = next
 	crawler.LastUpdated = glueEpochNow()
 	glueCrawlers.Put(req.Name, crawler)
 	glueWriteJSON(w, http.StatusOK, map[string]any{})
 }
 
 func handleGlueStopCrawler(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name string `json:"Name"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	crawler, ok := glueCrawlers.Get(req.Name)
-	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "Crawler not found: "+req.Name)
-		return
-	}
-	if crawler.State != "RUNNING" {
-		glueWriteError(w, "CrawlerNotRunningException", "Crawler is not running: "+req.Name)
-		return
-	}
-	crawler.State = "STOPPING"
-	crawler.LastUpdated = glueEpochNow()
-	glueCrawlers.Put(req.Name, crawler)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueCrawlerTransition(w, r, false, "CrawlerNotRunningException", "Crawler is not running: ", "STOPPING")
 }
 
 func handleGlueListCrawlers(w http.ResponseWriter, r *http.Request) {

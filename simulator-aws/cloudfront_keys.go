@@ -110,98 +110,15 @@ func registerCloudFrontKeys(srv *sim.Server) {
 	mux.HandleFunc("DELETE /"+cfAPIVersion+"/key-group/{id}", cloudTrailRecordedREST("DeleteKeyGroup", "cloudfront.amazonaws.com", keyGroupResource, handleCFDeleteKeyGroup))
 }
 
-func handleCFCreatePublicKey(w http.ResponseWriter, r *http.Request) {
-	var cfg CFPublicKeyConfig
-	if !cfDecodeXML(w, r, "PublicKeyConfig", &cfg) {
-		return
-	}
-	if cfg.Name == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "Name is required")
-		return
-	}
-	if cfg.CallerReference == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "CallerReference is required")
-		return
-	}
-	if cfg.EncodedKey == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "EncodedKey is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("K")
-	etag := cfETag()
-	pk := CFPublicKey{
-		Xmlns:           cfNamespace,
-		Id:              id,
-		CreatedTime:     cfNowISO(),
-		PublicKeyConfig: cfg,
-	}
-	cfPublicKeys.Put(id, cfStoredPublicKey{PublicKey: pk, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/public-key/"+id)
-	cfWriteXML(w, http.StatusCreated, pk)
-}
+var handleCFCreatePublicKey = cfPublicKeyResource.create
 
-func handleCFGetPublicKey(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfPublicKeys.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchPublicKey", "The specified public key does not exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.PublicKey)
-}
+var handleCFGetPublicKey = cfPublicKeyResource.get
 
-func handleCFGetPublicKeyConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfPublicKeys.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchPublicKey", "The specified public key does not exist.")
-		return
-	}
-	cfg := stored.PublicKey.PublicKeyConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
+var handleCFGetPublicKeyConfig = cfPublicKeyResource.getConfig
 
-func handleCFUpdatePublicKey(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfPublicKeys.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchPublicKey", "The specified public key does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFPublicKeyConfig
-	if !cfDecodeXML(w, r, "PublicKeyConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.PublicKey.PublicKeyConfig = cfg
-	stored.ETag = newETag
-	cfPublicKeys.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.PublicKey)
-}
+var handleCFUpdatePublicKey = cfPublicKeyResource.update
 
-func handleCFDeletePublicKey(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfPublicKeys.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchPublicKey", "The specified public key does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfPublicKeys.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFDeletePublicKey = cfPublicKeyResource.delete
 
 func handleCFListPublicKeys(w http.ResponseWriter, r *http.Request) {
 	items := []CFPublicKeySummary{}
@@ -223,95 +140,15 @@ func handleCFListPublicKeys(w http.ResponseWriter, r *http.Request) {
 	cfWriteXML(w, http.StatusOK, list)
 }
 
-func handleCFCreateKeyGroup(w http.ResponseWriter, r *http.Request) {
-	var cfg CFKeyGroupConfig
-	if !cfDecodeXML(w, r, "KeyGroupConfig", &cfg) {
-		return
-	}
-	if cfg.Name == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "Name is required")
-		return
-	}
-	if len(cfg.Items) == 0 {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "KeyGroupConfig.Items must contain at least one PublicKey ID")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("KG")
-	etag := cfETag()
-	kg := CFKeyGroup{
-		Xmlns:            cfNamespace,
-		Id:               id,
-		LastModifiedTime: cfNowISO(),
-		KeyGroupConfig:   cfg,
-	}
-	cfKeyGroups.Put(id, cfStoredKeyGroup{KeyGroup: kg, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/key-group/"+id)
-	cfWriteXML(w, http.StatusCreated, kg)
-}
+var handleCFCreateKeyGroup = cfKeyGroupResource.create
 
-func handleCFGetKeyGroup(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfKeyGroups.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchResource", "The specified key group does not exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.KeyGroup)
-}
+var handleCFGetKeyGroup = cfKeyGroupResource.get
 
-func handleCFGetKeyGroupConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfKeyGroups.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchResource", "The specified key group does not exist.")
-		return
-	}
-	cfg := stored.KeyGroup.KeyGroupConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
+var handleCFGetKeyGroupConfig = cfKeyGroupResource.getConfig
 
-func handleCFUpdateKeyGroup(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfKeyGroups.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchResource", "The specified key group does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFKeyGroupConfig
-	if !cfDecodeXML(w, r, "KeyGroupConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.KeyGroup.KeyGroupConfig = cfg
-	stored.KeyGroup.LastModifiedTime = cfNowISO()
-	stored.ETag = newETag
-	cfKeyGroups.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.KeyGroup)
-}
+var handleCFUpdateKeyGroup = cfKeyGroupResource.update
 
-func handleCFDeleteKeyGroup(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	stored, ok := cfKeyGroups.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchResource", "The specified key group does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfKeyGroups.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFDeleteKeyGroup = cfKeyGroupResource.delete
 
 func handleCFListKeyGroups(w http.ResponseWriter, r *http.Request) {
 	items := []CFKeyGroupSummary{}

@@ -216,15 +216,7 @@ func registerPrivateDNS(srv *sim.Server) {
 		all := zones.Filter(func(z PrivateDnsZone) bool {
 			return strings.HasPrefix(z.ID, prefix)
 		})
-		page, next, pageOK := armPage(w, r, all, func(z PrivateDnsZone) string { return z.Name })
-		if !pageOK {
-			return
-		}
-		out := map[string]any{"value": page}
-		if next != "" {
-			out["nextLink"] = armNextLink(r, next)
-		}
-		sim.WriteJSON(w, http.StatusOK, out)
+		armWritePage(w, r, all, func(z PrivateDnsZone) string { return z.Name })
 	})
 
 	srv.HandleFunc("GET "+armBase+"/privateDnsZones/{zoneName}", func(w http.ResponseWriter, r *http.Request) {
