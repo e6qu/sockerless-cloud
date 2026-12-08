@@ -5,6 +5,16 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Aurora's restore from Amazon S3 reads the backup as the ingestion role
+
+RestoreDBClusterFromS3 had checked the ingestion role's identity policy and
+then listed and copied the backup's files straight from the object store, so a
+bucket policy that denied the role could not stop the restore. The restore now
+lists the prefix through ListObjectsV2 and streams each file through GetObject
+as the role, assumed by `rds.amazonaws.com`, sharing the streaming reader
+(`awsGetObjectTo`, `awsListObjectKeys`) VM Import/Export uses; a refused read
+leaves the cluster in `migration-failed`.
+
 ## VM Import/Export reads disk images as its service role
 
 ImportSnapshot and ImportImage had checked the service role's identity policy

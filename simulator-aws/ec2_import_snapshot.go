@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -169,38 +168,6 @@ func ec2RunImportSnapshot(task EC2ImportSnapshotTask) {
 	})
 }
 
-// ec2StagedImage takes a GetObject response's body into a file, so a disk
-// image of any size is read from disk rather than held in memory.
-type ec2StagedImage struct {
-	file    *os.File
-	header  http.Header
-	status  int
-	size    int64
-	err     error
-	refusal bytes.Buffer
-}
-
-func (s *ec2StagedImage) Header() http.Header { return s.header }
-
-func (s *ec2StagedImage) WriteHeader(status int) {
-	if s.status == 0 {
-		s.status = status
-	}
-}
-
-func (s *ec2StagedImage) Write(p []byte) (int, error) {
-	s.WriteHeader(http.StatusOK)
-	if s.status >= http.StatusMultipleChoices {
-		return s.refusal.Write(p)
-	}
-	n, err := s.file.Write(p)
-	s.size += int64(n)
-	if err != nil && s.err == nil {
-		s.err = err
-	}
-	return n, err
-}
-
 // ec2StageDiskImage reads a disk image through GetObject as the VM
 // Import/Export service role, so the bucket policy and, for an SSE-KMS
 // object, the key's policy decide whether the import may read it. The
@@ -213,23 +180,14 @@ func ec2StageDiskImage(roleName, bucket, key string) (*os.File, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	staged := &ec2StagedImage{file: file, header: http.Header{}}
 	actor := awsActor{Service: ec2VMImportService, Role: ec2VMImportRoleARN(roleName), ExternalID: ec2VMImportExternalID}
-	err = awsCallStream(context.Background(), actor, "s3", http.MethodGet,
-		"/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), nil, nil, staged)
-	if err == nil && staged.status >= http.StatusMultipleChoices {
-		code, message := awsXMLError(staged.refusal.Bytes())
-		err = fmt.Errorf("%s: %s", code, message)
-	}
-	if err == nil {
-		err = staged.err
-	}
+	size, err := awsGetObjectTo(context.Background(), actor, bucket, key, file)
 	if err != nil {
 		_ = file.Close()
 		_ = os.Remove(file.Name())
 		return nil, 0, err
 	}
-	return file, staged.size, nil
+	return file, size, nil
 }
 
 // On failure, the message is the task's status message.
