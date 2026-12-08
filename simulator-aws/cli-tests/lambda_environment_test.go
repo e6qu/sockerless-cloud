@@ -101,23 +101,60 @@ func TestLambda_ProvisionedConcurrency_CLI(t *testing.T) {
 	assert.Equal(t, 1, put.Requested)
 	assert.Equal(t, "IN_PROGRESS", put.Status)
 
-	// The API offers nothing to wait on, so poll the allocation's documented
-	// Status until READY.
-	deadline := time.Now().Add(3 * time.Minute)
-	for {
-		status := strings.TrimSpace(runCLI(t, awsCLI("lambda", "get-provisioned-concurrency-config",
-			"--function-name", name, "--qualifier", version, "--query", "Status", "--output", "text")))
-		if status == "READY" {
-			break
-		}
-		require.NotEqual(t, "FAILED", status)
-		require.True(t, time.Now().Before(deadline), "provisioned concurrency never became READY")
-		<-time.After(time.Second)
-	}
+	cliAwaitProvisionedConcurrency(t, name, version)
 
 	count := cliInvokeCount(t, name, "--qualifier", version)
 	assert.Equal(t, 1, count.Invocations)
 	assert.Equal(t, "provisioned-concurrency", count.InitializationType)
 
 	runCLI(t, awsCLI("lambda", "delete-provisioned-concurrency-config", "--function-name", name, "--qualifier", version))
+}
+
+// cliAwaitProvisionedConcurrency polls the configuration's documented Status
+// until READY, since the API offers nothing to wait on, and answers the
+// allocated count.
+func cliAwaitProvisionedConcurrency(t *testing.T, name, qualifier string) int {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		var got struct {
+			Status    string `json:"Status"`
+			Allocated int    `json:"AllocatedProvisionedConcurrentExecutions"`
+		}
+		parseJSON(t, runCLI(t, awsCLI("lambda", "get-provisioned-concurrency-config",
+			"--function-name", name, "--qualifier", qualifier, "--output", "json")), &got)
+		if got.Status == "READY" {
+			return got.Allocated
+		}
+		require.NotEqual(t, "FAILED", got.Status)
+		require.True(t, time.Now().Before(deadline), "provisioned concurrency never became READY")
+		<-time.After(time.Second)
+	}
+}
+
+// Provisioned concurrency on a weighted alias splits between its versions by
+// the routing weight, so either version's invocation finds a warm environment.
+func TestLambda_ProvisionedConcurrencyOnAWeightedAlias_CLI(t *testing.T) {
+	t.Parallel()
+	const name = "cli-env-weighted-pc-fn"
+	cliCreateCountingFunction(t, name, "--publish")
+	runCLI(t, awsCLI("lambda", "update-function-configuration", "--function-name", name,
+		"--environment", "Variables={RELEASE=second}"))
+	runCLI(t, awsCLI("lambda", "wait", "function-updated-v2", "--function-name", name))
+	second := strings.TrimSpace(runCLI(t, awsCLI("lambda", "publish-version", "--function-name", name,
+		"--query", "Version", "--output", "text")))
+	first := strings.TrimSpace(runCLI(t, awsCLI("lambda", "list-versions-by-function",
+		"--function-name", name, "--query", "Versions[?Version!='$LATEST'].Version | [0]", "--output", "text")))
+	require.NotEqual(t, first, second)
+
+	runCLI(t, awsCLI("lambda", "create-alias", "--function-name", name, "--name", "live",
+		"--function-version", first, "--routing-config", "AdditionalVersionWeights={"+second+"=0.5}"))
+	runCLI(t, awsCLI("lambda", "put-provisioned-concurrency-config", "--function-name", name,
+		"--qualifier", "live", "--provisioned-concurrent-executions", "2"))
+
+	assert.Equal(t, 2, cliAwaitProvisionedConcurrency(t, name, "live"))
+	for _, version := range []string{first, second} {
+		assert.Equal(t, "provisioned-concurrency", cliInvokeCount(t, name, "--qualifier", version).InitializationType,
+			"version %s runs on the alias's provisioned environment", version)
+	}
 }

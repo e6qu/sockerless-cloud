@@ -144,7 +144,8 @@ Shared mechanisms, one package each:
 - **`funcrt`**: AWS Lambda reuses execution environments, resets one in
   place after a crash or a timeout, scales out, is throttled by reserved
   concurrency and the account's unreserved concurrency, keeps provisioned
-  environments warm, and polls Amazon SQS, Amazon Kinesis Data Streams and
+  environments warm, splitting a weighted alias's between its two versions
+  by weight, and polls Amazon SQS, Amazon Kinesis Data Streams and
   Amazon DynamoDB Streams event sources, enhanced fan-out consumers
   included, and sends asynchronous invocation records to Amazon SQS, Amazon
   SNS, AWS Lambda, Amazon EventBridge and, on failure, Amazon S3

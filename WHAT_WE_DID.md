@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Lambda splits a weighted alias's provisioned concurrency
+
+Provisioned concurrency on an alias went wholly to the alias's primary
+version, so on a weighted alias the additional version's share of the traffic
+always started cold. The API reference says the allocated count on a weighted
+alias "fluctuates depending on the amount of concurrency that is provisioned
+for the function versions"; the simulator now gives each additional version
+its weight's share of the requested count and the primary version the rest,
+holds provisioned environments in both, and reports the configuration's
+allocated count as their sum, READY once both are. An alias update that
+changes the weights moves the environments with it.
+
 ## AWS CloudTrail delivers signed digest files
 
 A trail with log file integrity validation on hashes the uncompressed content

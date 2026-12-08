@@ -359,6 +359,48 @@ func TestLambda_ProvisionedConcurrencyWarmsEnvironments(t *testing.T) {
 	assert.True(t, errors.As(err, &invalid), "provisioned concurrency on $LATEST: %v", err)
 }
 
+// Provisioned concurrency on a weighted alias splits between its two versions
+// by the routing weight, so the configuration allocates from both and an
+// invocation of either version finds a warm environment; the API documents
+// that on a weighted alias the allocated value "fluctuates depending on the
+// amount of concurrency that is provisioned for the function versions".
+func TestLambda_ProvisionedConcurrencyOnAWeightedAlias(t *testing.T) {
+	t.Parallel()
+	lc := lambdaClient()
+	const name = "env-weighted-pc-fn"
+	first := aws.ToString(createCountingFunction(t, lc, name, true).Version)
+	_, err := lc.UpdateFunctionConfiguration(ctx, &lambda.UpdateFunctionConfigurationInput{
+		FunctionName: aws.String(name),
+		Environment:  &lambdatypes.Environment{Variables: map[string]string{"RELEASE": "second"}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, lambda.NewFunctionUpdatedV2Waiter(lc, func(o *lambda.FunctionUpdatedV2WaiterOptions) {
+		o.MinDelay = waiterMinDelay
+	}).Wait(ctx, &lambda.GetFunctionInput{FunctionName: aws.String(name)}, 2*time.Minute))
+	published, err := lc.PublishVersion(ctx, &lambda.PublishVersionInput{FunctionName: aws.String(name)})
+	require.NoError(t, err)
+	second := aws.ToString(published.Version)
+	require.NotEqual(t, first, second)
+
+	_, err = lc.CreateAlias(ctx, &lambda.CreateAliasInput{
+		FunctionName: aws.String(name), Name: aws.String("live"), FunctionVersion: aws.String(first),
+		RoutingConfig: &lambdatypes.AliasRoutingConfiguration{AdditionalVersionWeights: map[string]float64{second: 0.5}},
+	})
+	require.NoError(t, err)
+	_, err = lc.PutProvisionedConcurrencyConfig(ctx, &lambda.PutProvisionedConcurrencyConfigInput{
+		FunctionName: aws.String(name), Qualifier: aws.String("live"), ProvisionedConcurrentExecutions: aws.Int32(2),
+	})
+	require.NoError(t, err)
+
+	ready := awaitProvisionedConcurrency(t, lc, name, "live")
+	assert.Equal(t, int32(2), aws.ToInt32(ready.AllocatedProvisionedConcurrentExecutions))
+	assert.Equal(t, int32(2), aws.ToInt32(ready.AvailableProvisionedConcurrentExecutions))
+	for _, version := range []string{first, second} {
+		assert.Equal(t, "provisioned-concurrency", invokeCount(t, lc, name, version).InitializationType,
+			"version %s runs on the alias's provisioned environment", version)
+	}
+}
+
 // awaitProvisionedConcurrency polls the configuration's documented Status until
 // READY: the API offers nothing to wait on.
 func awaitProvisionedConcurrency(t *testing.T, lc *lambda.Client, name, qualifier string) *lambda.GetProvisionedConcurrencyConfigOutput {

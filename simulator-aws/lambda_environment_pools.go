@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"strings"
 	"sync"
@@ -173,13 +174,34 @@ func lambdaProvisionedTargets(function string) map[string]int {
 		if pc.FunctionName != function {
 			continue
 		}
-		version := pc.Qualifier
-		if alias, ok := aliases[pc.Qualifier]; ok {
-			version = alias.FunctionVersion
+		for version, n := range lambdaProvisionedShares(pc, aliases) {
+			targets[version] += n
 		}
-		targets[version] += pc.Requested
 	}
 	return targets
+}
+
+// lambdaProvisionedShares splits a configuration's provisioned concurrency
+// across the versions it serves: a version qualifier holds it all, and a
+// weighted alias gives each additional version its weight's share, rounded,
+// and its primary version the rest, so the alias's provisioned environments
+// follow its traffic.
+func lambdaProvisionedShares(pc LambdaProvisionedConcurrency, aliases map[string]LambdaAlias) map[string]int {
+	alias, ok := aliases[pc.Qualifier]
+	if !ok {
+		return map[string]int{pc.Qualifier: pc.Requested}
+	}
+	shares := map[string]int{}
+	primary := pc.Requested
+	if alias.RoutingConfig != nil {
+		for version, weight := range alias.RoutingConfig.AdditionalVersionWeights {
+			n := int(math.Round(float64(pc.Requested) * weight))
+			shares[version] += n
+			primary -= n
+		}
+	}
+	shares[alias.FunctionVersion] += primary
+	return shares
 }
 
 // lambdaFunctionVersion is the function as one of its published versions
@@ -322,22 +344,28 @@ func lambdaThrottle(t *funcrt.ThrottledError) *lambdaServiceError {
 // finishes allocating them" (lambda-concurrency.md.gz) — then READY, or FAILED
 // with the reason when one could not be initialised.
 func lambdaProvisionedState(pc LambdaProvisionedConcurrency) (status string, allocated, available int, reason string) {
-	version := pc.Qualifier
-	if aliases, _ := lambdaAliases.Get(pc.FunctionName); aliases != nil {
-		if alias, ok := aliases[pc.Qualifier]; ok {
-			version = alias.FunctionVersion
+	aliases, _ := lambdaAliases.Get(pc.FunctionName)
+	ready := true
+	for version, share := range lambdaProvisionedShares(pc, aliases) {
+		if share == 0 {
+			continue
 		}
+		p := lambdaEnvironments.existing(pc.FunctionName, version)
+		if p == nil {
+			ready = false
+			continue
+		}
+		prov := p.Provisioning()
+		allocated += min(prov.Allocated, share)
+		if prov.Err != nil && reason == "" {
+			reason = strings.TrimSpace(prov.Err.Error())
+		}
+		ready = ready && prov.Ready
 	}
-	p := lambdaEnvironments.existing(pc.FunctionName, version)
-	if p == nil {
-		return "IN_PROGRESS", 0, 0, ""
-	}
-	prov := p.Provisioning()
-	allocated = min(prov.Allocated, pc.Requested)
 	switch {
-	case prov.Err != nil:
-		return "FAILED", allocated, 0, strings.TrimSpace(prov.Err.Error())
-	case prov.Ready:
+	case reason != "":
+		return "FAILED", allocated, 0, reason
+	case ready:
 		return "READY", allocated, allocated, ""
 	}
 	return "IN_PROGRESS", allocated, 0, ""
