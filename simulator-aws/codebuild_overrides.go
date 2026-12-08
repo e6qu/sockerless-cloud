@@ -196,6 +196,9 @@ func cbApplyOverrides(project CBProject, o cbBuildOverrides) (CBProject, error) 
 	if o.LogsConfigOverride != nil {
 		effective.LogsConfig = o.LogsConfigOverride
 	}
+	if err := cbValidateArtifactEncryption(effective.Artifacts, effective.SecondaryArtifacts); err != nil {
+		return CBProject{}, err
+	}
 	return effective, nil
 }
 
@@ -267,8 +270,7 @@ func cbMergeEnvironmentVariables(project any, overrides []map[string]any) []any 
 	return merged
 }
 
-// The simulator uploads no artifacts, so the build reports settings without
-// location or checksums.
+// cbUploadBuildArtifacts adds location and checksums once it uploads.
 func cbBuildArtifacts(artifacts map[string]any) map[string]any {
 	reported := map[string]any{}
 	for _, member := range []string{"artifactIdentifier", "overrideArtifactName", "encryptionDisabled", "bucketOwnerAccess"} {

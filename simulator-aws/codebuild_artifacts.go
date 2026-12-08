@@ -197,6 +197,18 @@ func cbUploadBuildArtifacts(build CBBuild) (cbArtifactUpload, bool) {
 	return upload, true
 }
 
+// ProjectArtifacts.encryptionDisabled "is valid only if your artifacts type is
+// Amazon S3. If this is set with another artifacts type, an
+// invalidInputException is thrown."
+func cbValidateArtifactEncryption(primary map[string]any, secondary []map[string]any) error {
+	for _, artifacts := range append([]map[string]any{primary}, secondary...) {
+		if disabled, _ := artifacts["encryptionDisabled"].(bool); disabled && !strings.EqualFold(cbString(artifacts["type"]), "S3") {
+			return fmt.Errorf("encryptionDisabled is valid only for artifacts of type S3, not %s", cbString(artifacts["type"]))
+		}
+	}
+	return nil
+}
+
 // The object key is path, then the build ID when namespaceType is BUILD_ID,
 // then name; a name of "/" stores the artifact at that prefix itself.
 func cbArtifactKey(settings map[string]any, buildID, name string) string {
@@ -232,10 +244,16 @@ func cbUploadArtifact(actor awsActor, build CBBuild, settings map[string]any, na
 		return "", nil, fmt.Errorf("no matching artifact paths found")
 	}
 	key := cbArtifactKey(settings, build.ID, name)
+	header := http.Header{"X-Amz-Meta-Codebuild-Buildarn": {build.Arn}}
+	if disabled, _ := settings["encryptionDisabled"].(bool); !disabled {
+		header.Set("X-Amz-Server-Side-Encryption", "aws:kms")
+		if build.EncryptionKey != "" {
+			header.Set("X-Amz-Server-Side-Encryption-Aws-Kms-Key-Id", build.EncryptionKey)
+		}
+	}
 	put := func(objectKey string, body []byte) error {
 		status, _, response, err := awsCall(context.Background(), actor, "s3", http.MethodPut,
-			"/"+bucket+"/"+(&url.URL{Path: objectKey}).EscapedPath(),
-			http.Header{"X-Amz-Meta-Codebuild-Buildarn": {build.Arn}}, body)
+			"/"+bucket+"/"+(&url.URL{Path: objectKey}).EscapedPath(), header.Clone(), body)
 		if err != nil {
 			return fmt.Errorf("upload s3://%s/%s: %w", bucket, objectKey, err)
 		}

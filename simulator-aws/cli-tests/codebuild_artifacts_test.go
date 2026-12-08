@@ -79,3 +79,71 @@ func TestCodeBuildCLI_ArtifactsOverrideToS3(t *testing.T) {
 	assert.Equal(t, len("hello"), head.ContentLength)
 	assert.Equal(t, build.Arn, head.Metadata["codebuild-buildarn"])
 }
+
+// TestCodeBuildCLI_EncryptionKeyOverrideEncryptsArtifacts starts a build with
+// --encryption-key-override naming a customer managed key: the artifact lands
+// in Amazon S3 as SSE-KMS under that key. A NO_ARTIFACTS project may not set
+// encryptionDisabled.
+func TestCodeBuildCLI_EncryptionKeyOverrideEncryptsArtifacts(t *testing.T) {
+	t.Parallel()
+	proj := uniquename.New("cb-cli-artifacts-kms")
+	bucket := uniquename.New("cb-cli-artifacts-kms")
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	var key struct {
+		KeyMetadata struct {
+			Arn string `json:"Arn"`
+		} `json:"KeyMetadata"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("kms", "create-key", "--description", "codebuild artifacts")), &key)
+	role := cliServiceRole(t, "codebuild.amazonaws.com")
+	roleName := role[strings.LastIndex(role, "/")+1:]
+	runCLI(t, awsCLI("iam", "put-role-policy", "--role-name", roleName, "--policy-name", "artifacts", "--policy-document",
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::`+bucket+`/*"},`+
+			`{"Effect":"Allow","Action":"kms:GenerateDataKey","Resource":"`+key.KeyMetadata.Arn+`"}]}`))
+	t.Cleanup(func() {
+		_ = awsCLI("iam", "delete-role-policy", "--role-name", roleName, "--policy-name", "artifacts").Run()
+	})
+	environment := `{"type":"LINUX_CONTAINER","image":"mirror.gcr.io/library/alpine:3.21","computeType":"BUILD_GENERAL1_SMALL"}`
+	source := `{"type":"NO_SOURCE","buildspec":"version: 0.2\nphases:\n  build:\n    commands:\n      - printf hello > app.txt\nartifacts:\n  files:\n    - app.txt\n"}`
+	out := runCLIExpectError(t, awsCLI("codebuild", "create-project", "--name", proj, "--source", source,
+		"--artifacts", `{"type":"NO_ARTIFACTS","encryptionDisabled":true}`, "--environment", environment, "--service-role", role))
+	assert.Contains(t, out, "InvalidInputException")
+	runCLI(t, awsCLI("codebuild", "create-project", "--name", proj, "--source", source,
+		"--artifacts", `{"type":"S3","location":"`+bucket+`","name":"out"}`, "--environment", environment, "--service-role", role))
+	t.Cleanup(func() { runCLI(t, awsCLI("codebuild", "delete-project", "--name", proj)) })
+
+	var start struct {
+		Build struct {
+			ID string `json:"id"`
+		} `json:"build"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("codebuild", "start-build", "--project-name", proj,
+		"--encryption-key-override", key.KeyMetadata.Arn)), &start)
+	var builds struct {
+		Builds []struct {
+			BuildStatus   string `json:"buildStatus"`
+			EncryptionKey string `json:"encryptionKey"`
+			Phases        []struct {
+				PhaseType string `json:"phaseType"`
+				Contexts  []struct {
+					Message string `json:"message"`
+				} `json:"contexts"`
+			} `json:"phases"`
+		} `json:"builds"`
+	}
+	require.Eventually(t, func() bool {
+		parseJSON(t, runCLI(t, awsCLI("codebuild", "batch-get-builds", "--ids", start.Build.ID)), &builds)
+		return len(builds.Builds) == 1 && builds.Builds[0].BuildStatus != "IN_PROGRESS"
+	}, cbCLIBuildCompletionBudget, 200*time.Millisecond)
+	build := builds.Builds[0]
+	require.Equal(t, "SUCCEEDED", build.BuildStatus, "%+v", build.Phases)
+	assert.Equal(t, key.KeyMetadata.Arn, build.EncryptionKey)
+
+	var head struct {
+		ServerSideEncryption string `json:"ServerSideEncryption"`
+		SSEKMSKeyID          string `json:"SSEKMSKeyId"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("s3api", "head-object", "--bucket", bucket, "--key", "out/app.txt")), &head)
+	assert.Equal(t, "aws:kms", head.ServerSideEncryption)
+	assert.Equal(t, key.KeyMetadata.Arn, head.SSEKMSKeyID)
+}

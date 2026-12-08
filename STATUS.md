@@ -259,7 +259,8 @@ Shared mechanisms, one package each:
   reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes
   data protection findings through it as `delivery.logs.amazonaws.com`;
   Amazon S3 Batch Operations runs each job's tasks, manifest read and report
-  write as the job's role.
+  write as the job's role, and AWS CodeBuild uploads artifacts SSE-KMS under
+  the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.
   AWS KMS authorizes a key only as its key policy allows the caller or
   enables IAM policies, runs the policy lockout safety check on CreateKey and
   PutKeyPolicy, and gives each AWS managed key the policy that lets the

@@ -17,6 +17,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/codebuild"
 	cbtypes "github.com/aws/aws-sdk-go-v2/service/codebuild/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,7 +27,8 @@ import (
 // Amazon S3 as a ZIP under the build's ID, with the bucket and the service
 // role allowed to write it. A build of the project uploads the ZIP the
 // buildspec's artifacts section describes and reports its location and
-// checksum.
+// checksum, encrypted under the project's key; the secondary artifact sets
+// encryptionDisabled and takes the bucket's default encryption.
 func TestCodeBuildArtifactsTerraform(t *testing.T) {
 	ctx := context.Background()
 	env := tfsim.Start(t, ".")
@@ -69,6 +71,12 @@ func TestCodeBuildArtifactsTerraform(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, reader.File, 1)
 	assert.Equal(t, "app.jar", reader.File[0].Name, "discard-paths drops target/")
+	assert.Equal(t, s3types.ServerSideEncryptionAwsKms, object.ServerSideEncryption)
+	assert.Equal(t, raw["encryption_key"].Value, aws.ToString(object.SSEKMSKeyId))
+
+	plain, err := s3Client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String("tf-codebuild-artifacts"), Key: aws.String("plain/app.jar")})
+	require.NoError(t, err)
+	assert.Equal(t, s3types.ServerSideEncryptionAes256, plain.ServerSideEncryption)
 
 	env.Terraform(t, "destroy", "-auto-approve")
 }

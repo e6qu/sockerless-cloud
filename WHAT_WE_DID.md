@@ -5,6 +5,19 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS CodeBuild encrypts its artifacts under the project's key
+
+CodeBuild had uploaded artifacts through PutObject as its service role but
+sent no encryption headers, so `encryptionKey`, `encryptionKeyOverride` and
+`encryptionDisabled` changed nothing. Each upload asks for SSE-KMS under the
+build's key, or under the AWS managed key for Amazon S3 when the project
+names none, as the Smithy model's `encryptionKey` documentation says; the
+service role therefore needs `kms:GenerateDataKey` on a customer managed key.
+An artifact with `encryptionDisabled` sends no encryption headers and takes
+the bucket's default encryption, and CreateProject, UpdateProject and
+StartBuild refuse `encryptionDisabled` on an artifact whose type is not S3
+with InvalidInputException, as `ProjectArtifacts.encryptionDisabled` states.
+
 ## Amazon S3 Batch Operations acts as the job's role
 
 Batch Operations had stored `RoleArn` and run every task, the manifest read

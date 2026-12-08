@@ -470,6 +470,10 @@ func handleCBCreateProject(w http.ResponseWriter, r *http.Request) {
 		LogsConfig:   req.LogsConfig,
 	}
 	req.apply(&p)
+	if err := cbValidateArtifactEncryption(p.Artifacts, p.SecondaryArtifacts); err != nil {
+		cbWriteError(w, "InvalidInputException", err.Error())
+		return
+	}
 	cbProjects.Put(req.Name, p)
 	cbWriteJSON(w, http.StatusOK, map[string]any{"project": p})
 }
@@ -581,6 +585,10 @@ func handleCBUpdateProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p.ServiceRole = req.ServiceRole
+	}
+	if err := cbValidateArtifactEncryption(p.Artifacts, p.SecondaryArtifacts); err != nil {
+		cbWriteError(w, "InvalidInputException", err.Error())
+		return
 	}
 	p.LastModified = cbEpochNow()
 	cbProjects.Put(req.Name, p)
