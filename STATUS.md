@@ -224,6 +224,8 @@ Shared mechanisms, one package each:
   accounts pass through `PENDING_CLOSURE` with a `CloseAccountResult`
   CloudTrail service event, and invitations and the migration to all features run through handshakes
   their parties answer.
+  AWS CloudTrail keeps an event history per account, and an invitation's
+  AcceptHandshake reaches both the invited and the management account.
   AWS Secrets Manager runs a rotation through the function's steps as
   `secretsmanager.amazonaws.com` and records its `RotationStarted`,
   `RotationSucceeded` or `RotationFailed` CloudTrail service events.

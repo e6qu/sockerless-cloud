@@ -428,6 +428,9 @@ func cloudTrailLakeIngest(event CloudTrailEvent) {
 		return
 	}
 	for _, eds := range cloudTrailIngestingStores.LookupAll(cloudTrailEventDataStores, "ingesting", cloudTrailIngestingStoreKeys) {
+		if event.account() != awsAccountID() && !eds.OrganizationEnabled {
+			continue
+		}
 		if !cloudTrailSelectorsSelect(eds.AdvancedEventSelectors, event) {
 			continue
 		}

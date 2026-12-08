@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"sort"
 	"strings"
@@ -539,4 +540,25 @@ func handleOrgEnableAllFeatures(w http.ResponseWriter, _ *http.Request) {
 		orgHandshakes.Put(approval.Id, approval)
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"Handshake": orgHandshakeToMap(parent)})
+}
+
+// orgInvitationEventRecipients names the management account of the
+// organization whose invitation reqBody's handshake carries, when that is not
+// the invited account that answered it.
+func orgInvitationEventRecipients(invited string, reqBody []byte) []string {
+	var req struct {
+		HandshakeId string `json:"HandshakeId"`
+	}
+	if json.Unmarshal(reqBody, &req) != nil {
+		return nil
+	}
+	h, ok := orgHandshakes.Get(req.HandshakeId)
+	if !ok || h.Action != "INVITE" {
+		return nil
+	}
+	org, ok := orgOrg.Get(orgSingletonKey)
+	if !ok || org.MasterAccountId == invited {
+		return nil
+	}
+	return []string{org.MasterAccountId}
 }

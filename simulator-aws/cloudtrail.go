@@ -86,10 +86,23 @@ type CloudTrailEvent struct {
 	// own, with ServiceEventDetails; empty records an AwsApiCall.
 	EventType           string         `json:",omitempty"`
 	ServiceEventDetails map[string]any `json:",omitempty"`
+	// RecipientAccountId is the account whose event history holds the event,
+	// empty for the simulator's own account.
+	RecipientAccountId string `json:",omitempty"`
+	// SharedEventID ties the copies of an event CloudTrail delivers to more
+	// than one account.
+	SharedEventID string `json:",omitempty"`
 	// Seq breaks ties among events sharing a second-granularity EventTime so
 	// LookupEvents pages newest-first deterministically. It never reaches the
 	// wire.
 	Seq int64
+}
+
+func (ev CloudTrailEvent) account() string {
+	if ev.RecipientAccountId != "" {
+		return ev.RecipientAccountId
+	}
+	return awsAccountID()
 }
 
 var cloudTrailSeq int64
@@ -399,7 +412,10 @@ func handleCloudTrailLookupEvents(w http.ResponseWriter, r *http.Request) {
 	// The cursor resumes within the ordered list, so an event recorded between
 	// pages is neither duplicated nor skipped.
 	now := time.Now()
-	history := cloudTrailEvents.Filter(func(event CloudTrailEvent) bool { return cloudTrailInHistory(event, now) })
+	account := iamRequestAccount(r)
+	history := cloudTrailEvents.Filter(func(event CloudTrailEvent) bool {
+		return event.account() == account && cloudTrailInHistory(event, now)
+	})
 	matched := cloudTrailMatchedOrdered(history, req.LookupAttributes)
 	// The window is inclusive, as in LookupEvents.
 	matched = cloudTrailFilterTimeWindow(matched, req.StartTime, req.EndTime)
@@ -924,16 +940,47 @@ func cloudTrailRecordAPICall(srv *sim.Server, r *http.Request, reqBody []byte, s
 	if !cloudTrailShouldRecord(r, source, eventName) {
 		return
 	}
-	cloudTrailRecord(CloudTrailEvent{
-		EventName:    eventName,
-		EventSource:  source,
-		AccessKeyId:  cloudTrailAccessKeyID(r),
-		InvokedBy:    cloudTrailInvokedBy(r),
-		ReadOnly:     cloudTrailReadOnly(eventName),
-		Resources:    cloudTrailResources(source, eventName, reqBody, r),
-		ErrorCode:    errorCode,
-		ErrorMessage: errorMessage,
-	})
+	cloudTrailRecordInAccounts(CloudTrailEvent{
+		EventName:          eventName,
+		EventSource:        source,
+		AccessKeyId:        cloudTrailAccessKeyID(r),
+		InvokedBy:          cloudTrailInvokedBy(r),
+		ReadOnly:           cloudTrailReadOnly(eventName),
+		Resources:          cloudTrailResources(source, eventName, reqBody, r),
+		ErrorCode:          errorCode,
+		ErrorMessage:       errorMessage,
+		RecipientAccountId: iamRequestAccount(r),
+	}, reqBody)
+}
+
+// cloudTrailRecordInAccounts records ev in the caller's account and, for an
+// event CloudTrail also delivers to another account, a copy there under one
+// sharedEventID.
+func cloudTrailRecordInAccounts(ev CloudTrailEvent, reqBody []byte) {
+	others := cloudTrailAlsoDeliveredTo(ev, reqBody)
+	if len(others) > 0 {
+		ev.SharedEventID = sim.NewUUID()
+	}
+	cloudTrailRecord(ev)
+	for _, account := range others {
+		copied := ev
+		copied.RecipientAccountId = account
+		cloudTrailRecord(copied)
+	}
+}
+
+// cloudTrailAlsoDeliveredTo lists the accounts beside the caller's that
+// receive ev: organizations-cloudtrail.md.gz has CloudTrail deliver an
+// invitation's AcceptHandshake to both the invited account and the
+// organization's management account.
+func cloudTrailAlsoDeliveredTo(ev CloudTrailEvent, reqBody []byte) []string {
+	if ev.EventSource != "organizations.amazonaws.com" || ev.ErrorCode != "" {
+		return nil
+	}
+	if ev.EventName == "AcceptHandshake" {
+		return orgInvitationEventRecipients(ev.account(), reqBody)
+	}
+	return nil
 }
 
 type cloudTrailRESTEventNameFunc func(*http.Request, []byte) string
@@ -985,18 +1032,19 @@ func cloudTrailRecordedRESTDynamic(eventName cloudTrailRESTEventNameFunc, source
 			return
 		}
 		ev := CloudTrailEvent{
-			EventName:    name,
-			EventSource:  source,
-			AccessKeyId:  cloudTrailAccessKeyID(r),
-			InvokedBy:    cloudTrailInvokedBy(r),
-			ReadOnly:     cloudTrailReadOnly(name),
-			ErrorCode:    errorCode,
-			ErrorMessage: errorMessage,
+			EventName:          name,
+			EventSource:        source,
+			AccessKeyId:        cloudTrailAccessKeyID(r),
+			InvokedBy:          cloudTrailInvokedBy(r),
+			ReadOnly:           cloudTrailReadOnly(name),
+			ErrorCode:          errorCode,
+			ErrorMessage:       errorMessage,
+			RecipientAccountId: iamRequestAccount(r),
 		}
 		if resources != nil {
 			ev.Resources = resources(r, body)
 		}
-		cloudTrailRecord(ev)
+		cloudTrailRecordInAccounts(ev, body)
 	}
 }
 
@@ -1268,6 +1316,10 @@ func cloudTrailLoggingTrailKeys(trail CloudTrailTrail) []string {
 }
 
 func cloudTrailDeliverEvent(event CloudTrailEvent) {
+	// Every trail belongs to the simulator's own account.
+	if event.account() != awsAccountID() {
+		return
+	}
 	for _, trail := range cloudTrailLoggingTrails.LookupAll(cloudTrailTrails, "logging", cloudTrailLoggingTrailKeys) {
 		if !cloudTrailTrailReceives(trail, event) {
 			continue
@@ -1473,28 +1525,31 @@ func cloudTrailEventRecord(ev CloudTrailEvent) map[string]any {
 		})
 	}
 	rec := map[string]any{
-		"eventVersion": "1.08",
-		"userIdentity": identity,
-		"eventTime":    ev.EventTime,
-		"eventSource":  ev.EventSource,
-		"eventName":    ev.EventName,
-		"awsRegion":    cloudTrailEventRegion(ev),
-		"eventID":      ev.EventId,
-		"eventType":    "AwsApiCall",
-		"readOnly":     ev.ReadOnly,
-		"resources":    resources,
+		"eventVersion":       "1.08",
+		"userIdentity":       identity,
+		"eventTime":          ev.EventTime,
+		"eventSource":        ev.EventSource,
+		"eventName":          ev.EventName,
+		"awsRegion":          cloudTrailEventRegion(ev),
+		"eventID":            ev.EventId,
+		"eventType":          "AwsApiCall",
+		"readOnly":           ev.ReadOnly,
+		"resources":          resources,
+		"recipientAccountId": ev.account(),
+	}
+	if ev.SharedEventID != "" {
+		rec["sharedEventID"] = ev.SharedEventID
 	}
 	if ev.InvokedBy != "" {
 		rec["sourceIPAddress"] = ev.InvokedBy
 	}
 	if ev.EventType == "AwsServiceEvent" {
-		rec["userIdentity"] = map[string]any{"accountId": awsAccountID(), "invokedBy": ev.InvokedBy}
+		rec["userIdentity"] = map[string]any{"accountId": ev.account(), "invokedBy": ev.InvokedBy}
 		rec["eventType"] = ev.EventType
 		rec["userAgent"] = ev.InvokedBy
 		rec["requestParameters"] = nil
 		rec["responseElements"] = nil
 		rec["managementEvent"] = true
-		rec["recipientAccountId"] = awsAccountID()
 		rec["serviceEventDetails"] = ev.ServiceEventDetails
 	}
 	// CloudTrail records a failed call's errorCode and errorMessage at the top

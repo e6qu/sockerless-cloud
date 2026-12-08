@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS CloudTrail keeps each account's event history
+
+CloudTrail held one event history for every account the simulator hosts, so a
+member account's LookupEvents read the management account's calls. Each
+event records the account of the credential that made the call as its
+`recipientAccountId`, LookupEvents answers the caller's account alone, and
+trails and event data stores, which live in the simulator's own account,
+receive only its events, with an organization event data store taking its
+members' too. CloudTrail delivers an invitation's AcceptHandshake to both the
+invited account and the management account, as organizations-cloudtrail
+shows it: two events with their own `eventID` under one `sharedEventID`.
+
 ## AWS Secrets Manager records rotation service events
 
 A rotation left no trace in CloudTrail beyond the RotateSecret call. Secrets
