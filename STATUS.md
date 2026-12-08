@@ -262,7 +262,10 @@ Shared mechanisms, one package each:
   data keys through AWS KMS as the caller; Amazon Data Firehose delivers
   through PutObject as its role, AWS Private CA writes CRLs and audit
   reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes
-  data protection findings through it as `delivery.logs.amazonaws.com`;
+  data protection findings through it as `delivery.logs.amazonaws.com` and
+  scheduled query results as the destination's role, and Amazon ElastiCache
+  exports snapshots and reads seed files through PutObject and GetObject as
+  its snapshot service;
   Amazon S3 checksums uploads, parts, annotations and copies with all ten
   algorithms of the integrity page, MD5, SHA-512 and the xxHash family
   among them, under the page's multipart rules. An object keeps its system

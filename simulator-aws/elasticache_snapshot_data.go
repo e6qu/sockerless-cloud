@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -431,7 +433,7 @@ func ecS3RDB(arn string) (cacheengine.ImportSource, string) {
 	if message := ecS3ObjectRefusal(bucket, key, obj.ACL); message != "" {
 		return cacheengine.ImportSource{}, message
 	}
-	data, err := s3ObjectData(obj)
+	data, err := ecGetSeedFile(bucket, key)
 	if err != nil {
 		return cacheengine.ImportSource{}, fmt.Sprintf("Read the Amazon S3 object %s: %v", arn, err)
 	}
@@ -456,7 +458,7 @@ func ecExportSnapshot(key, bucket, prefix string) error {
 		if err != nil {
 			return err
 		}
-		if _, err := s3PutServiceObject(bucket, prefix+"-"+file.NodeGroupID+".rdb", data, "application/octet-stream", nil); err != nil {
+		if err := ecPutExportFile(bucket, prefix+"-"+file.NodeGroupID+".rdb", data); err != nil {
 			return err
 		}
 	}
@@ -571,4 +573,36 @@ func ecRecoverSnapshots() {
 			ecReplGroups.Update(g.ReplicationGroupId, func(stored *ECReplicationGroup) { stored.Status = "available" })
 		}
 	}
+}
+
+// ecPutExportFile writes one exported file through PutObject as
+// ElastiCache's snapshot service principal, so the bucket's policy or ACL, its
+// default encryption and its notifications apply as they do to any writer.
+func ecPutExportFile(bucket, key string, data []byte) error {
+	header := http.Header{"Content-Type": {"application/octet-stream"}}
+	status, _, response, err := awsCall(context.Background(), awsActor{Service: ecSnapshotService().Service}, "s3",
+		http.MethodPut, "/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), header, data)
+	if err != nil {
+		return err
+	}
+	if status >= http.StatusBadRequest {
+		code, message := awsXMLError(response)
+		return fmt.Errorf("write s3://%s/%s: %s: %s", bucket, key, code, message)
+	}
+	return nil
+}
+
+// ecGetSeedFile reads an RDB file through GetObject as ElastiCache's snapshot
+// service principal, so an SSE-KMS object decrypts under its key's policy.
+func ecGetSeedFile(bucket, key string) ([]byte, error) {
+	status, _, response, err := awsCall(context.Background(), awsActor{Service: ecSnapshotService().Service}, "s3",
+		http.MethodGet, "/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	if status >= http.StatusBadRequest {
+		code, message := awsXMLError(response)
+		return nil, fmt.Errorf("%s: %s", code, message)
+	}
+	return response, nil
 }

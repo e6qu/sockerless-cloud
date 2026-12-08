@@ -86,19 +86,41 @@ func s3AnonymousAllowed(r *http.Request, target iamAuthorizationTarget) bool {
 			return true
 		}
 	}
-	if block.IgnorePublicAcls || s3BucketOwnerEnforced(bucket) {
+	if s3BucketOwnerEnforced(bucket) {
 		return false
 	}
 	permission, onObject := s3ACLPermissionFor(target.action)
 	if permission == "" {
 		return false
 	}
-	if !onObject {
-		acl, _, _, _ := getStoredBucketSubresource(bucket, "acl")
-		return s3ACLGrants(acl, s3AllUsersGroup, permission)
+	var acl []byte
+	if onObject {
+		object, ok := s3Objects.Get(s3ObjectKey(bucket, key))
+		if !ok {
+			return false
+		}
+		acl = object.ACL
+	} else {
+		acl, _, _, _ = getStoredBucketSubresource(bucket, "acl")
 	}
-	object, ok := s3Objects.Get(s3ObjectKey(bucket, key))
-	return ok && s3ACLGrants(object.ACL, s3AllUsersGroup, permission)
+	if !block.IgnorePublicAcls && s3ACLGrants(acl, s3AllUsersGroup, permission) {
+		return true
+	}
+	user, ok := s3ServiceCanonicalUser(r)
+	return ok && s3ACLGrantsCanonicalUser(acl, user, permission)
+}
+
+// s3ServiceCanonicalUser is the canonical user an AWS service calling as its
+// own principal acts as on a bucket that grants it access through an ACL.
+func s3ServiceCanonicalUser(r *http.Request) (string, bool) {
+	src := iamDeliverySource(r)
+	if src == nil || !sim.InProcess(r) {
+		return "", false
+	}
+	if src.Service == ecSnapshotService().Service {
+		return ecS3CanonicalUser, true
+	}
+	return "", false
 }
 
 // s3ACLPermissionFor is the ACL permission that grants an action, and whether
@@ -128,6 +150,7 @@ type s3AccessControlPolicy struct {
 	Grants []struct {
 		Grantee struct {
 			URI string `xml:"URI"`
+			ID  string `xml:"ID"`
 		} `xml:"Grantee"`
 		Permission string `xml:"Permission"`
 	} `xml:"AccessControlList>Grant"`
@@ -145,6 +168,24 @@ func s3ACLGrants(acl []byte, group, permission string) bool {
 	}
 	for _, grant := range policy.Grants {
 		if grant.Grantee.URI == group && (grant.Permission == permission || grant.Permission == "FULL_CONTROL") {
+			return true
+		}
+	}
+	return false
+}
+
+// s3ACLGrantsCanonicalUser reports whether an AccessControlPolicy grants a
+// canonical user a permission, directly or through FULL_CONTROL.
+func s3ACLGrantsCanonicalUser(acl []byte, id, permission string) bool {
+	if len(acl) == 0 {
+		return false
+	}
+	var policy s3AccessControlPolicy
+	if xml.Unmarshal(acl, &policy) != nil {
+		return false
+	}
+	for _, grant := range policy.Grants {
+		if grant.Grantee.ID == id && (grant.Permission == permission || grant.Permission == "FULL_CONTROL") {
 			return true
 		}
 	}

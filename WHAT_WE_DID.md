@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon ElastiCache and CloudWatch Logs scheduled queries write through PutObject
+
+Amazon ElastiCache had written exported snapshots straight into the bucket's
+store and read seed files out of it, and CloudWatch Logs had done the same
+with a scheduled query's results, so neither met the bucket's default
+encryption nor its policies' and key's decisions as a request. An export now
+goes through PutObject and a seed read through GetObject as the Region's
+ElastiCache snapshot service, and a scheduled query's results through
+PutObject as its destination's role; a refusal fails the run with the
+service's code and message. Amazon S3 decides an unsigned service call by
+the bucket policy and by the ACL grants the S3 ACL migration page names: the
+snapshot service's canonical user ID counts as its grantee, the AllUsers
+group counts only while the bucket does not ignore public ACLs.
+
 ## AWS CloudTrail delivers through the bucket and key policies
 
 CreateTrail and UpdateTrail had kept only a trail's name, bucket and prefix,

@@ -14,6 +14,7 @@ import (
 	cwlogtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -180,7 +181,19 @@ func TestLogs_ScheduledQueryRunsAndRecordsHistory(t *testing.T) {
 	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	require.NoError(t, err)
 	execRole := createServiceRole(t, uniquename.New("sq-exec"), "logs.amazonaws.com", "logs:StartQuery", "logs:GetQueryResults", "logs:StopQuery", "logs:DescribeLogGroups")
-	s3Role := createServiceRole(t, uniquename.New("sq-s3"), "logs.amazonaws.com", "s3:PutObject")
+	// The results go through PutObject as the destination's role, so the
+	// bucket's default SSE-KMS encryption applies under the role's permissions.
+	resultsKey := s3SSEKey(t)
+	_, err = s3c.PutBucketEncryption(ctx, &s3.PutBucketEncryptionInput{
+		Bucket: aws.String(bucket),
+		ServerSideEncryptionConfiguration: &s3types.ServerSideEncryptionConfiguration{Rules: []s3types.ServerSideEncryptionRule{{
+			ApplyServerSideEncryptionByDefault: &s3types.ServerSideEncryptionByDefault{
+				SSEAlgorithm: s3types.ServerSideEncryptionAwsKms, KMSMasterKeyID: aws.String(resultsKey),
+			},
+		}}},
+	})
+	require.NoError(t, err)
+	s3Role := createServiceRole(t, uniquename.New("sq-s3"), "logs.amazonaws.com", "s3:PutObject", "kms:GenerateDataKey")
 	tableRole := createServiceRole(t, uniquename.New("sq-table"), "logs.amazonaws.com", "logs:CreateLookupTable", "logs:UpdateLookupTable", "logs:GetQueryResults")
 	table := strings.ReplaceAll(uniquename.New("sq_errors"), "-", "_")
 
@@ -227,6 +240,8 @@ func TestLogs_ScheduledQueryRunsAndRecordsHistory(t *testing.T) {
 
 	obj, err := s3c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String("results/" + aws.ToString(record.QueryId) + ".json")})
 	require.NoError(t, err)
+	assert.Equal(t, s3types.ServerSideEncryptionAwsKms, obj.ServerSideEncryption)
+	assert.Equal(t, resultsKey, aws.ToString(obj.SSEKMSKeyId))
 	body, err := io.ReadAll(obj.Body)
 	require.NoError(t, err)
 	var rows []map[string]string

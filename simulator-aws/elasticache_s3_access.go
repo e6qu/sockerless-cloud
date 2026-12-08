@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/xml"
 	"fmt"
 )
 
@@ -49,7 +48,7 @@ func ecS3Refusal(bucket string, needs []ecS3Need) string {
 		if len(docs) > 0 && iamEvalServiceInitiated(docs, need.Action, resource, ecSnapshotService()) {
 			continue
 		}
-		if aclsApply && ecACLGrantsCanonicalUser(acl, need.Permission) {
+		if aclsApply && s3ACLGrantsCanonicalUser(acl, ecS3CanonicalUser, need.Permission) {
 			continue
 		}
 		return fmt.Sprintf("ElastiCache has not been granted %s permissions %s on the S3 Bucket.", need.Permission, bucket)
@@ -67,31 +66,8 @@ func ecS3ObjectRefusal(bucket, key string, objectACL []byte) string {
 	if len(docs) > 0 && iamEvalServiceInitiated(docs, "s3:GetObject", s3BucketARN(bucket)+"/"+key, ecSnapshotService()) {
 		return ""
 	}
-	if !s3BucketOwnerEnforced(bucket) && ecACLGrantsCanonicalUser(objectACL, "READ") {
+	if !s3BucketOwnerEnforced(bucket) && s3ACLGrantsCanonicalUser(objectACL, ecS3CanonicalUser, "READ") {
 		return ""
 	}
 	return fmt.Sprintf("ElastiCache has not been granted READ permissions %s/%s on the S3 Bucket.", bucket, key)
-}
-
-func ecACLGrantsCanonicalUser(acl []byte, permission string) bool {
-	if len(acl) == 0 {
-		return false
-	}
-	var policy struct {
-		Grants []struct {
-			Grantee struct {
-				ID string `xml:"ID"`
-			} `xml:"Grantee"`
-			Permission string `xml:"Permission"`
-		} `xml:"AccessControlList>Grant"`
-	}
-	if xml.Unmarshal(acl, &policy) != nil {
-		return false
-	}
-	for _, grant := range policy.Grants {
-		if grant.Grantee.ID == ecS3CanonicalUser && (grant.Permission == permission || grant.Permission == "FULL_CONTROL") {
-			return true
-		}
-	}
-	return false
 }
