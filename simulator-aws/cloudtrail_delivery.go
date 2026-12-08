@@ -65,7 +65,39 @@ func (s cloudTrailTrailSettings) apply(trail *CloudTrailTrail) (code, message st
 	if s.RecursiveLogging != nil {
 		trail.RecursiveLoggingDisabled = !*s.RecursiveLogging
 	}
+	// cloudtrail-update-trail: a multi-Region trail must include global service
+	// events.
+	if trail.IsMultiRegionTrail && !trail.IncludeGlobalServiceEvents {
+		return "InvalidParameterCombinationException", "Multi-Region trail must include global service events.", http.StatusBadRequest
+	}
 	return "", "", 0
+}
+
+// cloudtrail-concepts names AWS Identity and Access Management and Amazon
+// CloudFront global services whose events record in US East (N. Virginia).
+var cloudTrailGlobalServiceSources = map[string]bool{
+	"iam.amazonaws.com":        true,
+	"cloudfront.amazonaws.com": true,
+}
+
+const cloudTrailGlobalServiceRegion = "us-east-1"
+
+func cloudTrailEventRegion(event CloudTrailEvent) string {
+	if cloudTrailGlobalServiceSources[event.EventSource] {
+		return cloudTrailGlobalServiceRegion
+	}
+	return awsRegion()
+}
+
+// cloudTrailTrailReceives reports whether trail logs event: a global service
+// event reaches only a trail that includes global service events and is
+// either multi-Region or homed in the Region the event records in.
+func cloudTrailTrailReceives(trail CloudTrailTrail, event CloudTrailEvent) bool {
+	if !cloudTrailGlobalServiceSources[event.EventSource] {
+		return true
+	}
+	return trail.IncludeGlobalServiceEvents &&
+		(trail.IsMultiRegionTrail || trail.HomeRegion == cloudTrailEventRegion(event))
 }
 
 // cloudtrail-sns-notifications: 1 to 256 ASCII letters, digits, underscores

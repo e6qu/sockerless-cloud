@@ -151,6 +151,8 @@ resource "aws_cloudtrail" "delivery" {
   cloud_watch_logs_role_arn  = aws_iam_role.trail_logs.arn
   enable_logging             = true
 
+  include_global_service_events = false
+
   depends_on = [aws_s3_bucket_policy.logs, aws_sns_topic_policy.deliveries, aws_iam_role_policy.trail_logs]
 }
 

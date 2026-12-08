@@ -1254,6 +1254,9 @@ func cloudTrailLoggingTrailKeys(trail CloudTrailTrail) []string {
 
 func cloudTrailDeliverEvent(event CloudTrailEvent) {
 	for _, trail := range cloudTrailLoggingTrails.LookupAll(cloudTrailTrails, "logging", cloudTrailLoggingTrailKeys) {
+		if !cloudTrailTrailReceives(trail, event) {
+			continue
+		}
 		if _, ok := s3Buckets_.Get(trail.S3BucketName); !ok {
 			continue
 		}
@@ -1456,7 +1459,7 @@ func cloudTrailEventRecord(ev CloudTrailEvent) map[string]any {
 		"eventTime":    ev.EventTime,
 		"eventSource":  ev.EventSource,
 		"eventName":    ev.EventName,
-		"awsRegion":    awsRegion(),
+		"awsRegion":    cloudTrailEventRegion(ev),
 		"eventID":      ev.EventId,
 		"eventType":    "AwsApiCall",
 		"readOnly":     ev.ReadOnly,

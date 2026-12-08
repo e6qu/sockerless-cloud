@@ -294,7 +294,10 @@ Shared mechanisms, one package each:
   trail's Amazon SNS topic as `cloudtrail.amazonaws.com` and write each event
   into the trail's CloudWatch Logs log group as the trail's role, and
   CreateTrail and UpdateTrail refuse a bucket, key, topic or role that would
-  refuse that delivery. UpdateObjectEncryption re-keys the version it addresses to a full
+  refuse that delivery. A global service event (AWS Identity and Access
+  Management, Amazon CloudFront) records in us-east-1 and reaches only a trail
+  that includes global service events and is multi-Region or homed there, and
+  a multi-Region trail must include them. UpdateObjectEncryption re-keys the version it addresses to a full
   SSE-KMS key ARN of the bucket owner's account and leaves a version under
   Object Lock as it is. AWS CodeBuild uploads artifacts SSE-KMS under
   the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.

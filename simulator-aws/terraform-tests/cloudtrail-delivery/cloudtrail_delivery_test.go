@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
 	"github.com/stretchr/testify/assert"
@@ -18,13 +19,15 @@ import (
 // TestCloudTrailDeliveryTerraform creates a trail through aws_cloudtrail with
 // an Amazon SNS topic and a CloudWatch Logs log group, under the bucket, topic
 // and role policies the CloudTrail User Guide gives, then reads a delivery's
-// notification off the topic's queue and its event out of the log group.
+// notification off the topic's queue and its event out of the log group, where
+// no event of a global service arrives.
 func TestCloudTrailDeliveryTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	creds := credentials.NewStaticCredentialsProvider("test", "test", "")
 	ct := cloudtrail.New(cloudtrail.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client, Credentials: creds})
 	queues := sqs.New(sqs.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client, Credentials: creds})
 	logs := cloudwatchlogs.New(cloudwatchlogs.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client, Credentials: creds})
+	identities := iam.New(iam.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client, Credentials: creds})
 	ctx := context.Background()
 
 	env.Terraform(t, "init")
@@ -35,7 +38,9 @@ func TestCloudTrailDeliveryTerraform(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Terraform(t, "output", "-json"), &outputs))
 	assert.Equal(t, "arn:aws:sns:us-east-1:123456789012:tf-cloudtrail-deliveries", outputs["sns_topic_name"].Value)
 
-	_, err := ct.GetTrail(ctx, &cloudtrail.GetTrailInput{Name: aws.String(outputs["trail_arn"].Value)})
+	_, err := identities.ListRoles(ctx, &iam.ListRolesInput{})
+	require.NoError(t, err)
+	_, err = ct.GetTrail(ctx, &cloudtrail.GetTrailInput{Name: aws.String(outputs["trail_arn"].Value)})
 	require.NoError(t, err)
 
 	received, err := queues.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: aws.String(outputs["queue_url"].Value), WaitTimeSeconds: 20})
@@ -54,15 +59,18 @@ func TestCloudTrailDeliveryTerraform(t *testing.T) {
 		StartFromHead: aws.Bool(true),
 	})
 	require.NoError(t, err)
-	found := false
+	found, global := false, false
 	for _, event := range events.Events {
 		var record struct {
-			EventName string `json:"eventName"`
+			EventName   string `json:"eventName"`
+			EventSource string `json:"eventSource"`
 		}
 		require.NoError(t, json.Unmarshal([]byte(aws.ToString(event.Message)), &record))
 		found = found || record.EventName == "GetTrail"
+		global = global || record.EventSource == "iam.amazonaws.com"
 	}
 	assert.True(t, found, "the trail's log group holds the GetTrail event")
+	assert.False(t, global, "include_global_service_events = false keeps AWS Identity and Access Management events out")
 
 	// -detailed-exitcode exits 2 on a diff: the trail reads back as written.
 	env.Terraform(t, "plan", "-detailed-exitcode")

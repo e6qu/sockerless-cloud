@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS CloudTrail delivers global service events by the trail's scope
+
+A trail had logged every event the simulator recorded whatever its
+`IncludeGlobalServiceEvents`. cloudtrail-concepts records the events of AWS
+Identity and Access Management and Amazon CloudFront in us-east-1 and delivers
+them only to a trail that includes global service events and is multi-Region
+or homed there, and cloudtrail-update-trail requires a multi-Region trail to
+include them; the simulator now filters each delivery that way, writes the
+event's `awsRegion` as us-east-1 in log files and CloudTrail Lake, and refuses
+a multi-Region trail that excludes them. AWS STS events stay regional: one
+endpoint answers every caller, so the global endpoint cannot be told apart.
+
 ## Contributor Insights orders ingestion against rule state by sequence
 
 A Contributor Insights rule counts the events ingested while it was
