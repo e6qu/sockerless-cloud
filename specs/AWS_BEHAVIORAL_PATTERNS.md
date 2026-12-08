@@ -52,5 +52,6 @@ Allowed classifications:
 | `ecs-stopped-task-sweeper` | background-evaluator | `simulator-aws/ecs.go` | `simulator-aws/sdk-tests/ecs_task_retention_test.go` |
 | `elasticache-replication` | listener | `simulator-aws/elasticache_replication.go` | `simulator-aws/sdk-tests/elasticache_serverless_migration_test.go` |
 | `rds-aurora` | listener | `simulator-aws/rds_aurora.go` | `simulator-aws/sdk-tests/rds_aurora_test.go` |
+| `s3-replication-metrics` | background-evaluator | `simulator-aws/s3_replication_metrics.go` | `simulator-aws/sdk-tests/s3_replication_test.go` |
 | `store-sweep` | background-evaluator | `simulator-aws/store_sweep.go` | `simulator-aws/sdk-tests/ecs_task_role_credentials_test.go` |
 | `behavioral-audit-misc` | audit | `simulator-aws` | `simulator-aws/sdk-tests/behavioral_audit_test.go` |

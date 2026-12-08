@@ -340,6 +340,7 @@ func registerS3(srv *sim.Server) {
 	s3AbacStatus = sim.MakeStore[string](srv.DB(), "s3_abac_status")
 	s3OpenBodies(srv)
 	registerS3Lifecycle(srv)
+	startS3ReplicationMetricsPublisher(srv)
 
 	mux := srv
 

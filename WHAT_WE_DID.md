@@ -5,6 +5,28 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 publishes S3 Replication metrics
+
+A rule's `Metrics` block had only gated the failure event. Every replication
+operation (a new version, a delete marker, or a tag, ACL or Object Lock
+change) now runs through one tracker that holds the
+rule's backlog: the operation joins it when its worker starts and leaves it
+when the write lands or fails. Each change of the backlog publishes
+`OperationsPendingReplication`, `BytesPendingReplication` and
+`ReplicationLatency` in `AWS/S3` under `SourceBucket`, `DestinationBucket` and
+`RuleId`, and a minute's ticker publishes them again for rules that replicated
+nothing, as the metrics page says S3 does. Publishing on each change, rather
+than sampling once a minute, keeps a sub-second operation visible in the
+minute's Maximum, so a test reads the metric as soon as the version leaves
+PENDING. `OperationsFailedReplication` takes one sample per operation, 1 for a
+failure and 0 otherwise, which makes the page's Sum, Average and SampleCount
+mean what it says; S3 Batch Replication publishes only that metric. The
+tracker never holds its lock while it stores a datum.
+
+A tmpfs volume was weighed for AWS Lambda's sized /tmp and rejected: the
+kernel charges tmpfs pages to the memory cgroup of the writer, so a function's
+/tmp would come out of its memory size.
+
 ## Amazon S3 syncs metadata changes between sources and replicas
 
 A replication rule's `ReplicaModifications` had been dropped, and only ACL

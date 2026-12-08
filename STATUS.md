@@ -298,7 +298,10 @@ Shared mechanisms, one package each:
   REPLICA, bringing later tag, ACL, annotation and Object Lock changes to the
   replicas and, under replica modification sync on both rules, a replica's
   changes back to its source, and a rule with S3 Replication metrics on publishes
-  `s3:Replication:OperationFailedReplication` with the failure reason. Event
+  `s3:Replication:OperationFailedReplication` with the failure reason and
+  `ReplicationLatency`, `BytesPendingReplication`,
+  `OperationsPendingReplication` and `OperationsFailedReplication` to Amazon
+  CloudWatch. Event
   notifications honour each configuration's prefix and suffix filter, name it
   in `configurationId` (Amazon S3 assigns an Id to one that names none), and
   fire for PutObject, CopyObject, CompleteMultipartUpload, deletes, tagging,

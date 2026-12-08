@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
+	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
@@ -475,4 +477,74 @@ func TestS3_ReplicaModificationSync(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, s3types.ReplicaModificationsStatusEnabled,
 		stored.ReplicationConfiguration.Rules[0].SourceSelectionCriteria.ReplicaModifications.Status)
+}
+
+// s3ReplicationMetric reads one S3 Replication metric of a rule over
+// [from, to): the largest Maximum, and the summed Sum and SampleCount, of its
+// one-minute datapoints.
+func s3ReplicationMetric(t *testing.T, name, source, dest, rule string, from, to time.Time) (maximum, sum, samples float64) {
+	t.Helper()
+	out, err := cloudwatchClient().GetMetricStatistics(ctx, &cloudwatch.GetMetricStatisticsInput{
+		Namespace: aws.String("AWS/S3"), MetricName: aws.String(name),
+		Dimensions: []cwtypes.Dimension{
+			{Name: aws.String("SourceBucket"), Value: aws.String(source)},
+			{Name: aws.String("DestinationBucket"), Value: aws.String(dest)},
+			{Name: aws.String("RuleId"), Value: aws.String(rule)},
+		},
+		StartTime: aws.Time(from), EndTime: aws.Time(to), Period: aws.Int32(60),
+		Statistics: []cwtypes.Statistic{cwtypes.StatisticMaximum, cwtypes.StatisticSum, cwtypes.StatisticSampleCount},
+	})
+	require.NoError(t, err)
+	require.NotEmpty(t, out.Datapoints, "S3 publishes %s for rule %s", name, rule)
+	for _, point := range out.Datapoints {
+		maximum = max(maximum, aws.ToFloat64(point.Maximum))
+		sum += aws.ToFloat64(point.Sum)
+		samples += aws.ToFloat64(point.SampleCount)
+	}
+	return maximum, sum, samples
+}
+
+// TestS3_ReplicationMetrics: rules with S3 Replication metrics on publish, in
+// AWS/S3 under SourceBucket, DestinationBucket and RuleId, the operations and
+// bytes pending while a version replicates, the replication latency, and one
+// OperationsFailedReplication sample per operation, 1 for the destination
+// that refused the version and 0 for the one that took it.
+func TestS3_ReplicationMetrics(t *testing.T) {
+	t.Parallel()
+	c := s3Client()
+	from := time.Now().UTC().Truncate(time.Minute)
+	source := s3VersionedBucket(t, c, "repl-metrics-source", s3types.BucketVersioningStatusEnabled)
+	dest := s3VersionedBucket(t, c, "repl-metrics-dest", s3types.BucketVersioningStatusEnabled)
+	unversioned := s3VersionedBucket(t, c, "repl-metrics-suspended", s3types.BucketVersioningStatusEnabled)
+	took := s3PrefixRule("", dest, 2, s3types.DeleteMarkerReplicationStatusDisabled)
+	refused := s3PrefixRule("", unversioned, 1, s3types.DeleteMarkerReplicationStatusDisabled)
+	for _, rule := range []*s3types.ReplicationRule{&took, &refused} {
+		rule.Destination.Metrics = &s3types.Metrics{Status: s3types.MetricsStatusEnabled,
+			EventThreshold: &s3types.ReplicationTimeValue{Minutes: aws.Int32(15)}}
+	}
+	_, err := c.PutBucketReplication(ctx, &s3.PutBucketReplicationInput{
+		Bucket: aws.String(source),
+		ReplicationConfiguration: &s3types.ReplicationConfiguration{
+			Role: aws.String(s3ReplicationRole(t, s3ReplicationActions...)), Rules: []s3types.ReplicationRule{took, refused},
+		},
+	})
+	require.NoError(t, err)
+	s3SetVersioning(t, c, unversioned, s3types.BucketVersioningStatusSuspended)
+	put, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(source), Key: aws.String("object.txt"), Body: strings.NewReader("12345")})
+	require.NoError(t, err)
+	require.Equal(t, s3types.ReplicationStatusFailed, awaitS3ReplicationStatus(t, c, source, "object.txt", aws.ToString(put.VersionId)))
+	to := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
+
+	pending, _, _ := s3ReplicationMetric(t, "OperationsPendingReplication", source, dest, aws.ToString(took.ID), from, to)
+	assert.Equal(t, 1.0, pending, "the version was pending while it replicated")
+	bytes, _, _ := s3ReplicationMetric(t, "BytesPendingReplication", source, dest, aws.ToString(took.ID), from, to)
+	assert.Equal(t, 5.0, bytes)
+	latency, _, _ := s3ReplicationMetric(t, "ReplicationLatency", source, dest, aws.ToString(took.ID), from, to)
+	assert.GreaterOrEqual(t, latency, 0.0)
+	_, failed, operations := s3ReplicationMetric(t, "OperationsFailedReplication", source, dest, aws.ToString(took.ID), from, to)
+	assert.Equal(t, 0.0, failed)
+	assert.Equal(t, 1.0, operations)
+	_, failed, operations = s3ReplicationMetric(t, "OperationsFailedReplication", source, unversioned, aws.ToString(refused.ID), from, to)
+	assert.Equal(t, 1.0, failed, "the destination whose versioning was suspended refused the version")
+	assert.Equal(t, 1.0, operations)
 }

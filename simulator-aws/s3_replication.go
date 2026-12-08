@@ -314,7 +314,11 @@ func s3ReplicateToDestinations(ctx context.Context, bucket, key string, version 
 	var errs, annotationErrs []error
 	for _, rule := range config.rulesFor(key, version.Tags, false) {
 		if s3ReplicationEligible(version.Object, rule) {
-			objectErr, annotationsErr := s3ReplicateTo(ctx, config.Role, bucket, key, version, rule)
+			var annotationsErr error
+			objectErr := s3TrackReplication(bucket, rule, version.Object.Size, version.Object.LastModified, func() (err error) {
+				err, annotationsErr = s3ReplicateTo(ctx, config.Role, bucket, key, version, rule)
+				return err
+			})
 			errs, annotationErrs = append(errs, objectErr), append(annotationErrs, annotationsErr)
 			if objectErr != nil && ctx.Err() == nil {
 				s3NotifyReplicationFailure(bucket, key, version.Object, rule, objectErr)
@@ -633,8 +637,9 @@ func s3ScheduleReplicaSync(bucket, key string, version S3Object, what string, sy
 	if version.ReplicationStatus != s3ReplicationCompleted && version.ReplicationStatus != s3ReplicationReplica {
 		return
 	}
+	changed := time.Now()
 	var workerCtx context.Context
-	run, ok := bg.Handoff(func() { s3SyncReplicas(workerCtx, bucket, key, version.VersionID, what, sync) })
+	run, ok := bg.Handoff(func() { s3SyncReplicas(workerCtx, bucket, key, version.VersionID, what, changed, sync) })
 	if !ok {
 		return
 	}
@@ -644,7 +649,7 @@ func s3ScheduleReplicaSync(bucket, key string, version S3Object, what string, sy
 	})
 }
 
-func s3SyncReplicas(ctx context.Context, bucket, key, versionID, what string, sync func(req *http.Request, destBucket string) error) {
+func s3SyncReplicas(ctx context.Context, bucket, key, versionID, what string, changed time.Time, sync func(req *http.Request, destBucket string) error) {
 	config, ok := s3ReplicationConfigOf(bucket)
 	if !ok {
 		return
@@ -659,14 +664,17 @@ func s3SyncReplicas(ctx context.Context, bucket, key, versionID, what string, sy
 			continue
 		}
 		destBucket := rule.destinationBucket()
-		err := s3ReplicationFail("DstVersionNotFound", "the destination bucket %s holds no version %s of %s",
-			destBucket, s3VersionLabel(versionID), key)
-		if _, replicated := s3LookupVersion(s3ObjectKey(destBucket, key), versionID); replicated {
-			var req *http.Request
-			if req, err = s3ReplicationRequest(ctx, config.Role, bucket, key, versionID); err == nil {
-				err = sync(req, destBucket)
+		err := s3TrackReplication(bucket, rule, 0, changed, func() error {
+			if _, replicated := s3LookupVersion(s3ObjectKey(destBucket, key), versionID); !replicated {
+				return s3ReplicationFail("DstVersionNotFound", "the destination bucket %s holds no version %s of %s",
+					destBucket, s3VersionLabel(versionID), key)
 			}
-		}
+			req, err := s3ReplicationRequest(ctx, config.Role, bucket, key, versionID)
+			if err != nil {
+				return s3ReplicationFail("AssumeRoleNotPermitted", "%v", err)
+			}
+			return sync(req, destBucket)
+		})
 		if err != nil {
 			log.Printf("s3: replicate the %s of %s/%s version %s: %v", what, bucket, key, s3VersionLabel(versionID), err)
 		}
@@ -728,7 +736,9 @@ func s3ReplicateDeleteMarker(ctx context.Context, bucket, key, versionID string)
 		return
 	}
 	for _, rule := range config.rulesFor(key, nil, true) {
-		if err := s3ReplicateDeleteMarkerTo(ctx, config.Role, bucket, key, marker.Object, rule); err != nil {
+		if err := s3TrackReplication(bucket, rule, 0, marker.Object.LastModified, func() error {
+			return s3ReplicateDeleteMarkerTo(ctx, config.Role, bucket, key, marker.Object, rule)
+		}); err != nil {
 			log.Printf("s3: replicate the delete marker %s of %s/%s: %v", s3VersionLabel(versionID), bucket, key, err)
 		}
 	}
@@ -816,7 +826,9 @@ func s3BatchReplicateObject(ctx context.Context, job S3BatchJob, task S3BatchTas
 		}
 		var errs []error
 		for _, rule := range rules {
-			errs = append(errs, s3ReplicateDeleteMarkerTo(ctx, config.Role, task.Bucket, task.Key, version.Object, rule))
+			err := s3ReplicateDeleteMarkerTo(ctx, config.Role, task.Bucket, task.Key, version.Object, rule)
+			s3CountReplicationOutcome(task.Bucket, rule, err)
+			errs = append(errs, err)
 		}
 		if ctx.Err() != nil {
 			return s3BatchTaskOutcome{}, true
@@ -839,6 +851,7 @@ func s3BatchReplicateObject(ctx context.Context, job S3BatchJob, task S3BatchTas
 	var errs, annotationErrs []error
 	for _, rule := range rules {
 		objectErr, annotationErr := s3ReplicateTo(ctx, config.Role, task.Bucket, task.Key, version, rule)
+		s3CountReplicationOutcome(task.Bucket, rule, objectErr)
 		errs, annotationErrs = append(errs, objectErr), append(annotationErrs, annotationErr)
 	}
 	if ctx.Err() != nil {
