@@ -422,7 +422,7 @@ func TestGlue_JobCRUD_SDK(t *testing.T) {
 	create, err := c.CreateJob(ctx, &glue.CreateJobInput{
 		Name:            aws.String("glue-sdk-job"),
 		Description:     aws.String("sdk test job"),
-		Role:            aws.String(serviceRole(t, "glue.amazonaws.com")),
+		Role:            aws.String(createServiceRole(t, uniquename.New("glue"), "glue.amazonaws.com", "s3:GetObject")),
 		GlueVersion:     aws.String("4.0"),
 		WorkerType:      gluetypes.WorkerTypeG1x,
 		NumberOfWorkers: aws.Int32(int32(workers)),
@@ -1455,4 +1455,35 @@ func TestGlue_SchemaVersions_SDK(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, list.Schemas, 1)
 	assert.Equal(t, int64(1), aws.ToInt64(list.Schemas[0].VersionNumber))
+}
+
+// TestGlue_JobRunReadsItsScriptAsItsRole starts a job whose role grants no
+// Amazon S3 access: AWS Glue reads the script as the job's role, so the run
+// fails, while StartJobRun itself succeeds.
+func TestGlue_JobRunReadsItsScriptAsItsRole(t *testing.T) {
+	t.Parallel()
+	c := glueClient()
+	s3c := s3Client()
+	name := uniquename.New("glue-script-denied")
+	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(name)})
+	require.NoError(t, err)
+	_, err = s3c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(name), Key: aws.String("script.py"), Body: bytes.NewReader([]byte("print('unread')\n"))})
+	require.NoError(t, err)
+	_, err = c.CreateJob(ctx, &glue.CreateJobInput{
+		Name: aws.String(name), Role: aws.String(serviceRole(t, "glue.amazonaws.com")),
+		Command: &gluetypes.JobCommand{Name: aws.String("pythonshell"), ScriptLocation: aws.String("s3://" + name + "/script.py")},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteJob(ctx, &glue.DeleteJobInput{JobName: aws.String(name)}) })
+
+	run, err := c.StartJobRun(ctx, &glue.StartJobRunInput{JobName: aws.String(name)})
+	require.NoError(t, err)
+	var state *glue.GetJobRunOutput
+	require.Eventually(t, func() bool {
+		state, err = c.GetJobRun(ctx, &glue.GetJobRunInput{JobName: aws.String(name), RunId: run.JobRunId})
+		require.NoError(t, err)
+		return state.JobRun.JobRunState == gluetypes.JobRunStateFailed || state.JobRun.JobRunState == gluetypes.JobRunStateSucceeded
+	}, glueJobRunCompletionBudget, 100*time.Millisecond)
+	assert.Equal(t, gluetypes.JobRunStateFailed, state.JobRun.JobRunState)
+	assert.Contains(t, aws.ToString(state.JobRun.ErrorMessage), "s3://"+name+"/script.py: AccessDenied")
 }

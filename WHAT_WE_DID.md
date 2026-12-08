@@ -21,6 +21,13 @@ with the version it read. UpdateFunctionCode copies unless the call names
 REFERENCE again. A function or version an earlier simulator stored by its
 coordinates takes its copy once at startup.
 
+AWS Glue had read a job's script straight from the store when StartJobRun
+was called, refusing the call when it was missing. The run now reads it
+through GetObject as the job's role, which glue-create-an-iam-role says must
+grant access to the job's scripts, so a role without that access, a bucket
+policy or a key that refuses it fails the run with its `ErrorMessage` while
+StartJobRun returns the run's ID.
+
 ## Amazon ElastiCache and CloudWatch Logs scheduled queries write through PutObject
 
 Amazon ElastiCache had written exported snapshots straight into the bucket's

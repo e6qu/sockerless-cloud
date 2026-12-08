@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,7 +154,7 @@ func handleGlueStartJobRun(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Job not found: "+req.JobName)
 		return
 	}
-	script, err := gluePythonScript(job)
+	script, err := gluePythonScriptLocation(job)
 	if err != nil {
 		glueWriteError(w, "InvalidInputException", err.Error())
 		return
@@ -177,30 +178,46 @@ func handleGlueStartJobRun(w http.ResponseWriter, r *http.Request) {
 	glueWriteJSON(w, http.StatusOK, map[string]any{"JobRunId": runID})
 }
 
-func gluePythonScript(job GlueJob) ([]byte, error) {
+func gluePythonScriptLocation(job GlueJob) (string, error) {
 	commandName := glueString(job.Command["Name"])
 	if commandName == "" {
 		commandName = glueString(job.Command["name"])
 	}
 	if commandName != "pythonshell" {
-		return nil, fmt.Errorf("only pythonshell jobs execute in the simulator")
+		return "", fmt.Errorf("only pythonshell jobs execute in the simulator")
 	}
 	location := glueString(job.Command["ScriptLocation"])
 	if location == "" {
 		location = glueString(job.Command["scriptLocation"])
 	}
 	if location == "" {
-		return nil, fmt.Errorf("Command.ScriptLocation is required")
+		return "", fmt.Errorf("Command.ScriptLocation is required")
 	}
-	bucket, key, ok := glueS3Location(location)
-	if !ok {
-		return nil, fmt.Errorf("Command.ScriptLocation must be an s3:// URL")
+	if _, _, ok := glueS3Location(location); !ok {
+		return "", fmt.Errorf("Command.ScriptLocation must be an s3:// URL")
 	}
-	obj, ok := s3Objects.Get(s3ObjectKey(bucket, key))
-	if !ok {
-		return nil, fmt.Errorf("script object not found: %s", location)
+	return location, nil
+}
+
+// glueReadScript reads a job's script through GetObject as the job's role,
+// which create-an-iam-role says must grant AWS Glue access to the scripts
+// it runs.
+func glueReadScript(jobName string, job GlueJob, location string) ([]byte, error) {
+	bucket, key, _ := glueS3Location(location)
+	status, _, body, err := awsCall(context.Background(),
+		awsActor{Service: "glue.amazonaws.com", Source: glueGlueArn("job/" + jobName), Role: job.Role}, "s3",
+		http.MethodGet, "/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), nil, nil)
+	if err != nil && status == 0 {
+		return nil, err
 	}
-	return s3ObjectData(obj)
+	if err != nil || status >= http.StatusBadRequest {
+		code, message := awsXMLError(body)
+		if code == "" && err != nil {
+			code, message = "AccessDenied", err.Error()
+		}
+		return nil, fmt.Errorf("unable to read the script %s: %s: %s", location, code, message)
+	}
+	return body, nil
 }
 
 // Glue runs Python 3 shell jobs on Python 3.9. Python 2 shell jobs ran only on
@@ -220,7 +237,12 @@ func gluePythonShellImage(job GlueJob) (string, error) {
 	}
 }
 
-func glueRunPythonJob(jobName, runID string, job GlueJob, script []byte, args map[string]string) {
+func glueRunPythonJob(jobName, runID string, job GlueJob, location string, args map[string]string) {
+	script, err := glueReadScript(jobName, job, location)
+	if err != nil {
+		glueCompleteRun(jobName, runID, "FAILED", 0, err.Error())
+		return
+	}
 	image, err := gluePythonShellImage(job)
 	if err != nil {
 		glueCompleteRun(jobName, runID, "FAILED", 0, err.Error())
