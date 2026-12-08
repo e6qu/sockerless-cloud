@@ -234,6 +234,13 @@ func handleS3PutObjectAnnotation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// s3-annotations-overview: an object encrypted with SSE-C takes no
+	// annotation.
+	if version.Object.SSECustomer.Algorithm != "" {
+		S3ErrorXML(w, "InvalidRequest", "Annotations are not supported for objects encrypted with SSE-C.",
+			key, sim.RequestID(r.Context()), http.StatusBadRequest)
+		return
+	}
 	defer r.Body.Close()
 	body, err := s3UploadBody(r)
 	if s3UploadBodyRefused(w, r, key, err) {

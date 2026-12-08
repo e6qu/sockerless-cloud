@@ -557,6 +557,10 @@ func handleS3UpdateObjectEncryption(w http.ResponseWriter, r *http.Request) {
 		invalid("Requests that modify an object encryption configuration require a valid new encryption type. Valid values are SSEKMS. Modify the request to specify SSE-KMS for the updated encryption type, and then try again.")
 		return
 	}
+	if version.Object.SSECustomer.Algorithm != "" {
+		invalid("The UpdateObjectEncryption operation doesn't support source objects with the encryption type DSSE-KMS or SSE-C. Only source objects encrypted with SSE-S3 or SSE-KMS are supported.")
+		return
+	}
 	switch version.Object.SSEAlgorithm {
 	case s3SSES3Algorithm, s3SSEKMSAlgorithm:
 	case "":

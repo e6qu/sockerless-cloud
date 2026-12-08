@@ -84,6 +84,8 @@ type S3Object struct {
 	SSEContext          map[string]string `json:",omitempty"`
 	// SSEDataKey is the object's data key as AWS KMS wrapped it.
 	SSEDataKey []byte `json:",omitempty"`
+	// SSECustomer is the SSE-C key the object was written with, as S3 keeps it.
+	SSECustomer s3CustomerKey `json:",omitzero"`
 	// StorageClass is the class the object was written in; a row without one was written STANDARD.
 	StorageClass string `json:",omitempty"`
 	// VersionID is the version id S3 assigned the object, empty for the null

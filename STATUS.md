@@ -261,7 +261,9 @@ Shared mechanisms, one package each:
   request, the bucket's default encryption or SSE-S3 says, and wraps SSE-KMS
   data keys through AWS KMS as the caller, and every read Amazon S3 serves,
   UploadPartCopy and SelectObjectContent among them, decrypts them as the
-  caller; AWS Lambda reads a deployment package from Amazon S3 once, through
+  caller. Once a bucket unblocks SSE-C, a write under a customer-provided key
+  keeps only a salted HMAC of it, and reads, copies and multipart parts open
+  the object only with that key; AWS Lambda reads a deployment package from Amazon S3 once, through
   GetObject, keeping its own copy in COPY mode and the resolved object
   version in REFERENCE mode, and GetAccountSettings counts each function
   version's and layer version's copy against the 300 GB of Lambda-managed

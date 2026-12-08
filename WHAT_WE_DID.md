@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 serves SSE-C
+
+Once a bucket's encryption rule sets BlockedEncryptionTypes to NONE, PutObject,
+CopyObject and CreateMultipartUpload take a customer-provided key in the three
+`x-amz-server-side-encryption-customer-*` headers: Amazon S3 checks the key's
+MD5, keeps a randomly salted HMAC of the key and never the key, and echoes
+the algorithm and key MD5 on the write and every read. GetObject, HeadObject,
+GetObjectAttributes and SelectObjectContent open an SSE-C object only with
+the key it was written with; CopyObject and UploadPartCopy read an SSE-C
+source with the `x-amz-copy-source-server-side-encryption-customer-*` headers;
+each UploadPart and UploadPartCopy presents the key the upload was initiated
+with; replication copies the HMAC to the replica; UpdateObjectEncryption and
+annotations refuse an SSE-C object. A service read without the key fails as
+any client's would, since no AWS managed service holds a customer's key.
+
 ## S3 Control serves account-level Block Public Access
 
 S3 Control's PutPublicAccessBlock, GetPublicAccessBlock and

@@ -315,6 +315,10 @@ func handleS3GetObjectAttributes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	obj := version.Object
+	if refusal := s3OpenCustomerKey(r, obj.SSECustomer, s3SSECustomerPrefix); refusal != nil {
+		refusal.write(w, r, sim.PathParam(r, "key"))
+		return
+	}
 	s3SetVersionHeader(w, sim.PathParam(r, "bucket"), obj.VersionID)
 	// aws-sdk-go-v2 repeats the x-amz-object-attributes header per value while the
 	// CLI comma-joins them; split every value on commas.
@@ -489,6 +493,14 @@ func handleS3UploadPartCopy(w http.ResponseWriter, r *http.Request) {
 	}
 	// The copy reads the source as the caller and writes into the upload as
 	// UploadPart does, so each SSE-KMS data key needs the caller's kms:Decrypt.
+	if refusal := s3OpenCustomerKey(r, src.SSECustomer, s3CopySourceSSECustomerPrefix); refusal != nil {
+		refusal.write(w, r, srcKey)
+		return
+	}
+	if refusal := s3MatchUploadCustomerKey(r, mp.SSE.Customer); refusal != nil {
+		refusal.write(w, r, mp.Key)
+		return
+	}
 	if refusal := s3OpenDataKey(r, s3ObjectSSE(src)); refusal != nil {
 		refusal.write(w, r, srcKey)
 		return
@@ -718,6 +730,10 @@ func handleS3SelectObjectContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if refusal := s3OpenCustomerKey(r, obj.SSECustomer, s3SSECustomerPrefix); refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
 	if refusal := s3OpenDataKey(r, s3ObjectSSE(obj)); refusal != nil {
 		refusal.write(w, r, key)
 		return

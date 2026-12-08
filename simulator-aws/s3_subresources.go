@@ -326,6 +326,10 @@ func handleS3UploadPart(w http.ResponseWriter, r *http.Request) {
 	// An upload to an SSE-KMS object decrypts the upload's data key, so a part
 	// needs kms:Decrypt as well as the kms:GenerateDataKey
 	// CreateMultipartUpload needed.
+	if refusal := s3MatchUploadCustomerKey(r, mp.SSE.Customer); refusal != nil {
+		refusal.write(w, r, mp.Key)
+		return
+	}
 	if refusal := s3OpenDataKey(r, mp.SSE); refusal != nil {
 		refusal.write(w, r, mp.Key)
 		return
@@ -917,6 +921,10 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if refusal := s3OpenCustomerKey(r, src.SSECustomer, s3CopySourceSSECustomerPrefix); refusal != nil {
+		refusal.write(w, r, srcKey)
+		return
+	}
 	if refusal := s3OpenDataKey(r, s3ObjectSSE(src)); refusal != nil {
 		refusal.write(w, r, srcKey)
 		return

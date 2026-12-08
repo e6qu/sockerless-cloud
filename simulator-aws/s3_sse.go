@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/hmac"
+	"crypto/md5"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
@@ -18,14 +22,18 @@ import (
 // (s3-using-kms-encryption.md.gz).
 
 const (
-	s3SSEHeader           = "x-amz-server-side-encryption"
-	s3SSEKMSKeyHeader     = "x-amz-server-side-encryption-aws-kms-key-id"
-	s3SSEContextHeader    = "x-amz-server-side-encryption-context"
-	s3SSEBucketKeyHeader  = "x-amz-server-side-encryption-bucket-key-enabled"
-	s3SSECustomerAlgo     = "x-amz-server-side-encryption-customer-algorithm"
-	s3SSES3Algorithm      = "AES256"
-	s3SSEKMSAlgorithm     = "aws:kms"
-	s3SSEDSSEKMSAlgorithm = "aws:kms:dsse"
+	s3SSEHeader          = "x-amz-server-side-encryption"
+	s3SSEKMSKeyHeader    = "x-amz-server-side-encryption-aws-kms-key-id"
+	s3SSEContextHeader   = "x-amz-server-side-encryption-context"
+	s3SSEBucketKeyHeader = "x-amz-server-side-encryption-bucket-key-enabled"
+	s3SSECustomerAlgo    = "x-amz-server-side-encryption-customer-algorithm"
+	// s3SSECustomerPrefix and s3CopySourceSSECustomerPrefix name the three
+	// SSE-C headers of a request's own object and of a copy's source.
+	s3SSECustomerPrefix           = "x-amz-server-side-encryption-customer-"
+	s3CopySourceSSECustomerPrefix = "x-amz-copy-source-server-side-encryption-customer-"
+	s3SSES3Algorithm              = "AES256"
+	s3SSEKMSAlgorithm             = "aws:kms"
+	s3SSEDSSEKMSAlgorithm         = "aws:kms:dsse"
 )
 
 // s3SSE is the encryption a write gives an object.
@@ -38,6 +46,109 @@ type s3SSE struct {
 	Context        map[string]string
 	RequestContext string
 	DataKey        []byte
+	Customer       s3CustomerKey
+}
+
+// s3CustomerKey is an SSE-C key as S3 keeps it: never the key itself but a
+// randomly salted HMAC of it, which every later request's key is checked
+// against, and the key's MD5, which responses echo (s3-specifying-sse-c).
+type s3CustomerKey struct {
+	Algorithm string `json:",omitempty"`
+	KeyMD5    string `json:",omitempty"`
+	Salt      []byte `json:",omitempty"`
+	HMAC      []byte `json:",omitempty"`
+}
+
+func s3SealCustomerKey(key []byte, keyMD5 string) s3CustomerKey {
+	salt := make([]byte, 16)
+	_, _ = rand.Read(salt)
+	return s3CustomerKey{Algorithm: s3SSES3Algorithm, KeyMD5: keyMD5, Salt: salt, HMAC: s3CustomerKeyHMAC(salt, key)}
+}
+
+func s3CustomerKeyHMAC(salt, key []byte) []byte {
+	mac := hmac.New(sha256.New, salt)
+	mac.Write(key)
+	return mac.Sum(nil)
+}
+
+func (k s3CustomerKey) matches(key []byte) bool {
+	return hmac.Equal(s3CustomerKeyHMAC(k.Salt, key), k.HMAC)
+}
+
+// s3PresentedCustomerKey reads the three SSE-C headers under prefix and
+// returns the key they carry, nil when the request sends none of them.
+func s3PresentedCustomerKey(h http.Header, prefix string) ([]byte, string, *s3SSERefusal) {
+	algorithm, encoded, keyMD5 := h.Get(prefix+"algorithm"), h.Get(prefix+"key"), h.Get(prefix+"key-MD5")
+	if algorithm == "" && encoded == "" && keyMD5 == "" {
+		return nil, "", nil
+	}
+	invalid := func(message string) ([]byte, string, *s3SSERefusal) {
+		return nil, "", &s3SSERefusal{http.StatusBadRequest, "InvalidArgument", message}
+	}
+	if algorithm == "" {
+		return invalid("Requests specifying Server Side Encryption with Customer provided keys must provide a valid encryption algorithm.")
+	}
+	if algorithm != s3SSES3Algorithm {
+		return nil, "", &s3SSERefusal{http.StatusBadRequest, "InvalidEncryptionAlgorithmError",
+			"The encryption request you specified is not valid. The valid value is AES256."}
+	}
+	if encoded == "" {
+		return invalid("Requests specifying Server Side Encryption with Customer provided keys must provide an appropriate secret key.")
+	}
+	key, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(key) != 32 {
+		return invalid("The secret key was invalid for the specified algorithm.")
+	}
+	if keyMD5 == "" {
+		return invalid("Requests specifying Server Side Encryption with Customer provided keys must provide the client calculated MD5 of the secret key.")
+	}
+	if sum := md5.Sum(key); base64.StdEncoding.EncodeToString(sum[:]) != keyMD5 {
+		return invalid("The calculated MD5 hash of the key did not match the hash that was provided.")
+	}
+	return key, keyMD5, nil
+}
+
+// s3OpenCustomerKey checks the SSE-C key a read presents under prefix against
+// the object's: an SSE-C object opens only to the key it was written with, and
+// any other object refuses one.
+func s3OpenCustomerKey(r *http.Request, stored s3CustomerKey, prefix string) *s3SSERefusal {
+	key, _, refusal := s3PresentedCustomerKey(r.Header, prefix)
+	switch {
+	case refusal != nil:
+		return refusal
+	case stored.Algorithm == "" && key == nil:
+		return nil
+	case stored.Algorithm == "":
+		return &s3SSERefusal{http.StatusBadRequest, "InvalidRequest", "The encryption parameters are not applicable to this object."}
+	case key == nil:
+		return &s3SSERefusal{http.StatusBadRequest, "InvalidRequest",
+			"The object was stored using a form of Server Side Encryption. The correct parameters must be provided to retrieve the object."}
+	case !stored.matches(key):
+		return &s3SSERefusal{http.StatusForbidden, "AccessDenied", "Access Denied"}
+	}
+	return nil
+}
+
+// s3MatchUploadCustomerKey holds a part of a multipart upload to the SSE-C key
+// the upload was initiated with: each part must present it again.
+func s3MatchUploadCustomerKey(r *http.Request, upload s3CustomerKey) *s3SSERefusal {
+	key, _, refusal := s3PresentedCustomerKey(r.Header, s3SSECustomerPrefix)
+	switch {
+	case refusal != nil:
+		return refusal
+	case upload.Algorithm == "" && key == nil:
+		return nil
+	case upload.Algorithm == "":
+		return &s3SSERefusal{http.StatusBadRequest, "InvalidRequest",
+			"The multipart upload initiate did not request encryption. Subsequent part requests must not include encryption parameters."}
+	case key == nil:
+		return &s3SSERefusal{http.StatusBadRequest, "InvalidRequest",
+			"The multipart upload initiate requested encryption. Subsequent part requests must include the appropriate encryption parameters."}
+	case !upload.matches(key):
+		return &s3SSERefusal{http.StatusBadRequest, "InvalidRequest",
+			"The provided encryption parameters did not match the ones used originally."}
+	}
+	return nil
 }
 
 func (e s3SSE) kms() bool {
@@ -47,11 +158,12 @@ func (e s3SSE) kms() bool {
 func (e s3SSE) apply(obj *S3Object) {
 	obj.SSEAlgorithm, obj.SSEKMSKeyID = e.Algorithm, e.KMSKeyID
 	obj.SSEBucketKeyEnabled, obj.SSEContext, obj.SSEDataKey = e.BucketKeyEnabled, e.Context, e.DataKey
+	obj.SSECustomer = e.Customer
 }
 
 func s3ObjectSSE(obj S3Object) s3SSE {
 	return s3SSE{Algorithm: obj.SSEAlgorithm, KMSKeyID: obj.SSEKMSKeyID, BucketKeyEnabled: obj.SSEBucketKeyEnabled,
-		Context: obj.SSEContext, DataKey: obj.SSEDataKey}
+		Context: obj.SSEContext, DataKey: obj.SSEDataKey, Customer: obj.SSECustomer}
 }
 
 // s3SSERefusal is the S3 error a write's or read's encryption ends in.
@@ -110,13 +222,20 @@ func s3BucketDefaultEncryption(bucket string) (algorithm, kmsKeyID string, bucke
 func s3RequestedEncryption(r *http.Request, bucket, key string) (s3SSE, *s3SSERefusal) {
 	h := r.Header
 	defaultAlgorithm, defaultKey, defaultBucketKey, sseCBlocked := s3BucketDefaultEncryption(bucket)
-	if h.Get(s3SSECustomerAlgo) != "" {
+	if h.Get(s3SSECustomerAlgo) != "" || h.Get(s3SSECustomerPrefix+"key") != "" || h.Get(s3SSECustomerPrefix+"key-MD5") != "" {
 		if sseCBlocked {
 			return s3SSE{}, &s3SSERefusal{http.StatusForbidden, "AccessDenied",
 				"Requests specifying Server Side Encryption with Customer provided keys are blocked for this bucket."}
 		}
-		return s3SSE{}, &s3SSERefusal{http.StatusNotImplemented, "NotImplemented",
-			"The AWS service slice does not serve server-side encryption with customer-provided keys."}
+		customer, keyMD5, refusal := s3PresentedCustomerKey(h, s3SSECustomerPrefix)
+		if refusal != nil {
+			return s3SSE{}, refusal
+		}
+		if h.Get(s3SSEHeader) != "" || h.Get(s3SSEKMSKeyHeader) != "" {
+			return s3SSE{}, &s3SSERefusal{http.StatusBadRequest, "InvalidArgument",
+				"Server Side Encryption with Customer provided key is incompatible with the encryption method specified"}
+		}
+		return s3SSE{Customer: s3SealCustomerKey(customer, keyMD5)}, nil
 	}
 	sse := s3SSE{Algorithm: h.Get(s3SSEHeader), KMSKeyID: h.Get(s3SSEKMSKeyHeader), RequestContext: h.Get(s3SSEContextHeader),
 		BucketKeyEnabled: defaultBucketKey}
@@ -244,10 +363,14 @@ func s3SetObjectEncryptionHeaders(w http.ResponseWriter, obj S3Object) {
 }
 
 func s3SetSSEHeaders(w http.ResponseWriter, sse s3SSE) {
+	h := w.Header()
+	if sse.Customer.Algorithm != "" {
+		h.Set(s3SSECustomerAlgo, sse.Customer.Algorithm)
+		h.Set(s3SSECustomerPrefix+"key-MD5", sse.Customer.KeyMD5)
+	}
 	if sse.Algorithm == "" {
 		return
 	}
-	h := w.Header()
 	h.Set(s3SSEHeader, sse.Algorithm)
 	if sse.KMSKeyID != "" {
 		h.Set(s3SSEKMSKeyHeader, sse.KMSKeyID)
@@ -258,8 +381,11 @@ func s3SetSSEHeaders(w http.ResponseWriter, sse s3SSE) {
 }
 
 // A GET or HEAD of an SSE-S3 or SSE-KMS object refuses encryption request
-// headers with 400.
+// headers with 400, and one of an SSE-C object needs the object's key.
 func s3RefuseReadEncryptionHeaders(r *http.Request, obj S3Object) *s3SSERefusal {
+	if refusal := s3OpenCustomerKey(r, obj.SSECustomer, s3SSECustomerPrefix); refusal != nil {
+		return refusal
+	}
 	if obj.SSEAlgorithm == "" || r.Header.Get(s3SSEHeader) == "" {
 		return nil
 	}
