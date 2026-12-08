@@ -339,6 +339,7 @@ func registerS3(srv *sim.Server) {
 	s3MetadataTableConfigs = sim.MakeStore[s3MetadataTableConfig](srv.DB(), "s3_metadata_table_configs")
 	s3AbacStatus = sim.MakeStore[string](srv.DB(), "s3_abac_status")
 	s3OpenBodies(srv)
+	registerS3Lifecycle(srv)
 
 	mux := srv
 
@@ -1245,6 +1246,7 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-amz-checksum-type", obj.Checksum.Type)
 	}
 	s3SetVersionHeader(w, bucket, obj.VersionID)
+	s3SetExpirationHeader(w, obj)
 	s3SetObjectEncryptionHeaders(w, obj)
 	if sse.RequestContext != "" {
 		w.Header().Set(s3SSEContextHeader, sse.RequestContext)

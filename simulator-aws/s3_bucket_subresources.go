@@ -173,6 +173,13 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 		if body, ok = s3RequestACL(w, r, body); !ok {
 			return
 		}
+	case sub == "lifecycle":
+		if xml.Unmarshal(body, &s3LifecycleConfiguration{}) != nil {
+			S3ErrorXML(w, "MalformedXML",
+				"The XML you provided was not well-formed or did not validate against our published schema",
+				bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
+			return
+		}
 	}
 	var notification s3NotificationConfiguration
 	validateNotification := sub == "notification" && r.Header.Get("x-amz-skip-destination-validation") != "true"
@@ -225,6 +232,9 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 	if validateNotification {
 		s3SendTestEvents(bucket, sim.RequestID(r.Context()), s3HostID(r), notification)
 	}
+	if sub == "lifecycle" {
+		s3LifecycleConfigured(bucket, true)
+	}
 	setResponseHeaders(w, headers)
 	w.WriteHeader(spec.putStatus)
 }
@@ -241,6 +251,9 @@ func handleS3DeleteBucketSubresource(w http.ResponseWriter, r *http.Request, sub
 	s3BucketConfigs.Delete(s3BucketConfigKeyID(bucket, sub, r.URL.Query().Get("id")))
 	if sub == "policy" {
 		iamDeleteResourcePolicy(s3BucketPolicyARN(r, bucket))
+	}
+	if sub == "lifecycle" {
+		s3LifecycleConfigured(bucket, false)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

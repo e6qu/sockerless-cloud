@@ -249,6 +249,9 @@ type s3Requester struct {
 	SourceIP  string
 	RequestID string
 	HostID    string
+	// Lifecycle marks S3 Lifecycle acting on the bucket's configuration, whose
+	// deletes Amazon S3 reports as LifecycleExpiration events.
+	Lifecycle bool
 }
 
 // s3RequesterOf names the caller by its IAM unique ID and repeats the
@@ -289,8 +292,10 @@ func s3EventNotificationRecord(bucket, key, eventName, etag string, size int64, 
 		"size": size,
 		"eTag": strings.Trim(etag, `"`),
 	}
-	// Only the events of PUT and DELETE requests carry a sequencer.
-	if strings.HasPrefix(eventName, "ObjectCreated:") || strings.HasPrefix(eventName, "ObjectRemoved:") {
+	// Only the events of PUT and DELETE requests, and the deletes S3 Lifecycle
+	// makes, carry a sequencer.
+	if strings.HasPrefix(eventName, "ObjectCreated:") || strings.HasPrefix(eventName, "ObjectRemoved:") ||
+		strings.HasPrefix(eventName, "LifecycleExpiration:") {
 		object["sequencer"] = fmt.Sprintf("%016X", time.Now().UnixNano())
 	}
 	// The object's versionId is in the event when the bucket is versioned.
@@ -329,6 +334,9 @@ func s3RecordObject(record map[string]any) map[string]any {
 // for one object event. eventName is the concrete S3 event name without the
 // "s3:" prefix (e.g. "ObjectCreated:Put", "ObjectRemoved:Delete").
 func s3FireObjectNotifications(q *s3Requester, bucket, key, eventName, etag string, size int64, versionID string) {
+	if q != nil && q.Lifecycle {
+		eventName = strings.Replace(eventName, "ObjectRemoved:", "LifecycleExpiration:", 1)
+	}
 	s3Publish(q, bucket, key, eventName, s3EventNotificationRecord(bucket, key, eventName, etag, size, versionID), "")
 }
 
@@ -600,12 +608,16 @@ func s3SendTestEvents(bucket, requestID, hostID string, cfg s3NotificationConfig
 type s3HostIDKey struct{}
 
 // s3WithHostID gives the request the x-amz-id-2 Amazon S3 answers it with.
-func s3WithHostID(w http.ResponseWriter, r *http.Request) *http.Request {
+func s3NewHostID() string {
 	b := make([]byte, 48)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
-	id := base64.StdEncoding.EncodeToString(b)
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+func s3WithHostID(w http.ResponseWriter, r *http.Request) *http.Request {
+	id := s3NewHostID()
 	w.Header().Set("x-amz-id-2", id)
 	return r.WithContext(context.WithValue(r.Context(), s3HostIDKey{}, id))
 }

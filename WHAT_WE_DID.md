@@ -5,6 +5,25 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 runs lifecycle configurations
+
+PutBucketLifecycleConfiguration had stored a configuration that nothing ever
+acted on. S3 Lifecycle now runs a bucket's configuration on a `sim/deadline`
+queue when it is written and at every midnight UTC after, since every action
+falls due at a midnight: a Days count rounds up to the next one and a Date is
+one, so a Date in the past makes an object eligible at once, which is how the
+tests drive it. A run weighs each key's current version, its noncurrent
+versions and the bucket's incomplete multipart uploads against the enabled
+rules, under the precedence the expiration page sets: a permanent deletion
+outranks a transition, which outranks creating a delete marker. A version
+whose replication is pending or failed is left alone. The deletes go through
+the same delete path a caller's request takes, as S3 Lifecycle, so their
+notifications come out as `LifecycleExpiration:*` with `s3.amazonaws.com` as
+the principal, and EventBridge prints them as the lifecycle example in
+s3-ev-events does, with no source address. PutObject, GetObject and
+HeadObject send `x-amz-expiration` from the same rules, so a client sees the
+date a run will act on.
+
 ## Amazon S3 sends its events to Amazon EventBridge
 
 A bucket's `EventBridgeConfiguration` had been stored and ignored. With it on,

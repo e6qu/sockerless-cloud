@@ -119,7 +119,9 @@ func s3SendToEventBridge(q *s3Requester, bucket, eventName string, record map[st
 	case q != nil:
 		detail["request-id"] = q.RequestID
 		detail["requester"] = q.Requester
-		detail["source-ip-address"] = q.SourceIP
+		if !q.Lifecycle {
+			detail["source-ip-address"] = q.SourceIP
+		}
 	}
 	if reason, ok := s3EventBridgeReasons[eventName]; ok {
 		detail["reason"] = reason
@@ -132,6 +134,9 @@ func s3SendToEventBridge(q *s3Requester, bucket, eventName string, record map[st
 	}
 	if strings.HasPrefix(eventName, "ObjectRestore:") && eventName != "ObjectRestore:Delete" {
 		detail["source-storage-class"] = storageClass
+	}
+	if eventName == "LifecycleTransition" {
+		detail["destination-storage-class"] = storageClass
 	}
 	if glacier, ok := record["glacierEventData"].(map[string]any); ok {
 		restore, _ := glacier["restoreEventData"].(map[string]any)

@@ -308,6 +308,18 @@ Shared mechanisms, one package each:
   `EventBridgeConfiguration` on, every event type s3-ev-mapping-troubleshooting
   maps reaches the default event bus under its detail type, with the detail
   s3-ev-events prints.
+  S3 Lifecycle acts on a bucket's lifecycle configuration when it is written
+  and at every midnight UTC after: each enabled rule's prefix, tag and
+  object-size filter selects objects, expirations delete them (or leave a
+  delete marker in a versioned bucket) and remove expired object delete
+  markers, transitions move them down the storage-class waterfall to the
+  coldest class due (past 128 KB unless a size filter or
+  `varies_by_storage_class` says otherwise), noncurrent actions count from the
+  successor version and honour `NewerNoncurrentVersions` and Object Lock, and
+  incomplete multipart uploads abort. Each action notifies
+  `LifecycleExpiration:*` or `LifecycleTransition` and, with EventBridge on,
+  `Object Deleted` or `Object Storage Class Changed`. PutObject, GetObject
+  and HeadObject name the expiration due and its rule in `x-amz-expiration`.
   AWS CloudTrail trails keep every CreateTrail and UpdateTrail
   setting and deliver their log files through PutObject as
   `cloudtrail.amazonaws.com`, under the bucket policy and, with a KMS key,
