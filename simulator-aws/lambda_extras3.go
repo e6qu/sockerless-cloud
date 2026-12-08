@@ -146,6 +146,25 @@ func handleLambdaUpdateFunctionCode(w http.ResponseWriter, r *http.Request) {
 		}
 		newCode, codeSize, codeSha256 = stored, int64(len(archive)), lambdaArchiveSha256(archive)
 	}
+	var added, released int64
+	packageType := fn.PackageType
+	if req.ImageUri != "" {
+		packageType = "Image"
+	}
+	if lambdaManagedCode(packageType, newCode) {
+		added = codeSize
+		if req.Publish {
+			added *= 2
+		}
+	}
+	if lambdaManagedCode(fn.PackageType, fn.Code) {
+		released = fn.CodeSize
+	}
+	release, ok := lambdaReserveCodeStorage(w, added, released)
+	if !ok {
+		return
+	}
+	defer release()
 	// DryRun validates without persisting; return the current config unchanged.
 	if req.DryRun {
 		sim.WriteJSON(w, http.StatusOK, lambdaConfiguration(fn))

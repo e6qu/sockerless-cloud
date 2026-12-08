@@ -236,6 +236,14 @@ and a container image out of it; the usage now sums the `CodeSize` of
 `$LATEST`, each published version and each layer version that Lambda keeps a
 copy of, so deleting a function frees every version's share.
 
+No write was refused on that quota. The Smithy model names
+`CodeStorageExceededException` on CreateFunction, UpdateFunctionCode,
+PublishVersion and PublishLayerVersion, and lambda-self-managed-storage says a
+switch to COPY fails past the limit; each of those writes now checks the
+storage it adds, less the `$LATEST` package an update replaces, against the
+quota and refuses with that error, holding one lock from the check to the
+commit so two writes cannot both spend the same headroom.
+
 ## Amazon S3 event notifications cover tagging, ACL, retention, annotation, multipart and restore activity
 
 notification-how-to-event-types-and-destinations lists an event type for each

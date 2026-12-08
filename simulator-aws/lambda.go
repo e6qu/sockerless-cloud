@@ -566,6 +566,19 @@ func handleLambdaCreateFunction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var added int64
+	if lambdaManagedCode(req.PackageType, code) {
+		added = codeSize
+		if req.Publish {
+			added *= 2
+		}
+	}
+	release, ok := lambdaReserveCodeStorage(w, added, 0)
+	if !ok {
+		return
+	}
+	defer release()
+
 	// Lambda allocates a Hyperplane ENI per subnet; validate each subnet and allocate its IP up front.
 	vpcConfig := req.VpcConfig
 	if vpcConfig != nil {

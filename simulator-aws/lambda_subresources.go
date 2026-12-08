@@ -248,6 +248,15 @@ func handleLambdaPublishVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var added int64
+	if lambdaManagedCode(fn.PackageType, fn.Code) {
+		added = fn.CodeSize
+	}
+	release, ok := lambdaReserveCodeStorage(w, added, 0)
+	if !ok {
+		return
+	}
+	defer release()
 	v := publishLambdaVersion(name, req.Description, fn)
 	sim.WriteJSON(w, http.StatusCreated, lambdaConfigurationFromVersion(v))
 }

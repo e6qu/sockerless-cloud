@@ -545,6 +545,15 @@ func handleLambdaPublishLayerVersion(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
 		return
 	}
+	var added int64
+	if stored.Resolved == nil {
+		added = int64(len(content))
+	}
+	release, ok := lambdaReserveCodeStorage(w, added, 0)
+	if !ok {
+		return
+	}
+	defer release()
 
 	var lv LambdaLayerVersion
 	lambdaLayers.Upsert(layerName, func(existing *[]LambdaLayerVersion) {

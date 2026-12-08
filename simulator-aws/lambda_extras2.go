@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -655,6 +656,24 @@ func handleLambdaPutRuntimeManagementConfig(w http.ResponseWriter, r *http.Reque
 // lambdaCodeStorageQuota is the 300 GB of Lambda-managed storage lambda-quotas
 // gives each account and Region.
 const lambdaCodeStorageQuota = int64(300) << 30
+
+// lambdaCodeStorageMu holds Lambda-managed storage still from a write's quota
+// check to its commit, so two writes cannot both pass on the same headroom.
+var lambdaCodeStorageMu sync.Mutex
+
+// lambdaReserveCodeStorage admits a write that adds added bytes of
+// Lambda-managed storage and frees released bytes, refusing it with
+// CodeStorageExceededException when it takes the account past the quota. The
+// caller commits the write before it calls release.
+func lambdaReserveCodeStorage(w http.ResponseWriter, added, released int64) (release func(), ok bool) {
+	lambdaCodeStorageMu.Lock()
+	if added > released && lambdaManagedCodeSize()-released+added > lambdaCodeStorageQuota {
+		lambdaCodeStorageMu.Unlock()
+		AWSError(w, "CodeStorageExceededException", "Code storage limit exceeded.", http.StatusBadRequest)
+		return nil, false
+	}
+	return lambdaCodeStorageMu.Unlock, true
+}
 
 // lambdaManagedCode reports whether Lambda keeps a copy of a package in
 // Lambda-managed storage: a .zip archive it copied, but not a container image

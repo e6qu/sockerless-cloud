@@ -267,7 +267,8 @@ Shared mechanisms, one package each:
   GetObject, keeping its own copy in COPY mode and the resolved object
   version in REFERENCE mode, and GetAccountSettings counts each function
   version's and layer version's copy against the 300 GB of Lambda-managed
-  storage; VM Import/Export reads each disk image through GetObject as its
+  storage, refusing with `CodeStorageExceededException` a write that would
+  pass it; VM Import/Export reads each disk image through GetObject as its
   service role, which it assumes with the external ID `vmimport`; Aurora's
   restore from Amazon S3 lists the backup prefix through ListObjectsV2 and
   reads each file through GetObject as the ingestion role; AWS Amplify
