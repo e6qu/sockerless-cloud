@@ -41,6 +41,35 @@ func s3ControlRole(t *testing.T, name string) string {
 	return aws.ToString(out.Role.Arn)
 }
 
+// s3BatchRole creates the role a Batch Operations job runs as: trusted by
+// batchoperations.s3.amazonaws.com and allowed the manifest read, the
+// report write and each operation the suite's jobs perform, as
+// s3-batch-ops-iam-role-policies lists them.
+func s3BatchRole(t *testing.T, name string) string {
+	t.Helper()
+	ic := iam.NewFromConfig(sdkConfig(), func(o *iam.Options) { o.BaseEndpoint = aws.String(baseURL) })
+	out, err := ic.CreateRole(ctx, &iam.CreateRoleInput{
+		RoleName: aws.String(name),
+		AssumeRolePolicyDocument: aws.String(
+			`{"Version":"2012-10-17","Statement":[{"Effect":"Allow",` +
+				`"Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`),
+	})
+	require.NoError(t, err)
+	_, err = ic.PutRolePolicy(ctx, &iam.PutRolePolicyInput{
+		RoleName: aws.String(name), PolicyName: aws.String("batch-operations"),
+		PolicyDocument: aws.String(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":[` +
+			`"s3:GetObject","s3:GetObjectVersion","s3:GetObjectTagging","s3:PutObject",` +
+			`"s3:PutObjectTagging","s3:PutObjectVersionTagging","s3:DeleteObjectTagging","s3:DeleteObjectVersionTagging",` +
+			`"s3:PutObjectLegalHold","lambda:InvokeFunction"],"Resource":"*"}]}`),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = ic.DeleteRolePolicy(ctx, &iam.DeleteRolePolicyInput{RoleName: aws.String(name), PolicyName: aws.String("batch-operations")})
+		_, _ = ic.DeleteRole(ctx, &iam.DeleteRoleInput{RoleName: aws.String(name)})
+	})
+	return aws.ToString(out.Role.Arn)
+}
+
 // s3ControlCallerARN is the suite's identity, read from STS as any caller
 // discovers its own principal.
 func s3ControlCallerARN(t *testing.T) string {
@@ -417,7 +446,7 @@ func TestS3Control_BatchJob(t *testing.T) {
 	sc := s3ControlClient()
 	s3c := s3Client()
 	bucket := "batch-job-bucket"
-	roleArn := s3ControlRole(t, "s3-batch-operations-role")
+	roleArn := s3BatchRole(t, "s3-batch-operations-role")
 
 	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	require.NoError(t, err)
@@ -767,7 +796,7 @@ func s3BatchLambdaJob(t *testing.T, name string, keys []string, invoke *s3ctypes
 	lc := lambdaClient()
 	bucket := uniquename.New(name)
 	functionName := uniquename.New(name + "-fn")
-	roleArn := s3ControlRole(t, uniquename.New(name+"-role"))
+	roleArn := s3BatchRole(t, uniquename.New(name+"-role"))
 
 	function, err := lc.CreateFunction(ctx, &lambda.CreateFunctionInput{
 		FunctionName:  aws.String(functionName),
@@ -861,7 +890,7 @@ func TestS3Control_BatchJobURLEncodedKeys(t *testing.T) {
 	sc := s3ControlClient()
 	s3c := s3Client()
 	bucket := uniquename.New("batch-encoded-keys")
-	roleArn := s3ControlRole(t, uniquename.New("batch-encoded-role"))
+	roleArn := s3BatchRole(t, uniquename.New("batch-encoded-role"))
 	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	require.NoError(t, err)
 	listed := map[string]string{
@@ -1038,7 +1067,7 @@ func TestS3Control_BatchJobCancelledBeforeConfirmation(t *testing.T) {
 	sc := s3ControlClient()
 	s3c := s3Client()
 	bucket := uniquename.New("batch-cancel")
-	roleArn := s3ControlRole(t, uniquename.New("batch-cancel-role"))
+	roleArn := s3BatchRole(t, uniquename.New("batch-cancel-role"))
 	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	require.NoError(t, err)
 	_, err = s3c.PutObject(ctx, &s3.PutObjectInput{

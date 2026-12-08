@@ -472,3 +472,4 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `firehose-controlling-access.md.gz` | `docs.aws.amazon.com` | `firehose/latest/dev/controlling-access.md` | CC-BY-SA-4.0 | `sha2561fb3bf5710deb4e4512479ca63f500410193fb3451803e90006086895426ea1d` | 2026-12-07T22:55:23Z |
 | `privateca-crl-planning.md.gz` | `docs.aws.amazon.com` | `privateca/latest/userguide/crl-planning.md` | CC-BY-SA-4.0 | `sha256176ea3587a6438246d8ac3ad7e1c9a08ba4a89c1935a341bb14c973019780e84` | 2026-12-07T23:15:38Z |
 | `privateca-audit-report.md.gz` | `docs.aws.amazon.com` | `privateca/latest/userguide/PcaAuditReport.md` | CC-BY-SA-4.0 | `sha256ac9ba8821418ca5879955d0f371319190d373c4959a3741527b419ac001cdfaf` | 2026-12-07T23:15:38Z |
+| `s3-batch-ops-iam-role-policies.md.gz` | `docs.aws.amazon.com` | `AmazonS3/latest/userguide/batch-ops-iam-role-policies.md` | CC-BY-SA-4.0 | `sha2567d05e9fbacc65529694bca508abfa3def01f7d54570db7c7a6eec96084b4532d` | 2026-12-07T23:57:03Z |

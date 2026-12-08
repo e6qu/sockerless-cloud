@@ -1,0 +1,123 @@
+package aws_sdk_test
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3control"
+	s3ctypes "github.com/aws/aws-sdk-go-v2/service/s3control/types"
+	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// s3BatchJobOver writes one object and a manifest listing it into bucket and
+// creates a job that applies operation to it as roleArn, reporting every task
+// under "reports".
+func s3BatchJobOver(t *testing.T, bucket, roleArn string, operation *s3ctypes.JobOperation) string {
+	t.Helper()
+	s3c := s3Client()
+	_, err := s3c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("object.txt"), Body: strings.NewReader("data")})
+	require.NoError(t, err)
+	manifest, err := s3c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("manifest.csv"),
+		Body: strings.NewReader(bucket + ",object.txt\n")})
+	require.NoError(t, err)
+	created, err := s3ControlClient().CreateJob(ctx, &s3control.CreateJobInput{
+		AccountId: aws.String(s3ObjectLambdaAccount), ClientRequestToken: aws.String(uniquename.New("batch-role-token")),
+		Priority: aws.Int32(10), RoleArn: aws.String(roleArn), ConfirmationRequired: aws.Bool(false),
+		Operation: operation,
+		Report: &s3ctypes.JobReport{
+			Enabled: true, Bucket: aws.String("arn:aws:s3:::" + bucket), Prefix: aws.String("reports"),
+			Format: s3ctypes.JobReportFormatReportCsv20180820, ReportScope: s3ctypes.JobReportScopeAllTasks,
+		},
+		Manifest: &s3ctypes.JobManifest{
+			Spec: &s3ctypes.JobManifestSpec{
+				Format: s3ctypes.JobManifestFormatS3BatchOperationsCsv20180820,
+				Fields: []s3ctypes.JobManifestFieldName{s3ctypes.JobManifestFieldNameBucket, s3ctypes.JobManifestFieldNameKey},
+			},
+			Location: &s3ctypes.JobManifestLocation{
+				ObjectArn: aws.String(fmt.Sprintf("arn:aws:s3:::%s/manifest.csv", bucket)), ETag: manifest.ETag,
+			},
+		},
+	})
+	require.NoError(t, err)
+	return aws.ToString(created.JobId)
+}
+
+// TestS3Control_BatchJobRunsAsItsRole: Batch Operations reads the manifest,
+// performs each task and writes the report as the job's role, so a task the
+// role may not perform fails with Amazon S3's refusal in the report, and a
+// copy into a bucket whose default encryption names an AWS KMS key is
+// encrypted under that key with the role's permission to use it.
+func TestS3Control_BatchJobRunsAsItsRole(t *testing.T) {
+	t.Parallel()
+	sc := s3ControlClient()
+	s3c := s3Client()
+	ic := iamClient()
+
+	t.Run("refused", func(t *testing.T) {
+		t.Parallel()
+		bucket := s3SSEBucket(t, "batch-role-refused")
+		roleName := uniquename.New("batch-no-tagging")
+		roleArn := s3BatchRole(t, roleName)
+		_, err := ic.PutRolePolicy(ctx, &iam.PutRolePolicyInput{
+			RoleName: aws.String(roleName), PolicyName: aws.String("batch-operations"),
+			PolicyDocument: aws.String(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow",` +
+				`"Action":["s3:GetObject","s3:GetObjectVersion","s3:PutObject"],"Resource":"*"}]}`),
+		})
+		require.NoError(t, err)
+		jobID := s3BatchJobOver(t, bucket, roleArn, &s3ctypes.JobOperation{S3PutObjectTagging: &s3ctypes.S3SetObjectTaggingOperation{
+			TagSet: []s3ctypes.S3Tag{{Key: aws.String("reviewed"), Value: aws.String("yes")}},
+		}})
+		settled := awaitS3BatchJob(t, sc, jobID, s3BatchJobSettled)
+		assert.Equal(t, s3ctypes.JobStatusFailed, settled.Status)
+		report := s3BatchCompletionReport(t, s3c, bucket, "reports/job-"+jobID)
+		require.Len(t, report, 1)
+		require.Len(t, report[0].rows, 1)
+		assert.True(t, strings.HasPrefix(report[0].rows[0], bucket+",object.txt,,failed,403,AccessDenied,"), report[0].rows[0])
+		tags, err := s3c.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{Bucket: aws.String(bucket), Key: aws.String("object.txt")})
+		require.NoError(t, err)
+		assert.Empty(t, tags.TagSet)
+	})
+
+	t.Run("copy into an SSE-KMS bucket", func(t *testing.T) {
+		t.Parallel()
+		source := s3SSEBucket(t, "batch-role-source")
+		target := s3SSEBucket(t, "batch-role-target")
+		keyArn := s3SSEKey(t)
+		_, err := s3c.PutBucketEncryption(ctx, &s3.PutBucketEncryptionInput{
+			Bucket: aws.String(target),
+			ServerSideEncryptionConfiguration: &s3types.ServerSideEncryptionConfiguration{Rules: []s3types.ServerSideEncryptionRule{{
+				ApplyServerSideEncryptionByDefault: &s3types.ServerSideEncryptionByDefault{
+					SSEAlgorithm: s3types.ServerSideEncryptionAwsKms, KMSMasterKeyID: aws.String(keyArn),
+				},
+			}}},
+		})
+		require.NoError(t, err)
+		roleName := uniquename.New("batch-copy-kms")
+		roleArn := s3BatchRole(t, roleName)
+		_, err = ic.PutRolePolicy(ctx, &iam.PutRolePolicyInput{
+			RoleName: aws.String(roleName), PolicyName: aws.String("kms"),
+			PolicyDocument: aws.String(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow",` +
+				`"Action":["kms:GenerateDataKey","kms:Decrypt"],"Resource":"` + keyArn + `"}]}`),
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_, _ = ic.DeleteRolePolicy(ctx, &iam.DeleteRolePolicyInput{RoleName: aws.String(roleName), PolicyName: aws.String("kms")})
+		})
+		jobID := s3BatchJobOver(t, source, roleArn, &s3ctypes.JobOperation{S3PutObjectCopy: &s3ctypes.S3CopyObjectOperation{
+			TargetResource: aws.String("arn:aws:s3:::" + target),
+		}})
+		settled := awaitS3BatchJob(t, sc, jobID, s3BatchJobSettled)
+		require.Equal(t, s3ctypes.JobStatusComplete, settled.Status, "failure reasons: %v", settled.FailureReasons)
+		head, err := s3c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(target), Key: aws.String("object.txt")})
+		require.NoError(t, err)
+		assert.Equal(t, s3types.ServerSideEncryptionAwsKms, head.ServerSideEncryption)
+		assert.Equal(t, keyArn, aws.ToString(head.SSEKMSKeyId))
+	})
+}

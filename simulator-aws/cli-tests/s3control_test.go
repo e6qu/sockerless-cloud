@@ -273,7 +273,13 @@ func TestS3ControlCLI_BatchJob(t *testing.T) {
 	runCLI(t, awsCLI("iam", "create-role", "--role-name", roleName,
 		"--assume-role-policy-document",
 		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`))
-	t.Cleanup(func() { _ = awsCLI("iam", "delete-role", "--role-name", roleName).Run() })
+	runCLI(t, awsCLI("iam", "put-role-policy", "--role-name", roleName, "--policy-name", "batch-operations",
+		"--policy-document", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",`+
+			`"Action":["s3:GetObject","s3:GetObjectVersion","s3:PutObject","s3:PutObjectTagging"],"Resource":"*"}]}`))
+	t.Cleanup(func() {
+		_ = awsCLI("iam", "delete-role-policy", "--role-name", roleName, "--policy-name", "batch-operations").Run()
+		_ = awsCLI("iam", "delete-role", "--role-name", roleName).Run()
+	})
 
 	const encodedKey = "beta+report%2C%C3%A9.txt"
 	for i, key := range []string{"alpha.txt", "beta report,é.txt"} {

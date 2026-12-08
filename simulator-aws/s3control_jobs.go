@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -104,6 +105,43 @@ var (
 	s3BatchJobs      sim.Store[S3BatchJob]
 	s3BatchJobServer *sim.Server
 )
+
+// s3BatchRefusal is an Amazon S3 call a job's role made and S3 refused, in
+// the terms a task's report row records it.
+type s3BatchRefusal struct {
+	status        int
+	code, message string
+}
+
+func (e *s3BatchRefusal) Error() string { return e.code + ": " + e.message }
+
+// s3BatchCall makes one Amazon S3 call as the job's role, which
+// batchoperations.s3.amazonaws.com assumes on the job's behalf for every
+// task, the manifest read and the report write
+// (s3-batch-ops-iam-role-policies.md.gz).
+func s3BatchCall(job S3BatchJob, method, bucket, key, query string, header http.Header, body []byte) (http.Header, []byte, error) {
+	actor := awsActor{Service: "batchoperations.s3.amazonaws.com", Source: s3BatchJobARN(job.AccountID, job.JobID), Role: job.RoleArn}
+	path := "/" + bucket
+	if key != "" {
+		path += "/" + (&url.URL{Path: key}).EscapedPath()
+	}
+	if query != "" {
+		path += "?" + query
+	}
+	status, responseHeader, response, err := awsCall(context.Background(), actor, "s3", method, path, header, body)
+	if err != nil {
+		var refused *awsCallError
+		if errors.As(err, &refused) {
+			return nil, nil, &s3BatchRefusal{status: refused.Status, code: refused.Code, message: refused.Message}
+		}
+		return nil, nil, &s3BatchRefusal{status: http.StatusInternalServerError, code: "InternalError", message: err.Error()}
+	}
+	if status >= http.StatusBadRequest {
+		code, message := awsXMLError(response)
+		return nil, nil, &s3BatchRefusal{status: status, code: code, message: message}
+	}
+	return responseHeader, response, nil
+}
 
 func s3BatchJobARN(account, jobID string) string {
 	return fmt.Sprintf("arn:aws:s3:%s:%s:job/%s", awsRegion(), account, jobID)
@@ -251,7 +289,7 @@ func s3RunBatchJob(ctx context.Context, account, jobID string) {
 		case s3BatchJobNew:
 			s3BatchJobMove(key, s3BatchJobNew, s3BatchJobPreparing, nil)
 		case s3BatchJobPreparing:
-			tasks, err := s3BatchManifestTasks(job.Manifest)
+			tasks, err := s3BatchManifestTasks(job)
 			if err != nil {
 				s3BatchJobMove(key, s3BatchJobPreparing, s3BatchJobFailed, func(j *S3BatchJob) {
 					j.FailureReasons = []string{err.Error()}
@@ -352,7 +390,8 @@ func s3FinishBatchJob(key string, job S3BatchJob, from, final string) {
 // the URL-encoded key and, when the spec names one, the version. The key
 // decodes as a form value does, `+` to a space. A task keeps the key as listed
 // too: the Lambda event's s3Key and the completion report carry that form.
-func s3BatchManifestTasks(manifest s3ControlXMLNode) ([]S3BatchTask, error) {
+func s3BatchManifestTasks(job S3BatchJob) ([]S3BatchTask, error) {
+	manifest := job.Manifest
 	location, ok := manifest.Child("Location")
 	if !ok {
 		return nil, fmt.Errorf("the manifest has no Location")
@@ -362,17 +401,17 @@ func s3BatchManifestTasks(manifest s3ControlXMLNode) ([]S3BatchTask, error) {
 	if !ok {
 		return nil, fmt.Errorf("the manifest location %q is not an S3 object ARN", objectArn)
 	}
-	object, ok := s3Objects.Get(s3ObjectKey(bucket, key))
-	if !ok {
-		return nil, fmt.Errorf("the manifest object %s does not exist", objectArn)
+	query := ""
+	if version := location.ChildText("ObjectVersionId"); version != "" {
+		query = "versionId=" + url.QueryEscape(version)
 	}
-	if etag := location.ChildText("ETag"); etag != "" &&
-		strings.Trim(etag, `"`) != strings.Trim(object.ETag, `"`) {
-		return nil, fmt.Errorf("the manifest object's ETag does not match the one the job was created with")
-	}
-	manifestData, err := s3ObjectData(object)
+	header, manifestData, err := s3BatchCall(job, http.MethodGet, bucket, key, query, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("read the manifest object %s: %w", objectArn, err)
+	}
+	if etag := location.ChildText("ETag"); etag != "" &&
+		strings.Trim(etag, `"`) != strings.Trim(header.Get("ETag"), `"`) {
+		return nil, fmt.Errorf("the manifest object's ETag does not match the one the job was created with")
 	}
 	versionColumn := -1
 	if spec, ok := manifest.Child("Spec"); ok {
@@ -451,19 +490,43 @@ func s3RunBatchTask(ctx context.Context, job S3BatchJob, task S3BatchTask) (s3Ba
 	if hasChild(job.Operation, "LambdaInvoke") {
 		return s3RunBatchLambdaInvoke(ctx, job, task)
 	}
-	object, ok := s3Objects.Get(s3ObjectKey(task.Bucket, task.Key))
-	if !ok {
-		return s3BatchTaskFailure("NoSuchKey", http.StatusNotFound,
-			fmt.Sprintf("s3://%s/%s does not exist", task.Bucket, task.Key)), false
+	versionQuery := ""
+	if task.VersionID != "" {
+		versionQuery = "versionId=" + url.QueryEscape(task.VersionID)
 	}
+	withVersion := func(query string) string {
+		if versionQuery == "" {
+			return query
+		}
+		return query + "&" + versionQuery
+	}
+	var err error
 	switch {
 	case hasChild(job.Operation, "S3PutObjectTagging"):
 		operation, _ := job.Operation.Child("S3PutObjectTagging")
-		s3ObjectTags.Put(task.Bucket+"/"+task.Key, s3ControlTagsFrom(operation, "TagSet", "member"))
-		return s3BatchTaskSuccess("Successful"), false
+		var tagging struct {
+			XMLName xml.Name `xml:"Tagging"`
+			Tags    []struct {
+				Key   string `xml:"Key"`
+				Value string `xml:"Value"`
+			} `xml:"TagSet>Tag"`
+		}
+		if set, ok := operation.Child("TagSet"); ok {
+			for _, tag := range set.Children {
+				tagging.Tags = append(tagging.Tags, struct {
+					Key   string `xml:"Key"`
+					Value string `xml:"Value"`
+				}{tag.ChildText("Key"), tag.ChildText("Value")})
+			}
+		}
+		body, merr := xml.Marshal(tagging)
+		if merr != nil {
+			return s3BatchTaskFailure("InternalError", http.StatusInternalServerError, merr.Error()), false
+		}
+		_, _, err = s3BatchCall(job, http.MethodPut, task.Bucket, task.Key, withVersion("tagging"),
+			http.Header{"Content-Type": {"application/xml"}}, body)
 	case hasChild(job.Operation, "S3DeleteObjectTagging"):
-		s3ObjectTags.Delete(task.Bucket + "/" + task.Key)
-		return s3BatchTaskSuccess("Successful"), false
+		_, _, err = s3BatchCall(job, http.MethodDelete, task.Bucket, task.Key, withVersion("tagging"), nil, nil)
 	case hasChild(job.Operation, "S3PutObjectCopy"):
 		operation, _ := job.Operation.Child("S3PutObjectCopy")
 		target := operation.ChildText("TargetResource")
@@ -473,38 +536,33 @@ func s3RunBatchTask(ctx context.Context, job S3BatchJob, task S3BatchTask) (s3Ba
 				fmt.Sprintf("the copy operation's TargetResource %q is not a bucket ARN", target)), false
 		}
 		targetBucket, targetPrefix, _ := strings.Cut(targetBucket, "/")
-		if _, ok := s3Buckets_.Get(targetBucket); !ok {
-			return s3BatchTaskFailure("NoSuchBucket", http.StatusNotFound,
-				fmt.Sprintf("the target bucket %s does not exist", targetBucket)), false
-		}
 		targetKey := task.Key
 		if targetPrefix != "" {
 			targetKey = strings.TrimSuffix(targetPrefix, "/") + "/" + task.Key
 		}
-		object, data, err := s3OpenObjectData(object)
-		if err != nil {
-			return s3BatchTaskFailure("InternalError", http.StatusInternalServerError, err.Error()), false
+		source := "/" + task.Bucket + "/" + (&url.URL{Path: task.Key}).EscapedPath()
+		if versionQuery != "" {
+			source += "?" + versionQuery
 		}
-		if _, err := s3PutServiceObject(targetBucket, targetKey, data, object.ContentType, object.Metadata); err != nil {
-			return s3BatchTaskFailure("InternalError", http.StatusInternalServerError, err.Error()), false
-		}
-		return s3BatchTaskSuccess("Successful"), false
+		_, _, err = s3BatchCall(job, http.MethodPut, targetBucket, targetKey, "", http.Header{"X-Amz-Copy-Source": {source}}, nil)
 	case hasChild(job.Operation, "S3PutObjectLegalHold"):
-		if _, enabled := s3BucketObjectLock(task.Bucket); !enabled {
-			return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest,
-				"Bucket is missing Object Lock Configuration"), false
-		}
 		operation, _ := job.Operation.Child("S3PutObjectLegalHold")
 		status := "OFF"
 		if hold, ok := operation.Child("LegalHold"); ok {
 			status = hold.ChildText("Status")
 		}
-		s3Objects.Update(s3ObjectKey(task.Bucket, task.Key),
-			func(o *S3Object) { o.LegalHoldStatus = status })
-		return s3BatchTaskSuccess("Successful"), false
+		body := []byte(`<LegalHold xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Status>` + status + `</Status></LegalHold>`)
+		_, _, err = s3BatchCall(job, http.MethodPut, task.Bucket, task.Key, withVersion("legal-hold"),
+			http.Header{"Content-Type": {"application/xml"}}, body)
+	default:
+		return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest,
+			"the job's operation is not one this job can apply"), false
 	}
-	return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest,
-		"the job's operation is not one this job can apply"), false
+	var refused *s3BatchRefusal
+	if errors.As(err, &refused) {
+		return s3BatchTaskFailure(refused.code, refused.status, refused.message), false
+	}
+	return s3BatchTaskSuccess("Successful"), false
 }
 
 func hasChild(node s3ControlXMLNode, name string) bool {
@@ -639,9 +697,6 @@ func s3WriteBatchCompletionReport(job S3BatchJob) error {
 	if !ok || bucket == "" || strings.Contains(bucket, "/") {
 		return fmt.Errorf("the report bucket %q is not a bucket ARN", bucketArn)
 	}
-	if _, ok := s3Buckets_.Get(bucket); !ok {
-		return fmt.Errorf("the report bucket %s does not exist", bucket)
-	}
 	base := "job-" + job.JobID
 	if prefix := strings.TrimSuffix(job.Report.ChildText("Prefix"), "/"); prefix != "" {
 		base = prefix + "/" + base
@@ -673,7 +728,7 @@ func s3WriteBatchCompletionReport(job S3BatchJob) error {
 		}
 		name := sha1.Sum([]byte(job.JobID + "/" + status))
 		key := base + "/results/" + hex.EncodeToString(name[:]) + ".csv"
-		if _, err := s3PutServiceObject(bucket, key, rows.Bytes(), "text/csv", nil); err != nil {
+		if _, _, err := s3BatchCall(job, http.MethodPut, bucket, key, "", http.Header{"Content-Type": {"text/csv"}}, rows.Bytes()); err != nil {
 			return fmt.Errorf("write the completion report's %s results: %w", status, err)
 		}
 		checksum := md5.Sum(rows.Bytes())
@@ -691,7 +746,7 @@ func s3WriteBatchCompletionReport(job S3BatchJob) error {
 	if err != nil {
 		return fmt.Errorf("build the completion report manifest: %w", err)
 	}
-	if _, err := s3PutServiceObject(bucket, base+"/manifest.json", document, "application/json", nil); err != nil {
+	if _, _, err := s3BatchCall(job, http.MethodPut, bucket, base+"/manifest.json", "", http.Header{"Content-Type": {"application/json"}}, document); err != nil {
 		return fmt.Errorf("write the completion report manifest: %w", err)
 	}
 	return nil

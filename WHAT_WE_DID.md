@@ -5,6 +5,19 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 Batch Operations acts as the job's role
+
+Batch Operations had stored `RoleArn` and run every task, the manifest read
+and the report write straight against the object store, so no permission
+decided them and a copy took SSE-S3 whatever the target bucket's default. A
+job now makes each of those calls through Amazon S3 as its role, assumed by
+`batchoperations.s3.amazonaws.com` with the job as `aws:SourceArn`, as
+s3-batch-ops-iam-role-policies describes: tagging, legal hold and the copy
+(as CopyObject) go through the same handlers a client reaches, so the role's
+permissions, the bucket policies, the target's default encryption and the
+role's AWS KMS permissions decide each task, and a refused task records
+Amazon S3's code and status in the report.
+
 ## CloudWatch Logs delivers findings to Amazon S3 through PutObject
 
 CloudWatch Logs had stored data protection findings straight into the bucket

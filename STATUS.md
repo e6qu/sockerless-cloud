@@ -257,7 +257,9 @@ Shared mechanisms, one package each:
   data keys through AWS KMS as the caller; Amazon Data Firehose delivers
   through PutObject as its role, AWS Private CA writes CRLs and audit
   reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes
-  data protection findings through it as `delivery.logs.amazonaws.com`.
+  data protection findings through it as `delivery.logs.amazonaws.com`;
+  Amazon S3 Batch Operations runs each job's tasks, manifest read and report
+  write as the job's role.
   AWS KMS authorizes a key only as its key policy allows the caller or
   enables IAM policies, runs the policy lockout safety check on CreateKey and
   PutKeyPolicy, and gives each AWS managed key the policy that lets the
