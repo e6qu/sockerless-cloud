@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon EC2 tags reach every resource that carries them
+
+CreateTags wrote tags on nine resource kinds and DeleteTags and DescribeTags
+on four, by switching on ID prefixes; on a VPC, a subnet or a security group
+the calls answered success and changed nothing, so a Terraform tag change
+never reached the resource. `ec2_tag_stores.go` registers every EC2 store
+whose resources carry `[]EC2Tag` with the `resource-type` DescribeTags
+reports, a unit test holds each to the model's `ResourceType` enum, and an
+ID resolves to whichever store holds it. CreateTags refuses an ID no store
+holds with `InvalidID` and a 51st tag with `TagLimitExceeded` before it
+writes anything. DeleteTags follows the model's `Tags` member: a key alone
+removes the tag whatever its value, a key with a value (an empty one too)
+only on a match, and no tags at all removes every tag outside `aws:`.
+
 ## AWS tag sets merge and shrink in one place
 
 Each service carried its own tag merge, and several rebuilt the set through a

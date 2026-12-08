@@ -74,9 +74,9 @@ The extractor reads the route out of a single string literal, so a registration 
 | `Action DescribeInstanceStatus` | ✓ `simulator-aws/ec2.go:681::handleDescribeInstanceStatus` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action DescribeInstanceAttribute` | ✓ `simulator-aws/ec2.go:682::handleDescribeInstanceAttribute` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action ModifyInstanceAttribute` | ✓ `simulator-aws/ec2.go:683::handleModifyInstanceAttribute` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CreateTags` | ✓ `simulator-aws/ec2.go:684::handleCreateTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action DeleteTags` | ✓ `simulator-aws/ec2.go:685::handleDeleteTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action DescribeTags` | ✓ `simulator-aws/ec2.go:686::handleDescribeTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CreateTags` | ○ `simulator-aws/ec2.go:684::handleCreateTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action DeleteTags` | ○ `simulator-aws/ec2.go:685::handleDeleteTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action DescribeTags` | ○ `simulator-aws/ec2.go:686::handleDescribeTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action DescribeVolumes` | ✓ `simulator-aws/ec2.go:687::handleDescribeVolumes` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action CreateVolume` | ✓ `simulator-aws/ec2.go:688::handleCreateVolume` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action AttachVolume` | ✓ `simulator-aws/ec2.go:689::handleAttachVolume` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |

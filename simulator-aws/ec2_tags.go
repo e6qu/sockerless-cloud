@@ -8,74 +8,99 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim"
 )
 
+// ec2TagTargets resolves each ID to the store that holds it, refusing the
+// request at the first ID no store holds.
+func ec2TagTargets(w http.ResponseWriter, ids []string) ([]ec2TagStore, bool) {
+	targets := make([]ec2TagStore, 0, len(ids))
+	for _, id := range ids {
+		store, ok := ec2TagStoreFor(id)
+		if !ok {
+			ec2ErrorXML(w, "InvalidID", fmt.Sprintf("The ID '%s' is not valid", id), http.StatusBadRequest)
+			return nil, false
+		}
+		targets = append(targets, store)
+	}
+	return targets, true
+}
+
+func ec2TagStoreFor(id string) (ec2TagStore, bool) {
+	for _, store := range ec2TagStores {
+		if _, ok := store.get(id); ok {
+			return store, true
+		}
+	}
+	return ec2TagStore{}, false
+}
+
+const ec2MaxTagsPerResource = 50
+
 func handleCreateTags(w http.ResponseWriter, r *http.Request) {
 	resources := ec2ParamList(r, "ResourceId")
 	tags := parseIndexedTags(r, "Tag")
-	for _, id := range resources {
-		if strings.HasPrefix(id, "i-") {
-			ec2Instances.Update(id, func(inst *EC2Instance) { inst.Tags = awsMergeTags(inst.Tags, tags) })
+	targets, ok := ec2TagTargets(w, resources)
+	if !ok {
+		return
+	}
+	for i, id := range resources {
+		current, _ := targets[i].get(id)
+		if len(awsMergeTags(current, tags)) > ec2MaxTagsPerResource {
+			ec2ErrorXML(w, "TagLimitExceeded", fmt.Sprintf("The maximum number of tags (%d) for resource %s has been exceeded.", ec2MaxTagsPerResource, id), http.StatusBadRequest)
+			return
 		}
-		if strings.HasPrefix(id, "eni-") {
-			ec2NetworkInterfaces.Update(id, func(eni *EC2NetworkInterface) { eni.Tags = awsMergeTags(eni.Tags, tags) })
-		}
-		if strings.HasPrefix(id, "vol-") {
-			ec2Volumes.Update(id, func(vol *EC2Volume) { vol.Tags = awsMergeTags(vol.Tags, tags) })
-		}
-		if strings.HasPrefix(id, "snap-") {
-			ec2Snapshots.Update(id, func(snap *EC2Snapshot) { snap.Tags = awsMergeTags(snap.Tags, tags) })
-		}
-		if strings.HasPrefix(id, "acl-") {
-			ec2NetworkAcls.Update(id, func(acl *EC2NetworkAcl) { acl.Tags = awsMergeTags(acl.Tags, tags) })
-		}
-		if strings.HasPrefix(id, "pcx-") {
-			ec2VpcPeerings.Update(id, func(pcx *EC2VpcPeeringConnection) { pcx.Tags = awsMergeTags(pcx.Tags, tags) })
-		}
-		if strings.HasPrefix(id, "pl-") {
-			ec2ManagedPrefixLists.Update(id, func(pl *EC2ManagedPrefixList) { pl.Tags = awsMergeTags(pl.Tags, tags) })
-		}
-		if strings.HasPrefix(id, "fl-") {
-			ec2FlowLogs.Update(id, func(fl *EC2FlowLog) { fl.Tags = awsMergeTags(fl.Tags, tags) })
-		}
-		if strings.HasPrefix(id, "eigw-") {
-			ec2EgressOnlyGateways.Update(id, func(eigw *EC2EgressOnlyInternetGateway) { eigw.Tags = awsMergeTags(eigw.Tags, tags) })
-		}
+	}
+	for i, id := range resources {
+		targets[i].retag(id, func(current []EC2Tag) []EC2Tag { return awsMergeTags(current, tags) })
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<CreateTagsResponse %s><requestId>%s</requestId><return>true</return></CreateTagsResponse>`, ec2Xmlns(), sim.NewUUID())
 }
 
+// ec2TagDeletion is one Tag.N of a DeleteTags request; a nil value matches
+// the key whatever its value.
+type ec2TagDeletion struct {
+	key   string
+	value *string
+}
+
 func handleDeleteTags(w http.ResponseWriter, r *http.Request) {
 	resources := ec2ParamList(r, "ResourceId")
-	keys := map[string]bool{}
+	var deletions []ec2TagDeletion
 	for i := 1; ; i++ {
 		key := r.FormValue(fmt.Sprintf("Tag.%d.Key", i))
 		if key == "" {
 			break
 		}
-		keys[key] = true
+		deletion := ec2TagDeletion{key: key}
+		if values, sent := r.Form[fmt.Sprintf("Tag.%d.Value", i)]; sent {
+			deletion.value = &values[0]
+		}
+		deletions = append(deletions, deletion)
 	}
-	filter := func(tags []EC2Tag) []EC2Tag {
-		var out []EC2Tag
-		for _, tag := range tags {
-			if !keys[tag.Key] {
-				out = append(out, tag)
+	deleted := func(tag EC2Tag) bool {
+		if deletions == nil {
+			return !strings.HasPrefix(tag.Key, "aws:")
+		}
+		for _, d := range deletions {
+			if d.key == tag.Key && (d.value == nil || *d.value == tag.Value) {
+				return true
 			}
 		}
-		return out
+		return false
 	}
-	for _, id := range resources {
-		if strings.HasPrefix(id, "i-") {
-			ec2Instances.Update(id, func(inst *EC2Instance) { inst.Tags = filter(inst.Tags) })
-		}
-		if strings.HasPrefix(id, "eni-") {
-			ec2NetworkInterfaces.Update(id, func(eni *EC2NetworkInterface) { eni.Tags = filter(eni.Tags) })
-		}
-		if strings.HasPrefix(id, "vol-") {
-			ec2Volumes.Update(id, func(vol *EC2Volume) { vol.Tags = filter(vol.Tags) })
-		}
-		if strings.HasPrefix(id, "snap-") {
-			ec2Snapshots.Update(id, func(snap *EC2Snapshot) { snap.Tags = filter(snap.Tags) })
-		}
+	targets, ok := ec2TagTargets(w, resources)
+	if !ok {
+		return
+	}
+	for i, id := range resources {
+		targets[i].retag(id, func(current []EC2Tag) []EC2Tag {
+			kept := make([]EC2Tag, 0, len(current))
+			for _, tag := range current {
+				if !deleted(tag) {
+					kept = append(kept, tag)
+				}
+			}
+			return kept
+		})
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DeleteTagsResponse %s><requestId>%s</requestId><return>true</return></DeleteTagsResponse>`, ec2Xmlns(), sim.NewUUID())
@@ -118,24 +143,22 @@ func handleDescribeTags(w http.ResponseWriter, r *http.Request) {
 			entries = append(entries, entry)
 		}
 	}
-	for _, inst := range ec2Instances.List() {
-		for _, tag := range inst.Tags {
-			add(tagEntry{resourceID: inst.InstanceId, resourceType: "instance", key: tag.Key, value: tag.Value})
+	if ids, filtered := filters["resource-id"]; filtered {
+		for _, id := range ids {
+			if store, ok := ec2TagStoreFor(id); ok {
+				tags, _ := store.get(id)
+				for _, tag := range tags {
+					add(tagEntry{resourceID: id, resourceType: store.resourceType, key: tag.Key, value: tag.Value})
+				}
+			}
 		}
-	}
-	for _, eni := range ec2NetworkInterfaces.List() {
-		for _, tag := range eni.Tags {
-			add(tagEntry{resourceID: eni.NetworkInterfaceId, resourceType: "network-interface", key: tag.Key, value: tag.Value})
-		}
-	}
-	for _, vol := range ec2Volumes.List() {
-		for _, tag := range vol.Tags {
-			add(tagEntry{resourceID: vol.VolumeId, resourceType: "volume", key: tag.Key, value: tag.Value})
-		}
-	}
-	for _, snap := range ec2Snapshots.List() {
-		for _, tag := range snap.Tags {
-			add(tagEntry{resourceID: snap.SnapshotId, resourceType: "snapshot", key: tag.Key, value: tag.Value})
+	} else {
+		for _, store := range ec2TagStores {
+			store.each(func(id string, tags []EC2Tag) {
+				for _, tag := range tags {
+					add(tagEntry{resourceID: id, resourceType: store.resourceType, key: tag.Key, value: tag.Value})
+				}
+			})
 		}
 	}
 	// Stable order keeps the cursor consistent.
