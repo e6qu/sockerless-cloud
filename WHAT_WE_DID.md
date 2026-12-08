@@ -5,6 +5,23 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Metric streams send closed minutes, and Firehose delivers outside its lock
+
+A CloudWatch metric stream had sent a record for every datum, and Amazon Data
+Firehose had delivered its buffer to Amazon S3 while holding the lock every
+record takes. A stream taking every namespace into a delivery stream that
+buffers nothing fed the Amazon S3 request metrics of the delivery's own
+PutObject back into that delivery stream, which then waited on the lock its
+own delivery held, and any Amazon S3 request after it hung. A metric stream
+now builds one data point per metric and minute and sends it once the
+minute has closed, and never again, as cloudwatch-metric-streams-troubleshoot
+says; a datum for a minute already past goes out at once. Firehose takes the
+buffer under its lock and delivers it outside, one delivery per stream at a
+time, putting a failed delivery's records back at the head of the buffer; a
+record that arrives during a delivery waits for the next one. A service that
+calls another while holding a lock that the other's side effects can take
+again deadlocks: release the lock before the call.
+
 ## Amazon S3 Object Lock serves variable retention
 
 Object Lock had served only fixed retention, so the event hold headers of

@@ -497,3 +497,51 @@ func TestFirehose_AcceptsRecordsItCannotDeliverAndRetries(t *testing.T) {
 		"<prefix><stream name>-<version>-<date and time>-<uuid>, as firehose-s3-object-name.md.gz names it")
 	assert.Equal(t, "held\n", readOnlyS3ObjectWithPrefix(t, bucket, "initial/"))
 }
+
+// TestFirehose_MetricStreamOfItsOwnDeliveries: a metric stream that takes
+// every namespace also takes the Amazon S3 request metrics its Firehose
+// delivery stream's own PutObject calls produce, and the delivery stream goes
+// on delivering.
+func TestFirehose_MetricStreamOfItsOwnDeliveries(t *testing.T) {
+	t.Parallel()
+	const name = "sdk-firehose-own-metrics"
+	arn, bucket := createImmediateFirehose(t, name)
+	cwc := cloudwatchClient()
+	roleARN := createFirehoseServiceRole(t, name+"-cloudwatch", "streams.metrics.cloudwatch.amazonaws.com",
+		[]string{"firehose:PutRecord"}, []string{arn})
+	_, err := cwc.PutMetricStream(ctx, &cloudwatch.PutMetricStreamInput{
+		Name: aws.String(name), FirehoseArn: aws.String(arn), RoleArn: aws.String(roleARN),
+		OutputFormat: cwtypes.MetricStreamOutputFormatJson,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = cwc.DeleteMetricStream(ctx, &cloudwatch.DeleteMetricStreamInput{Name: aws.String(name)})
+	})
+	minute := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
+	_, err = cwc.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
+		Namespace: aws.String("Custom/OwnDeliveries"),
+		MetricData: []cwtypes.MetricDatum{{
+			MetricName: aws.String("Seen"), Value: aws.Float64(1), Timestamp: aws.Time(minute.Add(5 * time.Second)),
+		}},
+	})
+	require.NoError(t, err)
+	_, err = firehoseClient().PutRecord(ctx, &firehose.PutRecordInput{
+		DeliveryStreamName: aws.String(name), Record: &firehosetypes.Record{Data: []byte("after-the-metric\n")},
+	})
+	require.NoError(t, err)
+
+	s3c := s3Client()
+	objects, err := s3c.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String("initial/")})
+	require.NoError(t, err)
+	var delivered strings.Builder
+	for _, object := range objects.Contents {
+		got, err := s3c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: object.Key})
+		require.NoError(t, err)
+		data, err := io.ReadAll(got.Body)
+		_ = got.Body.Close()
+		require.NoError(t, err)
+		delivered.Write(data)
+	}
+	assert.Contains(t, delivered.String(), `"namespace":"Custom/OwnDeliveries"`)
+	assert.Contains(t, delivered.String(), "after-the-metric")
+}

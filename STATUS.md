@@ -244,7 +244,9 @@ Shared mechanisms, one package each:
   Data Firehose records and batches, and AWS Lambda invocation requests and
   responses. Amazon Data Firehose accepts a record it cannot deliver yet and
   retries the Amazon S3 delivery until the record is 24 hours old, naming
-  each object as the developer guide gives it. CloudWatch Logs data protection, field index and metric
+  each object as the developer guide gives it, one delivery per stream at a
+  time outside the record lock. A CloudWatch metric stream sends each
+  metric's data point once its minute has closed, and never again. CloudWatch Logs data protection, field index and metric
   extraction policies take effect at ingestion; ingested events carry the
   data source their log group's tags name, and an AWS service writing to a
   log group as its own principal is held to the CloudWatch Logs resource

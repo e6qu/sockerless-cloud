@@ -3,13 +3,16 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/e6qu/sockerless-cloud/sim/metricstat"
+	"math"
 	"net/http"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/metricstat"
 )
 
 // A metric stream delivers metrics to Amazon Data Firehose.
@@ -75,8 +78,30 @@ func cwMetricStreamAccepts(stream CWMetricStream, datum CWMetricDatum) bool {
 	return !cwMetricStreamFilterMatches(stream.ExcludeFilters, datum)
 }
 
-// Newline-terminate every object: one Firehose record can carry several.
+// cwStreamPoint is the data point a metric stream builds for one metric in
+// one minute: CloudWatch sends it once the minute has closed and never again,
+// even if the value changes later (cloudwatch-metric-streams-troubleshoot).
+type cwStreamPoint struct {
+	streamName string
+	datum      CWMetricDatum
+	minute     int64
+	period     metricstat.Period
+}
+
+var (
+	cwStreamPointsMu sync.Mutex
+	// cwStreamPoints are the points of minutes still open, and cwStreamSent
+	// the minute of each point already sent, by stream, metric and minute.
+	cwStreamPoints = map[string]*cwStreamPoint{}
+	cwStreamSent   = map[string]int64{}
+)
+
+// cwDeliverMetricDatum adds a datum to the data point of its minute in each
+// running stream that takes it. A point whose minute has closed goes out at
+// once; the others go out when their minute closes.
 func cwDeliverMetricDatum(datum CWMetricDatum) {
+	minute := int64(math.Floor(datum.Timestamp/60)) * 60
+	closesAt := time.Unix(minute+60, 0)
 	for _, stream := range cwMetricStreamsByState.LookupAll(cwMetricStreams, "running",
 		func(s CWMetricStream) []string { return []string{s.State} }) {
 		if !cwMetricStreamAccepts(stream, datum) {
@@ -87,48 +112,93 @@ func cwDeliverMetricDatum(datum CWMetricDatum) {
 				Msg("CloudWatch metric stream output format cannot be delivered")
 			continue
 		}
-		dimensions := map[string]string{}
-		for _, dimension := range datum.Dimensions {
-			dimensions[dimension.Name] = dimension.Value
-		}
-		var period metricstat.Period
-		cwAddDatum(&period, datum)
-		unit := datum.Unit
-		if unit == "" {
-			unit = "None"
-		}
-		record, err := json.Marshal(map[string]any{
-			"metric_stream_name": stream.Name,
-			"account_id":         awsAccountID(),
-			"region":             awsRegion(),
-			"namespace":          datum.Namespace,
-			"metric_name":        datum.MetricName,
-			"dimensions":         dimensions,
-			"timestamp":          int64(datum.Timestamp * 1000),
-			"value": map[string]float64{
-				"count": period.Count(),
-				"sum":   period.Sum(),
-				"max":   period.Max(),
-				"min":   period.Min(),
-			},
-			"unit": unit,
-		})
-		if err != nil {
-			cwEvalLogger.Error().Err(err).Str("metricStream", stream.Name).Msg("CloudWatch metric stream record encoding failed")
+		key := stream.Name + "\x00" + metricsKey(datum.Namespace, datum.MetricName, datum.Dimensions) + "\x00" + strconv.FormatInt(minute, 10)
+		cwStreamPointsMu.Lock()
+		if _, sent := cwStreamSent[key]; sent {
+			cwStreamPointsMu.Unlock()
 			continue
 		}
-		if err := iamValidateServiceRole(stream.RoleArn, "streams.metrics.cloudwatch.amazonaws.com", map[string]string{
-			"firehose:PutRecord": stream.FirehoseArn,
-		}); err != nil {
-			cwEvalLogger.Error().Err(err).Str("metricStream", stream.Name).Str("firehoseARN", stream.FirehoseArn).
-				Msg("CloudWatch cannot assume its Amazon Data Firehose delivery role")
-			continue
+		point, pending := cwStreamPoints[key]
+		if !pending {
+			point = &cwStreamPoint{streamName: stream.Name, datum: datum, minute: minute}
+			cwStreamPoints[key] = point
 		}
-		record = append(record, '\n')
-		if _, err := firehosePutServiceRecord(stream.FirehoseArn, record); err != nil {
-			cwEvalLogger.Error().Err(err).Str("metricStream", stream.Name).Str("firehoseARN", stream.FirehoseArn).
-				Msg("CloudWatch metric stream delivery failed")
+		cwAddDatum(&point.period, datum)
+		closed := !time.Now().Before(closesAt)
+		cwStreamPointsMu.Unlock()
+		switch {
+		case closed:
+			cwSendStreamPoint(key)
+		case !pending:
+			bg.AfterFunc(time.Until(closesAt), func() { cwSendStreamPoint(key) })
 		}
+	}
+}
+
+// cwSendStreamPoint sends a closed minute's data point to the stream's
+// Firehose delivery stream as the stream's role, one JSON object terminated
+// by a newline, since one Firehose record can carry several.
+func cwSendStreamPoint(key string) {
+	cwStreamPointsMu.Lock()
+	point, ok := cwStreamPoints[key]
+	if ok {
+		delete(cwStreamPoints, key)
+		cwStreamSent[key] = point.minute
+		horizon := time.Now().Add(-cwPutMetricMaxAge).Unix()
+		for sentKey, minute := range cwStreamSent {
+			if minute < horizon {
+				delete(cwStreamSent, sentKey)
+			}
+		}
+	}
+	cwStreamPointsMu.Unlock()
+	if !ok {
+		return
+	}
+	stream, ok := cwMetricStreams.Get(point.streamName)
+	if !ok || stream.State != "running" {
+		return
+	}
+	datum := point.datum
+	dimensions := map[string]string{}
+	for _, dimension := range datum.Dimensions {
+		dimensions[dimension.Name] = dimension.Value
+	}
+	unit := datum.Unit
+	if unit == "" {
+		unit = "None"
+	}
+	record, err := json.Marshal(map[string]any{
+		"metric_stream_name": stream.Name,
+		"account_id":         awsAccountID(),
+		"region":             awsRegion(),
+		"namespace":          datum.Namespace,
+		"metric_name":        datum.MetricName,
+		"dimensions":         dimensions,
+		"timestamp":          point.minute * 1000,
+		"value": map[string]float64{
+			"count": point.period.Count(),
+			"sum":   point.period.Sum(),
+			"max":   point.period.Max(),
+			"min":   point.period.Min(),
+		},
+		"unit": unit,
+	})
+	if err != nil {
+		cwEvalLogger.Error().Err(err).Str("metricStream", stream.Name).Msg("CloudWatch metric stream record encoding failed")
+		return
+	}
+	if err := iamValidateServiceRole(stream.RoleArn, "streams.metrics.cloudwatch.amazonaws.com", map[string]string{
+		"firehose:PutRecord": stream.FirehoseArn,
+	}); err != nil {
+		cwEvalLogger.Error().Err(err).Str("metricStream", stream.Name).Str("firehoseARN", stream.FirehoseArn).
+			Msg("CloudWatch cannot assume its Amazon Data Firehose delivery role")
+		return
+	}
+	record = append(record, '\n')
+	if _, err := firehosePutServiceRecord(stream.FirehoseArn, record); err != nil {
+		cwEvalLogger.Error().Err(err).Str("metricStream", stream.Name).Str("firehoseARN", stream.FirehoseArn).
+			Msg("CloudWatch metric stream delivery failed")
 	}
 }
 

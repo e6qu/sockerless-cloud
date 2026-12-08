@@ -173,9 +173,14 @@ var (
 	firehoseStreams      sim.Store[FirehoseDeliveryStream]
 	firehoseStreamsByARN sim.GenerationIndex[FirehoseDeliveryStream]
 	firehoseRecordsMu    sync.Mutex
-	firehoseTimersMu     sync.Mutex
-	firehoseTimers       = map[string]*bg.Timer{}
-	firehoseLogger       zerolog.Logger
+	// firehoseDelivering holds the streams with a delivery under way, guarded
+	// by firehoseRecordsMu. A delivery runs outside that lock: its PutObject
+	// can feed records back into a stream, as an Amazon S3 request metric
+	// does through a CloudWatch metric stream.
+	firehoseDelivering = map[string]bool{}
+	firehoseTimersMu   sync.Mutex
+	firehoseTimers     = map[string]*bg.Timer{}
+	firehoseLogger     zerolog.Logger
 )
 
 func registerFirehose(r *AWSRouter, srv *sim.Server) {
@@ -545,23 +550,34 @@ func firehoseAddRecord(name string, data []byte) (string, bool, error) {
 		return "", false, err
 	}
 	firehoseRecordsMu.Lock()
-	defer firehoseRecordsMu.Unlock()
+	recordID, encrypted, due, err := firehoseBufferRecord(name, data)
+	firehoseRecordsMu.Unlock()
+	if due {
+		// A failed delivery stays buffered for a retry; the record is accepted.
+		_ = firehoseFlush(name)
+	}
+	return recordID, encrypted, err
+}
 
+// firehoseBufferRecord adds a record to the stream's buffer and reports
+// whether the buffer is due for delivery now. The caller holds
+// firehoseRecordsMu.
+func firehoseBufferRecord(name string, data []byte) (string, bool, bool, error) {
 	stream, ok := firehoseStreams.Get(name)
 	if !ok {
-		return "", false, fmt.Errorf("not found")
+		return "", false, false, fmt.Errorf("not found")
 	}
 	if stream.Encryption.Status == "ENABLED" {
 		if _, err := firehoseNormalizeEncryption(stream.Encryption.KeyType, stream.Encryption.KeyARN); err != nil {
-			return "", true, err
+			return "", true, false, err
 		}
 	}
 	if err := firehoseAuthorizeCustomerKeyUse(stream, "kms:GenerateDataKey"); err != nil {
-		return "", true, err
+		return "", true, false, err
 	}
 	buffered, err := firehoseEncryptBufferedRecord(stream.Encryption, data)
 	if err != nil {
-		return "", stream.Encryption.Status == "ENABLED", err
+		return "", stream.Encryption.Status == "ENABLED", false, err
 	}
 	recordID := sim.NewUUID()
 	buffered.Size = len(data)
@@ -572,14 +588,19 @@ func firehoseAddRecord(name string, data []byte) (string, bool, error) {
 	stream.BufferedRecords = append(stream.BufferedRecords, buffered)
 	stream.BufferedBytes += len(data)
 	firehoseStreams.Put(name, stream)
-	threshold := stream.S3.BufferingHints.SizeInMBs * 1024 * 1024
-	if stream.S3.BufferingHints.IntervalInSeconds == 0 || stream.BufferedBytes >= threshold {
-		// A failed delivery stays buffered for a retry; the record is accepted.
-		_ = firehoseFlushLocked(name)
-	} else {
+	due := firehoseBufferDue(stream)
+	if !due {
 		firehoseScheduleFlush(name, time.Until(stream.BufferDeadline))
 	}
-	return recordID, stream.Encryption.Status == "ENABLED", nil
+	// The delivery under way delivers the buffer when it ends.
+	return recordID, stream.Encryption.Status == "ENABLED", due && !firehoseDelivering[name], nil
+}
+
+// firehoseBufferDue reports whether the stream's buffer has reached its
+// size hint, or the stream buffers nothing.
+func firehoseBufferDue(stream FirehoseDeliveryStream) bool {
+	threshold := stream.S3.BufferingHints.SizeInMBs * 1024 * 1024
+	return stream.S3.BufferingHints.IntervalInSeconds == 0 || stream.BufferedBytes >= threshold
 }
 
 func handleFirehosePutRecord(w http.ResponseWriter, r *http.Request) {
@@ -679,56 +700,87 @@ func firehoseCancelTimer(name string) {
 	firehoseTimersMu.Unlock()
 }
 
+// firehoseFlush delivers the stream's buffer. Records older than the
+// retention are lost; a failed delivery puts its records back at the head of
+// the buffer and retries, as firehose-retry.md.gz describes for an Amazon S3
+// destination. One delivery runs per stream at a time, outside
+// firehoseRecordsMu, and records that arrive meanwhile wait for the next.
 func firehoseFlush(name string) error {
 	firehoseRecordsMu.Lock()
-	defer firehoseRecordsMu.Unlock()
-	return firehoseFlushLocked(name)
-}
-
-// firehoseFlushLocked delivers the stream's buffer. Records older than the
-// retention are lost; a failed delivery keeps the buffer and retries, as
-// firehose-retry.md.gz describes for an Amazon S3 destination.
-func firehoseFlushLocked(name string) error {
-	firehoseCancelTimer(name)
-	stream, ok := firehoseStreams.Get(name)
-	if !ok || len(stream.BufferedRecords) == 0 {
+	stream, ok := firehoseTakeBuffer(name)
+	firehoseRecordsMu.Unlock()
+	if !ok {
 		return nil
 	}
 	now := time.Now()
-	kept := stream.BufferedRecords[:0]
-	stream.BufferedBytes = 0
-	for _, record := range stream.BufferedRecords {
-		if !record.ArrivedAt.IsZero() && now.Sub(record.ArrivedAt) > firehoseRecordRetention {
-			continue
-		}
-		kept = append(kept, record)
-		stream.BufferedBytes += record.Size
+	err := firehoseDeliver(name, stream, now.UTC())
+
+	firehoseRecordsMu.Lock()
+	defer firehoseRecordsMu.Unlock()
+	delete(firehoseDelivering, name)
+	current, exists := firehoseStreams.Get(name)
+	if !exists {
+		return err
 	}
-	if dropped := len(stream.BufferedRecords) - len(kept); dropped > 0 {
-		firehoseLogger.Warn().Str("deliveryStream", name).Int("records", dropped).
-			Msg("Firehose dropped records it could not deliver within 24 hours")
-	}
-	stream.BufferedRecords = kept
-	if len(kept) == 0 {
-		stream.BufferDeadline = time.Time{}
-		firehoseStreams.Put(name, stream)
-		return nil
-	}
-	if err := firehoseDeliver(name, stream, now.UTC()); err != nil {
-		retry := firehoseRetryDelay(stream)
-		stream.BufferDeadline = now.Add(retry)
-		firehoseStreams.Put(name, stream)
+	if err != nil {
+		current.BufferedRecords = append(stream.BufferedRecords, current.BufferedRecords...)
+		current.BufferedBytes += stream.BufferedBytes
+		retry := firehoseRetryDelay(current)
+		current.BufferDeadline = now.Add(retry)
+		firehoseStreams.Put(name, current)
 		firehoseScheduleFlush(name, retry)
 		firehoseLogger.Info().Err(err).Str("deliveryStream", name).Dur("retryIn", retry).
 			Msg("Firehose delivery to Amazon S3 failed")
 		return err
 	}
-	stream.BufferedRecords = nil
-	stream.BufferedBytes = 0
-	stream.BufferDeadline = time.Time{}
-	stream.UpdatedAt = float64(now.UnixMilli()) / 1000
-	firehoseStreams.Put(name, stream)
+	current.UpdatedAt = float64(now.UnixMilli()) / 1000
+	firehoseStreams.Put(name, current)
+	switch {
+	case len(current.BufferedRecords) == 0:
+	case firehoseBufferDue(current):
+		firehoseScheduleFlush(name, 0)
+	default:
+		firehoseScheduleFlush(name, time.Until(current.BufferDeadline))
+	}
 	return nil
+}
+
+// firehoseTakeBuffer takes the stream's deliverable records out of its buffer
+// for a delivery, dropping those past the retention, and marks the delivery
+// under way. It reports false when a delivery is already under way or there
+// is nothing to deliver. The caller holds firehoseRecordsMu.
+func firehoseTakeBuffer(name string) (FirehoseDeliveryStream, bool) {
+	if firehoseDelivering[name] {
+		return FirehoseDeliveryStream{}, false
+	}
+	firehoseCancelTimer(name)
+	stream, ok := firehoseStreams.Get(name)
+	if !ok || len(stream.BufferedRecords) == 0 {
+		return FirehoseDeliveryStream{}, false
+	}
+	now := time.Now()
+	var kept []FirehoseBufferedRecord
+	taken := stream
+	taken.BufferedBytes = 0
+	for _, record := range stream.BufferedRecords {
+		if !record.ArrivedAt.IsZero() && now.Sub(record.ArrivedAt) > firehoseRecordRetention {
+			continue
+		}
+		kept = append(kept, record)
+		taken.BufferedBytes += record.Size
+	}
+	if dropped := len(stream.BufferedRecords) - len(kept); dropped > 0 {
+		firehoseLogger.Warn().Str("deliveryStream", name).Int("records", dropped).
+			Msg("Firehose dropped records it could not deliver within 24 hours")
+	}
+	taken.BufferedRecords = kept
+	stream.BufferedRecords, stream.BufferedBytes, stream.BufferDeadline = nil, 0, time.Time{}
+	firehoseStreams.Put(name, stream)
+	if len(kept) == 0 {
+		return FirehoseDeliveryStream{}, false
+	}
+	firehoseDelivering[name] = true
+	return taken, true
 }
 
 // firehoseRetryDelay is how long a failed delivery waits for its retry: the
