@@ -217,7 +217,7 @@ type s3DeleteResult struct {
 // that one version is permanently removed and the next newest becomes
 // current, unless its Object Lock protects it, which fails with
 // errS3ObjectLocked.
-func s3DeleteObject(bucket, key, versionLabel string, bypassGovernance bool) (s3DeleteResult, error) {
+func s3DeleteObject(q *s3Requester, bucket, key, versionLabel string, bypassGovernance bool) (s3DeleteResult, error) {
 	storeKey := s3ObjectKey(bucket, key)
 	defer s3ObjectWriters.Lock(storeKey)()
 	if versionLabel != "" {
@@ -225,7 +225,7 @@ func s3DeleteObject(bucket, key, versionLabel string, bypassGovernance bool) (s3
 			s3VersionProtected(version.Object, bypassGovernance, time.Now()) {
 			return s3DeleteResult{}, errS3ObjectLocked
 		}
-		return s3DeleteVersion(bucket, key, versionLabel)
+		return s3DeleteVersion(q, bucket, key, versionLabel)
 	}
 	status := s3VersioningStatus(bucket)
 	var released []string
@@ -248,7 +248,7 @@ func s3DeleteObject(bucket, key, versionLabel string, bypassGovernance bool) (s3
 	err := s3RemoveBodies(released)
 	if status == "" {
 		if existed {
-			s3FireObjectNotifications(bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, "")
+			s3FireObjectNotifications(q, bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, "")
 		}
 		return s3DeleteResult{}, err
 	}
@@ -257,14 +257,14 @@ func s3DeleteObject(bucket, key, versionLabel string, bypassGovernance bool) (s3
 		marker.VersionID = s3NewVersionID()
 	}
 	s3ObjectVersions.Put(s3VersionStoreKey(storeKey, marker.VersionID), s3ObjectVersion{Object: marker, DeleteMarker: true})
-	s3FireObjectNotifications(bucket, key, "ObjectRemoved:DeleteMarkerCreated", "", 0, s3VersionLabel(marker.VersionID))
+	s3FireObjectNotifications(q, bucket, key, "ObjectRemoved:DeleteMarkerCreated", "", 0, s3VersionLabel(marker.VersionID))
 	return s3DeleteResult{VersionID: s3VersionLabel(marker.VersionID), DeleteMarker: true, MarkerCreated: true}, err
 }
 
 // s3DeleteVersion permanently removes one version of a key. A version that is
 // not there is reported deleted, as S3 reports it. The caller holds the key's
 // write lock.
-func s3DeleteVersion(bucket, key, versionLabel string) (s3DeleteResult, error) {
+func s3DeleteVersion(q *s3Requester, bucket, key, versionLabel string) (s3DeleteResult, error) {
 	storeKey := s3ObjectKey(bucket, key)
 	versionID := s3VersionIDFromLabel(versionLabel)
 	result := s3DeleteResult{VersionID: versionLabel}
@@ -273,7 +273,7 @@ func s3DeleteVersion(bucket, key, versionLabel string) (s3DeleteResult, error) {
 		s3ObjectTags.Delete(storeKey)
 		s3DropVersionAnnotations(storeKey, versionID)
 		s3PromoteNewest(bucket, key)
-		s3FireObjectNotifications(bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, versionLabel)
+		s3FireObjectNotifications(q, bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, versionLabel)
 		return result, s3RemoveBodies([]string{current.Body})
 	}
 	id := s3VersionStoreKey(storeKey, versionID)
@@ -287,7 +287,7 @@ func s3DeleteVersion(bucket, key, versionLabel string) (s3DeleteResult, error) {
 	}
 	result.DeleteMarker = version.DeleteMarker
 	if !version.DeleteMarker {
-		s3FireObjectNotifications(bucket, key, "ObjectRemoved:Delete", version.Object.ETag, version.Object.Size, versionLabel)
+		s3FireObjectNotifications(q, bucket, key, "ObjectRemoved:Delete", version.Object.ETag, version.Object.Size, versionLabel)
 	}
 	return result, s3RemoveBodies([]string{version.Object.Body})
 }

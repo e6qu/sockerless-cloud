@@ -219,7 +219,7 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 		iamPutResourcePolicy(s3BucketPolicyARN(r, bucket), string(body))
 	}
 	if validateNotification {
-		s3SendTestEvents(bucket, sim.RequestID(r.Context()), notification)
+		s3SendTestEvents(bucket, sim.RequestID(r.Context()), s3HostID(r), notification)
 	}
 	setResponseHeaders(w, headers)
 	w.WriteHeader(spec.putStatus)

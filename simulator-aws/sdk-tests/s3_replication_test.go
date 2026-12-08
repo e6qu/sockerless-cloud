@@ -199,7 +199,7 @@ func TestS3_ReplicationFailureNotifies(t *testing.T) {
 	require.True(t, ok, "S3 notifies the failed replication")
 	rec := s3EventRecordOf(t, body)
 	assert.Equal(t, "Replication:OperationFailedReplication", rec.EventName)
-	assert.Equal(t, "2.2", rec.EventVersion)
+	assert.Equal(t, "2.7", rec.EventVersion)
 	assert.Equal(t, "s3.amazonaws.com", rec.UserIdentity.PrincipalID)
 	assert.Equal(t, "replication-failures", rec.S3.ConfigurationID)
 	assert.Equal(t, "object.txt", rec.S3.Object.Key)

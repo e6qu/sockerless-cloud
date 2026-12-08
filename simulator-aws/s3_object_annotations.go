@@ -273,7 +273,7 @@ func handleS3PutObjectAnnotation(w http.ResponseWriter, r *http.Request) {
 	s3ObjectAnnotations.Put(s3AnnotationKey(storeKey, annotation.VersionID, name), annotation)
 	release()
 	s3ScheduleAnnotationReplication(bucket, key, version.Object)
-	s3NotifyVersion(bucket, key, "ObjectAnnotation:Put", version.Object)
+	s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectAnnotation:Put", version.Object)
 
 	s3SetAnnotationVersionHeader(w, bucket, version.Object)
 	w.Header().Set("ETag", annotation.ETag)
@@ -323,7 +323,7 @@ func handleS3DeleteObjectAnnotation(w http.ResponseWriter, r *http.Request) {
 	annotationKey := s3AnnotationKey(s3ObjectKey(bucket, key), version.Object.VersionID, r.URL.Query().Get("annotationName"))
 	if _, existed := s3ObjectAnnotations.Get(annotationKey); existed {
 		s3ObjectAnnotations.Delete(annotationKey)
-		s3NotifyVersion(bucket, key, "ObjectAnnotation:Delete", version.Object)
+		s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectAnnotation:Delete", version.Object)
 	}
 	s3SetAnnotationVersionHeader(w, bucket, version.Object)
 	w.WriteHeader(http.StatusNoContent)

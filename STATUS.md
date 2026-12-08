@@ -301,7 +301,9 @@ Shared mechanisms, one package each:
   in `configurationId` (Amazon S3 assigns an Id to one that names none), and
   fire for PutObject, CopyObject, CompleteMultipartUpload, deletes, tagging,
   ACL changes, retention, annotations, multipart parts and aborts, and
-  restores.
+  restores; each record carries eventVersion 2.7 and names the caller's
+  unique ID and address and the `x-amz-request-id` and `x-amz-id-2` Amazon S3
+  answered the request with.
   AWS CloudTrail trails keep every CreateTrail and UpdateTrail
   setting and deliver their log files through PutObject as
   `cloudtrail.amazonaws.com`, under the bucket policy and, with a KMS key,

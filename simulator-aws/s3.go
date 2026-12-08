@@ -160,7 +160,7 @@ func s3ObjectKey(bucket, key string) string {
 // notifications. A write into a customer's bucket goes through awsCall instead,
 // so the bucket's policy and default encryption decide.
 func s3PutServiceObject(bucket, key string, body []byte, contentType string, metadata map[string]string) (S3Object, error) {
-	return s3PutObjectIf(bucket, key, bytes.NewReader(body), contentType, metadata, s3SystemMetadata{}, "STANDARD", s3ObjectLock{}, nil, nil,
+	return s3PutObjectIf(nil, bucket, key, bytes.NewReader(body), contentType, metadata, s3SystemMetadata{}, "STANDARD", s3ObjectLock{}, nil, nil,
 		s3SSE{Algorithm: s3SSES3Algorithm})
 }
 
@@ -266,7 +266,7 @@ func s3WriteCondition(h http.Header) func(existing S3Object, exists bool) bool {
 // Lock settings lock, when condition, given the object as it stands, holds; a
 // nil condition always does. It fails with errS3NoSuchBucket or
 // errS3PreconditionFailed.
-func s3PutObjectIf(bucket, key string, body io.Reader, contentType string, metadata map[string]string,
+func s3PutObjectIf(q *s3Requester, bucket, key string, body io.Reader, contentType string, metadata map[string]string,
 	system s3SystemMetadata, storageClass string, lock s3ObjectLock, condition func(existing S3Object, exists bool) bool,
 	checksum *s3ObjectChecksum, sse s3SSE,
 ) (S3Object, error) {
@@ -309,7 +309,7 @@ func s3PutObjectIf(bucket, key string, body io.Reader, contentType string, metad
 	if err != nil {
 		return S3Object{}, err
 	}
-	s3FireObjectNotifications(bucket, key, "ObjectCreated:Put", etag, obj.Size, s3VersionLabel(obj.VersionID))
+	s3FireObjectNotifications(q, bucket, key, "ObjectCreated:Put", etag, obj.Size, s3VersionLabel(obj.VersionID))
 	return obj, nil
 }
 
@@ -384,6 +384,11 @@ func registerS3(srv *sim.Server) {
 // bucket's grants to everyone authorize (s3RefuseAnonymous).
 func s3Enforced(opName func(*http.Request, []byte) string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Amazon S3 names a request by x-amz-request-id and x-amz-id-2, not
+		// x-amzn-RequestId.
+		w.Header().Del("x-amzn-RequestId")
+		w.Header().Set("x-amz-request-id", sim.RequestID(r.Context()))
+		r = s3WithHostID(w, r)
 		// Authenticate first. A request with no credential is anonymous, and only what
 		// its bucket grants everyone authorizes it; an invalid signature is refused. S3
 		// clients declare the payload hash in x-amz-content-sha256, so the body is never
@@ -1213,7 +1218,7 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 		refusal.write(w, r, key)
 		return
 	}
-	obj, err := s3PutObjectIf(bucket, key, bodyReader, contentType, metadata, s3RequestSystemMetadata(r.Header), storageClass, lock, condition, &bodyReader.Result, sse)
+	obj, err := s3PutObjectIf(s3RequesterOf(r), bucket, key, bodyReader, contentType, metadata, s3RequestSystemMetadata(r.Header), storageClass, lock, condition, &bodyReader.Result, sse)
 	if s3UploadBodyRefused(w, r, key, err) {
 		return
 	}
@@ -1378,7 +1383,7 @@ func s3ServeObject(w http.ResponseWriter, r *http.Request, obj S3Object, key str
 func handleS3DeleteObject(w http.ResponseWriter, r *http.Request) {
 	bucket := sim.PathParam(r, "bucket")
 	key := sim.PathParam(r, "key")
-	result, err := s3DeleteObject(bucket, key, r.URL.Query().Get("versionId"), s3BypassesGovernance(r))
+	result, err := s3DeleteObject(s3RequesterOf(r), bucket, key, r.URL.Query().Get("versionId"), s3BypassesGovernance(r))
 	if errors.Is(err, errS3ObjectLocked) {
 		s3WriteObjectLocked(w, r, key)
 		return

@@ -21,7 +21,8 @@ import (
 // provider reads back, and a replication rule with S3 Replication metrics on.
 // A copy under the filter's prefix and the failed replication of a write
 // reach the queue, each naming its configuration, as do a tagging change and
-// an aborted multipart upload under the tagging configuration's prefix.
+// an aborted multipart upload under the tagging configuration's prefix. A
+// caller's record names the caller and the request.
 func TestS3NotificationEventsTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	creds := credentials.NewStaticCredentialsProvider("test", "test", "")
@@ -69,8 +70,15 @@ func TestS3NotificationEventsTerraform(t *testing.T) {
 	require.NoError(t, err)
 
 	type record struct {
-		EventName string `json:"eventName"`
-		S3        struct {
+		EventVersion string `json:"eventVersion"`
+		EventName    string `json:"eventName"`
+		UserIdentity struct {
+			PrincipalID string `json:"principalId"`
+		} `json:"userIdentity"`
+		ResponseElements struct {
+			RequestID string `json:"x-amz-request-id"`
+		} `json:"responseElements"`
+		S3 struct {
 			ConfigurationID string `json:"configurationId"`
 			Object          struct {
 				Key string `json:"key"`
@@ -106,6 +114,9 @@ func TestS3NotificationEventsTerraform(t *testing.T) {
 	}
 	copied := seen["ObjectCreated:Copy in/copy.txt"]
 	assert.Equal(t, assignedID, copied.S3.ConfigurationID)
+	assert.Equal(t, "2.7", copied.EventVersion)
+	assert.NotEmpty(t, copied.UserIdentity.PrincipalID, "the record names the caller")
+	assert.NotEmpty(t, copied.ResponseElements.RequestID, "the record repeats the request's x-amz-request-id")
 	for _, key := range []string{"in/a.txt", "in/copy.txt"} {
 		failed, ok := seen["Replication:OperationFailedReplication "+key]
 		require.True(t, ok, "the failed replication of %s reaches the queue", key)

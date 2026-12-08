@@ -330,7 +330,6 @@ func s3NotifyReplicationFailure(bucket, key string, obj S3Object, rule s3Replica
 	}
 	const event = "Replication:OperationFailedReplication"
 	record := s3EventNotificationRecord(bucket, key, event, obj.ETag, obj.Size, s3VersionLabel(obj.VersionID))
-	record["eventVersion"] = "2.2"
 	record["userIdentity"] = map[string]any{"principalId": "s3.amazonaws.com"}
 	record["requestParameters"] = map[string]any{"sourceIPAddress": "s3.amazonaws.com"}
 	record["replicationEventData"] = map[string]any{

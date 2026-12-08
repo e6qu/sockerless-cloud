@@ -48,7 +48,7 @@ func handleS3PutObjectAcl(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if changed {
-		s3NotifyVersion(bucket, key, "ObjectAcl:Put", version.Object)
+		s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectAcl:Put", version.Object)
 	}
 	s3ScheduleACLReplication(bucket, key, version.Object)
 	s3SetVersionHeader(w, bucket, version.Object.VersionID)
@@ -215,7 +215,7 @@ func handleS3PutObjectRetention(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	bypass, refusal := s3BypassesGovernance(r), ""
+	bypass, refusal, updated := s3BypassesGovernance(r), "", version.Object
 	if !s3UpdateVersion(s3ObjectKey(bucket, key), version.Object.VersionID, func(obj *S3Object, _ *map[string]string) {
 		next := *obj
 		next.RetentionMode, next.RetainUntilDate = req.Mode, ""
@@ -248,6 +248,7 @@ func handleS3PutObjectRetention(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		*obj = next
+		updated = next
 	}) {
 		S3ErrorXML(w, "NoSuchKey", "The specified key does not exist.",
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
@@ -262,7 +263,7 @@ func handleS3PutObjectRetention(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusBadRequest)
 		return
 	}
-	s3NotifyVersion(sim.PathParam(r, "bucket"), key, "ObjectRetention:Put", version.Object)
+	s3NotifyVersion(s3RequesterOf(r), sim.PathParam(r, "bucket"), key, "ObjectRetention:Put", updated)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -439,8 +440,9 @@ func handleS3RestoreObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if status == http.StatusAccepted {
-		s3NotifyVersion(bucket, key, "ObjectRestore:Post", obj)
-		s3NotifyVersion(bucket, key, "ObjectRestore:Completed", obj)
+		obj.RestoreRequested, obj.RestoreExpiryDate = true, expiry
+		s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectRestore:Post", obj)
+		s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectRestore:Completed", obj)
 	}
 	w.WriteHeader(status)
 }
@@ -536,7 +538,7 @@ func handleS3UploadPartCopy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if upload, found := s3MultipartUploads.Get(uploadID); found {
-		s3NotifyPart(upload, "MultipartUpload:PartCopied", partNum, end-start+1, etag)
+		s3NotifyPart(s3RequesterOf(r), upload, "MultipartUpload:PartCopied", partNum, end-start+1, etag)
 	}
 	// httpPayload member CopyPartResult serializes as <CopyPartResult>.
 	out := struct {

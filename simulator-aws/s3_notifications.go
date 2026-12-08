@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -164,22 +166,67 @@ func s3EventListMatches(configured []string, occurred string) bool {
 	return false
 }
 
+// s3EventVersion is the one eventVersion every event type carries since
+// version 2.4 (s3-notification-content-structure).
+const s3EventVersion = "2.7"
+
+// s3Requester is the request behind an event, as the record's userIdentity,
+// requestParameters and responseElements name it.
+type s3Requester struct {
+	PrincipalID string
+	SourceIP    string
+	RequestID   string
+	HostID      string
+}
+
+// s3RequesterOf names the caller by its IAM unique ID and repeats the
+// x-amz-request-id and x-amz-id-2 Amazon S3 answered the request with. An AWS
+// service calling in process is named as CloudTrail names it.
+func s3RequesterOf(r *http.Request) *s3Requester {
+	q := &s3Requester{PrincipalID: "anonymous", SourceIP: iamSourceIP(r), RequestID: sim.RequestID(r.Context()), HostID: s3HostID(r)}
+	if _, id, ok := stsCallerIdentity(r); ok {
+		q.PrincipalID = id
+	}
+	if service := cloudTrailInvokedBy(r); service != "" {
+		q.SourceIP = service
+	}
+	return q
+}
+
+func (q *s3Requester) stamp(record map[string]any) {
+	if q == nil {
+		return
+	}
+	record["userIdentity"] = map[string]any{"principalId": q.PrincipalID}
+	record["requestParameters"] = map[string]any{"sourceIPAddress": q.SourceIP}
+	record["responseElements"] = map[string]any{"x-amz-request-id": q.RequestID, "x-amz-id-2": q.HostID}
+}
+
+// s3EventKey is the key as a record carries it: URL-encoded, a space as "+",
+// with each "/" left as it is.
+func s3EventKey(key string) string {
+	return strings.ReplaceAll(url.QueryEscape(key), "%2F", "/")
+}
+
 // s3EventNotificationRecord builds an S3 event-notification record
 // (Records[].s3) for the object and event ("ObjectCreated:Put").
 func s3EventNotificationRecord(bucket, key, eventName, etag string, size int64, versionID string) map[string]any {
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	object := map[string]any{
-		"key":       key,
-		"size":      size,
-		"eTag":      strings.Trim(etag, `"`),
-		"sequencer": fmt.Sprintf("%016X", time.Now().UnixNano()),
+		"key":  s3EventKey(key),
+		"size": size,
+		"eTag": strings.Trim(etag, `"`),
+	}
+	// Only the events of PUT and DELETE requests carry a sequencer.
+	if strings.HasPrefix(eventName, "ObjectCreated:") || strings.HasPrefix(eventName, "ObjectRemoved:") {
+		object["sequencer"] = fmt.Sprintf("%016X", time.Now().UnixNano())
 	}
 	// The object's versionId is in the event when the bucket is versioned.
 	if versionID != "" && s3VersioningStatus(bucket) != "" {
 		object["versionId"] = versionID
 	}
 	return map[string]any{
-		"eventVersion": "2.1",
+		"eventVersion": s3EventVersion,
 		"eventSource":  "aws:s3",
 		"awsRegion":    awsRegion(),
 		"eventTime":    now,
@@ -201,20 +248,54 @@ func s3EventNotificationRecord(bucket, key, eventName, etag string, size int64, 
 // s3FireObjectNotifications dispatches the bucket's stored NotificationConfiguration
 // for one object event. eventName is the concrete S3 event name without the
 // "s3:" prefix (e.g. "ObjectCreated:Put", "ObjectRemoved:Delete").
-func s3FireObjectNotifications(bucket, key, eventName, etag string, size int64, versionID string) {
-	s3DispatchNotification(bucket, key, eventName, s3EventNotificationRecord(bucket, key, eventName, etag, size, versionID))
+func s3FireObjectNotifications(q *s3Requester, bucket, key, eventName, etag string, size int64, versionID string) {
+	record := s3EventNotificationRecord(bucket, key, eventName, etag, size, versionID)
+	q.stamp(record)
+	s3DispatchNotification(bucket, key, eventName, record)
 }
 
-// s3NotifyVersion sends eventName for one object version.
-func s3NotifyVersion(bucket, key, eventName string, obj S3Object) {
-	s3FireObjectNotifications(bucket, key, eventName, obj.ETag, obj.Size, s3VersionLabel(obj.VersionID))
+// s3NotifyVersion sends eventName for one object version, with the event
+// data s3-notification-content-structure gives a restore's completion and a
+// retention change.
+func s3NotifyVersion(q *s3Requester, bucket, key, eventName string, obj S3Object) {
+	record := s3EventNotificationRecord(bucket, key, eventName, obj.ETag, obj.Size, s3VersionLabel(obj.VersionID))
+	q.stamp(record)
+	switch eventName {
+	case "ObjectRestore:Completed":
+		storageClass := obj.StorageClass
+		if storageClass == "" {
+			storageClass = "STANDARD"
+		}
+		restore := map[string]any{"lifecycleRestoreStorageClass": storageClass}
+		if expiry, err := time.Parse(time.RFC3339, obj.RestoreExpiryDate); err == nil {
+			restore["lifecycleRestorationExpiryTime"] = expiry.UTC().Format("2006-01-02T15:04:05.000Z")
+		}
+		record["glacierEventData"] = map[string]any{"restoreEventData": restore}
+	case "ObjectRetention:Put":
+		retention := map[string]any{"mode": obj.RetentionMode}
+		if obj.RetainUntilDate != "" {
+			retention["retainUntilDate"] = obj.RetainUntilDate
+		}
+		if obj.EventHold != "" {
+			retention["eventHold"] = obj.EventHold
+		}
+		switch duration := obj.EventHoldDuration; {
+		case duration.Days > 0:
+			retention["eventHoldDuration"] = map[string]int{"days": duration.Days}
+		case duration.Years > 0:
+			retention["eventHoldDuration"] = map[string]int{"years": duration.Years}
+		}
+		record["objectRetentionEventData"] = retention
+	}
+	s3DispatchNotification(bucket, key, eventName, record)
 }
 
 // s3NotifyPart sends a MultipartUpload event with the
 // multipartUploadEventData block notification-how-to-event-types-and-destinations
 // names.
-func s3NotifyPart(upload S3MultipartUpload, eventName string, partNumber int, partSize int64, partETag string) {
+func s3NotifyPart(q *s3Requester, upload S3MultipartUpload, eventName string, partNumber int, partSize int64, partETag string) {
 	record := s3EventNotificationRecord(upload.Bucket, upload.Key, eventName, "", 0, "")
+	q.stamp(record)
 	data := map[string]any{"uploadId": upload.UploadID}
 	if partNumber > 0 {
 		data["partNumber"] = partNumber
@@ -393,14 +474,14 @@ func s3DestinationValidationError(w http.ResponseWriter, requestID string, rejec
 
 // s3SendTestEvents sends the s3:TestEvent message Amazon S3 delivers to each
 // queue and topic of a notification configuration it has just validated.
-func s3SendTestEvents(bucket, requestID string, cfg s3NotificationConfiguration) {
+func s3SendTestEvents(bucket, requestID, hostID string, cfg s3NotificationConfiguration) {
 	body, err := json.Marshal(map[string]string{
 		"Service":   "Amazon S3",
 		"Event":     "s3:TestEvent",
 		"Time":      time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
 		"Bucket":    bucket,
 		"RequestId": requestID,
-		"HostId":    s3HostID(),
+		"HostId":    hostID,
 	})
 	if err != nil {
 		panic(err)
@@ -413,10 +494,20 @@ func s3SendTestEvents(bucket, requestID string, cfg s3NotificationConfiguration)
 	}
 }
 
-func s3HostID() string {
+type s3HostIDKey struct{}
+
+// s3WithHostID gives the request the x-amz-id-2 Amazon S3 answers it with.
+func s3WithHostID(w http.ResponseWriter, r *http.Request) *http.Request {
 	b := make([]byte, 48)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
-	return base64.StdEncoding.EncodeToString(b)
+	id := base64.StdEncoding.EncodeToString(b)
+	w.Header().Set("x-amz-id-2", id)
+	return r.WithContext(context.WithValue(r.Context(), s3HostIDKey{}, id))
+}
+
+func s3HostID(r *http.Request) string {
+	id, _ := r.Context().Value(s3HostIDKey{}).(string)
+	return id
 }

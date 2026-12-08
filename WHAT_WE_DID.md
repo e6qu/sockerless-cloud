@@ -5,6 +5,23 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 event records name the request behind them
+
+The simulator's S3 event records had carried eventVersion 2.1 (2.2 for
+replication), the raw key, a sequencer on every event and no
+`userIdentity`, `requestParameters` or `responseElements`, and Amazon S3's
+responses had named the request only by `x-amzn-RequestId`, so neither the SDK
+nor a consumer could match an event to the request that caused it.
+s3-notification-content-structure fixes one eventVersion, 2.7, for every
+event type, and has a record repeat the `x-amz-request-id` and `x-amz-id-2`
+the response carried. Every S3 response now carries those two headers, and
+each record of a caller's request names the caller's unique ID (the UserId
+GetCallerIdentity reports), its address and those two IDs, URL-encodes the
+key, keeps a sequencer for writes and deletes only, and adds the upload ID to
+CompleteMultipartUpload, `glacierEventData` to a completed restore and
+`objectRetentionEventData` to a retention change. The details the page leaves
+open are in BUGS.md.
+
 ## AWS Amplify reads Amazon S3 deployment sources as its service principal
 
 StartDeployment with an `s3://` source had copied the objects straight from
