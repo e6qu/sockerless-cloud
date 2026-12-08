@@ -323,6 +323,7 @@ func registerS3(srv *sim.Server) {
 	s3Objects = sim.MakeStore[S3Object](srv.DB(), "s3_objects")
 	s3ObjectVersions = sim.MakeStore[s3ObjectVersion](srv.DB(), "s3_object_versions")
 	s3ObjectAnnotations = sim.MakeStore[s3Annotation](srv.DB(), "s3_object_annotations")
+	s3RekeyObjectAnnotations()
 	s3BucketConfigs = sim.MakeStore[S3BucketConfig](srv.DB(), "s3_bucket_configs")
 	s3MultipartUploads = sim.MakeStore[S3MultipartUpload](srv.DB(), "s3_multipart_uploads")
 	s3ObjectTags = sim.MakeStore[map[string]string](srv.DB(), "s3_object_tags")
@@ -941,14 +942,8 @@ func handleS3DeleteBucket(w http.ResponseWriter, r *http.Request) {
 	s3MetadataConfigs.Delete(bucket)
 	s3MetadataTableConfigs.Delete(bucket)
 	s3AbacStatus.Delete(bucket)
-	for _, annotation := range s3ObjectAnnotations.Filter(func(annotation s3Annotation) bool {
-		return strings.HasPrefix(annotation.Owner, bucket+"/")
-	}) {
-		s3ObjectAnnotations.Delete(s3AnnotationKey(
-			bucket,
-			strings.TrimPrefix(annotation.Owner, bucket+"/"),
-			annotation.Name,
-		))
+	for _, row := range s3ObjectAnnotations.ListPrefix(bucket + "/") {
+		s3ObjectAnnotations.Delete(row.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1231,6 +1226,10 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 	s3SetObjectTags(bucket, key, tags)
 
 	w.Header().Set("ETag", obj.ETag)
+	if obj.Checksum.Algorithm != "" {
+		w.Header().Set("x-amz-checksum-"+strings.ToLower(obj.Checksum.Algorithm), obj.Checksum.Value)
+		w.Header().Set("x-amz-checksum-type", obj.Checksum.Type)
+	}
 	s3SetVersionHeader(w, bucket, obj.VersionID)
 	s3SetObjectEncryptionHeaders(w, obj)
 	if sse.RequestContext != "" {

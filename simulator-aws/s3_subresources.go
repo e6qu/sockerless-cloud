@@ -846,6 +846,26 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 			dstKey, sim.RequestID(r.Context()), http.StatusBadRequest)
 		return
 	}
+	copyAnnotations, ok := s3CopyAnnotationDirective(r)
+	if !ok {
+		S3ErrorXML(w, "InvalidArgument", "Unknown annotation directive.",
+			dstKey, sim.RequestID(r.Context()), http.StatusBadRequest)
+		return
+	}
+	if strings.HasSuffix(dstBucket, s3DirectoryBucketSuffix) {
+		if copyAnnotations && r.Header.Get(s3AnnotationDirectiveHeader)+r.URL.Query().Get(s3AnnotationDirectiveHeader) != "" {
+			S3ErrorXML(w, "NotImplemented", "Directory buckets do not support annotations.",
+				dstKey, sim.RequestID(r.Context()), http.StatusNotImplemented)
+			return
+		}
+		copyAnnotations = false
+	}
+	requestedAlgorithm := strings.ToUpper(r.Header.Get("x-amz-checksum-algorithm"))
+	if _, known := s3ChecksumAlgorithms[requestedAlgorithm]; requestedAlgorithm != "" && !known {
+		S3ErrorXML(w, "InvalidRequest", "Checksum algorithm provided is unsupported.",
+			dstKey, sim.RequestID(r.Context()), http.StatusBadRequest)
+		return
+	}
 
 	if refusal := s3OpenDataKey(r, s3ObjectSSE(src)); refusal != nil {
 		refusal.write(w, r, srcKey)
@@ -857,7 +877,7 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	src, copied, digests, err := s3CopyContents(src)
+	src, copied, digests, checksum, err := s3CopyContents(src, s3CopyChecksumAlgorithm(requestedAlgorithm, src))
 	if err != nil {
 		S3ErrorXML(w, "InternalError", err.Error(), srcBucket, sim.RequestID(r.Context()), http.StatusInternalServerError)
 		return
@@ -880,11 +900,19 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		System:       system,
 		LastModified: now,
 		StorageClass: storageClass,
+		Checksum:     checksum,
 	}
 	lock.apply(&copyObject)
 	sse.apply(&copyObject)
+	var annotations []sim.Keyed[s3Annotation]
+	if copyAnnotations {
+		annotations = s3VersionAnnotations(s3ObjectKey(srcBucket, srcKey), src.VersionID)
+	}
 	release := s3ObjectWriters.Lock(dstKeyStore)
 	stored, err := s3StoreObject(copyObject, copied, digests)
+	if err == nil {
+		s3CopyAnnotations(annotations, dstKeyStore, stored.VersionID, requestedAlgorithm, now)
+	}
 	release()
 	if err != nil {
 		S3ErrorXML(w, "InternalError", err.Error(), dstBucket, sim.RequestID(r.Context()), http.StatusInternalServerError)
@@ -892,14 +920,18 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 	}
 	s3SetObjectTags(dstBucket, dstKey, tags)
 	result := struct {
-		XMLName      xml.Name `xml:"CopyObjectResult"`
-		Xmlns        string   `xml:"xmlns,attr"`
-		ETag         string   `xml:"ETag"`
-		LastModified string   `xml:"LastModified"`
+		XMLName      xml.Name       `xml:"CopyObjectResult"`
+		Xmlns        string         `xml:"xmlns,attr"`
+		ETag         string         `xml:"ETag"`
+		LastModified string         `xml:"LastModified"`
+		ChecksumType string         `xml:"ChecksumType"`
+		Checksum     s3XMLNamedText `xml:""`
 	}{
 		Xmlns:        "http://s3.amazonaws.com/doc/2006-03-01/",
 		ETag:         src.ETag,
 		LastModified: now.Format(time.RFC3339),
+		ChecksumType: checksum.Type,
+		Checksum:     s3XMLNamedText{XMLName: xml.Name{Local: "Checksum" + checksum.Algorithm}, Text: checksum.Value},
 	}
 	s3SetCopySourceVersionHeader(w, r, srcBucket, src)
 	s3SetVersionHeader(w, dstBucket, stored.VersionID)

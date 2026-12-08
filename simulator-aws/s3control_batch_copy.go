@@ -123,6 +123,7 @@ func s3BatchCopyHeaders(operation s3ControlXMLNode) (http.Header, error) {
 		set("x-amz-object-lock-event-hold-duration-years", duration.ChildText("Years"))
 	}
 	set("x-amz-checksum-algorithm", operation.ChildText("ChecksumAlgorithm"))
+	set("x-amz-object-annotation-directive", operation.ChildText("AnnotationDirective"))
 	return h, nil
 }
 

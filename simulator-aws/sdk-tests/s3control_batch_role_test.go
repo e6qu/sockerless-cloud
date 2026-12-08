@@ -21,11 +21,14 @@ import (
 // s3BatchJobOver writes one object and a manifest listing it into bucket and
 // creates a job that applies operation to it as roleArn, reporting every task
 // under "reports".
-func s3BatchJobOver(t *testing.T, bucket, roleArn string, operation *s3ctypes.JobOperation) string {
+func s3BatchJobOver(t *testing.T, bucket, roleArn string, operation *s3ctypes.JobOperation, prepare ...func()) string {
 	t.Helper()
 	s3c := s3Client()
 	_, err := s3c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("object.txt"), Body: strings.NewReader("data")})
 	require.NoError(t, err)
+	for _, step := range prepare {
+		step()
+	}
 	manifest, err := s3c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("manifest.csv"),
 		Body: strings.NewReader(bucket + ",object.txt\n")})
 	require.NoError(t, err)
@@ -245,4 +248,49 @@ func TestS3Control_BatchJobsSetEventHolds(t *testing.T) {
 	assert.Equal(t, s3types.ObjectLockModeCompliance, head.ObjectLockMode)
 	assert.Equal(t, s3types.ObjectLockEventHoldOn, head.ObjectLockEventHold)
 	assert.Equal(t, int32(2), aws.ToInt32(head.ObjectLockEventHoldDurationYears))
+}
+
+// TestS3Control_BatchCopyOfAnnotatedObjects: a copy task that carries its
+// source's annotations reads and writes them as the job's role, so a role
+// without s3:GetObjectAnnotation fails the task, while one whose operation
+// excludes annotations copies the object alone.
+func TestS3Control_BatchCopyOfAnnotatedObjects(t *testing.T) {
+	t.Parallel()
+	s3c := s3Client()
+	copyJob := func(t *testing.T, directive s3ctypes.S3AnnotationDirective) (string, string, string) {
+		source, target := uniquename.New("batch-annotated-src"), uniquename.New("batch-annotated-dst")
+		for _, bucket := range []string{source, target} {
+			_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+			require.NoError(t, err)
+		}
+		jobID := s3BatchJobOver(t, source, s3BatchRole(t, uniquename.New("batch-annotated-role")), &s3ctypes.JobOperation{
+			S3PutObjectCopy: &s3ctypes.S3CopyObjectOperation{TargetResource: aws.String("arn:aws:s3:::" + target), AnnotationDirective: directive},
+		}, func() { annotate(t, s3c, source, "object.txt", "lineage", `{"step":"ingest"}`) })
+		return source, target, jobID
+	}
+
+	t.Run("copy", func(t *testing.T) {
+		t.Parallel()
+		source, target, jobID := copyJob(t, s3ctypes.S3AnnotationDirectiveCopy)
+		job := awaitS3BatchJob(t, s3ControlClient(), jobID, s3BatchJobSettled)
+		require.Equal(t, int64(1), aws.ToInt64(job.ProgressSummary.NumberOfTasksFailed))
+		var failed []string
+		for _, results := range s3BatchCompletionReport(t, s3c, source, "reports/job-"+jobID) {
+			if results.status == "failed" {
+				failed = results.rows
+			}
+		}
+		require.Len(t, failed, 1)
+		assert.True(t, strings.HasPrefix(failed[0], source+",object.txt,,failed,403,AccessDenied,"), failed[0])
+		_, err := s3c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(target), Key: aws.String("object.txt")})
+		require.Error(t, err, "a refused copy writes nothing")
+	})
+	t.Run("exclude", func(t *testing.T) {
+		t.Parallel()
+		_, target, jobID := copyJob(t, s3ctypes.S3AnnotationDirectiveExclude)
+		job := awaitS3BatchJob(t, s3ControlClient(), jobID, s3BatchJobSettled)
+		require.Equal(t, s3ctypes.JobStatusComplete, job.Status, "failure reasons: %v", job.FailureReasons)
+		require.Equal(t, int64(1), aws.ToInt64(job.ProgressSummary.NumberOfTasksSucceeded))
+		assert.Empty(t, annotationNames(t, s3c, target, "object.txt", ""))
+	})
 }

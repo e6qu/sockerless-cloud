@@ -464,9 +464,7 @@ func handleS3RenameObject(w http.ResponseWriter, r *http.Request) {
 	srcStoreKey := s3ObjectKey(bucket, srcKey)
 	// Destination conditional headers (optimistic concurrency on the target).
 	condition := s3WriteCondition(r.Header)
-	// The object's annotations travel with it — a rename moves the object, it
-	// does not strip metadata.
-	annotations := s3ObjectAnnotationsOf(bucket, srcKey)
+	annotations := s3VersionAnnotations(srcStoreKey, "")
 	_, err := s3MoveObject(srcStoreKey, s3ObjectKey(bucket, destKey), condition)
 	switch {
 	case errors.Is(err, errS3NoSuchKey):
@@ -481,10 +479,13 @@ func handleS3RenameObject(w http.ResponseWriter, r *http.Request) {
 		S3ErrorXML(w, "InternalError", err.Error(), destKey, sim.RequestID(r.Context()), http.StatusInternalServerError)
 		return
 	}
-	for _, ann := range annotations {
-		s3ObjectAnnotations.Delete(s3AnnotationKey(bucket, srcKey, ann.Name))
-		ann.Owner = s3ObjectKey(bucket, destKey)
-		s3ObjectAnnotations.Put(s3AnnotationKey(bucket, destKey, ann.Name), ann)
+	destStoreKey := s3ObjectKey(bucket, destKey)
+	s3DropVersionAnnotations(destStoreKey, "")
+	for _, row := range annotations {
+		s3ObjectAnnotations.Delete(row.ID)
+		moved := row.Item
+		moved.Owner = destStoreKey
+		s3ObjectAnnotations.Put(s3AnnotationKey(destStoreKey, "", moved.Name), moved)
 	}
 
 	w.WriteHeader(http.StatusOK)

@@ -187,6 +187,7 @@ func s3AuthorizationTargets(r *http.Request, operation string, resources []strin
 		}
 		if operation == "CopyObject" {
 			targets = append(targets, s3WriteSettingTargets(r, resources)...)
+			targets = append(targets, s3CopyAnnotationTargets(r, resources)...)
 		}
 		return targets
 	case "HeadObject":

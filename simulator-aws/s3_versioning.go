@@ -137,6 +137,7 @@ func s3DropNoncurrentNull(storeKey string) string {
 	if !ok || !s3ObjectVersions.Delete(id) {
 		return ""
 	}
+	s3DropVersionAnnotations(storeKey, "")
 	return version.Object.Body
 }
 
@@ -173,7 +174,6 @@ func s3PromoteNewest(bucket, key string) {
 	storeKey := s3ObjectKey(bucket, key)
 	versions := s3NoncurrentVersions(storeKey)
 	if len(versions) == 0 {
-		s3DeleteObjectAnnotations(bucket, key)
 		return
 	}
 	newest := versions[0]
@@ -242,9 +242,11 @@ func s3DeleteObject(bucket, key, versionLabel string, bypassGovernance bool) (s3
 		s3ObjectTags.Delete(storeKey)
 		released = append(released, current.Body)
 	}
+	if existed && current.VersionID == "" && status != s3VersioningEnabled {
+		s3DropVersionAnnotations(storeKey, "")
+	}
 	err := s3RemoveBodies(released)
 	if status == "" {
-		s3DeleteObjectAnnotations(bucket, key)
 		if existed {
 			s3FireObjectNotifications(bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, "")
 		}
@@ -269,6 +271,7 @@ func s3DeleteVersion(bucket, key, versionLabel string) (s3DeleteResult, error) {
 	if current, ok := s3Objects.Get(storeKey); ok && current.VersionID == versionID {
 		s3Objects.Delete(storeKey)
 		s3ObjectTags.Delete(storeKey)
+		s3DropVersionAnnotations(storeKey, versionID)
 		s3PromoteNewest(bucket, key)
 		s3FireObjectNotifications(bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, versionLabel)
 		return result, s3RemoveBodies([]string{current.Body})
@@ -278,6 +281,7 @@ func s3DeleteVersion(bucket, key, versionLabel string) (s3DeleteResult, error) {
 	if !ok || !s3ObjectVersions.Delete(id) {
 		return result, nil
 	}
+	s3DropVersionAnnotations(storeKey, versionID)
 	if _, hasCurrent := s3Objects.Get(storeKey); !hasCurrent {
 		s3PromoteNewest(bucket, key)
 	}

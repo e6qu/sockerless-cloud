@@ -5,6 +5,28 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 annotations hang off an object version
+
+Amazon S3 object annotations had been kept per key, so a new version, a
+delete marker or a copy treated them as the object's rather than the
+version's, and the operations took any name, any payload and any number of
+them. An annotation now belongs to one object version, keyed by the version
+it was written on: a new version starts with none, overwriting an
+unversioned object or deleting a version drops that version's annotations,
+and a delete marker leaves the noncurrent version's in place.
+PutObjectAnnotation refuses a name outside s3-annotations-overview's
+characters or starting with `aws` or `s3`, a payload outside 1 byte to
+1 MiB or not UTF-8, and a 1,001st annotation, honours
+`x-amz-object-if-match`, and answers the annotation's checksum and the
+encryption it inherits; a version Object Lock protects takes no annotation
+change, whatever the governance bypass says. CopyObject checksums the copy
+with the requested algorithm, else the source's, else CRC64NVME, answers it
+in the result, and carries the source version's annotations unless the
+annotation directive is EXCLUDE, asking the caller, or a Batch Operations
+job's role, for permission to read and write them. PutObject answers the
+checksum it stored. Persisted annotations recorded per object move onto the
+version that was current when the simulator starts.
+
 ## The specification refresh acts on the drift the daily check listed
 
 The daily specification refresh re-ran the whole freshness check for each
