@@ -270,10 +270,16 @@ func orgPolicyTypeSlug(typ string) string {
 // names what the handshake is for, which the model spells as a variable
 // ([a-z_]{1,32}) and never as a constant: an invitation and an
 // enable-all-features handshake are the same resource type reached by
-// different actions, and the ARN is where they differ.
+// different actions, and the ARN is where they differ. An action longer than
+// the model's 32 characters, ADD_ORGANIZATIONS_SERVICE_LINKED_ROLE, keeps its
+// first 32.
 func orgHandshakeArn(id, action string) string {
+	segment := strings.ToLower(action)
+	if len(segment) > 32 {
+		segment = segment[:32]
+	}
 	return "arn:aws:organizations::" + awsAccountID() + ":handshake/" + awsOrgID() +
-		"/" + strings.ToLower(action) + "/" + id
+		"/" + segment + "/" + id
 }
 func orgResourcePolicyArn(id string) string {
 	return "arn:aws:organizations::" + awsAccountID() + ":resourcepolicy/" + awsOrgID() + "/" + id

@@ -47,7 +47,11 @@ accepts an invitation, as the invitations page describes; EnableAllFeatures
 sends a created account whose administrator deleted the role an
 `ADD_ORGANIZATIONS_SERVICE_LINKED_ROLE` request, and accepting it, or an
 invited account's `APPROVE_ALL_FEATURES` approval, recreates the role. Ending
-the migration any other way cancels these requests with the approvals.
+the migration any other way cancels these requests with the approvals. The
+request's ARN names its action in the segment the model's `HandshakeArn`
+pattern holds to 32 characters, so `add_organizations_service_linked_role`
+keeps its first 32, and CI's spec validator checks every handshake ARN
+against that pattern.
 
 ## AWS CloudTrail keeps each account's event history
 
