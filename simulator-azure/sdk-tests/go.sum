@@ -88,8 +88,8 @@ github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/storage/armstorage v1.8.1 
 github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/storage/armstorage v1.8.1/go.mod h1:Ng3urmn6dYe8gnbCMoHHVl5APYz2txho3koEkV2o2HA=
 github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/subscription/armsubscription v1.2.0 h1:UrGzkHueDwAWDdjQxC+QaXHd4tVCkISYE9j7fSSXF8k=
 github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/subscription/armsubscription v1.2.0/go.mod h1:qskvSQeW+cxEE2bcKYyKimB1/KiQ9xpJ99bcHY0BX6c=
-github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azcertificates v1.5.0 h1:15MiSirdxWpIKFEHwfwfMWYieETCUnPTERPIlnytQeo=
-github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azcertificates v1.5.0/go.mod h1:0AAf/fHAqhIsvD6XGKlCsDO8u+cCiYBBuro+lWS6os4=
+github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azcertificates v1.6.0 h1:f0IFbt1/Lmwe+88DE/i9Xf1DDTgQNXjB8uNqhetDM14=
+github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azcertificates v1.6.0/go.mod h1:oVKtACC8maE9BPb8oDMPCJCw0HeTe+lCxK4ta4+dJt4=
 github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys v1.6.0 h1:t8gT+eZrAqqx/GIce8505NhR9sjQQzcdxqSpel26/GY=
 github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azkeys v1.6.0/go.mod h1:BF/nOMGr0btyy/TYu2zsRXWXTEPCvDft7YPiloEKUn8=
 github.com/Azure/azure-sdk-for-go/sdk/security/keyvault/azsecrets v1.5.1 h1:f4X/okTwHAfzJamPo8hyStXinb4sCTK36gMZj+KLQdw=
