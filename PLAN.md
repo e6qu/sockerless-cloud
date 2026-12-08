@@ -281,8 +281,8 @@ unifies; this pull request carries those it lands, and the rest stay planned.
 
 Intra-module work that makes the code smaller and the gates tighter; no wire
 behaviour changes. This pull request landed every item marked *landed*; the
-ARN builder, the rest of placement everywhere and the 120-token step stay
-planned.
+ARN builder, the rest of placement everywhere and the 100-token measurement
+stay planned.
 
 - **AWS request decoding and errors** — *landed*. Every JSON body goes
   through `sim.ReadJSON`, and `awsWriteError` writes each protocol's envelope

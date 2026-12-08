@@ -29,9 +29,16 @@
 set -euo pipefail
 
 # The documentation hosts drop a request now and then under load; a page that
-# stays unreachable after the retries still reports "cannot fetch".
+# stays unreachable after the retries still reports "cannot fetch", with the
+# last line curl wrote to stderr in fetch_error.
+fetch_error=""
 fetch() {
-  curl -fsSL --speed-limit 1024 --speed-time 30 --retry 4 --retry-all-errors --retry-max-time 120 "$@"
+  local err rc=0
+  err="$(mktemp)"
+  curl -fsSL --speed-limit 1024 --speed-time 30 --retry 4 --retry-all-errors --retry-max-time 120 "$@" 2>"$err" || rc=$?
+  fetch_error="$(grep -v '^Warning: ' "$err" | tail -n 1)"
+  rm -f "$err"
+  return "$rc"
 }
 
 # upstream_commit prints the newest commit of a path. gh prints a refusal's
@@ -159,8 +166,8 @@ check_aws_service_reference() {
   [ -f "$sources" ] || return 0
   [ -n "$capture_dir" ] && mkdir -p "$capture_dir"
   index="$(mktemp)"
-  if ! fetch -H 'Cache-Control: no-cache' -o "$index" "https://servicereference.us-east-1.amazonaws.com/" 2>/dev/null; then
-    echo "?     service-reference: cannot fetch the published service index"
+  if ! fetch -H 'Cache-Control: no-cache' -o "$index" "https://servicereference.us-east-1.amazonaws.com/"; then
+    echo "?     service-reference: cannot fetch the published service index: $fetch_error"
     rm -f "$index"
     fail=1
     return 0
@@ -187,7 +194,7 @@ check_aws_service_reference() {
       # refresh vendors, and it is only reachable from the run that saw it.
       if [ -n "$capture_dir" ]; then
         url="$(jq -er --arg s "$service" '.[] | select(.service == $s) | .url' "$index")"
-        if fetch -o "$index.doc" "$url" 2>/dev/null; then
+        if fetch -o "$index.doc" "$url"; then
           gzip -9 -n -c "$index.doc" >"$capture_dir/$(basename "$file")"
           rm -f "$index.doc"
           echo "      captured modified $latest in $capture_dir/$(basename "$file")"
@@ -213,8 +220,8 @@ check_aws_docs_pages() {
     pin="$(echo "$pin" | tr -d ' \`')"
     case "$pin" in sha256*) ;; *) continue ;; esac
     page="$(mktemp)"
-    if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -o "$page" "https://$host/$srcpath" 2>/dev/null; then
-      echo "?     $file: cannot fetch https://$host/$srcpath"
+    if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -o "$page" "https://$host/$srcpath"; then
+      echo "?     $file: cannot fetch https://$host/$srcpath: $fetch_error"
       fail=1
       rm -f "$page"
       continue
@@ -247,8 +254,8 @@ check_azure_learn_pages() {
     pin="$(echo "$pin" | tr -d ' \`')"
     case "$pin" in commit*) ;; *) continue ;; esac
     page="$(mktemp)"
-    if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -H 'Accept: text/markdown' -o "$page" "https://$host/$srcpath" 2>/dev/null; then
-      echo "?     $file: cannot fetch https://$host/$srcpath"
+    if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -H 'Accept: text/markdown' -o "$page" "https://$host/$srcpath"; then
+      echo "?     $file: cannot fetch https://$host/$srcpath: $fetch_error"
       fail=1
       rm -f "$page"
       continue
@@ -277,8 +284,8 @@ check_azure_learn_pages() {
 check_gcp_doc() {
   local sources="$1" file="$2" url="$3" pin="$4" capture_dir="$5" page live pinned
   page="$(mktemp)"
-  if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -o "$page" "$url" 2>/dev/null; then
-    echo "?     $file: cannot fetch $url"
+  if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -o "$page" "$url"; then
+    echo "?     $file: cannot fetch $url: $fetch_error"
     fail=1
     rm -f "$page"
     return 0
@@ -324,8 +331,8 @@ check_gcp_method_table() {
   body="$(mktemp)"
   for ((i = 0; i < size && i < count; i++)); do
     read -r page updated <<<"${rows[$(( (start + i) % count ))]}"
-    if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -o "$body" "https://docs.cloud.google.com$page" 2>/dev/null; then
-      echo "?     $file: cannot fetch $page"
+    if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -o "$body" "https://docs.cloud.google.com$page"; then
+      echo "?     $file: cannot fetch $page: $fetch_error"
       fail=1
       continue
     fi
@@ -404,7 +411,7 @@ check_gcp() {
       # deliberately separate requests rather than one, spaced so one throttling
       # window cannot take them all: a failed probe waits, and waits longer each
       # time; a probe that succeeds costs nothing extra.
-      if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -o "$candidate" "$url" 2>/dev/null; then
+      if ! fetch --max-time 30 -H 'Cache-Control: no-cache' -o "$candidate" "$url"; then
         if [ "$probe" -lt "$probes" ]; then
           sleep "$((probe * 3))"
         fi

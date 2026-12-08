@@ -679,6 +679,12 @@ stamps the day it ran into its table, so regenerating an unchanged input
 changes nothing. A job that measures and then acts should hand the
 measurement over rather than take it again.
 
+Every fetch in `check-spec-freshness.sh` sent curl's stderr to `/dev/null`,
+so a page that stayed unreachable after the retries reported "cannot fetch"
+with no cause, and a transient Google Cloud documentation failure could not
+be told from a moved page. `fetch` keeps the last line curl writes to stderr
+and each "cannot fetch" line prints it.
+
 ## Metric streams send closed minutes, and Firehose delivers outside its lock
 
 A CloudWatch metric stream had sent a record for every datum, and Amazon Data

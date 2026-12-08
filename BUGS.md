@@ -1,6 +1,6 @@
 # BUGS
 
-Open: 359.
+Open: 360.
 
 Resolved bugs are not kept here. Their fixes live in git history (`git log`
 over this file and the fixing commits), and the lasting rules they produced
@@ -10,6 +10,7 @@ live in `WHAT_WE_DID.md`.
 
 | ID | Sev | Area | Symptom and cause | Fix shape — what closes it |
 |----|-----|------|-------------------|----------------------------|
+| 4102 | P3 | Spec freshness: a Google Cloud documentation fetch failed once | On CI (`API specification freshness (gcp)`, 3467db66) the fetch of `https://docs.cloud.google.com/iam/docs/roles-permissions/cloudtasks` reported "cannot fetch" after its retries, and the next run's fetch of every page succeeded; the script discarded curl's stderr, so the cause went unrecorded. Each "cannot fetch" line now carries curl's error. | Read the error the next occurrence prints and fix that cause (a host refusing the runner, a redirect, a throttle the retries do not outlast). |
 | 4101 | P2 | Amazon CloudWatch alarms ignore the rest of the evaluation settings | PutMetricAlarm stores and evaluates `DatapointsToAlarm`, but stores none of `EvaluateLowSampleCountPercentile`, `EvaluationCriteria`, `EvaluationInterval`, `EvaluationWindow` or `WarmUpConfiguration`, and DescribeAlarms returns none of them. The evaluation range spans N+2 periods, which extends the documentation's one example (5 periods for N=3) without a source, and PutMetricAlarm accepts `DatapointsToAlarm` above `EvaluationPeriods` without a sourced refusal. | Store and honour the remaining members the model defines (`EvaluateLowSampleCountPercentile` for percentile statistics first), source the evaluation range and the M>N refusal from the CloudWatch documentation, and cover them with SDK, CLI and Terraform tests. |
 | 4100 | P3 | Amazon RDS and Amazon ElastiCache describes answer every item in one page | DescribeDBSubnetGroups, DescribeDBParameterGroups, DescribeDBClusterParameterGroups, DescribeOptionGroups, DescribeEventSubscriptions, DescribeDBProxies, DescribeDBSecurityGroups, DescribeCacheSubnetGroups, DescribeCacheParameterGroups and DescribeGlobalReplicationGroups ignore `MaxRecords` and `Marker`, so they neither refuse a `MaxRecords` outside 20–100 nor return a `Marker`. | Page each describe by `MaxRecords` and `Marker` in the shared awsQuery describe helper, refusing the values the model's documentation excludes. |
 | 4099 | P3 | Amazon EC2 DescribeSecurityGroups and DescribeAddresses answer an empty set for an unknown ID | A `GroupId`, `AllocationId` or `PublicIp` that names nothing is left out of the answer instead of being refused. ec2-api-error-codes names `InvalidGroup.NotFound`, `InvalidAllocationID.NotFound` and `InvalidAddress.NotFound`, but no message for them. | Refuse an unknown ID with the code ec2-api-error-codes names, and capture the message against the real cloud. |
