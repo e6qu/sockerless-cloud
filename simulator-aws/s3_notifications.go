@@ -157,6 +157,74 @@ func s3EventMatches(configured, occurred string) bool {
 	return false
 }
 
+const s3OverlappingNotificationMessage = "Configuration is ambiguously defined. Cannot have overlapping suffixes in two rules if the prefixes are overlapping for the same event type."
+
+// s3NotificationRule is one destination configuration's event types and key
+// filter.
+type s3NotificationRule struct {
+	events         []string
+	prefix, suffix string
+}
+
+func (cfg s3NotificationConfiguration) rules() []s3NotificationRule {
+	var rules []s3NotificationRule
+	add := func(events []string, filter *s3NotificationFilter) {
+		rule := s3NotificationRule{events: events}
+		if filter != nil {
+			for _, f := range filter.Rules {
+				switch {
+				case strings.EqualFold(f.Name, "prefix"):
+					rule.prefix = f.Value
+				case strings.EqualFold(f.Name, "suffix"):
+					rule.suffix = f.Value
+				}
+			}
+		}
+		rules = append(rules, rule)
+	}
+	for _, qc := range cfg.QueueConfigurations {
+		add(qc.Events, qc.Filter)
+	}
+	for _, tc := range cfg.TopicConfigurations {
+		add(tc.Events, tc.Filter)
+	}
+	for _, lc := range cfg.lambdaTargets() {
+		add(lc.Events, lc.Filter)
+	}
+	return rules
+}
+
+// s3NotificationRulesOverlap reports whether two configurations of cfg can
+// both hear one event about one key, which notification-how-to-filtering
+// forbids: their event types overlap, and a key can begin with both
+// prefixes and end with both suffixes. A missing prefix or suffix overlaps
+// every other.
+func s3NotificationRulesOverlap(cfg s3NotificationConfiguration) bool {
+	rules := cfg.rules()
+	for i := range rules {
+		for j := i + 1; j < len(rules); j++ {
+			a, b := rules[i], rules[j]
+			if s3EventListsOverlap(a.events, b.events) &&
+				(strings.HasPrefix(a.prefix, b.prefix) || strings.HasPrefix(b.prefix, a.prefix)) &&
+				(strings.HasSuffix(a.suffix, b.suffix) || strings.HasSuffix(b.suffix, a.suffix)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func s3EventListsOverlap(a, b []string) bool {
+	for _, x := range a {
+		for _, y := range b {
+			if s3EventMatches(x, y) || s3EventMatches(y, x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func s3EventListMatches(configured []string, occurred string) bool {
 	for _, c := range configured {
 		if s3EventMatches(c, occurred) {

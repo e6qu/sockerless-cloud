@@ -211,11 +211,13 @@ func TestS3_EventNotification_SQSDelivery(t *testing.T) {
 				Id:       aws.String("allowed"),
 				QueueArn: aws.String(allowedARN),
 				Events:   []s3types.Event{"s3:ObjectCreated:*"},
+				Filter:   &s3types.NotificationConfigurationFilter{Key: &s3types.S3KeyFilter{FilterRules: []s3types.FilterRule{{Name: s3types.FilterRuleNamePrefix, Value: aws.String("allowed/")}}}},
 			},
 			{
 				Id:       aws.String("denied"),
 				QueueArn: aws.String(deniedARN),
 				Events:   []s3types.Event{"s3:ObjectCreated:*"},
+				Filter:   &s3types.NotificationConfigurationFilter{Key: &s3types.S3KeyFilter{FilterRules: []s3types.FilterRule{{Name: s3types.FilterRuleNamePrefix, Value: aws.String("denied/")}}}},
 			},
 		},
 	}
@@ -262,12 +264,18 @@ func TestS3_EventNotification_SQSDelivery(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	_, err = s3c.PutObject(ctx, &s3.PutObjectInput{
-		Bucket: aws.String(bucket),
-		Key:    aws.String("path/to/object.txt"),
-		Body:   bytes.NewReader([]byte("payload")),
-	})
-	require.NoError(t, err)
+	// Amazon S3 refuses two configurations that can both hear one event about
+	// one key, so each queue filters on a prefix of its own. The denied
+	// queue's write goes first: PutObject dispatches its notifications before
+	// it returns.
+	for _, key := range []string{"denied/object.txt", "allowed/object.txt"} {
+		_, err = s3c.PutObject(ctx, &s3.PutObjectInput{
+			Bucket: aws.String(bucket),
+			Key:    aws.String(key),
+			Body:   bytes.NewReader([]byte("payload")),
+		})
+		require.NoError(t, err)
+	}
 
 	body, got := receiveOne(t, sqsc, allowedURL, 20)
 	require.True(t, got, "S3 must deliver the event to the authorized queue")
@@ -276,12 +284,11 @@ func TestS3_EventNotification_SQSDelivery(t *testing.T) {
 	assert.Equal(t, "aws:s3", rec.EventSource)
 	assert.Equal(t, "ObjectCreated:Put", rec.EventName)
 	assert.Equal(t, bucket, rec.S3.Bucket.Name)
-	assert.Equal(t, "path/to/object.txt", rec.S3.Object.Key)
+	assert.Equal(t, "allowed/object.txt", rec.S3.Object.Key)
 	assert.Equal(t, "allowed", rec.S3.ConfigurationID)
 
-	// Negative: the policy-less queue receives nothing. S3 dispatched both
-	// destinations for the one PutObject, and the authorized one has already
-	// delivered.
+	// Negative: the policy-less queue receives nothing. S3 dispatched its
+	// event before the authorized queue's, which has already delivered.
 	_, got = receiveOne(t, sqsc, deniedURL, 1)
 	assert.False(t, got, "S3 must NOT deliver to a queue whose policy does not admit it")
 }

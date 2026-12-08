@@ -22,7 +22,8 @@ import (
 // A copy under the filter's prefix and the failed replication of a write
 // reach the queue, each naming its configuration, as do a tagging change and
 // an aborted multipart upload under the tagging configuration's prefix. A
-// caller's record names the caller and the request.
+// caller's record names the caller and the request. A second configuration
+// whose filters overlap is refused and leaves the first in place.
 func TestS3NotificationEventsTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	creds := credentials.NewStaticCredentialsProvider("test", "test", "")
@@ -127,6 +128,12 @@ func TestS3NotificationEventsTerraform(t *testing.T) {
 	for _, name := range []string{"ObjectTagging:Put tagged/b.txt", "MultipartUpload:Aborted tagged/parts"} {
 		assert.Equal(t, "tagging", seen[name].S3.ConfigurationID, name)
 	}
+
+	overlapping := env.In("overlapping")
+	overlapping.Terraform(t, "init")
+	refused := string(overlapping.TerraformFails(t, "apply", "-auto-approve"))
+	assert.Contains(t, refused, "InvalidArgument", "Amazon S3 refuses filters a key can satisfy both of")
+	env.Terraform(t, "plan", "-detailed-exitcode")
 
 	env.Terraform(t, "destroy", "-auto-approve")
 }

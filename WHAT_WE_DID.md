@@ -5,6 +5,16 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 refuses notification filters that overlap
+
+PutBucketNotificationConfiguration had stored any set of configurations, so
+two of them could hear one event about one key and deliver it twice.
+notification-how-to-filtering forbids that: two configurations overlap when
+their event types overlap and a key can begin with both prefixes and end with
+both suffixes, a missing prefix or suffix overlapping every other. The
+simulator now refuses such a configuration with InvalidArgument before it
+validates any destination, and the bucket keeps the configuration it had.
+
 ## Amazon S3 event records name the request behind them
 
 The simulator's S3 event records had carried eventVersion 2.1 (2.2 for

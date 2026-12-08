@@ -303,7 +303,8 @@ Shared mechanisms, one package each:
   ACL changes, retention, annotations, multipart parts and aborts, and
   restores; each record carries eventVersion 2.7 and names the caller's
   unique ID and address and the `x-amz-request-id` and `x-amz-id-2` Amazon S3
-  answered the request with.
+  answered the request with. PutBucketNotificationConfiguration refuses two
+  configurations a key can satisfy both of for one event type.
   AWS CloudTrail trails keep every CreateTrail and UpdateTrail
   setting and deliver their log files through PutObject as
   `cloudtrail.amazonaws.com`, under the bucket policy and, with a KMS key,

@@ -183,6 +183,10 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 				bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
 			return
 		}
+		if s3NotificationRulesOverlap(notification) {
+			S3ErrorXML(w, "InvalidArgument", s3OverlappingNotificationMessage, bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
+			return
+		}
 		if validateNotification {
 			if rejected := s3ValidateNotificationDestinations(bucket, notification); len(rejected) > 0 {
 				s3DestinationValidationError(w, sim.RequestID(r.Context()), rejected)
