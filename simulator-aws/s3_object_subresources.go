@@ -38,10 +38,17 @@ func handleS3PutObjectAcl(w http.ResponseWriter, r *http.Request) {
 	if body, ok = s3RequestACL(w, r, body); !ok {
 		return
 	}
-	if !s3UpdateVersion(s3ObjectKey(bucket, key), version.Object.VersionID, func(obj *S3Object, _ *map[string]string) { obj.ACL = body }) {
+	changed := false
+	if !s3UpdateVersion(s3ObjectKey(bucket, key), version.Object.VersionID, func(obj *S3Object, _ *map[string]string) {
+		changed = !s3SameACLGrants(obj.ACL, body)
+		obj.ACL = body
+	}) {
 		S3ErrorXML(w, "NoSuchKey", "The specified key does not exist.",
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
+	}
+	if changed {
+		s3NotifyVersion(bucket, key, "ObjectAcl:Put", version.Object)
 	}
 	s3ScheduleACLReplication(bucket, key, version.Object)
 	s3SetVersionHeader(w, bucket, version.Object.VersionID)
@@ -255,6 +262,7 @@ func handleS3PutObjectRetention(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusBadRequest)
 		return
 	}
+	s3NotifyVersion(sim.PathParam(r, "bucket"), key, "ObjectRetention:Put", version.Object)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -430,6 +438,10 @@ func handleS3RestoreObject(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusConflict)
 		return
 	}
+	if status == http.StatusAccepted {
+		s3NotifyVersion(bucket, key, "ObjectRestore:Post", obj)
+		s3NotifyVersion(bucket, key, "ObjectRestore:Completed", obj)
+	}
 	w.WriteHeader(status)
 }
 
@@ -523,6 +535,9 @@ func handleS3UploadPartCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if upload, found := s3MultipartUploads.Get(uploadID); found {
+		s3NotifyPart(upload, "MultipartUpload:PartCopied", partNum, end-start+1, etag)
+	}
 	// httpPayload member CopyPartResult serializes as <CopyPartResult>.
 	out := struct {
 		XMLName      xml.Name `xml:"CopyPartResult"`

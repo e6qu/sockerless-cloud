@@ -205,6 +205,26 @@ func s3FireObjectNotifications(bucket, key, eventName, etag string, size int64, 
 	s3DispatchNotification(bucket, key, eventName, s3EventNotificationRecord(bucket, key, eventName, etag, size, versionID))
 }
 
+// s3NotifyVersion sends eventName for one object version.
+func s3NotifyVersion(bucket, key, eventName string, obj S3Object) {
+	s3FireObjectNotifications(bucket, key, eventName, obj.ETag, obj.Size, s3VersionLabel(obj.VersionID))
+}
+
+// s3NotifyPart sends a MultipartUpload event with the
+// multipartUploadEventData block notification-how-to-event-types-and-destinations
+// names.
+func s3NotifyPart(upload S3MultipartUpload, eventName string, partNumber int, partSize int64, partETag string) {
+	record := s3EventNotificationRecord(upload.Bucket, upload.Key, eventName, "", 0, "")
+	data := map[string]any{"uploadId": upload.UploadID}
+	if partNumber > 0 {
+		data["partNumber"] = partNumber
+		data["partSize"] = partSize
+		data["partETag"] = strings.Trim(partETag, `"`)
+	}
+	record["multipartUploadEventData"] = data
+	s3DispatchNotification(upload.Bucket, upload.Key, eventName, record)
+}
+
 // s3DispatchNotification sends record to every destination of the bucket's
 // NotificationConfiguration whose Event list matches eventName and whose
 // filter admits key, naming the destination's configuration in the record's

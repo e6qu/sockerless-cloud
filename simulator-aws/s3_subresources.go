@@ -360,6 +360,7 @@ func handleS3UploadPart(w http.ResponseWriter, r *http.Request) {
 		S3ErrorXML(w, "InternalError", err.Error(), mp.Bucket, sim.RequestID(r.Context()), http.StatusInternalServerError)
 		return
 	}
+	s3NotifyPart(mp, "MultipartUpload:PartUploaded", partNum, digests.Size, etag)
 	w.Header().Set("ETag", etag)
 	if mp.ChecksumAlgorithm != "" {
 		w.Header().Set("x-amz-checksum-"+strings.ToLower(mp.ChecksumAlgorithm), bodyReader.Result.Value)
@@ -527,7 +528,11 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 
 func handleS3AbortMultipart(w http.ResponseWriter, r *http.Request) {
 	uploadID := r.URL.Query().Get("uploadId")
+	upload, found := s3MultipartUploads.Get(uploadID)
 	ok := s3DeleteUpload(uploadID)
+	if ok && found {
+		s3NotifyPart(upload, "MultipartUpload:Aborted", 0, 0, "")
+	}
 	if !ok {
 		S3ErrorXML(w, "NoSuchUpload",
 			"The specified multipart upload does not exist",
@@ -772,6 +777,7 @@ func handleS3PutObjectTagging(w http.ResponseWriter, r *http.Request) {
 		S3ErrorXML(w, "NoSuchKey", "The specified key does not exist.", key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
+	s3NotifyVersion(bucket, key, "ObjectTagging:Put", version.Object)
 	s3SetVersionHeader(w, bucket, version.Object.VersionID)
 	// PutObjectTagging answers 200, as its smithy.api#http trait declares, though
 	// several bucket subresources answer 204; with an empty body the code is the
@@ -815,6 +821,9 @@ func handleS3DeleteObjectTagging(w http.ResponseWriter, r *http.Request) {
 	s3UpdateVersion(s3ObjectKey(bucket, key), version.Object.VersionID, func(_ *S3Object, stored *map[string]string) {
 		*stored = nil
 	})
+	if len(version.Tags) > 0 {
+		s3NotifyVersion(bucket, key, "ObjectTagging:Delete", version.Object)
+	}
 	s3SetVersionHeader(w, bucket, version.Object.VersionID)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -946,7 +955,11 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 	}
 	s3SetObjectTags(dstBucket, dstKey, tags)
 	s3ScheduleReplication(dstBucket, dstKey, stored, tags)
-	s3FireObjectNotifications(dstBucket, dstKey, "ObjectCreated:Copy", stored.ETag, stored.Size, s3VersionLabel(stored.VersionID))
+	copyRecord := s3EventNotificationRecord(dstBucket, dstKey, "ObjectCreated:Copy", stored.ETag, stored.Size, s3VersionLabel(stored.VersionID))
+	if len(s3VersionAnnotations(s3ObjectKey(srcBucket, srcKey), src.VersionID)) > 0 {
+		copyRecord["hasObjectAnnotation"] = true
+	}
+	s3DispatchNotification(dstBucket, dstKey, "ObjectCreated:Copy", copyRecord)
 	result := struct {
 		XMLName      xml.Name       `xml:"CopyObjectResult"`
 		Xmlns        string         `xml:"xmlns,attr"`

@@ -5,6 +5,22 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 event notifications cover tagging, ACL, retention, annotation, multipart and restore activity
+
+notification-how-to-event-types-and-destinations lists an event type for each
+change to an object beyond its creation and removal, and the simulator sent
+none of them. PutObjectTagging and DeleteObjectTagging send `ObjectTagging:Put`
+and `:Delete`, PutObjectAcl sends `ObjectAcl:Put` only when the grants differ
+from the ones the object had (compared as grantee and permission pairs, an
+object without an ACL granting its owner FULL_CONTROL, so a `private` canned
+ACL on a new object changes nothing), PutObjectRetention sends
+`ObjectRetention:Put`, PutObjectAnnotation and DeleteObjectAnnotation send
+`ObjectAnnotation:Put` and `:Delete`, UploadPart, UploadPartCopy and
+AbortMultipartUpload send the `MultipartUpload` events with the
+`multipartUploadEventData` block the page names, a first RestoreObject sends
+`ObjectRestore:Post` and `:Completed`, and a CopyObject of an annotated object
+sets `hasObjectAnnotation`.
+
 ## Amazon S3 event notifications filter, name their configuration and report failed replications
 
 Amazon S3 event notifications had reached every destination whose event list

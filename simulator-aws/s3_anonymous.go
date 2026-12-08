@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"html"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -149,11 +150,35 @@ func s3ACLPermissionFor(action string) (string, bool) {
 type s3AccessControlPolicy struct {
 	Grants []struct {
 		Grantee struct {
-			URI string `xml:"URI"`
-			ID  string `xml:"ID"`
+			URI          string `xml:"URI"`
+			ID           string `xml:"ID"`
+			EmailAddress string `xml:"EmailAddress"`
 		} `xml:"Grantee"`
 		Permission string `xml:"Permission"`
 	} `xml:"AccessControlList>Grant"`
+}
+
+// s3SameACLGrants reports whether two access control policies grant the same
+// permissions to the same grantees, an object without a policy granting its
+// owner FULL_CONTROL.
+func s3SameACLGrants(a, b []byte) bool {
+	grants := func(acl []byte) map[string]bool {
+		set := map[string]bool{}
+		if len(acl) == 0 {
+			set["\x00"+awsAccountID()+"\x00\x00FULL_CONTROL"] = true
+			return set
+		}
+		var policy s3AccessControlPolicy
+		if xml.Unmarshal(acl, &policy) != nil {
+			set[string(acl)] = true
+			return set
+		}
+		for _, grant := range policy.Grants {
+			set[grant.Grantee.URI+"\x00"+grant.Grantee.ID+"\x00"+grant.Grantee.EmailAddress+"\x00"+grant.Permission] = true
+		}
+		return set
+	}
+	return maps.Equal(grants(a), grants(b))
 }
 
 // s3ACLGrants reports whether an AccessControlPolicy grants a group a

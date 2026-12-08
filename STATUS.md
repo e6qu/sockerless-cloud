@@ -291,7 +291,9 @@ Shared mechanisms, one package each:
   `s3:Replication:OperationFailedReplication` with the failure reason. Event
   notifications honour each configuration's prefix and suffix filter, name it
   in `configurationId` (Amazon S3 assigns an Id to one that names none), and
-  fire for PutObject, CopyObject, CompleteMultipartUpload and deletes.
+  fire for PutObject, CopyObject, CompleteMultipartUpload, deletes, tagging,
+  ACL changes, retention, annotations, multipart parts and aborts, and
+  restores.
   AWS CloudTrail trails keep every CreateTrail and UpdateTrail
   setting and deliver their log files through PutObject as
   `cloudtrail.amazonaws.com`, under the bucket policy and, with a KMS key,

@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
 	"github.com/stretchr/testify/assert"
@@ -19,7 +20,8 @@ import (
 // queue whose configuration names no id, which Amazon S3 assigns and the
 // provider reads back, and a replication rule with S3 Replication metrics on.
 // A copy under the filter's prefix and the failed replication of a write
-// reach the queue, each naming its configuration.
+// reach the queue, each naming its configuration, as do a tagging change and
+// an aborted multipart upload under the tagging configuration's prefix.
 func TestS3NotificationEventsTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	creds := credentials.NewStaticCredentialsProvider("test", "test", "")
@@ -54,6 +56,18 @@ func TestS3NotificationEventsTerraform(t *testing.T) {
 		CopySource: aws.String("tf-notify-source/in/a.txt")})
 	require.NoError(t, err)
 
+	_, err = objects.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("tf-notify-source"), Key: aws.String("tagged/b.txt"),
+		Body: strings.NewReader("b")})
+	require.NoError(t, err)
+	_, err = objects.PutObjectTagging(ctx, &s3.PutObjectTaggingInput{Bucket: aws.String("tf-notify-source"), Key: aws.String("tagged/b.txt"),
+		Tagging: &s3types.Tagging{TagSet: []s3types.Tag{{Key: aws.String("stage"), Value: aws.String("draft")}}}})
+	require.NoError(t, err)
+	upload, err := objects.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String("tf-notify-source"), Key: aws.String("tagged/parts")})
+	require.NoError(t, err)
+	_, err = objects.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String("tf-notify-source"), Key: aws.String("tagged/parts"),
+		UploadId: upload.UploadId})
+	require.NoError(t, err)
+
 	type record struct {
 		EventName string `json:"eventName"`
 		S3        struct {
@@ -66,8 +80,17 @@ func TestS3NotificationEventsTerraform(t *testing.T) {
 			FailureReason string `json:"failureReason"`
 		} `json:"replicationEventData"`
 	}
+	required := []string{"ObjectCreated:Copy in/copy.txt", "Replication:OperationFailedReplication in/a.txt",
+		"Replication:OperationFailedReplication in/copy.txt", "ObjectTagging:Put tagged/b.txt", "MultipartUpload:Aborted tagged/parts"}
 	seen := map[string]record{}
-	for len(seen) < 3 {
+	for !func() bool {
+		for _, name := range required {
+			if _, ok := seen[name]; !ok {
+				return false
+			}
+		}
+		return true
+	}() {
 		received, err := queues.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: queueURL, MaxNumberOfMessages: 10, WaitTimeSeconds: 20})
 		require.NoError(t, err)
 		require.NotEmpty(t, received.Messages, "seen %v", seen)
@@ -88,6 +111,10 @@ func TestS3NotificationEventsTerraform(t *testing.T) {
 		require.True(t, ok, "the failed replication of %s reaches the queue", key)
 		assert.Equal(t, "replication-failures", failed.S3.ConfigurationID)
 		assert.Equal(t, "DstPutObjectNotPermitted", failed.ReplicationEventData.FailureReason)
+	}
+
+	for _, name := range []string{"ObjectTagging:Put tagged/b.txt", "MultipartUpload:Aborted tagged/parts"} {
+		assert.Equal(t, "tagging", seen[name].S3.ConfigurationID, name)
 	}
 
 	env.Terraform(t, "destroy", "-auto-approve")

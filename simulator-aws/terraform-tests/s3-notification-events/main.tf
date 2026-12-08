@@ -119,6 +119,13 @@ resource "aws_s3_bucket_notification" "source" {
   }
 
   queue {
+    id            = "tagging"
+    queue_arn     = aws_sqs_queue.events.arn
+    events        = ["s3:ObjectTagging:*", "s3:MultipartUpload:Aborted"]
+    filter_prefix = "tagged/"
+  }
+
+  queue {
     id        = "replication-failures"
     queue_arn = aws_sqs_queue.events.arn
     events    = ["s3:Replication:OperationFailedReplication"]
