@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Contributor Insights orders ingestion against rule state by sequence
+
+A Contributor Insights rule counts the events ingested while it was
+`ENABLED`, and the simulator had kept each enabled span and each event's
+ingestion in epoch milliseconds. An event ingested in the millisecond a rule
+was disabled then fell outside the span, and `TestCloudWatch_InsightRuleReportCountsContributors`
+read an aggregate of 0 in CI when its writes and its `DisableInsightRules`
+call shared a millisecond. Ingestion and rule state changes now draw from one
+monotonic sequence floored at the clock in nanoseconds, so each event falls on
+the side of a state change it reached first; a window or event stored before
+sequencing orders at its millisecond.
+
 ## AWS Lambda copies its deployment packages, or references them
 
 AWS Lambda had kept a function's Amazon S3 coordinates and read the object

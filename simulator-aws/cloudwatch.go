@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -104,10 +105,13 @@ type CWLogEvent struct {
 	UnmaskedTransformed string `json:"unmaskedTransformed,omitempty"`
 	// IndexedFields holds the value of each field index the event matched
 	// when it was ingested.
-	IndexedFields  map[string]string `json:"indexedFields,omitempty"`
-	DataSourceName string            `json:"dataSourceName,omitempty"`
-	DataSourceType string            `json:"dataSourceType,omitempty"`
-	DataFormat     string            `json:"dataFormat,omitempty"`
+	IndexedFields map[string]string `json:"indexedFields,omitempty"`
+	// IngestedSeq orders the event against Contributor Insights rule state
+	// changes, finer than IngestionTime's millisecond.
+	IngestedSeq    int64  `json:"ingestedSeq,omitempty"`
+	DataSourceName string `json:"dataSourceName,omitempty"`
+	DataSourceType string `json:"dataSourceType,omitempty"`
+	DataFormat     string `json:"dataFormat,omitempty"`
 }
 
 func (e CWLogEvent) processedMessage() string {
@@ -243,8 +247,9 @@ func cwAppendLogEvents(key string, events []CWLogEvent, touch func(*CWLogStream)
 		cwIndexIngested(groupName, stream, events)
 	}
 	items := make([]logstore.Item[CWLogEvent], 0, len(events))
-	for _, e := range events {
-		items = append(items, logstore.Item[CWLogEvent]{Time: e.Timestamp, Value: e})
+	for i := range events {
+		events[i].IngestedSeq = cwNextIngestSeq()
+		items = append(items, logstore.Item[CWLogEvent]{Time: events[i].Timestamp, Value: events[i]})
 	}
 	cwLogEvents.Append(key, time.Now(), items...)
 	cwDiscoverSchema(groupName, source, events)
@@ -431,6 +436,29 @@ func cwAssignEventIDs(events []CWLogEvent) {
 		id.Or(id, big.NewInt(int64(i&0xffff)))
 		events[i].ID = id.String()
 	}
+}
+
+var cwIngestSeq atomic.Int64
+
+// cwNextIngestSeq never falls below the clock in nanoseconds, so a restart
+// resumes above every sequence handed out before it without a scan.
+func cwNextIngestSeq() int64 {
+	for {
+		last := cwIngestSeq.Load()
+		next := max(last+1, time.Now().UnixNano())
+		if cwIngestSeq.CompareAndSwap(last, next) {
+			return next
+		}
+	}
+}
+
+// ingestedSeq places an event ingested before sequencing at its ingestion
+// millisecond.
+func (e CWLogEvent) ingestedSeq() int64 {
+	if e.IngestedSeq != 0 {
+		return e.IngestedSeq
+	}
+	return e.IngestionTime * int64(time.Millisecond)
 }
 
 func cwNextSequenceToken() string {
