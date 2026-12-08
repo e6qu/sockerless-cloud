@@ -652,23 +652,55 @@ func handleLambdaPutRuntimeManagementConfig(w http.ResponseWriter, r *http.Reque
 	sim.WriteJSON(w, http.StatusOK, out)
 }
 
-func handleLambdaGetAccountSettings(w http.ResponseWriter, _ *http.Request) {
-	// Report usage from the function store and AWS's published default limits.
-	functions := lambdaFunctions.List()
-	var totalCodeSize int64
-	for _, fn := range functions {
-		totalCodeSize += fn.CodeSize
+// lambdaCodeStorageQuota is the 300 GB of Lambda-managed storage lambda-quotas
+// gives each account and Region.
+const lambdaCodeStorageQuota = int64(300) << 30
+
+// lambdaManagedCode reports whether Lambda keeps a copy of a package in
+// Lambda-managed storage: a .zip archive it copied, but not a container image
+// in Amazon ECR or a package lambda-self-managed-storage leaves in Amazon S3.
+func lambdaManagedCode(packageType string, code *LambdaFunctionCode) bool {
+	return packageType != "Image" && (code == nil || code.S3ObjectStorageMode != lambdaStorageReference)
+}
+
+// lambdaManagedCodeSize is the Lambda-managed storage the account uses: each
+// function version, $LATEST included, and each layer version consumes its own.
+func lambdaManagedCodeSize() int64 {
+	var total int64
+	for _, fn := range lambdaFunctions.List() {
+		if lambdaManagedCode(fn.PackageType, fn.Code) {
+			total += fn.CodeSize
+		}
 	}
+	for _, row := range lambdaVersions.ListPrefix("") {
+		for _, version := range row.Item {
+			if lambdaManagedCode(version.PackageType, version.Code) {
+				total += version.CodeSize
+			}
+		}
+	}
+	for _, row := range lambdaLayers.ListPrefix("") {
+		for _, version := range row.Item {
+			if version.Resolved == nil {
+				total += version.CodeSize
+			}
+		}
+	}
+	return total
+}
+
+func handleLambdaGetAccountSettings(w http.ResponseWriter, _ *http.Request) {
+	functions := lambdaFunctions.List()
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"AccountLimit": map[string]any{
-			"TotalCodeSize":                  int64(80530636800),
+			"TotalCodeSize":                  lambdaCodeStorageQuota,
 			"CodeSizeUnzipped":               int64(lambdaUnzippedCodeLimit),
 			"CodeSizeZipped":                 int64(52428800),
 			"ConcurrentExecutions":           lambdaAccountConcurrency(),
 			"UnreservedConcurrentExecutions": lambdaUnreservedConcurrency(),
 		},
 		"AccountUsage": map[string]any{
-			"TotalCodeSize": totalCodeSize,
+			"TotalCodeSize": lambdaManagedCodeSize(),
 			"FunctionCount": int64(len(functions)),
 		},
 	})

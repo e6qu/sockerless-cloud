@@ -144,3 +144,75 @@ func TestLambda_S3CodeStorageModes(t *testing.T) {
 	assert.Nil(t, layer.Content.ResolvedS3Object)
 	assert.NotEmpty(t, aws.ToString(layer.Content.Location))
 }
+
+// TestLambda_CodeStorageUsage reads GetAccountSettings as functions, versions
+// and layers come and go: lambda-quotas gives the account 300 GB of
+// Lambda-managed storage that each function version and layer version
+// consumes, and lambda-self-managed-storage leaves a referenced package out
+// of it.
+func TestLambda_CodeStorageUsage(t *testing.T) {
+	c := s3Client()
+	lc := lambdaClient()
+	usage := func() (int64, int64) {
+		got, err := lc.GetAccountSettings(ctx, &lambda.GetAccountSettingsInput{})
+		require.NoError(t, err)
+		assert.Equal(t, int64(300)<<30, got.AccountLimit.TotalCodeSize)
+		return got.AccountUsage.TotalCodeSize, got.AccountUsage.FunctionCount
+	}
+	baseSize, baseCount := usage()
+
+	role := serviceRole(t, "lambda.amazonaws.com")
+	copied := uniquename.New("storage-copy")
+	created, err := lc.CreateFunction(ctx, &lambda.CreateFunctionInput{FunctionName: aws.String(copied), Role: aws.String(role),
+		Runtime: lambdatypes.RuntimeNodejs20x, Handler: aws.String("index.handler"),
+		Code: &lambdatypes.FunctionCode{ZipFile: lambdaNodeDeploymentZip(t, "'stored'")}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = lc.DeleteFunction(ctx, &lambda.DeleteFunctionInput{FunctionName: aws.String(copied)}) })
+	function := created.CodeSize
+	require.Positive(t, function)
+	size, count := usage()
+	assert.Equal(t, baseSize+function, size)
+	assert.Equal(t, baseCount+1, count)
+
+	_, err = lc.PublishVersion(ctx, &lambda.PublishVersionInput{FunctionName: aws.String(copied)})
+	require.NoError(t, err)
+	size, _ = usage()
+	assert.Equal(t, baseSize+2*function, size, "a published version consumes its own storage")
+
+	layerName := uniquename.New("storage-layer")
+	layer, err := lc.PublishLayerVersion(ctx, &lambda.PublishLayerVersionInput{LayerName: aws.String(layerName),
+		Content: &lambdatypes.LayerVersionContentInput{ZipFile: lambdaDeploymentZip(t)}})
+	require.NoError(t, err)
+	layerSize := layer.Content.CodeSize
+	size, _ = usage()
+	assert.Equal(t, baseSize+2*function+layerSize, size)
+
+	bucket := s3VersionedBucket(t, c, "lambda-storage-ref", types.BucketVersioningStatusEnabled)
+	_, err = c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("function.zip"),
+		Body: bytes.NewReader(lambdaNodeDeploymentZip(t, "'referenced'"))})
+	require.NoError(t, err)
+	_, err = c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String(bucket), Policy: aws.String(
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:GetObjectVersion"],` +
+			`"Resource":["arn:aws:s3:::` + bucket + `/*"],"Principal":{"Service":"lambda.amazonaws.com"}}]}`)})
+	require.NoError(t, err)
+	referenced := uniquename.New("storage-reference")
+	_, err = lc.CreateFunction(ctx, &lambda.CreateFunctionInput{FunctionName: aws.String(referenced), Role: aws.String(role),
+		Runtime: lambdatypes.RuntimeNodejs20x, Handler: aws.String("index.handler"),
+		Code: &lambdatypes.FunctionCode{S3Bucket: aws.String(bucket), S3Key: aws.String("function.zip"),
+			S3ObjectStorageMode: lambdatypes.S3ObjectStorageModeReference}})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = lc.DeleteFunction(ctx, &lambda.DeleteFunctionInput{FunctionName: aws.String(referenced)})
+	})
+	size, count = usage()
+	assert.Equal(t, baseSize+2*function+layerSize, size, "a referenced package stays out of Lambda-managed storage")
+	assert.Equal(t, baseCount+2, count)
+
+	_, err = lc.DeleteFunction(ctx, &lambda.DeleteFunctionInput{FunctionName: aws.String(copied)})
+	require.NoError(t, err)
+	_, err = lc.DeleteLayerVersion(ctx, &lambda.DeleteLayerVersionInput{LayerName: aws.String(layerName), VersionNumber: aws.Int64(layer.Version)})
+	require.NoError(t, err)
+	size, count = usage()
+	assert.Equal(t, baseSize, size, "deleting a function frees every version's storage")
+	assert.Equal(t, baseCount+1, count)
+}

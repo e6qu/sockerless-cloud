@@ -50,3 +50,4 @@ TestS3_AccessGrantTagsAreTheGrantsResourceTags	creates or deletes the account's 
 TestS3_AccessGrantsInstanceArnConditionKeyScopesTheGrant	creates or deletes the account's one S3 Access Grants instance, which other tests create
 TestSNSEmailAndEmailJSONUseRealSMTP	listens on port 25, the one SMTP port mail delivery dials
 TestSSM_ServiceSetting	changes a service-wide setting other tests read
+TestLambda_CodeStorageUsage	reads the account-wide code storage other tests change

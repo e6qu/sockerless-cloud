@@ -263,7 +263,9 @@ Shared mechanisms, one package each:
   UploadPartCopy and SelectObjectContent among them, decrypts them as the
   caller; AWS Lambda reads a deployment package from Amazon S3 once, through
   GetObject, keeping its own copy in COPY mode and the resolved object
-  version in REFERENCE mode; AWS Glue reads a job's script through GetObject
+  version in REFERENCE mode, and GetAccountSettings counts each function
+  version's and layer version's copy against the 300 GB of Lambda-managed
+  storage; AWS Glue reads a job's script through GetObject
   as the job's role when the run starts; Amazon Data Firehose delivers
   through PutObject as its role, AWS Private CA writes CRLs and audit
   reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes

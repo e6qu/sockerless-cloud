@@ -1,6 +1,7 @@
 package aws_cli_test
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
@@ -73,4 +74,52 @@ func TestLambdaCLI_S3CodeStorageModes(t *testing.T) {
 	parseJSON(t, runCLI(t, awsCLI("lambda", "get-function", "--function-name", function)), &got)
 	assert.Nil(t, got.Code.ResolvedS3Object)
 	assert.NotEmpty(t, got.Code.Location)
+}
+
+// TestLambdaCLI_CodeStorageUsage reads get-account-settings as a function,
+// its published version and a layer version each consume Lambda-managed
+// storage, and as deleting them frees it.
+func TestLambdaCLI_CodeStorageUsage(t *testing.T) {
+	type settings struct {
+		AccountLimit struct {
+			TotalCodeSize int64 `json:"TotalCodeSize"`
+		} `json:"AccountLimit"`
+		AccountUsage struct {
+			TotalCodeSize int64 `json:"TotalCodeSize"`
+			FunctionCount int64 `json:"FunctionCount"`
+		} `json:"AccountUsage"`
+	}
+	usage := func() settings {
+		var got settings
+		parseJSON(t, runCLI(t, awsCLI("lambda", "get-account-settings")), &got)
+		assert.Equal(t, int64(300)<<30, got.AccountLimit.TotalCodeSize)
+		return got
+	}
+	base := usage()
+	function := uniquename.New("cli-storage")
+	var created struct {
+		CodeSize int64 `json:"CodeSize"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("lambda", "create-function", "--function-name", function, "--runtime", "nodejs20.x",
+		"--role", cliServiceRole(t, "lambda.amazonaws.com"), "--handler", "index.handler",
+		"--zip-file", "fileb://"+createLambdaSourceZip(t, function, `exports.handler = async () => "stored";`))), &created)
+	t.Cleanup(func() { _ = awsCLI("lambda", "delete-function", "--function-name", function).Run() })
+	require.Positive(t, created.CodeSize)
+	runCLI(t, awsCLI("lambda", "publish-version", "--function-name", function))
+	layer := uniquename.New("cli-storage-layer")
+	var published struct {
+		Version int64 `json:"Version"`
+		Content struct {
+			CodeSize int64 `json:"CodeSize"`
+		} `json:"Content"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("lambda", "publish-layer-version", "--layer-name", layer,
+		"--zip-file", "fileb://"+createLambdaSourceZip(t, layer, `exports.shared = 1;`))), &published)
+	got := usage()
+	assert.Equal(t, base.AccountUsage.TotalCodeSize+2*created.CodeSize+published.Content.CodeSize, got.AccountUsage.TotalCodeSize)
+	assert.Equal(t, base.AccountUsage.FunctionCount+1, got.AccountUsage.FunctionCount)
+
+	runCLI(t, awsCLI("lambda", "delete-function", "--function-name", function))
+	runCLI(t, awsCLI("lambda", "delete-layer-version", "--layer-name", layer, "--version-number", strconv.FormatInt(published.Version, 10)))
+	assert.Equal(t, base.AccountUsage, usage().AccountUsage)
 }

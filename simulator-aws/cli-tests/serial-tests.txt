@@ -32,3 +32,4 @@ TestOrganizationsCLI_zzCreateDeleteOrganization	creates, changes or deletes the 
 TestOrganizations_ListPoliciesFilterCLI	creates, changes or deletes the account's one organization, which other tests read
 TestRDSCLI_AccountAttributes	reads account-wide quota usage other tests change
 TestSSMCLI_ServiceSetting	changes a service-wide setting other tests read
+TestLambdaCLI_CodeStorageUsage	reads the account-wide code storage other tests change

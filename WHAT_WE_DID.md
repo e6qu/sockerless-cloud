@@ -5,6 +5,16 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Lambda counts Lambda-managed code storage per version
+
+GetAccountSettings had reported a 75 GB code storage limit and summed only
+each function's `$LATEST`, whatever its storage mode. lambda-quotas gives each
+account 300 GB of Lambda-managed storage that every function version and layer
+version consumes, and lambda-self-managed-storage leaves a REFERENCE package
+and a container image out of it; the usage now sums the `CodeSize` of
+`$LATEST`, each published version and each layer version that Lambda keeps a
+copy of, so deleting a function frees every version's share.
+
 ## Amazon S3 event notifications cover tagging, ACL, retention, annotation, multipart and restore activity
 
 notification-how-to-event-types-and-destinations lists an event type for each
