@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
@@ -404,9 +405,19 @@ func handleCloudTrailStopLogging(w http.ResponseWriter, r *http.Request) {
 	if !ok || cloudTrailRefuseMember(w, r, trail) {
 		return
 	}
-	trail.Logging = false
-	cloudTrailTrails.Put(trail.key(), trail)
-	cloudTrailFinishDigestChain(trail)
+	// cloudtrail-digest-file-structure has the final digest cover the events
+	// "up to and including the StopLogging event", so the trail logs its own
+	// StopLogging before it stops.
+	key := trail.key()
+	cloudTrailAfterRecord(r, func() {
+		trail, ok := cloudTrailTrails.Get(key)
+		if !ok || !trail.Logging {
+			return
+		}
+		trail.Logging = false
+		cloudTrailTrails.Put(key, trail)
+		cloudTrailFinishDigestChain(trail)
+	})
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -1017,6 +1028,30 @@ func cloudTrailSummary(trail CloudTrailTrail) map[string]any {
 
 func cloudTrailARN(account, name string) string {
 	return fmt.Sprintf("arn:aws:cloudtrail:%s:%s:trail/%s", awsRegion(), account, name)
+}
+
+type cloudTrailAfterRecordKey struct{}
+
+// cloudTrailRecording gives r a slot for the work its handler runs once the
+// recorder has recorded the call's own event; run does that work.
+func cloudTrailRecording(r *http.Request) (recorded *http.Request, run func()) {
+	var after []func()
+	recorded = r.WithContext(context.WithValue(r.Context(), cloudTrailAfterRecordKey{}, &after))
+	return recorded, func() {
+		for _, f := range after {
+			f()
+		}
+	}
+}
+
+// cloudTrailAfterRecord runs f once r's event is recorded, or at once for a
+// request no recorder watches.
+func cloudTrailAfterRecord(r *http.Request, f func()) {
+	if after, ok := r.Context().Value(cloudTrailAfterRecordKey{}).(*[]func()); ok {
+		*after = append(*after, f)
+		return
+	}
+	f()
 }
 
 // The handler has consumed r.Body, so reqBody carries the buffered payload

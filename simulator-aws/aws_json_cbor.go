@@ -38,6 +38,8 @@ func signedAWSJSONCBOR(srv *sim.Server, model awsCBORModel, operation string, ha
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		record := &audit.Recorder{ResponseWriter: w, KeepBody: true}
 		if iamEnforce(record, r) {
+			r, afterRecord := cloudTrailRecording(r)
+			defer afterRecord()
 			handler(record, r)
 			cloudTrailRecordAPICall(srv, r, body, record.Status(), record.Header(), record.Body())
 		}

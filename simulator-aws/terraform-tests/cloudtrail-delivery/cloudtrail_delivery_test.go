@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -23,7 +24,7 @@ import (
 // notification off the topic's queue and its event out of the log group, where
 // no event of a global service arrives. With log file integrity validation
 // on, turning logging off delivers the chain's final digest, signed under a
-// key ListPublicKeys returns.
+// key ListPublicKeys returns, after the trail logs that StopLogging call.
 func TestCloudTrailDeliveryTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	creds := credentials.NewStaticCredentialsProvider("test", "test", "")
@@ -64,12 +65,7 @@ func TestCloudTrailDeliveryTerraform(t *testing.T) {
 	})
 	require.NoError(t, err)
 	found, global := false, false
-	for _, event := range events.Events {
-		var record struct {
-			EventName   string `json:"eventName"`
-			EventSource string `json:"eventSource"`
-		}
-		require.NoError(t, json.Unmarshal([]byte(aws.ToString(event.Message)), &record))
+	for _, record := range ctLogRecords(t, events.Events) {
 		found = found || record.EventName == "GetTrail"
 		global = global || record.EventSource == "iam.amazonaws.com"
 	}
@@ -84,6 +80,16 @@ func TestCloudTrailDeliveryTerraform(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, aws.ToBool(status.IsLogging))
 	require.NotNil(t, status.LatestDigestDeliveryTime)
+	events, err = logs.GetLogEvents(ctx, &cloudwatchlogs.GetLogEventsInput{
+		LogGroupName: aws.String(outputs["log_group"].Value), LogStreamName: aws.String("123456789012_CloudTrail_us-east-1"),
+		StartFromHead: aws.Bool(true),
+	})
+	require.NoError(t, err)
+	stopped := false
+	for _, record := range ctLogRecords(t, events.Events) {
+		stopped = stopped || record.EventName == "StopLogging"
+	}
+	assert.True(t, stopped, "the trail logs the StopLogging call that stops it")
 	digests, err := buckets.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
 		Bucket: aws.String(outputs["bucket"].Value), Prefix: aws.String("AWSLogs/123456789012/CloudTrail-Digest/us-east-1/"),
 	})
@@ -98,4 +104,20 @@ func TestCloudTrailDeliveryTerraform(t *testing.T) {
 	assert.NotEmpty(t, keys.PublicKeyList)
 	env.Terraform(t, "plan", "-detailed-exitcode", "-var", "enable_logging=false")
 	env.Terraform(t, "destroy", "-auto-approve")
+}
+
+type ctLogRecord struct {
+	EventName   string `json:"eventName"`
+	EventSource string `json:"eventSource"`
+}
+
+func ctLogRecords(t *testing.T, events []types.OutputLogEvent) []ctLogRecord {
+	t.Helper()
+	records := make([]ctLogRecord, 0, len(events))
+	for _, event := range events {
+		var record ctLogRecord
+		require.NoError(t, json.Unmarshal([]byte(aws.ToString(event.Message)), &record))
+		records = append(records, record)
+	}
+	return records
 }

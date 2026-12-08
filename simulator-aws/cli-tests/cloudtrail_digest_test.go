@@ -3,6 +3,7 @@ package aws_cli_test
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,8 @@ import (
 // TestCloudTrailCLI_ValidateLogs turns on log file integrity validation,
 // stops logging so CloudTrail delivers the chain's final digest, and runs
 // `aws cloudtrail validate-logs` over it: the digest's signature and every log
-// file's hash check out until a log file is rewritten.
+// file's hash check out until a log file is rewritten, and the log files take
+// in the StopLogging call.
 func TestCloudTrailCLI_ValidateLogs(t *testing.T) {
 	t.Parallel()
 	const bucket = "cli-ct-digest-bucket"
@@ -40,6 +42,28 @@ func TestCloudTrailCLI_ValidateLogs(t *testing.T) {
 	assert.Contains(t, out, "1/1 digest files valid")
 	assert.Regexp(t, `(\d+)/(\d+) log files valid\n`, out)
 	assert.NotContains(t, out, "INVALID")
+
+	stopped := false
+	keys := strings.Fields(runCLI(t, awsCLI("s3api", "list-objects-v2", "--bucket", bucket,
+		"--prefix", "AWSLogs/123456789012/CloudTrail/us-east-1/", "--query", "Contents[].Key", "--output", "text")))
+	for _, key := range keys {
+		path := filepath.Join(t.TempDir(), "log.json.gz")
+		runCLI(t, awsCLI("s3api", "get-object", "--bucket", bucket, "--key", key, path))
+		compressed, err := os.ReadFile(path)
+		require.NoError(t, err)
+		gz, err := gzip.NewReader(bytes.NewReader(compressed))
+		require.NoError(t, err)
+		var logs struct {
+			Records []struct {
+				EventName string `json:"eventName"`
+			} `json:"Records"`
+		}
+		require.NoError(t, json.NewDecoder(gz).Decode(&logs))
+		for _, record := range logs.Records {
+			stopped = stopped || record.EventName == "StopLogging"
+		}
+	}
+	assert.True(t, stopped, "the trail logs the StopLogging call that stops it")
 
 	logKey := strings.TrimSpace(runCLI(t, awsCLI("s3api", "list-objects-v2", "--bucket", bucket,
 		"--prefix", "AWSLogs/123456789012/CloudTrail/us-east-1/", "--query", "Contents[0].Key", "--output", "text")))

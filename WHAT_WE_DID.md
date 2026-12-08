@@ -5,6 +5,19 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS CloudTrail logs the StopLogging call that stops a trail
+
+StopLogging turned the trail off inside its handler, before the recorder,
+which runs after the handler, recorded the call, so the StopLogging event
+reached no log file and the final digest covered the events before it. The
+recorder now gives each request a slot for work its handler defers until the
+call's own event is recorded: StopLogging leaves the trail logging, the
+recorder delivers the StopLogging event to it, and only then does the trail
+stop and deliver the final digest, which covers events "up to and including
+the `StopLogging` event", as cloudtrail-digest-file-structure says. The
+client receives the response after both, since net/http holds a small
+response until the handler returns.
+
 ## AWS CloudTrail serves organization trails
 
 `IsOrganizationTrail` was stored and did nothing. An organization trail is

@@ -211,6 +211,8 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 		if !iamEnforce(rec, r) {
 			return
 		}
+		r, afterRecord := cloudTrailRecording(r)
+		defer afterRecord()
 		if r.Header.Get("X-Amz-Target") != "" {
 			awsRouter.ServeHTTP(rec, r)
 			cloudTrailRecordAPICall(srv, r, body, rec.Status(), rec.Header(), rec.Body())

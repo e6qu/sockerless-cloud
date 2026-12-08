@@ -25,7 +25,7 @@ import (
 // validation, stops logging so CloudTrail delivers the chain's final digest,
 // and validates that digest as cloudtrail-log-file-custom-validation
 // describes: its signature under the Region's public key from ListPublicKeys
-// and the hash of each log file it lists.
+// and the hash of each log file it lists, which take in the StopLogging call.
 func TestCloudTrail_LogFileValidationDigestsSDK(t *testing.T) {
 	t.Parallel()
 	ct := cloudTrailClient()
@@ -89,13 +89,17 @@ func TestCloudTrail_LogFileValidationDigestsSDK(t *testing.T) {
 	assert.Nil(t, digest.PreviousDigestS3Object, "the first digest of a chain is a starting digest")
 	assert.Nil(t, digest.PreviousDigestSignature)
 	require.NotEmpty(t, digest.LogFiles)
+	stopLogged := false
 	for _, file := range digest.LogFiles {
 		assert.Equal(t, "SHA-256", file.HashAlgorithm)
 		log, err := s3c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(file.S3Bucket), Key: aws.String(file.S3Object)})
 		require.NoError(t, err)
-		sum := sha256.Sum256(gunzipAll(t, log.Body))
+		content := gunzipAll(t, log.Body)
+		sum := sha256.Sum256(content)
 		assert.Equal(t, hex.EncodeToString(sum[:]), file.HashValue, file.S3Object)
+		stopLogged = stopLogged || ctLogsStopLogging(t, content)
 	}
+	assert.True(t, stopLogged, "the final digest covers the trail's own StopLogging event")
 
 	keys, err := ct.ListPublicKeys(ctx, &cloudtrail.ListPublicKeysInput{
 		StartTime: aws.Time(started), EndTime: aws.Time(time.Now().Add(2 * time.Hour)),
@@ -135,4 +139,21 @@ func gunzipAll(t *testing.T, body io.ReadCloser) []byte {
 	raw, err := io.ReadAll(gz)
 	require.NoError(t, err)
 	return raw
+}
+
+// ctLogsStopLogging reports whether a log file records a StopLogging call.
+func ctLogsStopLogging(t *testing.T, content []byte) bool {
+	t.Helper()
+	var logs struct {
+		Records []struct {
+			EventName string `json:"eventName"`
+		} `json:"Records"`
+	}
+	require.NoError(t, json.Unmarshal(content, &logs))
+	for _, record := range logs.Records {
+		if record.EventName == "StopLogging" {
+			return true
+		}
+	}
+	return false
 }

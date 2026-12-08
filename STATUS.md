@@ -359,7 +359,8 @@ Shared mechanisms, one package each:
   a multi-Region trail must include them. With log file integrity validation
   on, a trail hashes each log file it delivers and every hour writes a digest
   file signed SHA256withRSA under the Region's key, chained to the digest
-  before it; StopLogging delivers the chain's final digest, ListPublicKeys
+  before it; StopLogging logs its own call and then delivers the chain's
+  final digest, which covers that call, ListPublicKeys
   returns the Region's keys and `aws cloudtrail validate-logs` validates the
   chain. UpdateObjectEncryption re-keys the version it addresses to a full
   SSE-KMS key ARN of the bucket owner's account and leaves a version under
