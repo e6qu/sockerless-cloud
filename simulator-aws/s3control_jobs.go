@@ -590,6 +590,8 @@ func s3RunBatchTask(ctx context.Context, job S3BatchJob, task S3BatchTask) (s3Ba
 			http.Header{"Content-Type": {"application/xml"}}, body)
 	case hasChild(job.Operation, "S3ComputeObjectChecksum"):
 		return s3BatchComputeChecksum(job, task, versionQuery), false
+	case hasChild(job.Operation, "S3ReplicateObject"):
+		return s3BatchReplicateObject(ctx, job, task)
 	default:
 		return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest,
 			"the job's operation is not one this job can apply"), false

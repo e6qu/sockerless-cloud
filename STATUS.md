@@ -273,9 +273,13 @@ Shared mechanisms, one package each:
   count and Object Lock rules of the user guide, Object Lock serves variable
   retention through event holds, and Amazon S3 Batch Operations runs each
   job's tasks, AWS Lambda invocations, copies, retention settings, access
-  control lists, restores, encryption updates and computed checksums with
-  their settings included, its manifest read and report write as the job's
-  role. UpdateObjectEncryption re-keys the version it addresses to a full
+  control lists, restores, encryption updates, computed checksums and Batch
+  Replication with their settings included, its manifest read and report
+  write as the job's role. Amazon S3 replication replicates each new version
+  a rule of the bucket's replication configuration selects, its delete
+  markers, annotations and ACL changes to the destination as the replication role,
+  under the source's version id, reporting PENDING, COMPLETED, FAILED and
+  REPLICA. UpdateObjectEncryption re-keys the version it addresses to a full
   SSE-KMS key ARN of the bucket owner's account and leaves a version under
   Object Lock as it is. AWS CodeBuild uploads artifacts SSE-KMS under
   the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.

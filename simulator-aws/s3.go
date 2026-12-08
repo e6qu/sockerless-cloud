@@ -96,6 +96,9 @@ type S3Object struct {
 	// PartSizes are the sizes of the parts a multipart upload assembled the
 	// object from, in order; a composite checksum covers them part by part.
 	PartSizes []int64 `json:",omitempty"`
+	// ReplicationStatus is PENDING, COMPLETED or FAILED on a version
+	// replication selected, and REPLICA on a replica.
+	ReplicationStatus string `json:",omitempty"`
 }
 
 type s3ListAllMyBucketsResult struct {
@@ -315,6 +318,7 @@ func s3BucketARN(bucket string) string {
 }
 
 func registerS3(srv *sim.Server) {
+	s3ReplicationServer = srv
 	// Object-level ops are CloudTrail DATA events (excluded from LookupEvents);
 	// bucket-level ops (ListBuckets, CreateBucket, …) are management events.
 	cloudTrailDeclareDataEvents("s3.amazonaws.com",
@@ -1227,6 +1231,7 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s3SetObjectTags(bucket, key, tags)
+	s3ScheduleReplication(bucket, key, obj, tags)
 
 	w.Header().Set("ETag", obj.ETag)
 	if obj.Checksum.Algorithm != "" {
@@ -1381,6 +1386,9 @@ func handleS3DeleteObject(w http.ResponseWriter, r *http.Request) {
 		// The rows are gone and nothing references the contents any more;
 		// the next start's sweep removes the file. The delete succeeded.
 		log.Printf("s3: release the contents of %s: %v", s3ObjectKey(bucket, key), err)
+	}
+	if result.MarkerCreated {
+		s3ScheduleDeleteMarkerReplication(bucket, key, result.VersionID)
 	}
 	s3SetDeleteHeaders(w, result)
 	// S3 answers 204 whether or not there was anything to delete.

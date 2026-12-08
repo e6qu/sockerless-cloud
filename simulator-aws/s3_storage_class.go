@@ -83,6 +83,7 @@ func s3SetObjectStateHeaders(w http.ResponseWriter, obj S3Object) {
 	}
 	s3SetObjectEncryptionHeaders(w, obj)
 	s3SetObjectLockHeaders(w, obj)
+	s3SetReplicationStatusHeader(w, obj)
 }
 
 // s3InvalidObjectState refuses a read of an archived object, naming its class

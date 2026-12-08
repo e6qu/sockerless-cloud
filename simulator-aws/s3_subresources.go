@@ -500,6 +500,7 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 	}
 	s3DeleteUpload(uploadID)
 	s3SetObjectTags(bucket, key, mp.Tags)
+	s3ScheduleReplication(bucket, key, completed, mp.Tags)
 
 	// Location is AWS's `https://<bucket>.s3.amazonaws.com/<key>` URL. Clients treat
 	// it as metadata and use the bucket and key, though the host resolves to AWS
@@ -943,6 +944,7 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s3SetObjectTags(dstBucket, dstKey, tags)
+	s3ScheduleReplication(dstBucket, dstKey, stored, tags)
 	result := struct {
 		XMLName      xml.Name       `xml:"CopyObjectResult"`
 		Xmlns        string         `xml:"xmlns,attr"`
@@ -1050,6 +1052,9 @@ func handleS3MultiObjectDelete(w http.ResponseWriter, r *http.Request) {
 			// The rows are gone and nothing references the contents; the
 			// next start's sweep removes the file. The delete succeeded.
 			log.Printf("s3: release the contents of %s: %v", s3ObjectKey(bucket, o.Key), err)
+		}
+		if result.MarkerCreated {
+			s3ScheduleDeleteMarkerReplication(bucket, o.Key, result.VersionID)
 		}
 		if req.Quiet {
 			continue

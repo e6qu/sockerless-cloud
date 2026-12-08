@@ -163,6 +163,11 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 		return
 	case sub == "versioning" && s3VersioningChangeRefused(w, r, bucket, body):
 		return
+	case sub == "replication":
+		if problem := s3ReplicationProblem(bucket, body); problem != "" {
+			S3ErrorXML(w, "InvalidRequest", problem, bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
+			return
+		}
 	case sub == "acl":
 		var ok bool
 		if body, ok = s3RequestACL(w, r, body); !ok {

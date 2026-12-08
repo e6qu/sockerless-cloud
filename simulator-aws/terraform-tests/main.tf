@@ -1437,14 +1437,19 @@ resource "aws_s3_bucket_policy" "tf_bucket_policy" {
 }
 
 resource "aws_s3_bucket_replication_configuration" "tf_bucket_replication" {
-  bucket = aws_s3_bucket.tf_bucket.id
-  role   = "arn:aws:iam::000000000001:role/s3-replication"
+  depends_on = [aws_s3_bucket_versioning.tf_bucket_versioning]
+  bucket     = aws_s3_bucket.tf_bucket.id
+  role       = "arn:aws:iam::000000000001:role/s3-replication"
 
   rule {
-    id     = "replicate-logs"
-    status = "Enabled"
+    id       = "replicate-logs"
+    priority = 1
+    status   = "Enabled"
     filter {
       prefix = "logs/"
+    }
+    delete_marker_replication {
+      status = "Disabled"
     }
     destination {
       bucket = aws_s3_bucket.tf_bucket_replication_dest.arn

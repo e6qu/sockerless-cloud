@@ -20,6 +20,12 @@ import (
 // completion report of every task under "reports".
 func cliS3BatchJobOver(t *testing.T, bucket, roleName, operation string, actions ...string) string {
 	t.Helper()
+	return cliS3BatchJobOverKey(t, bucket, "object.txt", roleName, operation, actions...)
+}
+
+// cliS3BatchJobOverKey is cliS3BatchJobOver for a manifest that lists key.
+func cliS3BatchJobOverKey(t *testing.T, bucket, key, roleName, operation string, actions ...string) string {
+	t.Helper()
 	runCLI(t, awsCLI("iam", "create-role", "--role-name", roleName,
 		"--assume-role-policy-document",
 		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`))
@@ -32,7 +38,7 @@ func cliS3BatchJobOver(t *testing.T, bucket, roleName, operation string, actions
 		_ = awsCLI("iam", "delete-role", "--role-name", roleName).Run()
 	})
 	manifestLocal := filepath.Join(tmpDir, bucket+"-manifest.csv")
-	require.NoError(t, os.WriteFile(manifestLocal, []byte(bucket+",object.txt\n"), 0o644))
+	require.NoError(t, os.WriteFile(manifestLocal, []byte(bucket+","+key+"\n"), 0o644))
 	var manifestPut struct {
 		ETag string `json:"ETag"`
 	}

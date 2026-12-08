@@ -43,6 +43,7 @@ func handleS3PutObjectAcl(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
+	s3ScheduleACLReplication(bucket, key, version.Object)
 	s3SetVersionHeader(w, bucket, version.Object.VersionID)
 	w.WriteHeader(http.StatusOK)
 }

@@ -138,12 +138,15 @@ func TestS3API_BucketSubresourceCoverage(t *testing.T) {
 		runCLI(t, awsCLI("s3api", "delete-bucket", "--bucket", bucket))
 	})
 
+	runCLI(t, awsCLI("s3api", "put-bucket-versioning", "--bucket", bucket, "--versioning-configuration", "Status=Enabled"))
 	replicationFile := writeJSONFile(t, "replication.json", `{
 		"Role": "arn:aws:iam::000000000001:role/s3-replication",
 		"Rules": [{
 			"ID": "replicate-logs",
+			"Priority": 1,
 			"Status": "Enabled",
 			"Filter": {"Prefix": "logs/"},
+			"DeleteMarkerReplication": {"Status": "Disabled"},
 			"Destination": {"Bucket": "arn:aws:s3:::`+destBucket+`"}
 		}]
 	}`)

@@ -5,6 +5,31 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 replicates through the bucket's replication configuration
+
+PutBucketReplication had stored a configuration that nothing read, and a
+Batch Operations job of S3ReplicateObject failed every task. Amazon S3 now
+replicates as the replication pages describe. A write a rule selects marks
+the new version PENDING and replicates it in the background as the
+configuration's role, assumed by `s3.amazonaws.com`: the role's permissions
+on the source and the destination decide each step, the replica keeps the
+source's version id, contents, metadata and retention, takes the rule's
+storage class and, for SSE-KMS, the rule's replica key, and the source
+records COMPLETED or FAILED while the replica reads REPLICA. Among the rules
+naming one destination the highest priority wins; tag filters read the tags
+the write gave the object; archived versions and unselected SSE-KMS versions
+stay behind; delete markers replicate under rules that ask for them and do
+not filter by tag; annotations travel with their version, and annotations
+and ACL changes made once it has replicated follow it to the replica; and a
+version a restart left PENDING resumes. A
+failure carries the reason s3-replication-metrics-events names, which a
+Batch Replication task reports as its error code. Batch Replication needs
+`s3:InitiateReplication` from the job's role and then replicates the version
+the manifest names through the same path, whatever its status, failing
+`SrcObjectNotEligible` when no rule selects it. PutBucketReplication refuses
+a source bucket without versioning and a filtered rule without Priority or
+DeleteMarkerReplication, so the suites' existing configurations gained both.
+
 ## Amazon S3 Batch Operations runs every operation but replication
 
 Amazon S3 Batch Operations had accepted every operation CreateJob takes but

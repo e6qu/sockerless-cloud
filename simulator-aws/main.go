@@ -291,6 +291,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 		recoverAmplifyJobs()
 		recoverECSGatewayWork()
 		s3RecoverBatchJobs()
+		s3RecoverReplication()
 		ddbRecoverJobs()
 		if err := cbRecoverBuildBatches(); err != nil {
 			return nil, nil, nil, fmt.Errorf("restore AWS CodeBuild build batches: %w", err)
