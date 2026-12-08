@@ -246,6 +246,7 @@ func registerStorageAccountCRUD(srv *sim.Server, armBase string, storageAccounts
 		if acct, ok := storageAccounts.Get(resourceID); ok && storageAccounts.Delete(resourceID) {
 			storageDropAccountKeyGens(resourceID)
 			storageRecordDeletedAccount(acct, time.Now())
+			deletePrivateEndpointsOf(r.Context(), resourceID)
 			w.WriteHeader(http.StatusOK)
 		} else {
 			w.WriteHeader(http.StatusNoContent)

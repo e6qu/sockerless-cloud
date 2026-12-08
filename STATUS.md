@@ -168,7 +168,8 @@ Shared mechanisms, one package each:
   Storage removes a soft-deleted object at its `hardDeleteTime`; Cloud KMS
   destroys a version at its `destroyTime`; Azure Storage deletes a
   soft-deleted blob, snapshot, blob version, container or file share when the
-  retention period in force at its deletion ends, and reports the days left;
+  retention period in force at its deletion ends, and reports the days left,
+  and a deleted storage account takes its linked private endpoints with it;
   the Recycle Bin deletes a retained Amazon EBS snapshot, volume or AMI when
   the longest matching rule's retention period ends, and ends a rule's unlock
   delay; Azure Storage runs each lifecycle management policy daily, tiering

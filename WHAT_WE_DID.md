@@ -1248,6 +1248,13 @@ retained soft deletions included, with the containers, shares and tables
 Azure Resource Manager listed under it. A storage account update no longer
 resets the account's `creationTime`. BUG-4026 tracks recovery itself.
 
+The same page says deleting an account removes its linked private endpoints,
+which the simulator had left in place, each still holding its network
+interface and address in the subnet. Deleting the account now deletes every
+private endpoint whose connection names it, as an endpoint's own delete does:
+its DNS zone groups and their records, its connections and its network
+interface.
+
 ## Public addresses keep their leases across a restart
 
 The public IPv4 pools in `sim/ipam` live in memory, and nothing leased the

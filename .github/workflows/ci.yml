@@ -1603,7 +1603,7 @@ jobs:
           - suite: azure resource group delete
             cloud: azure
             tf_timeout: 600s
-            tf_run: TestTerraformResourceGroupDeleteTakesItsResources
+            tf_run: DeleteTakesIts
             timeout_minutes: 12
           - suite: azure key vault recover
             cloud: azure

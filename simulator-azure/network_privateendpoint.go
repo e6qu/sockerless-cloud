@@ -257,6 +257,23 @@ func deletePrivateEndpointResources(ctx context.Context, id string, deleted Priv
 	}
 }
 
+// deletePrivateEndpointsOf removes every private endpoint that connects to
+// target, with what each owns, as a target's deletion does.
+func deletePrivateEndpointsOf(ctx context.Context, target string) {
+	for _, pe := range azurePrivateEndpoints.Filter(func(pe PrivateEndpoint) bool {
+		for _, conn := range privateEndpointRequestedConnections(&pe) {
+			if strings.EqualFold(conn.Properties.PrivateLinkServiceID, target) {
+				return true
+			}
+		}
+		return false
+	}) {
+		if azurePrivateEndpoints.Delete(pe.ID) {
+			deletePrivateEndpointResources(ctx, pe.ID, pe)
+		}
+	}
+}
+
 // Azure names the interface after the endpoint unless the caller named it, and
 // the name never changes.
 func privateEndpointNICID(pe *PrivateEndpoint, previous *PrivateEndpoint) string {
