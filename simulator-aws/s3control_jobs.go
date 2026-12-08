@@ -529,22 +529,20 @@ func s3RunBatchTask(ctx context.Context, job S3BatchJob, task S3BatchTask) (s3Ba
 		_, _, err = s3BatchCall(job, http.MethodDelete, task.Bucket, task.Key, withVersion("tagging"), nil, nil)
 	case hasChild(job.Operation, "S3PutObjectCopy"):
 		operation, _ := job.Operation.Child("S3PutObjectCopy")
-		target := operation.ChildText("TargetResource")
-		targetBucket, ok := strings.CutPrefix(target, "arn:aws:s3:::")
-		if !ok || targetBucket == "" {
-			return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest,
-				fmt.Sprintf("the copy operation's TargetResource %q is not a bucket ARN", target)), false
+		targetBucket, targetKey, terr := s3BatchCopyTarget(operation, task.Key)
+		if terr != nil {
+			return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest, terr.Error()), false
 		}
-		targetBucket, targetPrefix, _ := strings.Cut(targetBucket, "/")
-		targetKey := task.Key
-		if targetPrefix != "" {
-			targetKey = strings.TrimSuffix(targetPrefix, "/") + "/" + task.Key
+		header, herr := s3BatchCopyHeaders(operation)
+		if herr != nil {
+			return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest, herr.Error()), false
 		}
 		source := "/" + task.Bucket + "/" + (&url.URL{Path: task.Key}).EscapedPath()
 		if versionQuery != "" {
 			source += "?" + versionQuery
 		}
-		_, _, err = s3BatchCall(job, http.MethodPut, targetBucket, targetKey, "", http.Header{"X-Amz-Copy-Source": {source}}, nil)
+		header.Set("X-Amz-Copy-Source", source)
+		_, _, err = s3BatchCall(job, http.MethodPut, targetBucket, targetKey, "", header, nil)
 	case hasChild(job.Operation, "S3PutObjectLegalHold"):
 		operation, _ := job.Operation.Child("S3PutObjectLegalHold")
 		status := "OFF"

@@ -1530,7 +1530,7 @@ jobs:
             timeout_minutes: 15
           - suite: aws S3 control plane
             cloud: aws
-            tf_packages: "./s3control ./s3-versioning ./s3-object-lock ./s3-encryption ./dynamodb-export-import ./codebuild-artifacts"
+            tf_packages: "./s3control ./s3-versioning ./s3-object-lock ./s3-encryption ./s3-object-metadata ./dynamodb-export-import ./codebuild-artifacts"
             timeout_minutes: 12
           - suite: aws Elastic Load Balancing
             cloud: aws

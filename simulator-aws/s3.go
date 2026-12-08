@@ -87,6 +87,7 @@ type S3Object struct {
 	VersionSeq int64 `json:",omitempty"`
 	// Checksum is the additional checksum S3 validated and keeps with the object.
 	Checksum s3ObjectChecksum `json:",omitzero"`
+	System   s3SystemMetadata `json:",omitzero"`
 }
 
 type s3ListAllMyBucketsResult struct {
@@ -147,7 +148,7 @@ func s3ObjectKey(bucket, key string) string {
 // behalf of another AWS service (Amazon Data Firehose, AWS Private CA audit
 // reports and CRLs), with PutObject's representation and notifications.
 func s3PutServiceObject(bucket, key string, body []byte, contentType string, metadata map[string]string) (S3Object, error) {
-	return s3PutObjectIf(bucket, key, bytes.NewReader(body), contentType, metadata, "STANDARD", s3ObjectLock{}, nil, nil,
+	return s3PutObjectIf(bucket, key, bytes.NewReader(body), contentType, metadata, s3SystemMetadata{}, "STANDARD", s3ObjectLock{}, nil, nil,
 		s3SSE{Algorithm: s3SSES3Algorithm})
 }
 
@@ -254,7 +255,7 @@ func s3WriteCondition(h http.Header) func(existing S3Object, exists bool) bool {
 // nil condition always does. It fails with errS3NoSuchBucket or
 // errS3PreconditionFailed.
 func s3PutObjectIf(bucket, key string, body io.Reader, contentType string, metadata map[string]string,
-	storageClass string, lock s3ObjectLock, condition func(existing S3Object, exists bool) bool,
+	system s3SystemMetadata, storageClass string, lock s3ObjectLock, condition func(existing S3Object, exists bool) bool,
 	checksum *s3ObjectChecksum, sse s3SSE,
 ) (S3Object, error) {
 	if _, ok := s3Buckets_.Get(bucket); !ok {
@@ -283,6 +284,7 @@ func s3PutObjectIf(bucket, key string, body io.Reader, contentType string, metad
 		ETag:         etag,
 		LastModified: time.Now(),
 		Metadata:     metadata,
+		System:       system,
 		StorageClass: storageClass,
 	}
 	lock.apply(&stored)
@@ -1171,12 +1173,8 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	condition := s3WriteCondition(r.Header)
-	// x-amz-tagging carries the new object's tag set as a URL-encoded query
-	// string.
-	tags, err := s3RequestObjectTagging(r.Header.Get("x-amz-tagging"))
-	if err != nil {
-		S3ErrorXML(w, "InvalidArgument", "The header 'x-amz-tagging' shall be encoded as UTF-8 then URLEncoded URL query parameters without tag name duplicates.",
-			key, sim.RequestID(r.Context()), http.StatusBadRequest)
+	tags, ok := s3RequestedTags(w, r, key)
+	if !ok {
 		return
 	}
 
@@ -1207,7 +1205,7 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 		refusal.write(w, r, key)
 		return
 	}
-	obj, err := s3PutObjectIf(bucket, key, bodyReader, contentType, metadata, storageClass, lock, condition, &bodyReader.Result, sse)
+	obj, err := s3PutObjectIf(bucket, key, bodyReader, contentType, metadata, s3RequestSystemMetadata(r.Header), storageClass, lock, condition, &bodyReader.Result, sse)
 	if s3UploadBodyRefused(w, r, key, err) {
 		return
 	}
@@ -1225,13 +1223,7 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The tags belong to the object this write made, so an overwrite that
-	// carries none leaves the new object untagged.
-	if len(tags) > 0 {
-		s3ObjectTags.Put(bucket+"/"+key, tags)
-	} else {
-		s3ObjectTags.Delete(bucket + "/" + key)
-	}
+	s3SetObjectTags(bucket, key, tags)
 
 	w.Header().Set("ETag", obj.ETag)
 	s3SetVersionHeader(w, bucket, obj.VersionID)
@@ -1314,6 +1306,9 @@ var s3RangeGrammar = blobstore.RangeOpts{AllowSuffix: true, AllowOpenEnd: true, 
 // headers first, then a Range. S3 serves a single range and serves the whole
 // object for a Range it cannot parse, a list of ranges included.
 func s3ServeObject(w http.ResponseWriter, r *http.Request, obj S3Object, key string) {
+	if s3RefuseAnonymousOverrides(w, r, key) {
+		return
+	}
 	obj, body, err := s3OpenObject(obj)
 	if err != nil {
 		S3ErrorXML(w, "InternalError", err.Error(), key, sim.RequestID(r.Context()), http.StatusInternalServerError)
@@ -1346,6 +1341,8 @@ func s3ServeObject(w http.ResponseWriter, r *http.Request, obj S3Object, key str
 	for k, v := range obj.Metadata {
 		h["x-amz-meta-"+k] = []string{v}
 	}
+	obj.System.setHeaders(h)
+	s3ApplyResponseOverrides(h, r)
 	s3SetObjectStateHeaders(w, obj)
 
 	if raw := r.Header.Get("Range"); raw != "" {

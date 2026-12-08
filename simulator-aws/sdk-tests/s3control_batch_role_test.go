@@ -162,3 +162,42 @@ func TestS3Control_BatchJobInvokesLambdaAsItsRole(t *testing.T) {
 	require.Len(t, failed, 1)
 	assert.True(t, strings.HasPrefix(failed[0], bucket+",object.txt,,failed,403,PermanentFailure,AccessDeniedException:"), failed[0])
 }
+
+// TestS3Control_BatchCopyCarriesItsSettings: an S3PutObjectCopy operation's
+// TargetKeyPrefix, StorageClass, NewObjectMetadata and NewObjectTagging reach
+// the CopyObject request each task sends, so the copy takes them instead of
+// the source's metadata and tags.
+func TestS3Control_BatchCopyCarriesItsSettings(t *testing.T) {
+	t.Parallel()
+	s3c := s3Client()
+	source, target := uniquename.New("batch-copy-settings-src"), uniquename.New("batch-copy-settings-dst")
+	for _, bucket := range []string{source, target} {
+		_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+		require.NoError(t, err)
+	}
+	jobID := s3BatchJobOver(t, source, s3BatchRole(t, uniquename.New("batch-copy-settings-role")), &s3ctypes.JobOperation{
+		S3PutObjectCopy: &s3ctypes.S3CopyObjectOperation{
+			TargetResource:  aws.String("arn:aws:s3:::" + target),
+			TargetKeyPrefix: aws.String("archive"),
+			StorageClass:    s3ctypes.S3StorageClassStandardIa,
+			NewObjectMetadata: &s3ctypes.S3ObjectMetadata{
+				CacheControl: aws.String("max-age=86400"), ContentType: aws.String("text/plain"),
+				UserMetadata: map[string]string{"origin": "batch"},
+			},
+			NewObjectTagging: []s3ctypes.S3Tag{{Key: aws.String("stage"), Value: aws.String("archived")}},
+		},
+	})
+	job := awaitS3BatchJob(t, s3ControlClient(), jobID, s3BatchJobSettled)
+	require.Equal(t, s3ctypes.JobStatusComplete, job.Status)
+	require.Equal(t, int64(1), aws.ToInt64(job.ProgressSummary.NumberOfTasksSucceeded))
+
+	head, err := s3c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(target), Key: aws.String("archive/object.txt")})
+	require.NoError(t, err)
+	assert.Equal(t, s3types.StorageClassStandardIa, head.StorageClass)
+	assert.Equal(t, "max-age=86400", aws.ToString(head.CacheControl))
+	assert.Equal(t, "text/plain", aws.ToString(head.ContentType))
+	assert.Equal(t, map[string]string{"origin": "batch"}, head.Metadata)
+	tags, err := s3c.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{Bucket: aws.String(target), Key: aws.String("archive/object.txt")})
+	require.NoError(t, err)
+	assert.Equal(t, []s3types.Tag{{Key: aws.String("stage"), Value: aws.String("archived")}}, tags.TagSet)
+}

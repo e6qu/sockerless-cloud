@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 objects keep their system metadata, and copies follow their directives
+
+Objects had kept only their content type and user metadata, so
+`Cache-Control`, `Content-Disposition`, `Content-Encoding`,
+`Content-Language`, `Expires` and `x-amz-website-redirect-location` vanished
+on every write, CreateMultipartUpload dropped `x-amz-tagging`, and CopyObject
+carried no tags and copied whatever its `x-amz-copy-source-if-*` conditions
+said. An object keeps the system metadata its PutObject, CreateMultipartUpload
+or CopyObject set, GetObject and HeadObject answer it, and a signed request's
+response-* parameters override it in that response. CopyObject copies the
+source's system metadata under the COPY metadata directive and takes the
+request's under REPLACE, never copies the website redirect location, which the
+Smithy model calls unique to each object, copies the source's tags under the
+COPY tagging directive or takes `x-amz-tagging` under REPLACE, and answers 412
+when a copy-source condition fails, an If-Match that holds outweighing a
+failing If-Unmodified-Since as the model states; UploadPartCopy honours the
+same conditions. Amazon S3 Batch Operations' copy operation sends its
+`S3CopyObjectOperation` settings as those CopyObject headers, under
+TargetKeyPrefix.
+
 ## Amazon S3 Batch Operations invokes AWS Lambda as the job's role
 
 A LambdaInvoke task had handed its event straight to the function's

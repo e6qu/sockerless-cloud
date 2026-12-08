@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/blobstore"
 )
 
 // S3MultipartUpload tracks an upload between CreateMultipartUpload and
@@ -41,6 +42,8 @@ type S3MultipartUpload struct {
 	// CreateMultipartUpload gave the object the upload completes.
 	Metadata map[string]string `json:",omitempty"`
 	SSE      s3SSE             `json:",omitzero"`
+	System   s3SystemMetadata  `json:",omitzero"`
+	Tags     map[string]string `json:",omitempty"`
 }
 
 type s3MultipartPart struct {
@@ -236,6 +239,10 @@ func handleS3InitiateMultipart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	tags, ok := s3RequestedTags(w, r, key)
+	if !ok {
+		return
+	}
 	sse, refusal := s3RequestedEncryption(r, bucket, key)
 	if refusal != nil {
 		refusal.write(w, r, key)
@@ -254,6 +261,8 @@ func handleS3InitiateMultipart(w http.ResponseWriter, r *http.Request) {
 		Parts:        map[int]s3MultipartPart{},
 		Metadata:     s3RequestMetadata(r.Header),
 		SSE:          sse,
+		System:       s3RequestSystemMetadata(r.Header),
+		Tags:         tags,
 
 		ChecksumAlgorithm: strings.ToUpper(r.Header.Get("x-amz-checksum-algorithm")),
 		ChecksumType:      strings.ToUpper(r.Header.Get("x-amz-checksum-type")),
@@ -446,6 +455,7 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 		ETag:         finalETag,
 		ContentType:  mp.ContentType,
 		Metadata:     mp.Metadata,
+		System:       mp.System,
 		LastModified: time.Now().UTC(),
 		StorageClass: mp.StorageClass,
 	}
@@ -465,6 +475,7 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s3DeleteUpload(uploadID)
+	s3SetObjectTags(bucket, key, mp.Tags)
 
 	// Location is AWS's `https://<bucket>.s3.amazonaws.com/<key>` URL. Clients treat
 	// it as metadata and use the bucket and key, though the host resolves to AWS
@@ -797,6 +808,11 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if s3CopySourceConditions(r.Header, src) != blobstore.Proceed {
+		S3ErrorXML(w, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold",
+			srcKey, sim.RequestID(r.Context()), http.StatusPreconditionFailed)
+		return
+	}
 	if !src.readable(time.Now().UTC()) {
 		S3ErrorXML(w, "ObjectNotInActiveTierError",
 			"The source object of the COPY action is not in the active tier and is only stored in Amazon S3 Glacier.",
@@ -818,6 +834,18 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	sourceTags, _ := s3ObjectTags.Get(srcBucket + "/" + srcKey)
+	tags := maps.Clone(sourceTags)
+	switch directive := r.Header.Get("x-amz-tagging-directive"); {
+	case strings.EqualFold(directive, "REPLACE"):
+		if tags, ok = s3RequestedTags(w, r, dstKey); !ok {
+			return
+		}
+	case directive != "" && !strings.EqualFold(directive, "COPY"):
+		S3ErrorXML(w, "InvalidArgument", "Unknown tagging directive.",
+			dstKey, sim.RequestID(r.Context()), http.StatusBadRequest)
+		return
+	}
 
 	if refusal := s3OpenDataKey(r, s3ObjectSSE(src)); refusal != nil {
 		refusal.write(w, r, srcKey)
@@ -834,12 +862,14 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		S3ErrorXML(w, "InternalError", err.Error(), srcBucket, sim.RequestID(r.Context()), http.StatusInternalServerError)
 		return
 	}
-	// The COPY metadata directive, the default, carries the source's user
-	// metadata and content type over; REPLACE takes both from this request.
-	contentType, metadata := src.ContentType, maps.Clone(src.Metadata)
+	// The COPY metadata directive, the default, carries the source's user and
+	// system metadata over; REPLACE takes them from this request. Neither
+	// copies x-amz-website-redirect-location, which only the request sets.
+	contentType, metadata, system := src.ContentType, maps.Clone(src.Metadata), src.System
 	if strings.EqualFold(r.Header.Get("x-amz-metadata-directive"), "REPLACE") {
-		contentType, metadata = r.Header.Get("Content-Type"), s3RequestMetadata(r.Header)
+		contentType, metadata, system = r.Header.Get("Content-Type"), s3RequestMetadata(r.Header), s3RequestSystemMetadata(r.Header)
 	}
+	system.WebsiteRedirectLocation = r.Header.Get(s3WebsiteRedirectHeader)
 	now := time.Now().UTC()
 	dstKeyStore := s3ObjectKey(dstBucket, dstKey)
 	copyObject := S3Object{
@@ -847,6 +877,7 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		ETag:         src.ETag,
 		ContentType:  contentType,
 		Metadata:     metadata,
+		System:       system,
 		LastModified: now,
 		StorageClass: storageClass,
 	}
@@ -859,6 +890,7 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		S3ErrorXML(w, "InternalError", err.Error(), dstBucket, sim.RequestID(r.Context()), http.StatusInternalServerError)
 		return
 	}
+	s3SetObjectTags(dstBucket, dstKey, tags)
 	result := struct {
 		XMLName      xml.Name `xml:"CopyObjectResult"`
 		Xmlns        string   `xml:"xmlns,attr"`

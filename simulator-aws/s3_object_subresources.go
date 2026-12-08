@@ -392,6 +392,11 @@ func handleS3UploadPartCopy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if s3CopySourceConditions(r.Header, src) != blobstore.Proceed {
+		S3ErrorXML(w, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold",
+			srcKey, sim.RequestID(r.Context()), http.StatusPreconditionFailed)
+		return
+	}
 
 	_, ok = s3MultipartUploads.Get(uploadID)
 	if !ok {

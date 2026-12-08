@@ -258,8 +258,11 @@ Shared mechanisms, one package each:
   through PutObject as its role, AWS Private CA writes CRLs and audit
   reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes
   data protection findings through it as `delivery.logs.amazonaws.com`;
-  Amazon S3 Batch Operations runs each job's tasks, AWS Lambda invocations
-  included, its manifest read and report write as the job's role, and AWS CodeBuild uploads artifacts SSE-KMS under
+  An object keeps its system metadata, CopyObject follows its metadata and
+  tagging directives and copy-source conditions, and Amazon S3 Batch
+  Operations runs each job's tasks, AWS Lambda invocations and copies with
+  their settings included, its manifest read and report write as the job's
+  role, and AWS CodeBuild uploads artifacts SSE-KMS under
   the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.
   AWS KMS authorizes a key only as its key policy allows the caller or
   enables IAM policies, runs the policy lockout safety check on CreateKey and
