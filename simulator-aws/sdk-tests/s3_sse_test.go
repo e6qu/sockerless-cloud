@@ -121,7 +121,8 @@ func TestS3_SSEKMSUnderTheAWSManagedKey(t *testing.T) {
 
 // TestS3_SSEKMSRefusals: a disabled key fails the write through AWS KMS, a
 // caller without kms:GenerateDataKey or kms:Decrypt on the key can neither
-// write nor read an SSE-KMS object, and SSE-C stays blocked on a bucket that
+// write nor read an SSE-KMS object, whether through GetObject,
+// UploadPartCopy or SelectObjectContent, and SSE-C stays blocked on a bucket that
 // has not unblocked it.
 func TestS3_SSEKMSRefusals(t *testing.T) {
 	t.Parallel()
@@ -152,6 +153,37 @@ func TestS3_SSEKMSRefusals(t *testing.T) {
 	assert.Equal(t, "AccessDenied", errCodeOf(err))
 	_, err = restricted.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("plain"), Body: strings.NewReader("v")})
 	require.NoError(t, err, "an SSE-S3 write needs no AWS KMS permission")
+
+	upload, err := c.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String("assembled")})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = c.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String("assembled"), UploadId: upload.UploadId})
+	})
+	partCopy := &s3.UploadPartCopyInput{Bucket: aws.String(bucket), Key: aws.String("assembled"), UploadId: upload.UploadId,
+		PartNumber: aws.Int32(1), CopySource: aws.String(bucket + "/sealed")}
+	_, err = restricted.UploadPartCopy(ctx, partCopy)
+	require.Error(t, err, "UploadPartCopy from an SSE-KMS source needs kms:Decrypt")
+	assert.Equal(t, "AccessDenied", errCodeOf(err))
+	_, err = c.UploadPartCopy(ctx, partCopy)
+	require.NoError(t, err)
+
+	selectInput := &s3.SelectObjectContentInput{Bucket: aws.String(bucket), Key: aws.String("sealed"),
+		Expression: aws.String("SELECT * FROM S3Object"), ExpressionType: s3types.ExpressionTypeSql,
+		InputSerialization:  &s3types.InputSerialization{CSV: &s3types.CSVInput{}},
+		OutputSerialization: &s3types.OutputSerialization{CSV: &s3types.CSVOutput{}}}
+	_, err = restricted.SelectObjectContent(ctx, selectInput)
+	require.Error(t, err, "SelectObjectContent over an SSE-KMS object needs kms:Decrypt")
+	assert.Equal(t, "AccessDenied", errCodeOf(err))
+	selected, err := c.SelectObjectContent(ctx, selectInput)
+	require.NoError(t, err)
+	var records strings.Builder
+	for event := range selected.GetStream().Events() {
+		if rec, ok := event.(*s3types.SelectObjectContentEventStreamMemberRecords); ok {
+			records.Write(rec.Value.Payload)
+		}
+	}
+	require.NoError(t, selected.GetStream().Close())
+	assert.Equal(t, "v\n", records.String())
 
 	customerKey := []byte("0123456789abcdef0123456789abcdef")
 	sum := md5.Sum(customerKey)

@@ -465,10 +465,20 @@ func handleS3UploadPartCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, ok = s3MultipartUploads.Get(uploadID)
+	mp, ok := s3MultipartUploads.Get(uploadID)
 	if !ok {
 		S3ErrorXML(w, "NoSuchUpload", "The specified multipart upload does not exist",
 			sim.PathParam(r, "bucket"), sim.RequestID(r.Context()), http.StatusNotFound)
+		return
+	}
+	// The copy reads the source as the caller and writes into the upload as
+	// UploadPart does, so each SSE-KMS data key needs the caller's kms:Decrypt.
+	if refusal := s3OpenDataKey(r, s3ObjectSSE(src)); refusal != nil {
+		refusal.write(w, r, srcKey)
+		return
+	}
+	if refusal := s3OpenDataKey(r, mp.SSE); refusal != nil {
+		refusal.write(w, r, mp.Key)
 		return
 	}
 
@@ -689,6 +699,10 @@ func handleS3SelectObjectContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if refusal := s3OpenDataKey(r, s3ObjectSSE(obj)); refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
 	// Parse the stored bytes per InputSerialization and reserialize them per OutputSerialization.
 	_, content, err := s3OpenObjectData(obj)
 	if err != nil {

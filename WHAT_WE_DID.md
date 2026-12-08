@@ -19,6 +19,13 @@ the bucket policy and by the ACL grants the S3 ACL migration page names: the
 snapshot service's canonical user ID counts as its grantee, the AllUsers
 group counts only while the bucket does not ignore public ACLs.
 
+UploadPartCopy and SelectObjectContent had read an SSE-KMS object without
+asking AWS KMS, so a caller holding Amazon S3 permissions alone could copy or
+query what GetObject refused it. Both now decrypt the object's data key as
+the caller, and UploadPartCopy the upload's too, as UploadPart does. AWS Glue
+keeps its system logs in a bucket it owns, so they stay outside a customer
+bucket's default encryption.
+
 ## AWS CloudTrail delivers through the bucket and key policies
 
 CreateTrail and UpdateTrail had kept only a trail's name, bucket and prefix,

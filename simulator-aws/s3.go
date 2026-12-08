@@ -155,9 +155,10 @@ func s3ObjectKey(bucket, key string) string {
 	return bucket + "/" + key
 }
 
-// s3PutServiceObject stores bytes through the Amazon S3 object data plane on
-// behalf of another AWS service (Amazon Data Firehose, AWS Private CA audit
-// reports and CRLs), with PutObject's representation and notifications.
+// s3PutServiceObject stores bytes in a bucket an AWS service owns, such as the
+// one AWS Glue serves system logs from, with PutObject's representation and
+// notifications. A write into a customer's bucket goes through awsCall instead,
+// so the bucket's policy and default encryption decide.
 func s3PutServiceObject(bucket, key string, body []byte, contentType string, metadata map[string]string) (S3Object, error) {
 	return s3PutObjectIf(bucket, key, bytes.NewReader(body), contentType, metadata, s3SystemMetadata{}, "STANDARD", s3ObjectLock{}, nil, nil,
 		s3SSE{Algorithm: s3SSES3Algorithm})

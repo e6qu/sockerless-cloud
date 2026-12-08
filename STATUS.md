@@ -259,7 +259,9 @@ Shared mechanisms, one package each:
   import from Amazon S3 in DynamoDB JSON, Amazon Ion or CSV, each job running
   the caller's own Amazon S3 calls. Amazon S3 encrypts every write as its
   request, the bucket's default encryption or SSE-S3 says, and wraps SSE-KMS
-  data keys through AWS KMS as the caller; Amazon Data Firehose delivers
+  data keys through AWS KMS as the caller, and every read Amazon S3 serves,
+  UploadPartCopy and SelectObjectContent among them, decrypts them as the
+  caller; Amazon Data Firehose delivers
   through PutObject as its role, AWS Private CA writes CRLs and audit
   reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes
   data protection findings through it as `delivery.logs.amazonaws.com` and
