@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## CI installs the Azure CLI from its repository alone
+
+Microsoft's one-line installer refreshes every apt source the runner carries,
+so a stalled Ubuntu mirror held the Azure suites' install step until its
+timeout killed it twice and failed the job. `scripts/ci-install-azure-cli.sh`
+follows Microsoft's step-by-step instructions instead: it adds the
+azure-cli repository, refreshes that repository's index alone under the
+bounded, retried `apt-get update` `ci-apt-update.sh` uses, and installs the
+package against the runner's existing indices, answering any conffile
+prompt with the installed file.
+
 ## AWS Organizations keeps its service-linked role in member accounts
 
 A member account held no `AWSServiceRoleForOrganizations`, so the standard
