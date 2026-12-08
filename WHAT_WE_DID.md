@@ -3698,6 +3698,13 @@ nothing is a fake. A console gap whose API the simulator does not serve is a
   passt package and its AppArmor profile come from: on Ubuntu 26.04 the
   profile refuses pasta its user namespace. Retrying or serialising the tests would have left the cause
   in place.
+- **Wait for a dialog to close before working the page behind it.**
+  `GcpDialog` returns focus to the control that opened it when it closes, as
+  the real console does. The IAM grant test typed a filter while the save
+  was in flight; when the dialog closed between the fill and the Enter, the
+  Enter opened "Grant access" again and the filter never applied, so the new
+  principal sat on a later page of the table. The test waits for the dialog
+  to be hidden, the event a user waits for too.
 - **Stop the webServer with SIGTERM.** Playwright kills its webServer's
   process group with SIGKILL by default, so the backend script's exit trap
   never ran and every run leaked its simulator build and the simulators'

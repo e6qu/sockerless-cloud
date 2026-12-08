@@ -618,6 +618,9 @@ test.describe("IAM", () => {
     await page.getByTestId("iam-grant-member").fill(member);
     await page.getByTestId("iam-grant-role").selectOption("roles/viewer");
     await page.getByTestId("iam-grant-submit").click();
+    // Closing the dialog returns focus to "Grant access", so a filter typed
+    // before it closes loses its Enter to that button.
+    await expect(page.getByTestId("iam-grant-dialog")).toBeHidden();
     const filter = page.getByRole("combobox", { name: "Filter" });
     await filter.fill(`Principal: ${member}`);
     await filter.press("Enter");
