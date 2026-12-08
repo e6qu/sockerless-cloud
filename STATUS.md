@@ -342,7 +342,12 @@ Shared mechanisms, one package each:
   refuse that delivery. A global service event (AWS Identity and Access
   Management, Amazon CloudFront) records in us-east-1 and reaches only a trail
   that includes global service events and is multi-Region or homed there, and
-  a multi-Region trail must include them. UpdateObjectEncryption re-keys the version it addresses to a full
+  a multi-Region trail must include them. With log file integrity validation
+  on, a trail hashes each log file it delivers and every hour writes a digest
+  file signed SHA256withRSA under the Region's key, chained to the digest
+  before it; StopLogging delivers the chain's final digest, ListPublicKeys
+  returns the Region's keys and `aws cloudtrail validate-logs` validates the
+  chain. UpdateObjectEncryption re-keys the version it addresses to a full
   SSE-KMS key ARN of the bucket owner's account and leaves a version under
   Object Lock as it is. AWS CodeBuild uploads artifacts SSE-KMS under
   the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.

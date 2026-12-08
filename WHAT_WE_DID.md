@@ -5,6 +5,27 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS CloudTrail delivers signed digest files
+
+A trail with log file integrity validation on hashes the uncompressed content
+of each log file it delivers and, every hour from the start of logging, writes
+a digest file through PutObject as `cloudtrail.amazonaws.com` under
+`CloudTrail-Digest/`, listing that hour's log files with their SHA-256 hashes
+and naming the previous digest, its hash and its signature. CloudTrail signs
+each digest SHA256withRSA over its end time, path, content hash and the
+previous signature, under a key pair of its Region, and puts the signature in
+the object's `x-amz-meta-signature`. The first digest after validation or
+logging starts is a starting digest with null previous fields; StopLogging
+delivers a final digest, disabling validation ends the chain at the next
+hour, and DeleteTrail ends it with no digest. ListPublicKeys returns the
+Region's PKCS #1 public keys, each valid for 30 days, by fingerprint, and
+refuses a start after the end with InvalidTimeRangeException; GetTrailStatus
+reports the latest digest delivery and its error. The AWS CLI's
+`cloudtrail validate-logs` validates the chain and names a rewritten log file
+invalid. The AWS CLI hands a blob to its own code still base64-encoded, so its
+validator decodes the key once: the wire carries the DER once encoded, as the
+Smithy model says.
+
 ## Amazon S3 serves SSE-C
 
 Once a bucket's encryption rule sets BlockedEncryptionTypes to NONE, PutObject,

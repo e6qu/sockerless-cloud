@@ -11,6 +11,11 @@ variable "endpoint" {
   type = string
 }
 
+variable "enable_logging" {
+  type    = bool
+  default = true
+}
+
 provider "aws" {
   region                      = "us-east-1"
   access_key                  = "test"
@@ -149,7 +154,8 @@ resource "aws_cloudtrail" "delivery" {
   sns_topic_name             = aws_sns_topic.deliveries.arn
   cloud_watch_logs_group_arn = "${aws_cloudwatch_log_group.trail.arn}:*"
   cloud_watch_logs_role_arn  = aws_iam_role.trail_logs.arn
-  enable_logging             = true
+  enable_logging             = var.enable_logging
+  enable_log_file_validation = true
 
   include_global_service_events = false
 

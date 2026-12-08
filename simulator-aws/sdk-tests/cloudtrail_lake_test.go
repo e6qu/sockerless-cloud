@@ -372,7 +372,8 @@ func TestCloudTrail_GovernanceSDK(t *testing.T) {
 
 	keys, err := ct.ListPublicKeys(ctx, &cloudtrail.ListPublicKeysInput{})
 	require.NoError(t, err)
-	assert.Empty(t, keys.PublicKeyList)
+	require.NotEmpty(t, keys.PublicKeyList, "with no time range ListPublicKeys returns the Region's current key")
+	assert.Len(t, aws.ToString(keys.PublicKeyList[0].Fingerprint), 32)
 
 	_, err = ct.ListInsightsMetricData(ctx, &cloudtrail.ListInsightsMetricDataInput{
 		EventName:   aws.String("PutBucketPolicy"),

@@ -230,40 +230,50 @@ func cloudTrailObjectKey(trail CloudTrailTrail, at time.Time) string {
 		awsAccountID(), awsRegion(), at.Format("20060102T1504Z"), tag)
 }
 
-// cloudTrailDeliverTo writes a log file holding event into the trail's
-// bucket as CloudTrail does: PutObject as cloudtrail.amazonaws.com on the
-// trail's behalf with the bucket-owner-full-control ACL, so the bucket
-// policy decides, and SSE-KMS under the trail's key with the trail's ARN in
-// the encryption context, so the key policy decides.
-func cloudTrailDeliverTo(trail CloudTrailTrail, event CloudTrailEvent) (string, error) {
-	body, err := cloudTrailLogBody(event)
-	if err != nil {
-		return "", err
-	}
+// cloudTrailObjectHeader carries what CloudTrail writes each log file and
+// digest file with: the bucket-owner-full-control ACL, so the bucket policy
+// decides, and SSE-KMS under the trail's key with the trail's ARN in the
+// encryption context, so the key policy decides.
+func cloudTrailObjectHeader(trail CloudTrailTrail) (http.Header, error) {
 	header := http.Header{}
 	header.Set("Content-Type", "application/json")
 	header.Set("X-Amz-Acl", "bucket-owner-full-control")
 	if trail.KmsKeyId != "" {
 		encryptionContext, err := json.Marshal(map[string]string{"aws:cloudtrail:arn": trail.ARN})
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		header.Set(s3SSEHeader, "aws:kms")
 		header.Set(s3SSEKMSKeyHeader, trail.KmsKeyId)
 		header.Set(s3SSEContextHeader, base64.StdEncoding.EncodeToString(encryptionContext))
+	}
+	return header, nil
+}
+
+// cloudTrailDeliverTo writes a log file holding event into the trail's
+// bucket through PutObject as cloudtrail.amazonaws.com on the trail's behalf.
+// It returns the file's key and its uncompressed content.
+func cloudTrailDeliverTo(trail CloudTrailTrail, event CloudTrailEvent) (string, []byte, error) {
+	raw, body, err := cloudTrailLogBody(event)
+	if err != nil {
+		return "", nil, err
+	}
+	header, err := cloudTrailObjectHeader(trail)
+	if err != nil {
+		return "", nil, err
 	}
 	key := cloudTrailObjectKey(trail, time.Now().UTC())
 	status, _, response, err := awsCall(context.Background(),
 		awsActor{Service: "cloudtrail.amazonaws.com", Source: trail.ARN}, "s3",
 		http.MethodPut, "/"+trail.S3BucketName+"/"+(&url.URL{Path: key}).EscapedPath(), header, body)
 	if err != nil {
-		return "", fmt.Errorf("write s3://%s/%s: %w", trail.S3BucketName, key, err)
+		return "", nil, fmt.Errorf("write s3://%s/%s: %w", trail.S3BucketName, key, err)
 	}
 	if status >= http.StatusBadRequest {
 		code, message := awsXMLError(response)
-		return "", fmt.Errorf("write s3://%s/%s: %s: %s", trail.S3BucketName, key, code, message)
+		return "", nil, fmt.Errorf("write s3://%s/%s: %s: %s", trail.S3BucketName, key, code, message)
 	}
-	return key, nil
+	return key, raw, nil
 }
 
 // cloudTrailNotify publishes the notification cloudtrail-sns-notifications

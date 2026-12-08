@@ -54,6 +54,10 @@ type CloudTrailDelivery struct {
 	LatestNotificationError           string `json:",omitempty"`
 	LatestCloudWatchLogsDelivery      string `json:",omitempty"`
 	LatestCloudWatchLogsDeliveryError string `json:",omitempty"`
+	LatestDigestDelivery              string `json:",omitempty"`
+	LatestDigestDeliveryError         string `json:",omitempty"`
+	// Digest is the open digest period while log file integrity validation runs.
+	Digest *cloudTrailDigestChain `json:",omitempty"`
 }
 
 // A channel routes events from a partner or custom Source into event data
@@ -132,6 +136,7 @@ func registerCloudTrail(r *AWSRouter, srv *sim.Server) {
 	cloudTrailDeliveries = sim.MakeStore[CloudTrailDelivery](srv.DB(), "cloudtrail_deliveries")
 	cloudTrailEvents = sim.MakeStore[CloudTrailEvent](srv.DB(), "cloudtrail_events")
 	cloudTrailChannels = sim.MakeStore[CloudTrailChannel](srv.DB(), "cloudtrail_channels")
+	registerCloudTrailDigests(srv)
 	kvstore.StartSweeper(srv, "CloudTrail event history retention", storeSweepInterval, func(now time.Time) { cloudTrailSweepHistory(now) })
 
 	for _, op := range []string{
@@ -299,6 +304,7 @@ func handleCloudTrailUpdateTrail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailOpenDigestChain(trail)
 	// UpdateTrailResponse has no HomeRegion member.
 	resp := cloudTrailSummary(trail)
 	delete(resp, "HomeRegion")
@@ -340,6 +346,12 @@ func handleCloudTrailGetTrailStatus(w http.ResponseWriter, r *http.Request) {
 		if delivery.LatestCloudWatchLogsDeliveryError != "" {
 			resp["LatestCloudWatchLogsDeliveryError"] = delivery.LatestCloudWatchLogsDeliveryError
 		}
+		if delivery.LatestDigestDelivery != "" {
+			resp["LatestDigestDeliveryTime"] = cloudTrailEpochSeconds(delivery.LatestDigestDelivery)
+		}
+		if delivery.LatestDigestDeliveryError != "" {
+			resp["LatestDigestDeliveryError"] = delivery.LatestDigestDeliveryError
+		}
 	}
 	writeAWSJSON(w, http.StatusOK, resp)
 }
@@ -351,6 +363,7 @@ func handleCloudTrailStartLogging(w http.ResponseWriter, r *http.Request) {
 	}
 	trail.Logging = true
 	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailOpenDigestChain(trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -361,6 +374,7 @@ func handleCloudTrailStopLogging(w http.ResponseWriter, r *http.Request) {
 	}
 	trail.Logging = false
 	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailFinishDigestChain(trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -511,6 +525,7 @@ func handleCloudTrailDeleteTrail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cloudTrailTrails.Delete(trail.Name)
+	cloudTrailCloseDigestChain(trail.Name)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -1260,7 +1275,10 @@ func cloudTrailDeliverEvent(event CloudTrailEvent) {
 		if _, ok := s3Buckets_.Get(trail.S3BucketName); !ok {
 			continue
 		}
-		key, err := cloudTrailDeliverTo(trail, event)
+		key, raw, err := cloudTrailDeliverTo(trail, event)
+		if err == nil {
+			cloudTrailRecordDigestLogFile(trail, key, raw, event.EventTime)
+		}
 		cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
 			delivery.LatestDeliveryAttempt = event.EventTime
 			delivery.LatestDeliveryError = ""
@@ -1295,22 +1313,23 @@ func cloudTrailDeliverEvent(event CloudTrailEvent) {
 	}
 }
 
-func cloudTrailLogBody(event CloudTrailEvent) ([]byte, error) {
+// cloudTrailLogBody returns a log file's content and its gzip encoding.
+func cloudTrailLogBody(event CloudTrailEvent) ([]byte, []byte, error) {
 	payload := map[string]any{"Records": []map[string]any{cloudTrailEventRecord(event)}}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	if _, err := gz.Write(raw); err != nil {
 		_ = gz.Close()
-		return nil, err
+		return nil, nil, err
 	}
 	if err := gz.Close(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return buf.Bytes(), nil
+	return raw, buf.Bytes(), nil
 }
 
 // Attributes AND together. An unsupported key never gets here

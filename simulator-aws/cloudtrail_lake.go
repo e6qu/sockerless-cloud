@@ -1274,18 +1274,6 @@ func handleCloudTrailPutEventConfiguration(w http.ResponseWriter, r *http.Reques
 	writeAWSJSON(w, http.StatusOK, resp)
 }
 
-func handleCloudTrailListPublicKeys(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		StartTime *float64
-		EndTime   *float64
-	}
-	if !readAWSJSON(w, r, &req) {
-		return
-	}
-	// The simulator signs no digest files, so it advertises no keys.
-	writeAWSJSON(w, http.StatusOK, map[string]any{"PublicKeyList": []map[string]any{}})
-}
-
 func handleCloudTrailUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Channel      string

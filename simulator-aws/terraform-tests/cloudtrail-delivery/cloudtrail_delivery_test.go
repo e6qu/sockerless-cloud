@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
 	"github.com/stretchr/testify/assert"
@@ -20,13 +21,16 @@ import (
 // an Amazon SNS topic and a CloudWatch Logs log group, under the bucket, topic
 // and role policies the CloudTrail User Guide gives, then reads a delivery's
 // notification off the topic's queue and its event out of the log group, where
-// no event of a global service arrives.
+// no event of a global service arrives. With log file integrity validation
+// on, turning logging off delivers the chain's final digest, signed under a
+// key ListPublicKeys returns.
 func TestCloudTrailDeliveryTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	creds := credentials.NewStaticCredentialsProvider("test", "test", "")
 	ct := cloudtrail.New(cloudtrail.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client, Credentials: creds})
 	queues := sqs.New(sqs.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client, Credentials: creds})
 	logs := cloudwatchlogs.New(cloudwatchlogs.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client, Credentials: creds})
+	buckets := s3.New(s3.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client, Credentials: creds})
 	identities := iam.New(iam.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client, Credentials: creds})
 	ctx := context.Background()
 
@@ -74,5 +78,24 @@ func TestCloudTrailDeliveryTerraform(t *testing.T) {
 
 	// -detailed-exitcode exits 2 on a diff: the trail reads back as written.
 	env.Terraform(t, "plan", "-detailed-exitcode")
+
+	env.Terraform(t, "apply", "-auto-approve", "-var", "enable_logging=false")
+	status, err := ct.GetTrailStatus(ctx, &cloudtrail.GetTrailStatusInput{Name: aws.String(outputs["trail_arn"].Value)})
+	require.NoError(t, err)
+	assert.False(t, aws.ToBool(status.IsLogging))
+	require.NotNil(t, status.LatestDigestDeliveryTime)
+	digests, err := buckets.ListObjectsV2(ctx, &s3.ListObjectsV2Input{
+		Bucket: aws.String(outputs["bucket"].Value), Prefix: aws.String("AWSLogs/123456789012/CloudTrail-Digest/us-east-1/"),
+	})
+	require.NoError(t, err)
+	require.Len(t, digests.Contents, 1)
+	digest, err := buckets.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(outputs["bucket"].Value), Key: digests.Contents[0].Key})
+	require.NoError(t, err)
+	assert.Equal(t, "SHA256withRSA", digest.Metadata["signature-algorithm"])
+	assert.NotEmpty(t, digest.Metadata["signature"])
+	keys, err := ct.ListPublicKeys(ctx, &cloudtrail.ListPublicKeysInput{})
+	require.NoError(t, err)
+	assert.NotEmpty(t, keys.PublicKeyList)
+	env.Terraform(t, "plan", "-detailed-exitcode", "-var", "enable_logging=false")
 	env.Terraform(t, "destroy", "-auto-approve")
 }
