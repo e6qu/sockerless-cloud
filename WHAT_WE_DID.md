@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 Batch Operations runs every operation but replication
+
+Amazon S3 Batch Operations had accepted every operation CreateJob takes but
+ran only some, so a job replacing access control lists, restoring archived
+objects, updating encryption or computing checksums failed every task. Each
+now runs through the Amazon S3 call it stands for, as the job's role:
+PutObjectAcl with the canned ACL or the grants the operation lists,
+RestoreObject for the operation's days and tier, UpdateObjectEncryption with
+its SSE-KMS key, and a Compute checksum task reads the object's metadata and
+checksums its bytes at rest, whatever their storage class, recording the
+JSON result batch-ops-examples-reports shows. A composite checksum covers
+the parts the object was uploaded in, which the completed object now keeps.
+UpdateObjectEncryption itself had re-keyed the current object whatever the
+request said; it now addresses the version the request names and answers
+the refusals its model documents: SSE-KMS is the only new type, the key is a
+full key ARN of the bucket owner's account, a DSSE-KMS source stays as it
+is, and so does a version under a legal hold or a retention period.
+
 ## Amazon S3 serves all ten checksum algorithms
 
 Amazon S3 had checksummed with five of the ten algorithms

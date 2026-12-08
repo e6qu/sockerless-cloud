@@ -421,6 +421,7 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	refs := make([]string, 0, len(req.Parts))
+	partSizes := make([]int64, 0, len(req.Parts))
 	// partMD5s accumulates the raw 16-byte MD5 digests of each part
 	// in part-number order; the final ETag hashes their concatenation.
 	partMD5s := make([]byte, 0, len(req.Parts)*md5.Size)
@@ -447,6 +448,7 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		refs = append(refs, part.Body)
+		partSizes = append(partSizes, part.Size)
 		partMD5s = append(partMD5s, partMD5...)
 	}
 	assembled, digests, err := s3Bodies.Concat(refs...)
@@ -470,6 +472,7 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 		System:       mp.System,
 		LastModified: time.Now().UTC(),
 		StorageClass: mp.StorageClass,
+		PartSizes:    partSizes,
 	}
 	mp.Lock.apply(&assembledObject)
 	mp.SSE.apply(&assembledObject)

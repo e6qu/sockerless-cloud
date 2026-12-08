@@ -206,9 +206,6 @@ func s3RequestACL(w http.ResponseWriter, r *http.Request, body []byte) ([]byte, 
 	return policy, ok
 }
 
-// s3CannedACLPolicy is the AccessControlPolicy a canned ACL stands for, as
-// the Amazon S3 User Guide's canned ACL table grants it; ok is false for a
-// name S3 does not define.
 // s3HeaderGrant is one grantee an x-amz-grant-* header names: kind is the
 // header value's key (id, uri or emailAddress).
 type s3HeaderGrant struct{ kind, value, permission string }
@@ -265,6 +262,9 @@ func s3GrantsPolicy(grants []s3HeaderGrant) []byte {
 	return []byte(b.String())
 }
 
+// s3CannedACLPolicy is the AccessControlPolicy a canned ACL stands for, as
+// the Amazon S3 User Guide's canned ACL table grants it; ok is false for a
+// name S3 does not define.
 func s3CannedACLPolicy(canned string) (policy []byte, ok bool) {
 	type grant struct{ group, permission string }
 	var grants []grant

@@ -272,9 +272,12 @@ Shared mechanisms, one package each:
   object annotations hang off one object version under the naming, size,
   count and Object Lock rules of the user guide, Object Lock serves variable
   retention through event holds, and Amazon S3 Batch Operations runs each
-  job's tasks, AWS Lambda invocations, copies and retention settings with
+  job's tasks, AWS Lambda invocations, copies, retention settings, access
+  control lists, restores, encryption updates and computed checksums with
   their settings included, its manifest read and report write as the job's
-  role, and AWS CodeBuild uploads artifacts SSE-KMS under
+  role. UpdateObjectEncryption re-keys the version it addresses to a full
+  SSE-KMS key ARN of the bucket owner's account and leaves a version under
+  Object Lock as it is. AWS CodeBuild uploads artifacts SSE-KMS under
   the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.
   AWS KMS authorizes a key only as its key policy allows the caller or
   enables IAM policies, runs the policy lockout safety check on CreateKey and

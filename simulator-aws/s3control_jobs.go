@@ -199,6 +199,12 @@ func handleS3CreateJob(w http.ResponseWriter, r *http.Request) {
 			"Manifest is required unless a ManifestGenerator produces one", http.StatusBadRequest)
 		return
 	}
+	if checksum, ok := operation.Child("S3ComputeObjectChecksum"); ok {
+		if problem := s3BatchComputeChecksumProblem(checksum); problem != "" {
+			s3ControlError(w, "InvalidRequest", problem, http.StatusBadRequest)
+			return
+		}
+	}
 	if lambda, ok := operation.Child("LambdaInvoke"); ok {
 		if version := lambda.ChildText("InvocationSchemaVersion"); version != "" && version != "1.0" && version != "2.0" {
 			s3ControlError(w, "InvalidRequest", "InvocationSchemaVersion must be 1.0 or 2.0", http.StatusBadRequest)
@@ -559,6 +565,31 @@ func s3RunBatchTask(ctx context.Context, job S3BatchJob, task S3BatchTask) (s3Ba
 			return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest, rerr.Error()), false
 		}
 		_, _, err = s3BatchCall(job, http.MethodPut, task.Bucket, task.Key, withVersion("retention"), header, body)
+	case hasChild(job.Operation, "S3PutObjectAcl"):
+		operation, _ := job.Operation.Child("S3PutObjectAcl")
+		body, header, aerr := s3BatchACLRequest(operation)
+		if aerr != nil {
+			return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest, aerr.Error()), false
+		}
+		_, _, err = s3BatchCall(job, http.MethodPut, task.Bucket, task.Key, withVersion("acl"), header, body)
+	case hasChild(job.Operation, "S3InitiateRestoreObject"):
+		operation, _ := job.Operation.Child("S3InitiateRestoreObject")
+		body, rerr := s3BatchRestoreRequest(operation)
+		if rerr != nil {
+			return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest, rerr.Error()), false
+		}
+		_, _, err = s3BatchCall(job, http.MethodPost, task.Bucket, task.Key, withVersion("restore"),
+			http.Header{"Content-Type": {"application/xml"}}, body)
+	case hasChild(job.Operation, "S3UpdateObjectEncryption"):
+		operation, _ := job.Operation.Child("S3UpdateObjectEncryption")
+		body, eerr := s3BatchEncryptionRequest(operation)
+		if eerr != nil {
+			return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest, eerr.Error()), false
+		}
+		_, _, err = s3BatchCall(job, http.MethodPut, task.Bucket, task.Key, withVersion("encryption"),
+			http.Header{"Content-Type": {"application/xml"}}, body)
+	case hasChild(job.Operation, "S3ComputeObjectChecksum"):
+		return s3BatchComputeChecksum(job, task, versionQuery), false
 	default:
 		return s3BatchTaskFailure("InvalidRequest", http.StatusBadRequest,
 			"the job's operation is not one this job can apply"), false

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 )
@@ -512,22 +513,29 @@ type s3ObjectEncryptionBody struct {
 		KMSKeyArn        string `xml:"KMSKeyArn"`
 		BucketKeyEnabled *bool  `xml:"BucketKeyEnabled"`
 	} `xml:"SSE-KMS"`
-	SSES3 *struct{} `xml:"SSE-S3"`
 }
 
+// handleS3UpdateObjectEncryption re-keys an SSE-S3 or SSE-KMS version to the
+// SSE-KMS key the request names, with the refusals the operation's model
+// documents: SSE-KMS is the only new type, the key is a full key ARN of the
+// bucket owner's account, and a version under Object Lock keeps its key.
 func handleS3UpdateObjectEncryption(w http.ResponseWriter, r *http.Request) {
 	bucket := sim.PathParam(r, "bucket")
 	key := sim.PathParam(r, "key")
-	if _, ok := s3Buckets_.Get(bucket); !ok {
+	invalid := func(message string) {
+		S3ErrorXML(w, "InvalidRequest", message, key, sim.RequestID(r.Context()), http.StatusBadRequest)
+	}
+	denied := func(message string) {
+		S3ErrorXML(w, "AccessDenied", message, key, sim.RequestID(r.Context()), http.StatusForbidden)
+	}
+	b, ok := s3Buckets_.Get(bucket)
+	if !ok {
 		S3ErrorXML(w, "NoSuchBucket", "The specified bucket does not exist",
 			bucket, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
-	storeKey := s3ObjectKey(bucket, key)
-	obj, ok := s3Objects.Get(storeKey)
+	version, ok := s3AddressedVersion(w, r)
 	if !ok {
-		S3ErrorXML(w, "NoSuchKey", "The specified key does not exist.",
-			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
 	defer r.Body.Close()
@@ -545,27 +553,53 @@ func handleS3UpdateObjectEncryption(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var sse s3SSE
-	switch {
-	case doc.SSEKMS != nil:
-		sse = s3SSE{Algorithm: s3SSEKMSAlgorithm, KMSKeyID: doc.SSEKMS.KMSKeyArn}
-		if doc.SSEKMS.BucketKeyEnabled != nil {
-			sse.BucketKeyEnabled = *doc.SSEKMS.BucketKeyEnabled
-		}
-		var refusal *s3SSERefusal
-		if sse, refusal = s3SealKMS(r, bucket, key, sse); refusal != nil {
-			refusal.write(w, r, key)
-			return
-		}
-	case doc.SSES3 != nil:
-		sse = s3SSE{Algorithm: s3SSES3Algorithm}
-	default:
-		S3ErrorXML(w, "InvalidRequest",
-			"The ObjectEncryption body must specify SSE-KMS or SSE-S3.",
-			key, sim.RequestID(r.Context()), http.StatusBadRequest)
+	if doc.SSEKMS == nil {
+		invalid("Requests that modify an object encryption configuration require a valid new encryption type. Valid values are SSEKMS. Modify the request to specify SSE-KMS for the updated encryption type, and then try again.")
 		return
 	}
-	if !s3Objects.Update(storeKey, func(current *S3Object) {
+	switch version.Object.SSEAlgorithm {
+	case s3SSES3Algorithm, s3SSEKMSAlgorithm:
+	case "":
+		invalid("The UpdateObjectEncryption operation doesn't supported unencrypted source objects. Only source objects encrypted with SSE-S3 or SSE-KMS are supported.")
+		return
+	default:
+		invalid("The UpdateObjectEncryption operation doesn't support source objects with the encryption type DSSE-KMS or SSE-C. Only source objects encrypted with SSE-S3 or SSE-KMS are supported.")
+		return
+	}
+	keyArn := doc.SSEKMS.KMSKeyArn
+	if keyArn == "" {
+		invalid("Requests that modify an object's encryption type to SSE-KMS require an AWS KMS key Amazon Resource Name (ARN). Modify the request to specify a KMS key ARN, and then try again.")
+		return
+	}
+	// arn:partition:kms:region:account:key/id
+	parts := strings.SplitN(keyArn, ":", 6)
+	if len(parts) != 6 || parts[0] != "arn" || parts[2] != "kms" || parts[4] == "" || !strings.HasPrefix(parts[5], "key/") {
+		invalid("Requests that modify an object's encryption type to SSE-KMS require a valid AWS KMS key Amazon Resource Name (ARN). Confirm that you have a correctly formatted KMS key ARN in your request, and then try again.")
+		return
+	}
+	owner := b.Owner
+	if owner == "" {
+		owner = awsAccountID()
+	}
+	if parts[4] != owner {
+		denied("The AWS KMS key in the request must be owned by the same account as the bucket. Modify the request to specify a KMS key from the same account, and then try again.")
+		return
+	}
+	if s3VersionProtected(version.Object, false, time.Now()) {
+		denied("The encryption type for the specified object can't be updated because that object is protected by S3 Object Lock. If the object has a governance-mode retention period or a legal hold, you must first remove the Object Lock status on the object before you issue your UpdateObjectEncryption request.")
+		return
+	}
+	sse := s3SSE{Algorithm: s3SSEKMSAlgorithm, KMSKeyID: keyArn}
+	if doc.SSEKMS.BucketKeyEnabled != nil {
+		sse.BucketKeyEnabled = *doc.SSEKMS.BucketKeyEnabled
+	}
+	var refusal *s3SSERefusal
+	if sse, refusal = s3SealKMS(r, bucket, key, sse); refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
+	obj := version.Object
+	if !s3UpdateVersion(s3ObjectKey(bucket, key), obj.VersionID, func(current *S3Object, _ *map[string]string) {
 		sse.apply(current)
 		obj = *current
 	}) {
@@ -573,7 +607,7 @@ func handleS3UpdateObjectEncryption(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
-
+	s3SetVersionHeader(w, bucket, obj.VersionID)
 	s3SetObjectEncryptionHeaders(w, obj)
 	w.WriteHeader(http.StatusOK)
 }

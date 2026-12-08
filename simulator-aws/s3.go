@@ -93,6 +93,9 @@ type S3Object struct {
 	// Checksum is the additional checksum S3 validated and keeps with the object.
 	Checksum s3ObjectChecksum `json:",omitzero"`
 	System   s3SystemMetadata `json:",omitzero"`
+	// PartSizes are the sizes of the parts a multipart upload assembled the
+	// object from, in order; a composite checksum covers them part by part.
+	PartSizes []int64 `json:",omitempty"`
 }
 
 type s3ListAllMyBucketsResult struct {
