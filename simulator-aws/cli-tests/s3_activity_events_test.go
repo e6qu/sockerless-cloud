@@ -17,7 +17,8 @@ import (
 func TestS3API_NotificationObjectActivityEvents(t *testing.T) {
 	t.Parallel()
 	bucket := uniquename.New("cli-activity")
-	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket, "--object-ownership", "ObjectWriter"))
+	runCLI(t, awsCLI("s3api", "delete-public-access-block", "--bucket", bucket))
 	queueURL := strings.TrimSpace(runCLI(t, awsCLI("sqs", "create-queue", "--queue-name", uniquename.New("cli-activity-q"),
 		"--query", "QueueUrl", "--output", "text")))
 	queueARN := strings.TrimSpace(runCLI(t, awsCLI("sqs", "get-queue-attributes", "--queue-url", queueURL,

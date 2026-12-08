@@ -118,7 +118,7 @@ func TestPrivateCACLI_CRLDistributionPoint(t *testing.T) {
 		"Resource":["arn:aws:s3:::`+bucket+`","arn:aws:s3:::`+bucket+`/*"],
 		"Condition":{"StringEquals":{"aws:SourceArn":"`+arn+`"}}}]}`))
 	runCLI(t, awsCLI("acm-pca", "update-certificate-authority", "--certificate-authority-arn", arn,
-		"--revocation-configuration", `{"CrlConfiguration":{"Enabled":true,"S3BucketName":"`+bucket+`","ExpirationInDays":7}}`))
+		"--revocation-configuration", `{"CrlConfiguration":{"Enabled":true,"S3BucketName":"`+bucket+`","ExpirationInDays":7,"S3ObjectAcl":"BUCKET_OWNER_FULL_CONTROL"}}`))
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)

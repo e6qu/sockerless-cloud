@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/xml"
@@ -161,7 +162,7 @@ func s3ObjectKey(bucket, key string) string {
 // so the bucket's policy and default encryption decide.
 func s3PutServiceObject(bucket, key string, body []byte, contentType string, metadata map[string]string) (S3Object, error) {
 	return s3PutObjectIf(nil, bucket, key, bytes.NewReader(body), contentType, metadata, s3SystemMetadata{}, "STANDARD", s3ObjectLock{}, nil, nil,
-		s3SSE{Algorithm: s3SSES3Algorithm})
+		s3SSE{Algorithm: s3SSES3Algorithm}, nil)
 }
 
 // s3EnsureServiceBucket creates, on first use, the bucket a service keeps the
@@ -268,7 +269,7 @@ func s3WriteCondition(h http.Header) func(existing S3Object, exists bool) bool {
 // errS3PreconditionFailed.
 func s3PutObjectIf(q *s3Requester, bucket, key string, body io.Reader, contentType string, metadata map[string]string,
 	system s3SystemMetadata, storageClass string, lock s3ObjectLock, condition func(existing S3Object, exists bool) bool,
-	checksum *s3ObjectChecksum, sse s3SSE,
+	checksum *s3ObjectChecksum, sse s3SSE, acl []byte,
 ) (S3Object, error) {
 	if _, ok := s3Buckets_.Get(bucket); !ok {
 		return S3Object{}, fmt.Errorf("bucket %q: %w", bucket, errS3NoSuchBucket)
@@ -298,6 +299,7 @@ func s3PutObjectIf(q *s3Requester, bucket, key string, body io.Reader, contentTy
 		Metadata:     metadata,
 		System:       system,
 		StorageClass: storageClass,
+		ACL:          acl,
 	}
 	lock.apply(&stored)
 	sse.apply(&stored)
@@ -887,7 +889,29 @@ func handleS3CreateBucket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	ownership := cmp.Or(r.Header.Get("x-amz-object-ownership"), s3DefaultObjectOwnership)
+	var acl []byte
+	if r.Header.Get("x-amz-acl") != "" || len(s3HeaderGrants(r)) > 0 {
+		var ok bool
+		if acl, ok = s3RequestACL(w, r, nil); !ok {
+			return
+		}
+		if ownership == "BucketOwnerEnforced" && !s3OwnerOnlyACL(acl) {
+			s3InvalidBucketACLWithOwnership(w, r, bucket)
+			return
+		}
+		if s3ACLIsPublic(acl) {
+			S3ErrorXML(w, "AccessDenied", "Access Denied", bucket, sim.RequestID(r.Context()), http.StatusForbidden)
+			return
+		}
+	}
 	s3Buckets_.Put(bucket, b)
+	if createConfig.Bucket.Type != "Directory" {
+		s3ApplyNewBucketDefaults(bucket, ownership)
+	}
+	if acl != nil {
+		s3PutBucketConfig(bucket, "acl", acl)
+	}
 	if strings.EqualFold(r.Header.Get("x-amz-bucket-object-lock-enabled"), "true") {
 		s3EnableObjectLockAtCreate(bucket)
 	}
@@ -1031,19 +1055,13 @@ func handleS3GetBucket(w http.ResponseWriter, r *http.Request) {
 		emitStoredOr404(w, r, bucket, "tagging", "NoSuchTagSet", "The TagSet does not exist")
 		return
 	case q.Has("policyStatus"):
-		// PolicyStatus derives from the stored bucket policy: no policy is 404
-		// NoSuchBucketPolicy, and IsPublic is set when the policy text names Principal
-		// "*" or "AWS":"*". AWS evaluates the policy, conditions included; this
-		// substring scan does not.
 		policy, _, _, ok := getStoredBucketSubresource(bucket, "policy")
 		if !ok {
 			S3ErrorXML(w, "NoSuchBucketPolicy", "The bucket policy does not exist",
 				bucket, sim.RequestID(r.Context()), http.StatusNotFound)
 			return
 		}
-		isPublic := strings.Contains(string(policy), `"Principal":"*"`) ||
-			strings.Contains(string(policy), `"AWS":"*"`) ||
-			strings.Contains(string(policy), `"Principal": "*"`)
+		isPublic := s3PolicyIsPublic(string(policy))
 		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w,
@@ -1107,7 +1125,7 @@ func handleS3GetBucket(w http.ResponseWriter, r *http.Request) {
 	case q.Has("acl"):
 		// GetBucketAcl returns the owner-only ACL even on a BucketOwnerEnforced bucket
 		// (200, where PutBucketAcl answers 400).
-		if body, ct, _, ok := getStoredBucketSubresource(bucket, "acl"); ok {
+		if body, ct, _, ok := getStoredBucketSubresource(bucket, "acl"); ok && !s3BucketOwnerEnforced(bucket) {
 			if ct == "" {
 				ct = "application/xml"
 			}
@@ -1202,6 +1220,10 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusBadRequest)
 		return
 	}
+	acl, ok := s3WriteRequestACL(w, r, bucket)
+	if !ok {
+		return
+	}
 
 	defer r.Body.Close()
 	// AWS SDKs send aws-chunked framing for a non-seekable body (Content-Encoding:
@@ -1220,7 +1242,7 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 		refusal.write(w, r, key)
 		return
 	}
-	obj, err := s3PutObjectIf(s3RequesterOf(r), bucket, key, bodyReader, contentType, metadata, s3RequestSystemMetadata(r.Header), storageClass, lock, condition, &bodyReader.Result, sse)
+	obj, err := s3PutObjectIf(s3RequesterOf(r), bucket, key, bodyReader, contentType, metadata, s3RequestSystemMetadata(r.Header), storageClass, lock, condition, &bodyReader.Result, sse, acl)
 	if s3UploadBodyRefused(w, r, key, err) {
 		return
 	}

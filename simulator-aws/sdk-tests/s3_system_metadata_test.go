@@ -75,6 +75,7 @@ func TestS3_ResponseOverridesNeedASignedRequest(t *testing.T) {
 	owner := s3Client()
 	bucket := uniquename.New("s3-anonymous-overrides")
 	s3CreateBucket(t, owner, bucket)
+	s3AllowPublicAccess(t, owner, bucket)
 	_, err := owner.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("public.txt"), Body: strings.NewReader("public")})
 	require.NoError(t, err)
 	_, err = owner.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String(bucket), Policy: aws.String(`{

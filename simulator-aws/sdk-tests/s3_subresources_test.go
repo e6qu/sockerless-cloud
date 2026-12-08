@@ -22,6 +22,24 @@ func s3CreateBucket(t *testing.T, c *s3.Client, bucket string) {
 	require.NoError(t, err)
 }
 
+// s3CreateACLBucket creates a bucket whose Object Ownership, Object writer,
+// keeps ACLs on.
+func s3CreateACLBucket(t *testing.T, c *s3.Client, bucket string) {
+	t.Helper()
+	_, err := c.CreateBucket(context.Background(), &s3.CreateBucketInput{
+		Bucket: aws.String(bucket), ObjectOwnership: types.ObjectOwnershipObjectWriter,
+	})
+	require.NoError(t, err)
+}
+
+// s3AllowPublicAccess removes the bucket's Block Public Access settings,
+// which S3 turns on for every new bucket.
+func s3AllowPublicAccess(t *testing.T, c *s3.Client, bucket string) {
+	t.Helper()
+	_, err := c.DeletePublicAccessBlock(context.Background(), &s3.DeletePublicAccessBlockInput{Bucket: aws.String(bucket)})
+	require.NoError(t, err)
+}
+
 // TestS3_Multipart expects the completed object to be the parts' bytes in
 // order.
 func TestS3_Multipart(t *testing.T) {

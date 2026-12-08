@@ -35,7 +35,7 @@ func handleS3PutObjectAcl(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusBadRequest)
 		return
 	}
-	if body, ok = s3RequestACL(w, r, body); !ok {
+	if body, ok = s3RequestACL(w, r, body); !ok || s3ACLWriteRefused(w, r, bucket, body) {
 		return
 	}
 	changed := false
@@ -65,7 +65,7 @@ func handleS3GetObjectAcl(w http.ResponseWriter, r *http.Request) {
 	obj := version.Object
 	s3SetVersionHeader(w, sim.PathParam(r, "bucket"), obj.VersionID)
 	w.Header().Set("Content-Type", "application/xml")
-	if len(obj.ACL) > 0 {
+	if len(obj.ACL) > 0 && !s3BucketOwnerEnforced(sim.PathParam(r, "bucket")) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(obj.ACL)
 		return

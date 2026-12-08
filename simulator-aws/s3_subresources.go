@@ -44,6 +44,7 @@ type S3MultipartUpload struct {
 	SSE      s3SSE             `json:",omitzero"`
 	System   s3SystemMetadata  `json:",omitzero"`
 	Tags     map[string]string `json:",omitempty"`
+	ACL      []byte            `json:",omitempty"`
 }
 
 type s3MultipartPart struct {
@@ -243,6 +244,10 @@ func handleS3InitiateMultipart(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	acl, ok := s3WriteRequestACL(w, r, bucket)
+	if !ok {
+		return
+	}
 	sse, refusal := s3RequestedEncryption(r, bucket, key)
 	if refusal != nil {
 		refusal.write(w, r, key)
@@ -269,6 +274,7 @@ func handleS3InitiateMultipart(w http.ResponseWriter, r *http.Request) {
 		SSE:          sse,
 		System:       s3RequestSystemMetadata(r.Header),
 		Tags:         tags,
+		ACL:          acl,
 
 		ChecksumAlgorithm: checksumAlgorithm,
 		ChecksumType:      checksumType,
@@ -474,6 +480,7 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 		LastModified: time.Now().UTC(),
 		StorageClass: mp.StorageClass,
 		PartSizes:    partSizes,
+		ACL:          mp.ACL,
 	}
 	mp.Lock.apply(&assembledObject)
 	mp.SSE.apply(&assembledObject)
@@ -873,6 +880,10 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	acl, ok := s3WriteRequestACL(w, r, dstBucket)
+	if !ok {
+		return
+	}
 	sourceTags, _ := s3ObjectTags.Get(srcBucket + "/" + srcKey)
 	tags := maps.Clone(sourceTags)
 	switch directive := r.Header.Get("x-amz-tagging-directive"); {
@@ -940,6 +951,7 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 		LastModified: now,
 		StorageClass: storageClass,
 		Checksum:     checksum,
+		ACL:          acl,
 	}
 	lock.apply(&copyObject)
 	sse.apply(&copyObject)

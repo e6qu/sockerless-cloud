@@ -83,7 +83,10 @@ func s3AnonymousAllowed(r *http.Request, target iamAuthorizationTarget) bool {
 	case "explicitDeny":
 		return false
 	case "allowed":
-		if !block.RestrictPublicBuckets {
+		// RestrictPublicBuckets holds back only a public policy
+		// (s3-access-control-block-public-access).
+		policy, _, _, _ := getStoredBucketSubresource(bucket, "policy")
+		if !block.RestrictPublicBuckets || !s3PolicyIsPublic(string(policy)) {
 			return true
 		}
 	}
@@ -227,9 +230,12 @@ func s3BucketPublicAccessBlockOf(bucket string) s3PublicAccessBlock {
 
 func s3BucketOwnerEnforced(bucket string) bool {
 	body, _, _, ok := getStoredBucketSubresource(bucket, "ownershipControls")
-	if !ok {
-		return false
-	}
+	return ok && s3OwnershipControlsEnforce(body)
+}
+
+// s3OwnershipControlsEnforce reports whether an OwnershipControls document
+// sets Bucket owner enforced.
+func s3OwnershipControlsEnforce(body []byte) bool {
 	var controls struct {
 		Rules []struct {
 			ObjectOwnership string `xml:"ObjectOwnership"`

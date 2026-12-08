@@ -49,6 +49,7 @@ func TestS3_AnonymousRequestsNeedABucketGrant(t *testing.T) {
 
 	_, err = owner.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	require.NoError(t, err)
+	s3AllowPublicAccess(t, owner, bucket)
 	t.Cleanup(func() {
 		_, _ = owner.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String("index.html")})
 		_, _ = owner.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(bucket)})
@@ -104,8 +105,9 @@ func TestS3_AnonymousReadThroughAPublicACL(t *testing.T) {
 	t.Parallel()
 	owner, anonymous := s3Client(), s3AnonymousClient()
 	bucket := uniquename.New("anonymous-acl")
-	_, err := owner.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
-	require.NoError(t, err)
+	s3CreateACLBucket(t, owner, bucket)
+	s3AllowPublicAccess(t, owner, bucket)
+	var err error
 	t.Cleanup(func() {
 		for _, key := range []string{"public.txt", "private.txt"} {
 			_, _ = owner.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(bucket), Key: aws.String(key)})

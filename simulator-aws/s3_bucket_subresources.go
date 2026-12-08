@@ -170,7 +170,17 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 		}
 	case sub == "acl":
 		var ok bool
-		if body, ok = s3RequestACL(w, r, body); !ok {
+		if body, ok = s3RequestACL(w, r, body); !ok || s3ACLWriteRefused(w, r, bucket, body) {
+			return
+		}
+	case sub == "ownershipControls":
+		if acl, _, _, ok := getStoredBucketSubresource(bucket, "acl"); ok && s3OwnershipControlsEnforce(body) && !s3OwnerOnlyACL(acl) {
+			s3InvalidBucketACLWithOwnership(w, r, bucket)
+			return
+		}
+	case sub == "policy":
+		if s3BucketPublicAccessBlockOf(bucket).BlockPublicPolicy && s3PolicyIsPublic(string(body)) {
+			S3ErrorXML(w, "AccessDenied", "Access Denied", bucket, sim.RequestID(r.Context()), http.StatusForbidden)
 			return
 		}
 	case sub == "lifecycle":

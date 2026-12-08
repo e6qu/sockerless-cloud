@@ -66,6 +66,7 @@ func TestPrivateCA_CRLPublicationIsCountedInCloudWatch(t *testing.T) {
 				CertificateAuthorityArn: aws.String(arn),
 				RevocationConfiguration: &pcatypes.RevocationConfiguration{CrlConfiguration: &pcatypes.CrlConfiguration{
 					Enabled: aws.Bool(true), S3BucketName: aws.String(tc.bucket), ExpirationInDays: aws.Int32(7),
+					S3ObjectAcl: pcatypes.S3ObjectAclBucketOwnerFullControl,
 				}},
 			})
 			require.NoError(t, err)
@@ -82,7 +83,7 @@ func TestPrivateCA_CRLPublicationIsCountedInCloudWatch(t *testing.T) {
 			}
 			if tc.policy {
 				_, err = s3Client().HeadObject(ctx, &s3.HeadObjectInput{
-					Bucket: aws.String(tc.bucket), Key: aws.String("acm-pca-permission-test-key"),
+					Bucket: aws.String(tc.bucket), Key: aws.String("acm-pca-permission-test-key-private"),
 				})
 				require.NoError(t, err, "AWS Private CA tests its write permission when the CRL is configured")
 				assert.Empty(t, readCRL().RevokedCertificateEntries, "the first CRL lists no revocation")

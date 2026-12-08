@@ -44,8 +44,10 @@ func TestS3_EventNotification_ObjectActivityEvents(t *testing.T) {
 	t.Parallel()
 	c := s3Client()
 	bucket := uniquename.New("evt-activity")
-	_, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket), ObjectLockEnabledForBucket: aws.Bool(true)})
+	_, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket), ObjectLockEnabledForBucket: aws.Bool(true),
+		ObjectOwnership: s3types.ObjectOwnershipObjectWriter})
 	require.NoError(t, err)
+	s3AllowPublicAccess(t, c, bucket)
 	url := s3NotifiedQueue(t, bucket, func(queueARN string) *s3types.NotificationConfiguration {
 		return &s3types.NotificationConfiguration{QueueConfigurations: []s3types.QueueConfiguration{{
 			QueueArn: aws.String(queueARN),

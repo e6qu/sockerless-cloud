@@ -123,6 +123,7 @@ func TestS3_Bucket_Policy_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 	bucket := "policy-bucket"
 	s3CreateBucket(t, c, bucket)
+	s3AllowPublicAccess(t, c, bucket)
 
 	policy := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::policy-bucket/*"}]}`
 	_, err := c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{
@@ -277,7 +278,7 @@ func TestS3_Bucket_LoggingAclRequestPaymentAccelerate_RoundTrip(t *testing.T) {
 	c := s3Client()
 	ctx := context.Background()
 	bucket := "misc-config-bucket"
-	s3CreateBucket(t, c, bucket)
+	s3CreateACLBucket(t, c, bucket)
 
 	_, err := c.PutBucketLogging(ctx, &s3.PutBucketLoggingInput{
 		Bucket: aws.String(bucket),

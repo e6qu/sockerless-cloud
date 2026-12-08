@@ -5,6 +5,31 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 starts buckets private and refuses public access
+
+CreateBucket gives a general purpose bucket the settings S3 gives every new
+one: Object Ownership `BucketOwnerEnforced`, unless `x-amz-object-ownership`
+names another, and all four Block Public Access settings on, readable through
+GetBucketOwnershipControls and GetPublicAccessBlock like any the caller put.
+With ACLs disabled, PutBucketAcl, PutObjectAcl and the `x-amz-acl` and
+`x-amz-grant-*` headers of PutObject, CopyObject and CreateMultipartUpload
+accept only the bucket owner's full control and answer the rest with
+`AccessControlListNotSupported`; with ACLs on, those headers store the ACL
+on the object they write, which GetObjectAcl returns. Under
+`BucketOwnerEnforced` the ACL reads show only the owner's full control, and
+CreateBucket and PutBucketOwnershipControls refuse to set it over a bucket
+ACL that grants anyone else with `InvalidBucketAclWithObjectOwnership`.
+`BlockPublicAcls`
+refuses a public ACL and `BlockPublicPolicy` a public bucket policy. One
+evaluator, `s3PolicyIsPublic`, decides "public" from the conditions the Block
+Public Access page lists, for GetBucketPolicyStatus, the access point,
+Object Lambda and Multi-Region Access Point policy statuses and
+`RestrictPublicBuckets`, which withholds only a public policy's grant.
+Tests that need a public bucket lift the block with DeletePublicAccessBlock
+and turn ACLs on with `ObjectOwnership`, as a real client must; AWS Private
+CA tests write their CRLs with `BUCKET_OWNER_FULL_CONTROL`, the setting its
+CRL page names for a bucket under Block Public Access.
+
 ## Amazon S3 publishes S3 Replication metrics
 
 A rule's `Metrics` block had only gated the failure event. Every replication

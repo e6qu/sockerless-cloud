@@ -31,6 +31,8 @@ func putTestObject(t *testing.T, bucket, key string, body []byte) *s3.Client {
 func TestS3_ObjectAcl(t *testing.T) {
 	t.Parallel()
 	bucket, key := "obj-acl-bucket", "acl-obj.txt"
+	s3CreateACLBucket(t, s3Client(), bucket)
+	s3AllowPublicAccess(t, s3Client(), bucket)
 	client := putTestObject(t, bucket, key, []byte("acl body"))
 
 	// The default ACL grants the owner FULL_CONTROL.

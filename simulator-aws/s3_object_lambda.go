@@ -361,35 +361,6 @@ func handleS3GetAccessPointPolicyStatus(w http.ResponseWriter, r *http.Request) 
 	}{IsPublic: s3PolicyIsPublic(ap.Policy)})
 }
 
-// s3PolicyIsPublic reports whether a resource policy grants to everyone, which
-// is what PolicyStatus answers. A policy naming a principal is not public.
-func s3PolicyIsPublic(policy string) bool {
-	if policy == "" {
-		return false
-	}
-	var doc struct {
-		Statement []struct {
-			Principal any `json:"Principal"`
-		} `json:"Statement"`
-	}
-	if json.Unmarshal([]byte(policy), &doc) != nil {
-		return false
-	}
-	for _, st := range doc.Statement {
-		switch p := st.Principal.(type) {
-		case string:
-			if p == "*" {
-				return true
-			}
-		case map[string]any:
-			if aws, ok := p["AWS"].(string); ok && aws == "*" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // s3ReadPolicyBody reads the policy document a Put*Policy request carries.
 func s3ReadPolicyBody(w http.ResponseWriter, r *http.Request) (string, bool) {
 	body, err := io.ReadAll(r.Body)

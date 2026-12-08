@@ -64,6 +64,7 @@ func TestS3Control_BatchPutObjectAcl(t *testing.T) {
 		bucket := uniquename.New("batch-acl")
 		_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket), ObjectOwnership: s3types.ObjectOwnershipBucketOwnerPreferred})
 		require.NoError(t, err)
+		s3AllowPublicAccess(t, s3c, bucket)
 		return bucket
 	}
 	owner := func(t *testing.T, bucket string) string {

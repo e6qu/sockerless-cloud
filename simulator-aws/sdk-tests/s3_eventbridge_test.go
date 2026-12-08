@@ -70,8 +70,10 @@ func TestS3_EventBridge_DeliversEveryEventType(t *testing.T) {
 	eb := eventbridgeClient()
 	sqsc := sqsClient()
 	bucket := uniquename.New("s3-eb-events")
-	_, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket), ObjectLockEnabledForBucket: aws.Bool(true)})
+	_, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket), ObjectLockEnabledForBucket: aws.Bool(true),
+		ObjectOwnership: s3types.ObjectOwnershipObjectWriter})
 	require.NoError(t, err)
+	s3AllowPublicAccess(t, c, bucket)
 
 	rule := uniquename.New("s3-eb-rule")
 	pattern, err := json.Marshal(map[string]any{"source": []string{"aws.s3"}, "detail": map[string]any{"bucket": map[string]any{"name": []string{bucket}}}})

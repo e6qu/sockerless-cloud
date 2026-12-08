@@ -301,7 +301,10 @@ Shared mechanisms, one package each:
   `s3:Replication:OperationFailedReplication` with the failure reason and
   `ReplicationLatency`, `BytesPendingReplication`,
   `OperationsPendingReplication` and `OperationsFailedReplication` to Amazon
-  CloudWatch. Event
+  CloudWatch. A new bucket starts at Object Ownership `BucketOwnerEnforced`
+  with Block Public Access on; ACL headers on object writes store the
+  object's ACL, and Block Public Access refuses public ACLs and policies.
+  Event
   notifications honour each configuration's prefix and suffix filter, name it
   in `configurationId` (Amazon S3 assigns an Id to one that names none), and
   fire for PutObject, CopyObject, CompleteMultipartUpload, deletes, tagging,

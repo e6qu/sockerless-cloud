@@ -1433,7 +1433,7 @@ resource "aws_s3_bucket_policy" "tf_bucket_policy" {
     Statement = [
       {
         Effect    = "Allow"
-        Principal = "*"
+        Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }
         Action    = "s3:GetObject"
         Resource  = "${aws_s3_bucket.tf_bucket.arn}/*"
       },

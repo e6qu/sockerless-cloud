@@ -394,6 +394,7 @@ func TestS3_ReplicationSyncsACLUpdates(t *testing.T) {
 		b := uniquename.New(name)
 		_, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(b), ObjectOwnership: s3types.ObjectOwnershipBucketOwnerPreferred})
 		require.NoError(t, err)
+		s3AllowPublicAccess(t, c, b)
 		s3SetVersioning(t, c, b, s3types.BucketVersioningStatusEnabled)
 		return b
 	}

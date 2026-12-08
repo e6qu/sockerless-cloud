@@ -58,7 +58,9 @@
   details BUG-4041 lists. Capture the immutable storage
   refusals BUG-4016, the lifecycle management facts BUG-4018 and the archive
   tier facts BUG-4020 list, and the S3 Lifecycle refusals and event samples
-  BUG-4089 lists, and a replicating rule's S3 Replication metrics (BUG-4090).
+  BUG-4089 lists, a replicating rule's S3 Replication metrics (BUG-4090), and
+  the public access refusals BUG-4091 lists; serve account-level Block Public
+  Access (BUG-3765).
 - **Key services.** Serve `CKM_AES_KEY_WRAP_PAD` and capture the symmetric key refusals (BUG-3999),
   the `aws-cn` partition for SM2 (BUG-3997), real multi-Region KMS replicas
   (BUG-4001); capture the refusals BUG-3998 and BUG-4009 list.

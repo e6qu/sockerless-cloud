@@ -85,6 +85,7 @@ func TestS3_CLIAnonymousAccessNeedsABucketGrant(t *testing.T) {
 		t.Fatalf("an anonymous ListBuckets expected AccessDenied; got: %s", listed)
 	}
 
+	runCLI(t, awsCLI("s3api", "delete-public-access-block", "--bucket", bucket))
 	runCLI(t, awsCLI("s3api", "put-bucket-policy", "--bucket", bucket, "--policy",
 		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::`+bucket+`/*"}]}`))
 	runCLI(t, awsCLI("s3api", "get-object", "--bucket", bucket, "--key", "index.html", download, "--no-sign-request"))

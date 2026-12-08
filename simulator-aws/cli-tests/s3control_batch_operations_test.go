@@ -95,6 +95,7 @@ func TestS3ControlCLI_BatchObjectOperations(t *testing.T) {
 		t.Parallel()
 		bucket := "cli-batch-ops-acl"
 		object(t, bucket, "STANDARD")
+		runCLI(t, awsCLI("s3api", "delete-public-access-block", "--bucket", bucket))
 		jobID := cliS3BatchJobOver(t, bucket, "cli-batch-ops-acl-role",
 			`{"S3PutObjectAcl":{"AccessControlPolicy":{"CannedAccessControlList":"authenticated-read"}}}`, "s3:PutObjectAcl")
 		job := awaitCLIS3BatchJob(t, jobID, "Complete")

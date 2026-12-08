@@ -131,7 +131,7 @@ func TestS3API_BucketSubresourceCoverage(t *testing.T) {
 	t.Parallel()
 	bucket := "cli-bucket-subresources"
 	destBucket := "cli-bucket-subresources-dest"
-	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket, "--object-ownership", "ObjectWriter"))
 	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", destBucket))
 	t.Cleanup(func() {
 		runCLI(t, awsCLI("s3api", "delete-bucket", "--bucket", destBucket))
