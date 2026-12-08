@@ -231,11 +231,16 @@ func handleCloudTrailCreateTrail(w http.ResponseWriter, r *http.Request) {
 		cloudTrailError(w, "InvalidParameterException", "Name and S3BucketName are required", http.StatusBadRequest)
 		return
 	}
+	account := iamRequestAccount(r)
+	if _, exists := cloudTrailTrails.Get(cloudTrailTrailKey(account, req.Name)); exists {
+		cloudTrailError(w, "TrailAlreadyExistsException", "Trail "+req.Name+" already exists for customer: "+account, http.StatusBadRequest)
+		return
+	}
 	trail := CloudTrailTrail{
 		Name:                       req.Name,
 		S3BucketName:               req.S3BucketName,
 		S3KeyPrefix:                strings.Trim(req.S3KeyPrefix, "/"),
-		ARN:                        cloudTrailARN(req.Name),
+		ARN:                        cloudTrailARN(account, req.Name),
 		HomeRegion:                 awsRegion(),
 		CreatedAt:                  time.Now().UTC().Format(time.RFC3339),
 		Tags:                       req.TagsList,
@@ -249,7 +254,7 @@ func handleCloudTrailCreateTrail(w http.ResponseWriter, r *http.Request) {
 		cloudTrailError(w, code, message, status)
 		return
 	}
-	cloudTrailTrails.Put(req.Name, trail)
+	cloudTrailTrails.Put(trail.key(), trail)
 	resp := cloudTrailSummary(trail)
 	delete(resp, "HomeRegion")
 	delete(resp, "HasCustomEventSelectors")
@@ -267,12 +272,12 @@ func handleCloudTrailDescribeTrails(w http.ResponseWriter, r *http.Request) {
 	trails := make([]map[string]any, 0)
 	if len(req.TrailNameList) > 0 {
 		for _, name := range req.TrailNameList {
-			if trail, ok := findCloudTrail(name); ok {
+			if trail, ok := findCloudTrail(r, name); ok {
 				trails = append(trails, cloudTrailSummary(trail))
 			}
 		}
 	} else {
-		for _, trail := range cloudTrailTrails.List() {
+		for _, trail := range cloudTrailTrailsOf(iamRequestAccount(r)) {
 			trails = append(trails, cloudTrailSummary(trail))
 		}
 	}
@@ -297,7 +302,7 @@ func handleCloudTrailUpdateTrail(w http.ResponseWriter, r *http.Request) {
 	if !readAWSJSON(w, r, &req) {
 		return
 	}
-	trail, ok := findCloudTrail(req.Name)
+	trail, ok := findCloudTrail(r, req.Name)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 		return
@@ -316,7 +321,7 @@ func handleCloudTrailUpdateTrail(w http.ResponseWriter, r *http.Request) {
 		cloudTrailError(w, code, message, status)
 		return
 	}
-	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailTrails.Put(trail.key(), trail)
 	cloudTrailOpenDigestChain(trail)
 	// UpdateTrailResponse has no HomeRegion member.
 	resp := cloudTrailSummary(trail)
@@ -332,7 +337,7 @@ func handleCloudTrailGetTrailStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := map[string]any{"IsLogging": trail.Logging}
-	if delivery, ok := cloudTrailDeliveries.Get(trail.Name); ok {
+	if delivery, ok := cloudTrailDeliveries.Get(trail.key()); ok {
 		attempt := delivery.LatestDeliveryAttempt
 		if attempt == "" {
 			attempt = delivery.LatestDelivery
@@ -375,7 +380,7 @@ func handleCloudTrailStartLogging(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trail.Logging = true
-	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailTrails.Put(trail.key(), trail)
 	cloudTrailOpenDigestChain(trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
@@ -386,7 +391,7 @@ func handleCloudTrailStopLogging(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trail.Logging = false
-	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailTrails.Put(trail.key(), trail)
 	cloudTrailFinishDigestChain(trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
@@ -540,8 +545,8 @@ func handleCloudTrailDeleteTrail(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cloudTrailTrails.Delete(trail.Name)
-	cloudTrailCloseDigestChain(trail.Name)
+	cloudTrailTrails.Delete(trail.key())
+	cloudTrailCloseDigestChain(trail.key())
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -553,7 +558,7 @@ func handleCloudTrailListTrails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	trails := make([]map[string]any, 0)
-	for _, trail := range cloudTrailTrails.List() {
+	for _, trail := range cloudTrailTrailsOf(iamRequestAccount(r)) {
 		trails = append(trails, map[string]any{
 			"TrailARN":   trail.ARN,
 			"Name":       trail.Name,
@@ -571,7 +576,7 @@ func handleCloudTrailPutInsightSelectors(w http.ResponseWriter, r *http.Request)
 	if !readAWSJSON(w, r, &req) {
 		return
 	}
-	trail, ok := findCloudTrail(req.TrailName)
+	trail, ok := findCloudTrail(r, req.TrailName)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 		return
@@ -585,7 +590,7 @@ func handleCloudTrailPutInsightSelectors(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	trail.InsightSelectors = req.InsightSelectors
-	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailTrails.Put(trail.key(), trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{
 		"TrailARN":         trail.ARN,
 		"InsightSelectors": trail.InsightSelectors,
@@ -725,7 +730,7 @@ func handleCloudTrailAddTags(w http.ResponseWriter, r *http.Request) {
 	if !readAWSJSON(w, r, &req) {
 		return
 	}
-	trail, ok := findCloudTrail(req.ResourceId)
+	trail, ok := findCloudTrail(r, req.ResourceId)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 		return
@@ -743,7 +748,7 @@ func handleCloudTrailAddTags(w http.ResponseWriter, r *http.Request) {
 			trail.Tags = append(trail.Tags, tag)
 		}
 	}
-	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailTrails.Put(trail.key(), trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -755,7 +760,7 @@ func handleCloudTrailRemoveTags(w http.ResponseWriter, r *http.Request) {
 	if !readAWSJSON(w, r, &req) {
 		return
 	}
-	trail, ok := findCloudTrail(req.ResourceId)
+	trail, ok := findCloudTrail(r, req.ResourceId)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 		return
@@ -769,7 +774,7 @@ func handleCloudTrailRemoveTags(w http.ResponseWriter, r *http.Request) {
 		}
 		trail.Tags = keep
 	}
-	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailTrails.Put(trail.key(), trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -782,7 +787,7 @@ func handleCloudTrailListTags(w http.ResponseWriter, r *http.Request) {
 	}
 	var out []map[string]any
 	for _, resourceID := range req.ResourceIdList {
-		trail, ok := findCloudTrail(resourceID)
+		trail, ok := findCloudTrail(r, resourceID)
 		if !ok {
 			continue
 		}
@@ -802,13 +807,13 @@ func handleCloudTrailPutEventSelectors(w http.ResponseWriter, r *http.Request) {
 	if !readAWSJSON(w, r, &req) {
 		return
 	}
-	trail, ok := findCloudTrail(req.TrailName)
+	trail, ok := findCloudTrail(r, req.TrailName)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 		return
 	}
 	trail.EventSelectors = req.EventSelectors
-	cloudTrailTrails.Put(trail.Name, trail)
+	cloudTrailTrails.Put(trail.key(), trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{
 		"TrailARN":       trail.ARN,
 		"EventSelectors": trail.EventSelectors,
@@ -834,7 +839,7 @@ func cloudTrailTrailByTrailName(w http.ResponseWriter, r *http.Request) (CloudTr
 	if !readAWSJSON(w, r, &req) {
 		return CloudTrailTrail{}, false
 	}
-	trail, ok := findCloudTrail(req.TrailName)
+	trail, ok := findCloudTrail(r, req.TrailName)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 		return CloudTrailTrail{}, false
@@ -849,7 +854,7 @@ func cloudTrailTrailFromJSON(w http.ResponseWriter, r *http.Request) (CloudTrail
 	if !readAWSJSON(w, r, &req) {
 		return CloudTrailTrail{}, false
 	}
-	trail, ok := findCloudTrail(req.Name)
+	trail, ok := findCloudTrail(r, req.Name)
 	if !ok {
 		cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 		return CloudTrailTrail{}, false
@@ -857,16 +862,46 @@ func cloudTrailTrailFromJSON(w http.ResponseWriter, r *http.Request) (CloudTrail
 	return trail, true
 }
 
-func findCloudTrail(nameOrARN string) (CloudTrailTrail, bool) {
-	if trail, ok := cloudTrailTrails.Get(nameOrARN); ok {
+// findCloudTrail finds the trail nameOrARN names among the caller's
+// account's trails.
+func findCloudTrail(r *http.Request, nameOrARN string) (CloudTrailTrail, bool) {
+	account := iamRequestAccount(r)
+	if trail, ok := cloudTrailTrails.Get(cloudTrailTrailKey(account, nameOrARN)); ok {
 		return trail, true
 	}
-	for _, trail := range cloudTrailTrails.List() {
+	for _, trail := range cloudTrailTrailsOf(account) {
 		if trail.ARN == nameOrARN {
 			return trail, true
 		}
 	}
 	return CloudTrailTrail{}, false
+}
+
+func cloudTrailTrailsOf(account string) []CloudTrailTrail {
+	return cloudTrailTrails.Filter(func(trail CloudTrailTrail) bool { return trail.account() == account })
+}
+
+// cloudTrailTrailKey keys a trail by its name within the simulator's own
+// account and by account and name in a member account: a trail's name is
+// unique only within its account and Region.
+func cloudTrailTrailKey(account, name string) string {
+	if account == awsAccountID() {
+		return name
+	}
+	return account + "/" + name
+}
+
+func (trail CloudTrailTrail) key() string {
+	return cloudTrailTrailKey(trail.account(), trail.Name)
+}
+
+// account reads the trail's account out of its ARN,
+// arn:aws:cloudtrail:<region>:<account>:trail/<name>.
+func (trail CloudTrailTrail) account() string {
+	if parts := strings.SplitN(trail.ARN, ":", 6); len(parts) == 6 && parts[4] != "" {
+		return parts[4]
+	}
+	return awsAccountID()
 }
 
 // cloudTrailSummary is the trail as the Trail shape describes it; CreateTrail
@@ -902,8 +937,8 @@ func cloudTrailSummary(trail CloudTrailTrail) map[string]any {
 	return resp
 }
 
-func cloudTrailARN(name string) string {
-	return fmt.Sprintf("arn:aws:cloudtrail:%s:%s:trail/%s", awsRegion(), awsAccountID(), name)
+func cloudTrailARN(account, name string) string {
+	return fmt.Sprintf("arn:aws:cloudtrail:%s:%s:trail/%s", awsRegion(), account, name)
 }
 
 // The handler has consumed r.Body, so reqBody carries the buffered payload
@@ -1316,12 +1351,8 @@ func cloudTrailLoggingTrailKeys(trail CloudTrailTrail) []string {
 }
 
 func cloudTrailDeliverEvent(event CloudTrailEvent) {
-	// Every trail belongs to the simulator's own account.
-	if event.account() != awsAccountID() {
-		return
-	}
 	for _, trail := range cloudTrailLoggingTrails.LookupAll(cloudTrailTrails, "logging", cloudTrailLoggingTrailKeys) {
-		if !cloudTrailTrailReceives(trail, event) {
+		if trail.account() != event.account() || !cloudTrailTrailReceives(trail, event) {
 			continue
 		}
 		if _, ok := s3Buckets_.Get(trail.S3BucketName); !ok {
@@ -1331,7 +1362,7 @@ func cloudTrailDeliverEvent(event CloudTrailEvent) {
 		if err == nil {
 			cloudTrailRecordDigestLogFile(trail, key, raw, event.EventTime)
 		}
-		cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
+		cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
 			delivery.LatestDeliveryAttempt = event.EventTime
 			delivery.LatestDeliveryError = ""
 			if err != nil {
@@ -1342,7 +1373,7 @@ func cloudTrailDeliverEvent(event CloudTrailEvent) {
 		})
 		if err == nil && trail.SnsTopicName != "" {
 			notifyErr := cloudTrailNotify(trail, key)
-			cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
+			cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
 				delivery.LatestNotificationError = ""
 				if notifyErr != nil {
 					delivery.LatestNotificationError = notifyErr.Error()
@@ -1353,7 +1384,7 @@ func cloudTrailDeliverEvent(event CloudTrailEvent) {
 		}
 		if trail.CloudWatchLogsLogGroupArn != "" {
 			logsErr := cloudTrailSendToLogs(trail, event)
-			cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
+			cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
 				delivery.LatestCloudWatchLogsDeliveryError = ""
 				if logsErr != nil {
 					delivery.LatestCloudWatchLogsDeliveryError = logsErr.Error()

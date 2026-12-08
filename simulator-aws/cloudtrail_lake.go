@@ -1227,7 +1227,7 @@ func handleCloudTrailGetEventConfiguration(w http.ResponseWriter, r *http.Reques
 		}
 		resp["EventDataStoreArn"] = eds.ARN
 	} else if req.TrailName != "" {
-		trail, ok := findCloudTrail(req.TrailName)
+		trail, ok := findCloudTrail(r, req.TrailName)
 		if !ok {
 			cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 			return
@@ -1267,7 +1267,7 @@ func handleCloudTrailPutEventConfiguration(w http.ResponseWriter, r *http.Reques
 		}
 		resp["EventDataStoreArn"] = eds.ARN
 	} else if req.TrailName != "" {
-		trail, ok := findCloudTrail(req.TrailName)
+		trail, ok := findCloudTrail(r, req.TrailName)
 		if !ok {
 			cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 			return

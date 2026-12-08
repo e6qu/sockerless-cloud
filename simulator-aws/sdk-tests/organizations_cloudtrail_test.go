@@ -1,7 +1,10 @@
 package aws_sdk_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -9,6 +12,7 @@ import (
 	cttypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	orgtypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -62,4 +66,113 @@ func TestOrganizations_AcceptHandshakeReachesBothAccounts(t *testing.T) {
 	}
 	require.Len(t, inManagement, 1, "the management account receives the invited account's AcceptHandshake")
 	assert.Equal(t, "123456789012", inManagement[0].RecipientAccountId)
+}
+
+// TestCloudTrail_MemberAccountTrailSDK creates a trail in a member account,
+// which only that account sees and which delivers that account's events,
+// and only them, to a bucket of the management account whose policy admits
+// the member's trail under AWSLogs/<member>/, as
+// cloudtrail-receive-logs-from-multiple-accounts and
+// cloudtrail-set-bucket-policy-for-multiple-accounts set it up. Another
+// account's identity policy cannot reach the trail by its ARN: trails take
+// no resource-based policy.
+func TestCloudTrail_MemberAccountTrailSDK(t *testing.T) {
+	t.Parallel()
+	member := createMemberAccount(t, "ct-trail-member", "")
+	memberCfg := sessionConfig(memberAdmin(t, member, "OrganizationAccountAccessRole"))
+	memberTrail := cloudtrail.NewFromConfig(memberCfg, func(o *cloudtrail.Options) { o.BaseEndpoint = aws.String(baseURL) })
+	const bucket, trail = "ct-member-trail-logs", "ct-member-trail"
+	trailARN := "arn:aws:cloudtrail:us-east-1:" + member + ":trail/" + trail
+
+	_, err := s3Client().CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+	require.NoError(t, err)
+	policy, err := json.Marshal(map[string]any{
+		"Version": "2012-10-17",
+		"Statement": []map[string]any{{
+			"Effect":    "Allow",
+			"Principal": map[string]string{"Service": "cloudtrail.amazonaws.com"},
+			"Action":    "s3:GetBucketAcl",
+			"Resource":  "arn:aws:s3:::" + bucket,
+		}, {
+			"Effect":    "Allow",
+			"Principal": map[string]string{"Service": "cloudtrail.amazonaws.com"},
+			"Action":    "s3:PutObject",
+			"Resource":  "arn:aws:s3:::" + bucket + "/AWSLogs/" + member + "/*",
+			"Condition": map[string]any{"StringEquals": map[string]string{
+				"s3:x-amz-acl":  "bucket-owner-full-control",
+				"aws:SourceArn": trailARN,
+			}},
+		}},
+	})
+	require.NoError(t, err)
+	_, err = s3Client().PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String(bucket), Policy: aws.String(string(policy))})
+	require.NoError(t, err)
+
+	created, err := memberTrail.CreateTrail(ctx, &cloudtrail.CreateTrailInput{Name: aws.String(trail), S3BucketName: aws.String(bucket)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = memberTrail.DeleteTrail(ctx, &cloudtrail.DeleteTrailInput{Name: aws.String(trail)}) })
+	assert.Equal(t, trailARN, aws.ToString(created.TrailARN))
+	_, err = memberTrail.CreateTrail(ctx, &cloudtrail.CreateTrailInput{Name: aws.String(trail), S3BucketName: aws.String(bucket)})
+	requireCloudTrailError(t, err, "TrailAlreadyExistsException")
+
+	described, err := memberTrail.DescribeTrails(ctx, &cloudtrail.DescribeTrailsInput{})
+	require.NoError(t, err)
+	require.Len(t, described.TrailList, 1, "the member account sees its own trail alone")
+	assert.Equal(t, trailARN, aws.ToString(described.TrailList[0].TrailARN))
+	listed, err := memberTrail.ListTrails(ctx, &cloudtrail.ListTrailsInput{})
+	require.NoError(t, err)
+	require.Len(t, listed.Trails, 1)
+	assert.Equal(t, trailARN, aws.ToString(listed.Trails[0].TrailARN))
+
+	_, err = cloudTrailClient().GetTrail(ctx, &cloudtrail.GetTrailInput{Name: aws.String(trail)})
+	requireCloudTrailError(t, err, "TrailNotFoundException")
+	_, err = cloudTrailClient().GetTrail(ctx, &cloudtrail.GetTrailInput{Name: aws.String(trailARN)})
+	requireCloudTrailError(t, err, "AccessDeniedException")
+	all, err := cloudTrailClient().DescribeTrails(ctx, &cloudtrail.DescribeTrailsInput{})
+	require.NoError(t, err)
+	for _, other := range all.TrailList {
+		assert.NotEqual(t, trailARN, aws.ToString(other.TrailARN), "the management account sees the member's trail")
+	}
+
+	_, err = memberTrail.StartLogging(ctx, &cloudtrail.StartLoggingInput{Name: aws.String(trail)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = memberTrail.StopLogging(ctx, &cloudtrail.StopLoggingInput{Name: aws.String(trail)}) })
+	_, err = memberTrail.AddTags(ctx, &cloudtrail.AddTagsInput{
+		ResourceId: aws.String(trailARN), TagsList: []cttypes.Tag{{Key: aws.String("owner"), Value: aws.String("member")}},
+	})
+	require.NoError(t, err)
+	_, err = cloudTrailClient().ListTrails(ctx, &cloudtrail.ListTrailsInput{})
+	require.NoError(t, err)
+
+	status, err := memberTrail.GetTrailStatus(ctx, &cloudtrail.GetTrailStatusInput{Name: aws.String(trail)})
+	require.NoError(t, err)
+	assert.Empty(t, aws.ToString(status.LatestDeliveryError))
+	require.NotNil(t, status.LatestDeliveryTime)
+
+	objects, err := s3Client().ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String("AWSLogs/")})
+	require.NoError(t, err)
+	require.NotEmpty(t, objects.Contents)
+	tagged := false
+	for _, object := range objects.Contents {
+		assert.Contains(t, aws.ToString(object.Key), "AWSLogs/"+member+"/CloudTrail/us-east-1/")
+		got, err := s3Client().GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: object.Key})
+		require.NoError(t, err)
+		compressed, err := io.ReadAll(got.Body)
+		require.NoError(t, got.Body.Close())
+		require.NoError(t, err)
+		unzipped, err := gzip.NewReader(bytes.NewReader(compressed))
+		require.NoError(t, err)
+		var file struct {
+			Records []struct {
+				EventName          string `json:"eventName"`
+				RecipientAccountId string `json:"recipientAccountId"`
+			} `json:"Records"`
+		}
+		require.NoError(t, json.NewDecoder(unzipped).Decode(&file))
+		for _, record := range file.Records {
+			assert.Equal(t, member, record.RecipientAccountId, "the member's trail delivers %s of another account", record.EventName)
+			tagged = tagged || record.EventName == "AddTags"
+		}
+	}
+	assert.True(t, tagged, "the member's trail delivers the member's AddTags")
 }

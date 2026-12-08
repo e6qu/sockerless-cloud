@@ -5,6 +5,28 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS CloudTrail keeps trails per account
+
+Every trail lived in the simulator's own account, so a member account's
+CreateTrail made a management account trail and its events reached no trail.
+Each account keeps its own trails, keyed by account and name, and sees only
+those through DescribeTrails, ListTrails and the trail operations. A trail
+delivers its account's events alone, under `AWSLogs/<account>/`, to any
+bucket whose policy admits its ARN, as
+cloudtrail-receive-logs-from-multiple-accounts sets it up; another account
+reaching the trail by ARN gets AccessDenied, since trails take no
+resource-based policy. A second CreateTrail of one name in one account
+answers `TrailAlreadyExistsException`.
+
+## AWS CloudTrail signs each digest under one key
+
+Settling an hourly digest ahead of real time made a signing key whose validity
+starts then, and a later digest at real time made a second key overlapping
+it; picking whichever key the store listed first signed one instant under
+either, and the digest chain test failed about half its runs. Of the keys
+valid at an instant the newest signs, and the test verifies each digest
+under the key its `digestPublicKeyFingerprint` names, as a validator does.
+
 ## CI installs the Azure CLI from its repository alone
 
 Microsoft's one-line installer refreshes every apt source the runner carries,
@@ -33,9 +55,8 @@ CloudTrail held one event history for every account the simulator hosts, so a
 member account's LookupEvents read the management account's calls. Each
 event records the account of the credential that made the call as its
 `recipientAccountId`, LookupEvents answers the caller's account alone, and
-trails and event data stores, which live in the simulator's own account,
-receive only its events, with an organization event data store taking its
-members' too. CloudTrail delivers an invitation's AcceptHandshake to both the
+event data stores, which live in the simulator's own account, receive only
+its events, with an organization event data store taking its members' too. CloudTrail delivers an invitation's AcceptHandshake to both the
 invited account and the management account, as organizations-cloudtrail
 shows it: two events with their own `eventID` under one `sharedEventID`.
 

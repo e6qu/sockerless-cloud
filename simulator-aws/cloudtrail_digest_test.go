@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -42,7 +43,7 @@ func ctHeader(header http.Header, name string) string {
 func TestCloudTrailDigestsChainHourByHour(t *testing.T) {
 	_, router, _ := buildConformanceSimulator(t)
 	const bucket, trailName = "ct-digest-chain", "digest-chain"
-	trailARN := cloudTrailARN(trailName)
+	trailARN := cloudTrailARN(awsAccountID(), trailName)
 	ctDigestS3(t, http.MethodPut, "/"+bucket, nil)
 	policy, _ := json.Marshal(map[string]any{
 		"Version": "2012-10-17",
@@ -85,11 +86,6 @@ func TestCloudTrailDigestsChainHourByHour(t *testing.T) {
 		t.Fatal("a stopped trail still has a digest due")
 	}
 
-	key, _, _ := cloudTrailCurrentSigningKey(second)
-	signer, err := x509.ParsePKCS1PrivateKey(key.PrivateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var previous map[string]any
 	var previousSignature string
 	for i, end := range []time.Time{first, second} {
@@ -129,6 +125,14 @@ func TestCloudTrailDigestsChainHourByHour(t *testing.T) {
 		contentHash := sha256.Sum256(raw)
 		toSign := sha256.Sum256([]byte(end.Format(time.RFC3339) + "\n" + bucket + "/" + object + "\n" +
 			hex.EncodeToString(contentHash[:]) + "\n" + signedWith))
+		key, ok := cloudTrailSigningKeys.Get(fmt.Sprint(digest["digestPublicKeyFingerprint"]))
+		if !ok {
+			t.Fatalf("digest %d names fingerprint %v, which no signing key has", i, digest["digestPublicKeyFingerprint"])
+		}
+		signer, err := x509.ParsePKCS1PrivateKey(key.PrivateKey)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := rsa.VerifyPKCS1v15(&signer.PublicKey, crypto.SHA256, toSign[:], signature); err != nil {
 			t.Fatalf("digest %d signature: %v", i, err)
 		}

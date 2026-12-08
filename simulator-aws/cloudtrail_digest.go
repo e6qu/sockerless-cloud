@@ -100,15 +100,24 @@ func registerCloudTrailDigests(srv *sim.Server) {
 }
 
 // cloudTrailCurrentSigningKey returns the Region's key valid now, making a new
-// one once the last has expired.
+// one once the last has expired. Of keys whose validity overlaps, the newest
+// signs, so one instant always resolves to one key.
 func cloudTrailCurrentSigningKey(now time.Time) (cloudTrailSigningKey, *rsa.PrivateKey, error) {
 	cloudTrailKeyMu.Lock()
 	defer cloudTrailKeyMu.Unlock()
+	var current *cloudTrailSigningKey
 	for _, key := range cloudTrailSigningKeys.List() {
-		if key.Region == awsRegion() && !now.Before(key.ValidityStart) && now.Before(key.ValidityEnd) {
-			private, err := x509.ParsePKCS1PrivateKey(key.PrivateKey)
-			return key, private, err
+		if key.Region != awsRegion() || now.Before(key.ValidityStart) || !now.Before(key.ValidityEnd) {
+			continue
 		}
+		if current == nil || key.ValidityStart.After(current.ValidityStart) ||
+			key.ValidityStart.Equal(current.ValidityStart) && key.Fingerprint > current.Fingerprint {
+			current = &key
+		}
+	}
+	if current != nil {
+		private, err := x509.ParsePKCS1PrivateKey(current.PrivateKey)
+		return *current, private, err
 	}
 	private, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -185,16 +194,16 @@ func cloudTrailOpenDigestChain(trail CloudTrailTrail) {
 	if !trail.Logging || !trail.LogFileValidationEnabled {
 		return
 	}
-	unlock := cloudTrailDigestLocks.Lock(trail.Name)
+	unlock := cloudTrailDigestLocks.Lock(trail.key())
 	defer unlock()
-	if delivery, ok := cloudTrailDeliveries.Get(trail.Name); ok && delivery.Digest != nil {
+	if delivery, ok := cloudTrailDeliveries.Get(trail.key()); ok && delivery.Digest != nil {
 		return
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
+	cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
 		delivery.Digest = &cloudTrailDigestChain{Start: now}
 	})
-	cloudTrailDigestDue.Schedule(trail.Name, now.Add(cloudTrailDigestInterval))
+	cloudTrailDigestDue.Schedule(trail.key(), now.Add(cloudTrailDigestInterval))
 }
 
 // cloudTrailRecordDigestLogFile adds a delivered log file to the trail's open
@@ -203,10 +212,10 @@ func cloudTrailRecordDigestLogFile(trail CloudTrailTrail, key string, raw []byte
 	if !trail.LogFileValidationEnabled {
 		return
 	}
-	unlock := cloudTrailDigestLocks.Lock(trail.Name)
+	unlock := cloudTrailDigestLocks.Lock(trail.key())
 	defer unlock()
 	sum := sha256.Sum256(raw)
-	cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
+	cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
 		if delivery.Digest == nil {
 			return
 		}
@@ -221,10 +230,10 @@ func cloudTrailRecordDigestLogFile(trail CloudTrailTrail, key string, raw []byte
 // cloudTrailSettleDigest delivers a trail's hourly digest and, while the trail
 // still logs with validation on, opens the next hour's period; otherwise the
 // chain ends with this digest.
-func cloudTrailSettleDigest(name string, due time.Time) {
-	trail, ok := cloudTrailTrails.Get(name)
+func cloudTrailSettleDigest(key string, due time.Time) {
+	trail, ok := cloudTrailTrails.Get(key)
 	if !ok {
-		cloudTrailCloseDigestChain(name)
+		cloudTrailCloseDigestChain(key)
 		return
 	}
 	cloudTrailDeliverDigest(trail, due, trail.Logging && trail.LogFileValidationEnabled)
@@ -233,17 +242,17 @@ func cloudTrailSettleDigest(name string, due time.Time) {
 // cloudTrailFinishDigestChain delivers the final digest StopLogging ends a
 // chain with, covering the log files delivered since the last digest.
 func cloudTrailFinishDigestChain(trail CloudTrailTrail) {
-	cloudTrailDigestDue.Cancel(trail.Name)
+	cloudTrailDigestDue.Cancel(trail.key())
 	cloudTrailDeliverDigest(trail, time.Now().UTC().Truncate(time.Second), false)
 }
 
 // cloudTrailCloseDigestChain drops a deleted trail's chain: CloudTrail
 // delivers no digest for it.
-func cloudTrailCloseDigestChain(name string) {
-	cloudTrailDigestDue.Cancel(name)
-	unlock := cloudTrailDigestLocks.Lock(name)
+func cloudTrailCloseDigestChain(key string) {
+	cloudTrailDigestDue.Cancel(key)
+	unlock := cloudTrailDigestLocks.Lock(key)
 	defer unlock()
-	cloudTrailDeliveries.Upsert(name, func(delivery *CloudTrailDelivery) { delivery.Digest = nil })
+	cloudTrailDeliveries.Upsert(key, func(delivery *CloudTrailDelivery) { delivery.Digest = nil })
 }
 
 // cloudTrailDeliverDigest ends the trail's open period at end and writes its
@@ -251,14 +260,14 @@ func cloudTrailCloseDigestChain(name string) {
 // write records events of its own, which may reach this trail.
 func cloudTrailDeliverDigest(trail CloudTrailTrail, end time.Time, next bool) {
 	end = end.UTC()
-	unlock := cloudTrailDigestLocks.Lock(trail.Name)
-	delivery, ok := cloudTrailDeliveries.Get(trail.Name)
+	unlock := cloudTrailDigestLocks.Lock(trail.key())
+	delivery, ok := cloudTrailDeliveries.Get(trail.key())
 	if !ok || delivery.Digest == nil {
 		unlock()
 		return
 	}
 	chain := *delivery.Digest
-	cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
+	cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
 		delivery.Digest = nil
 		if next {
 			delivery.Digest = &cloudTrailDigestChain{Start: end}
@@ -268,8 +277,8 @@ func cloudTrailDeliverDigest(trail CloudTrailTrail, end time.Time, next bool) {
 
 	object, hash, signature, err := cloudTrailWriteDigest(trail, chain, end)
 
-	unlock = cloudTrailDigestLocks.Lock(trail.Name)
-	cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
+	unlock = cloudTrailDigestLocks.Lock(trail.key())
+	cloudTrailDeliveries.Upsert(trail.key(), func(delivery *CloudTrailDelivery) {
 		delivery.LatestDigestDeliveryError = ""
 		if err != nil {
 			delivery.LatestDigestDeliveryError = err.Error()
@@ -285,7 +294,7 @@ func cloudTrailDeliverDigest(trail CloudTrailTrail, end time.Time, next bool) {
 	})
 	unlock()
 	if next {
-		cloudTrailDigestDue.Schedule(trail.Name, end.Add(cloudTrailDigestInterval))
+		cloudTrailDigestDue.Schedule(trail.key(), end.Add(cloudTrailDigestInterval))
 	}
 }
 
@@ -295,7 +304,7 @@ func cloudTrailDeliverDigest(trail CloudTrailTrail, end time.Time, next bool) {
 func cloudTrailDigestObjectKey(trail CloudTrailTrail, end time.Time) string {
 	return fmt.Sprintf("%sCloudTrail-Digest/%s/%04d/%02d/%02d/%s_CloudTrail-Digest_%s_%s_%s_%s.json.gz",
 		cloudTrailLogPrefix(trail), awsRegion(), end.Year(), end.Month(), end.Day(),
-		awsAccountID(), awsRegion(), trail.Name, trail.HomeRegion, end.Format("20060102T150405Z"))
+		trail.account(), awsRegion(), trail.Name, trail.HomeRegion, end.Format("20060102T150405Z"))
 }
 
 // cloudTrailWriteDigest signs the digest of chain's period and writes it to
@@ -309,7 +318,7 @@ func cloudTrailWriteDigest(trail CloudTrailTrail, chain cloudTrailDigestChain, e
 	}
 	object := cloudTrailDigestObjectKey(trail, end)
 	digest := cloudTrailDigestFile{
-		AWSAccountID:               awsAccountID(),
+		AWSAccountID:               trail.account(),
 		DigestStartTime:            chain.Start.UTC().Format(time.RFC3339),
 		DigestEndTime:              end.Format(time.RFC3339),
 		DigestS3Bucket:             trail.S3BucketName,

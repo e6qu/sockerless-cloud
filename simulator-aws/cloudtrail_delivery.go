@@ -115,15 +115,16 @@ func cloudTrailTopicARN(trail CloudTrailTrail) string {
 
 // cloudTrailLogStream is the stream cloudtrail-cloudwatch-logs-naming names:
 // <account>_CloudTrail_<region>.
-func cloudTrailLogStream() string {
-	return awsAccountID() + "_CloudTrail_" + awsRegion()
+func cloudTrailLogStream(trail CloudTrailTrail) string {
+	return trail.account() + "_CloudTrail_" + awsRegion()
 }
 
-// cloudTrailLogGroupName reads the group's name out of a log group ARN,
-// arn:aws:logs:<region>:<account>:log-group:<name>:*.
-func cloudTrailLogGroupName(groupARN string) (string, bool) {
+// cloudTrailLogGroupName reads the group's name out of the trail's log group
+// ARN, arn:aws:logs:<region>:<account>:log-group:<name>:*, in its account.
+func cloudTrailLogGroupName(trail CloudTrailTrail) (string, bool) {
+	groupARN := trail.CloudWatchLogsLogGroupArn
 	_, rest, ok := strings.Cut(groupARN, ":log-group:")
-	if !ok || !strings.HasPrefix(groupARN, "arn:aws:logs:"+awsRegion()+":"+awsAccountID()+":") {
+	if !ok || !strings.HasPrefix(groupARN, "arn:aws:logs:"+awsRegion()+":"+trail.account()+":") {
 		return "", false
 	}
 	name := strings.TrimSuffix(rest, ":*")
@@ -141,14 +142,14 @@ func cloudTrailLogsProblem(trail CloudTrailTrail) (code, message string, status 
 	if trail.CloudWatchLogsRoleArn == "" {
 		return "InvalidCloudWatchLogsRoleArnException", "You must specify a role ARN for the CloudWatch Logs log group.", http.StatusBadRequest
 	}
-	group, ok := cloudTrailLogGroupName(trail.CloudWatchLogsLogGroupArn)
+	group, ok := cloudTrailLogGroupName(trail)
 	if !ok {
 		return "InvalidCloudWatchLogsLogGroupArnException", "CloudWatch Logs log group ARN " + trail.CloudWatchLogsLogGroupArn + " is not valid.", http.StatusBadRequest
 	}
 	if _, exists := cwLogGroups.Get(group); !exists {
 		return "InvalidCloudWatchLogsLogGroupArnException", "CloudWatch Logs log group " + group + " does not exist.", http.StatusBadRequest
 	}
-	stream := strings.TrimSuffix(trail.CloudWatchLogsLogGroupArn, ":*") + ":log-stream:" + cloudTrailLogStream()
+	stream := strings.TrimSuffix(trail.CloudWatchLogsLogGroupArn, ":*") + ":log-stream:" + cloudTrailLogStream(trail)
 	if err := iamValidateServiceRole(trail.CloudWatchLogsRoleArn, "cloudtrail.amazonaws.com",
 		map[string]string{"logs:CreateLogStream": stream, "logs:PutLogEvents": stream}); err != nil {
 		return "InvalidCloudWatchLogsRoleArnException", "Access denied. Verify in IAM that the role has adequate permissions: " + err.Error(), http.StatusBadRequest
@@ -166,7 +167,7 @@ func cloudTrailDeliveryProblem(trail CloudTrailTrail) (code, message string, sta
 	if _, ok := s3Buckets_.Get(trail.S3BucketName); !ok {
 		return "S3BucketDoesNotExistException", "S3 bucket " + trail.S3BucketName + " does not exist", http.StatusNotFound
 	}
-	src := iamServiceSource{Service: "cloudtrail.amazonaws.com", SourceArn: trail.ARN, SourceAccount: awsAccountID()}
+	src := iamServiceSource{Service: "cloudtrail.amazonaws.com", SourceArn: trail.ARN, SourceAccount: trail.account()}
 	docs := iamResourcePolicyDocsForARN(s3BucketARN(trail.S3BucketName))
 	ctx := iamServiceInitiatedConditionContext(src)
 	ctx["s3:x-amz-acl"] = []string{"bucket-owner-full-control"}
@@ -215,7 +216,7 @@ func cloudTrailLogPrefix(trail CloudTrailTrail) string {
 	if prefix != "" {
 		prefix += "/"
 	}
-	return prefix + "AWSLogs/" + awsAccountID() + "/"
+	return prefix + "AWSLogs/" + trail.account() + "/"
 }
 
 // cloudTrailObjectKey names a log file as cloudtrail-log-file-examples does:
@@ -227,7 +228,7 @@ func cloudTrailObjectKey(trail CloudTrailTrail, at time.Time) string {
 	tag := strings.NewReplacer("+", "0", "/", "1").Replace(base64.StdEncoding.EncodeToString(unique))
 	return fmt.Sprintf("%sCloudTrail/%s/%04d/%02d/%02d/%s_CloudTrail_%s_%s_%s.json.gz",
 		cloudTrailLogPrefix(trail), awsRegion(), at.Year(), at.Month(), at.Day(),
-		awsAccountID(), awsRegion(), at.Format("20060102T1504Z"), tag)
+		trail.account(), awsRegion(), at.Format("20060102T1504Z"), tag)
 }
 
 // cloudTrailObjectHeader carries what CloudTrail writes each log file and
@@ -294,12 +295,12 @@ func cloudTrailNotify(trail CloudTrailTrail, key string) error {
 // trail's CloudWatch Logs role, in the stream cloudtrail-cloudwatch-logs-naming
 // names, created on first delivery.
 func cloudTrailSendToLogs(trail CloudTrailTrail, event CloudTrailEvent) error {
-	group, ok := cloudTrailLogGroupName(trail.CloudWatchLogsLogGroupArn)
+	group, ok := cloudTrailLogGroupName(trail)
 	if !ok {
 		return fmt.Errorf("CloudWatch Logs log group ARN %s is not valid", trail.CloudWatchLogsLogGroupArn)
 	}
 	actor := awsActor{Service: "cloudtrail.amazonaws.com", Source: trail.ARN, Role: trail.CloudWatchLogsRoleArn}
-	stream := cloudTrailLogStream()
+	stream := cloudTrailLogStream(trail)
 	// CreateLogStream is an action CloudTrail logs: creating the stream only
 	// when it is missing keeps the event of its creation from creating it again.
 	if _, exists := cwLogStreams.Get(cwEventsKey(group, stream)); !exists {
