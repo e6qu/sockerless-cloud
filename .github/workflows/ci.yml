@@ -1554,7 +1554,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon CloudWatch composite alarm
             cloud: aws
-            tf_packages: "./cloudwatch-composite-alarm ./s3-notification-events"
+            tf_packages: "./cloudwatch-composite-alarm ./s3-notification-events ./ec2-snapshot-import"
             timeout_minutes: 12
           - suite: aws Amazon CloudWatch Logs transformer
             cloud: aws

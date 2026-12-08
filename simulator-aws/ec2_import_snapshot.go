@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +32,7 @@ type EC2ImportSnapshotTask struct {
 	Url           string
 	Encrypted     bool
 	KmsKeyId      string
+	RoleName      string
 	Tags          []EC2Tag
 }
 
@@ -112,6 +115,7 @@ func handleImportSnapshot(w http.ResponseWriter, r *http.Request) {
 		Url:           rawURL,
 		Encrypted:     r.FormValue("Encrypted") == "true",
 		KmsKeyId:      r.FormValue("KmsKeyId"),
+		RoleName:      r.FormValue("RoleName"),
 		Tags:          parseTags(r),
 	}
 	ec2ImportSnapshotTasks.Put(task.ImportTaskId, task)
@@ -121,15 +125,25 @@ func handleImportSnapshot(w http.ResponseWriter, r *http.Request) {
 		ec2Xmlns(), sim.NewUUID(), ec2ImportSnapshotTaskFieldsXML(task))
 }
 
-// The service role is RoleName, else vmimport.
+// VM Import/Export assumes its service role as vmie.amazonaws.com with the
+// external ID the role's trust policy in required-permissions names.
+const (
+	ec2VMImportService    = "vmie.amazonaws.com"
+	ec2VMImportExternalID = "vmimport"
+)
+
+// ec2VMImportRoleARN is the service role a request names, else vmimport.
+func ec2VMImportRoleARN(roleName string) string {
+	return fmt.Sprintf("arn:aws:iam::%s:role/%s", awsAccountID(), ec2Default(roleName, "vmimport"))
+}
+
 func ec2VMImportRoleCanRead(w http.ResponseWriter, r *http.Request, bucket, key string) bool {
 	if bucket == "" {
 		// An OCI image is read from its registry, not a bucket.
 		return true
 	}
 	roleName := ec2Default(r.FormValue("RoleName"), "vmimport")
-	roleARN := fmt.Sprintf("arn:aws:iam::%s:role/%s", awsAccountID(), roleName)
-	if iamValidateServiceRole(roleARN, "vmie.amazonaws.com", map[string]string{
+	if iamValidateServiceRoleAs(ec2VMImportRoleARN(roleName), ec2VMImportService, ec2VMImportExternalID, nil, map[string]string{
 		"s3:GetObject": fmt.Sprintf("arn:aws:s3:::%s/%s", bucket, key),
 	}) != nil {
 		ec2ErrorXML(w, "InvalidParameter", fmt.Sprintf("The service role %s provided does not exist or does not have sufficient permissions", roleName), http.StatusBadRequest)
@@ -140,7 +154,7 @@ func ec2VMImportRoleCanRead(w http.ResponseWriter, r *http.Request, bucket, key 
 
 // Fails the task with the message VM Import/Export reports.
 func ec2RunImportSnapshot(task EC2ImportSnapshotTask) {
-	snapshot, imageSize, failure := ec2ImportDiskImage(task.ImportTaskId, task.Format, task.S3Bucket, task.S3Key, task.Encrypted, task.KmsKeyId)
+	snapshot, imageSize, failure := ec2ImportDiskImage(task.ImportTaskId, task.RoleName, task.Format, task.S3Bucket, task.S3Key, task.Encrypted, task.KmsKeyId)
 	ec2ImportSnapshotTasks.Update(task.ImportTaskId, func(t *EC2ImportSnapshotTask) {
 		t.DiskImageSize = float64(imageSize)
 		t.Progress = ""
@@ -155,18 +169,80 @@ func ec2RunImportSnapshot(task EC2ImportSnapshotTask) {
 	})
 }
 
-// On failure, the message is the task's status message.
-func ec2ImportDiskImage(taskID, format, bucket, key string, encrypted bool, kmsKeyID string) (EC2Snapshot, int64, string) {
-	source := fmt.Sprintf("s3://%s/%s", bucket, key)
-	obj, ok := s3Objects.Get(s3ObjectKey(bucket, key))
-	if !ok {
-		return EC2Snapshot{}, 0, "ClientError: Unable to read the disk image " + source + ": the object does not exist"
+// ec2StagedImage takes a GetObject response's body into a file, so a disk
+// image of any size is read from disk rather than held in memory.
+type ec2StagedImage struct {
+	file    *os.File
+	header  http.Header
+	status  int
+	size    int64
+	err     error
+	refusal bytes.Buffer
+}
+
+func (s *ec2StagedImage) Header() http.Header { return s.header }
+
+func (s *ec2StagedImage) WriteHeader(status int) {
+	if s.status == 0 {
+		s.status = status
 	}
-	current, reader, err := s3OpenObject(obj)
+}
+
+func (s *ec2StagedImage) Write(p []byte) (int, error) {
+	s.WriteHeader(http.StatusOK)
+	if s.status >= http.StatusMultipleChoices {
+		return s.refusal.Write(p)
+	}
+	n, err := s.file.Write(p)
+	s.size += int64(n)
+	if err != nil && s.err == nil {
+		s.err = err
+	}
+	return n, err
+}
+
+// ec2StageDiskImage reads a disk image through GetObject as the VM
+// Import/Export service role, so the bucket policy and, for an SSE-KMS
+// object, the key's policy decide whether the import may read it. The
+// caller closes and removes the file.
+func ec2StageDiskImage(roleName, bucket, key string) (*os.File, int64, error) {
+	if err := os.MkdirAll(ebsHostRoot(), 0o777); err != nil {
+		return nil, 0, err
+	}
+	file, err := os.CreateTemp(ebsHostRoot(), "vmimport-*")
+	if err != nil {
+		return nil, 0, err
+	}
+	staged := &ec2StagedImage{file: file, header: http.Header{}}
+	actor := awsActor{Service: ec2VMImportService, Role: ec2VMImportRoleARN(roleName), ExternalID: ec2VMImportExternalID}
+	err = awsCallStream(context.Background(), actor, "s3", http.MethodGet,
+		"/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), nil, nil, staged)
+	if err == nil && staged.status >= http.StatusMultipleChoices {
+		code, message := awsXMLError(staged.refusal.Bytes())
+		err = fmt.Errorf("%s: %s", code, message)
+	}
+	if err == nil {
+		err = staged.err
+	}
+	if err != nil {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+		return nil, 0, err
+	}
+	return file, staged.size, nil
+}
+
+// On failure, the message is the task's status message.
+func ec2ImportDiskImage(taskID, roleName, format, bucket, key string, encrypted bool, kmsKeyID string) (EC2Snapshot, int64, string) {
+	source := fmt.Sprintf("s3://%s/%s", bucket, key)
+	reader, size, err := ec2StageDiskImage(roleName, bucket, key)
 	if err != nil {
 		return EC2Snapshot{}, 0, fmt.Sprintf("ClientError: Unable to read the disk image %s: %v", source, err)
 	}
-	defer func() { _ = reader.Close() }()
+	defer func() {
+		_ = reader.Close()
+		_ = os.Remove(reader.Name())
+	}()
 
 	snapshot := EC2Snapshot{
 		SnapshotId:  ec2ID("snap"),
@@ -180,18 +256,18 @@ func ec2ImportDiskImage(taskID, format, bucket, key string, encrypted bool, kmsK
 		KmsKeyId:    kmsKeyID,
 	}
 	snapshot.HostPath = ebsSnapshotHostDirPath(snapshot.SnapshotId)
-	diskSize, err := ec2WriteSnapshotImage(format, reader, current.Size, snapshot.HostPath)
+	diskSize, err := ec2WriteSnapshotImage(format, reader, size, snapshot.HostPath)
 	if err != nil {
 		_ = os.RemoveAll(snapshot.HostPath)
 		var diskErr *ec2DiskImageError
 		if errors.As(err, &diskErr) {
-			return EC2Snapshot{}, current.Size, diskErr.statusMessage()
+			return EC2Snapshot{}, size, diskErr.statusMessage()
 		}
-		return EC2Snapshot{}, current.Size, "ServerError: " + err.Error()
+		return EC2Snapshot{}, size, "ServerError: " + err.Error()
 	}
 	snapshot.VolumeSize = int(max(1, (diskSize+ec2GiB-1)/ec2GiB))
 	ec2Snapshots.Put(snapshot.SnapshotId, snapshot)
-	return snapshot, current.Size, ""
+	return snapshot, size, ""
 }
 
 // The raw block image is what a restored volume starts from.

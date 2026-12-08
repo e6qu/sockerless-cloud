@@ -3,6 +3,8 @@ package main
 import "testing"
 
 func TestSTSRequestConditionKeysReadTheQueryParameters(t *testing.T) {
+	// The populators read the federated claims of the signing session.
+	resetCredentialStores()
 	cases := []struct {
 		name, operation string
 		form            map[string]string

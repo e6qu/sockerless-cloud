@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## VM Import/Export reads disk images as its service role
+
+ImportSnapshot and ImportImage had checked the service role's identity policy
+when the task started and then read the disk image straight from the object
+store, so a bucket policy or a key policy could not stop the import, and a role
+with the trust policy vmie-required-permissions prints, which admits
+`vmie.amazonaws.com` only with the external ID `vmimport`, was refused because
+the simulator presented none. A service now carries the external ID it
+presents into its sts:AssumeRole evaluation (`awsActor.ExternalID`), and VM
+Import/Export assumes the role with `vmimport` and reads the image through
+GetObject, streaming the body into a staging file beside the EBS snapshots
+rather than holding it in memory; a refused read fails the task with Amazon
+S3's error.
+
 ## AWS Lambda counts Lambda-managed code storage per version
 
 GetAccountSettings had reported a 75 GB code storage limit and summed only

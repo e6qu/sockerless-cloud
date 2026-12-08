@@ -30,6 +30,9 @@ type awsActor struct {
 	Session      string
 	AccessKeyID  string
 	SessionToken string
+	// ExternalID is the sts:ExternalId the service presents when it assumes
+	// Role.
+	ExternalID string
 }
 
 // The signature covers the host like any other header.
@@ -115,7 +118,7 @@ func awsCallRequest(ctx context.Context, actor awsActor, signingService, method,
 }
 
 func awsAssumeServiceRole(actor awsActor) (IAMTempCred, error) {
-	role, err := iamServiceTrustedRole(actor.Role, actor.Service, actor.Source)
+	role, err := iamServiceTrustedRoleAs(actor.Role, actor.Service, actor.Source, actor.ExternalID)
 	if err != nil {
 		return IAMTempCred{}, err
 	}

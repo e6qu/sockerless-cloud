@@ -73,6 +73,7 @@ type EC2ImportImageTask struct {
 	Progress      string
 	Disks         []EC2ImportImageDisk
 	BootMode      string
+	RoleName      string
 	Tags          []EC2Tag
 }
 

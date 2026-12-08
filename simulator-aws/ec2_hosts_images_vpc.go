@@ -1122,6 +1122,7 @@ func handleImportImage(w http.ResponseWriter, r *http.Request) {
 		Encrypted:     r.FormValue("Encrypted") == "true",
 		KmsKeyId:      r.FormValue("KmsKeyId"),
 		BootMode:      r.FormValue("BootMode"),
+		RoleName:      r.FormValue("RoleName"),
 		Status:        "active",
 		StatusMessage: "pending",
 		Progress:      "0",
@@ -1166,7 +1167,7 @@ func ec2RunImportImage(task EC2ImportImageTask) {
 			}
 			continue
 		}
-		snapshot, imageSize, failure := ec2ImportDiskImage(task.ImportTaskId, disk.Format, disk.S3Bucket, disk.S3Key, task.Encrypted, task.KmsKeyId)
+		snapshot, imageSize, failure := ec2ImportDiskImage(task.ImportTaskId, task.RoleName, disk.Format, disk.S3Bucket, disk.S3Key, task.Encrypted, task.KmsKeyId)
 		disk.DiskImageSize = float64(imageSize)
 		if failure != "" {
 			disk.Status, disk.StatusMessage = "deleted", failure
