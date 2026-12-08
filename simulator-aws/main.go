@@ -260,6 +260,9 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	if err := registerUI(srv, cfg.ConsoleDir); err != nil {
 		return nil, nil, nil, err
 	}
+	// The migration reads Amazon S3's stores, which registerS3 makes after
+	// registerLambda.
+	lambdaMigrateS3Code()
 
 	// These loops write and read Amazon CloudWatch's stores, which
 	// registerCloudWatchMetrics makes after the slices that start them.

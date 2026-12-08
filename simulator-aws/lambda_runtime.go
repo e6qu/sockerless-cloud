@@ -491,7 +491,7 @@ func lambdaRuntimeImage(runtime string) (string, error) {
 }
 
 func materializeLambdaDeploymentPackage(fn LambdaFunction) (string, error) {
-	archiveBytes, err := lambdaDeploymentPackageBytes(fn.Code)
+	archiveBytes, err := lambdaStoredDeploymentPackage(fn.Code)
 	if err != nil {
 		return "", err
 	}

@@ -94,28 +94,30 @@ func handleLambdaUpdateFunctionCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ZipFile         string   `json:"ZipFile"`
-		S3Bucket        string   `json:"S3Bucket"`
-		S3Key           string   `json:"S3Key"`
-		S3ObjectVersion string   `json:"S3ObjectVersion"`
-		ImageUri        string   `json:"ImageUri"`
-		Architectures   []string `json:"Architectures"`
-		SourceKMSKeyArn string   `json:"SourceKMSKeyArn"`
-		DryRun          bool     `json:"DryRun"`
-		Publish         bool     `json:"Publish"`
-		RevisionId      string   `json:"RevisionId"`
+		ZipFile             string   `json:"ZipFile"`
+		S3Bucket            string   `json:"S3Bucket"`
+		S3Key               string   `json:"S3Key"`
+		S3ObjectVersion     string   `json:"S3ObjectVersion"`
+		S3ObjectStorageMode string   `json:"S3ObjectStorageMode"`
+		ImageUri            string   `json:"ImageUri"`
+		Architectures       []string `json:"Architectures"`
+		SourceKMSKeyArn     string   `json:"SourceKMSKeyArn"`
+		DryRun              bool     `json:"DryRun"`
+		Publish             bool     `json:"Publish"`
+		RevisionId          string   `json:"RevisionId"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterValueException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
 	newCode := &LambdaFunctionCode{
-		S3Bucket:        req.S3Bucket,
-		S3Key:           req.S3Key,
-		S3ObjectVersion: req.S3ObjectVersion,
-		ImageUri:        req.ImageUri,
-		ZipFile:         req.ZipFile,
-		SourceKMSKeyArn: req.SourceKMSKeyArn,
+		S3Bucket:            req.S3Bucket,
+		S3Key:               req.S3Key,
+		S3ObjectVersion:     req.S3ObjectVersion,
+		S3ObjectStorageMode: req.S3ObjectStorageMode,
+		ImageUri:            req.ImageUri,
+		ZipFile:             req.ZipFile,
+		SourceKMSKeyArn:     req.SourceKMSKeyArn,
 	}
 	fn, _ := lambdaFunctions.Get(name)
 	if req.RevisionId != "" && req.RevisionId != fn.RevisionId {
@@ -130,14 +132,19 @@ func handleLambdaUpdateFunctionCode(w http.ResponseWriter, r *http.Request) {
 				"ImageUri is required for an Image function", http.StatusBadRequest)
 			return
 		}
-	} else if err := validateLambdaDeploymentPackage(newCode); err != nil {
-		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
-		return
 	}
-	codeSize, err := lambdaDeploymentPackageSize(newCode)
-	if err != nil {
-		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
-		return
+	var codeSize int64
+	var codeSha256 string
+	if fn.PackageType != "Image" {
+		stored, archive, err := lambdaFetchDeploymentPackage(r, newCode, fn.FunctionArn)
+		if err == nil {
+			err = validateLambdaArchive(archive)
+		}
+		if err != nil {
+			AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
+			return
+		}
+		newCode, codeSize, codeSha256 = stored, int64(len(archive)), lambdaArchiveSha256(archive)
 	}
 	// DryRun validates without persisting; return the current config unchanged.
 	if req.DryRun {
@@ -150,7 +157,7 @@ func handleLambdaUpdateFunctionCode(w http.ResponseWriter, r *http.Request) {
 			fn.PackageType = "Image"
 			fn.CodeSha256 = ""
 		} else {
-			fn.CodeSha256 = lambdaCodeSha256(newCode)
+			fn.CodeSha256 = codeSha256
 		}
 		// A code change re-stamps size, revision and last-modified, as Lambda does after
 		// a deployment-package swap.

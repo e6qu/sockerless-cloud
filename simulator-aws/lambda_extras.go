@@ -424,13 +424,15 @@ type LambdaLayerVersion struct {
 	CodeSha256              string
 	CodeSize                int64
 	Content                 []byte
+	Resolved                *LambdaResolvedS3Object `json:",omitempty"`
 }
 
 type lambdaLayerContentInput struct {
-	S3Bucket        string `json:"S3Bucket,omitempty"`
-	S3Key           string `json:"S3Key,omitempty"`
-	S3ObjectVersion string `json:"S3ObjectVersion,omitempty"`
-	ZipFile         string `json:"ZipFile,omitempty"`
+	S3Bucket            string `json:"S3Bucket,omitempty"`
+	S3Key               string `json:"S3Key,omitempty"`
+	S3ObjectVersion     string `json:"S3ObjectVersion,omitempty"`
+	S3ObjectStorageMode string `json:"S3ObjectStorageMode,omitempty"`
+	ZipFile             string `json:"ZipFile,omitempty"`
 }
 
 var lambdaLayers sim.Store[[]LambdaLayerVersion] // keyed by layer name
@@ -444,6 +446,9 @@ func lambdaLayerVersionArn(name string, version int64) string {
 }
 
 func lambdaLayerContentOutput(r *http.Request, lv LambdaLayerVersion) (map[string]any, error) {
+	if lv.Resolved != nil {
+		return map[string]any{"ResolvedS3Object": lv.Resolved, "CodeSha256": lv.CodeSha256, "CodeSize": lv.CodeSize}, nil
+	}
 	key := fmt.Sprintf("layers/%s/%d.zip", lv.LayerName, lv.Version)
 	if err := lambdaPutArtifact(key, lv.Content); err != nil {
 		return nil, err
@@ -526,18 +531,17 @@ func handleLambdaPublishLayerVersion(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidParameterValueException", "Content is required", http.StatusBadRequest)
 		return
 	}
-	code := &LambdaFunctionCode{
-		S3Bucket:        req.Content.S3Bucket,
-		S3Key:           req.Content.S3Key,
-		S3ObjectVersion: req.Content.S3ObjectVersion,
-		ZipFile:         req.Content.ZipFile,
+	stored, content, err := lambdaFetchDeploymentPackage(r, &LambdaFunctionCode{
+		S3Bucket:            req.Content.S3Bucket,
+		S3Key:               req.Content.S3Key,
+		S3ObjectVersion:     req.Content.S3ObjectVersion,
+		S3ObjectStorageMode: req.Content.S3ObjectStorageMode,
+		ZipFile:             req.Content.ZipFile,
+	}, lambdaLayerArn(layerName))
+	if err == nil {
+		err = validateLambdaArchive(content)
 	}
-	content, err := lambdaDeploymentPackageBytes(code)
 	if err != nil {
-		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if err := validateLambdaDeploymentPackage(code); err != nil {
 		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -552,9 +556,10 @@ func handleLambdaPublishLayerVersion(w http.ResponseWriter, r *http.Request) {
 			CompatibleRuntimes:      req.CompatibleRuntimes,
 			CompatibleArchitectures: req.CompatibleArchitectures,
 			LicenseInfo:             req.LicenseInfo,
-			CodeSha256:              lambdaCodeSha256(code),
+			CodeSha256:              lambdaArchiveSha256(content),
 			CodeSize:                int64(len(content)),
-			Content:                 append([]byte(nil), content...),
+			Content:                 content,
+			Resolved:                stored.Resolved,
 		}
 		*existing = append(*existing, lv)
 	})

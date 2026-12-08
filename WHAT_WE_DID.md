@@ -5,6 +5,22 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Lambda copies its deployment packages, or references them
+
+AWS Lambda had kept a function's Amazon S3 coordinates and read the object
+from the store on every use: the code hash, GetFunction and each cold
+start, so a function, and every version published from it, ran whatever the
+key held now, and a deleted object broke the function. CreateFunction,
+UpdateFunctionCode and PublishLayerVersion now read the package once,
+through GetObject. In COPY mode, the default, Lambda reads with the caller's
+permissions and keeps its own copy, which GetFunction's `Location` serves;
+in REFERENCE mode, which lambda-self-managed-storage describes, it reads as
+`lambda.amazonaws.com` on behalf of the function or layer, so the bucket
+policy decides, requires a versioned bucket, and answers `ResolvedS3Object`
+with the version it read. UpdateFunctionCode copies unless the call names
+REFERENCE again. A function or version an earlier simulator stored by its
+coordinates takes its copy once at startup.
+
 ## Amazon ElastiCache and CloudWatch Logs scheduled queries write through PutObject
 
 Amazon ElastiCache had written exported snapshots straight into the bucket's

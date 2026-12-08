@@ -261,7 +261,9 @@ Shared mechanisms, one package each:
   request, the bucket's default encryption or SSE-S3 says, and wraps SSE-KMS
   data keys through AWS KMS as the caller, and every read Amazon S3 serves,
   UploadPartCopy and SelectObjectContent among them, decrypts them as the
-  caller; Amazon Data Firehose delivers
+  caller; AWS Lambda reads a deployment package from Amazon S3 once, through
+  GetObject, keeping its own copy in COPY mode and the resolved object
+  version in REFERENCE mode; Amazon Data Firehose delivers
   through PutObject as its role, AWS Private CA writes CRLs and audit
   reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes
   data protection findings through it as `delivery.logs.amazonaws.com` and
