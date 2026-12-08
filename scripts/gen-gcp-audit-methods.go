@@ -23,7 +23,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 )
 
 type source struct {
@@ -242,13 +241,11 @@ func main() {
 		return unique[i].Method < unique[j].Method
 	})
 	payload := struct {
-		Sources   []source `json:"sources"`
-		Retrieved string   `json:"retrieved"`
-		Note      string   `json:"note"`
-		Methods   []method `json:"methods"`
+		Sources []source `json:"sources"`
+		Note    string   `json:"note"`
+		Methods []method `json:"methods"`
 	}{
-		Sources:   sources,
-		Retrieved: time.Now().UTC().Format("2006-01-02"),
+		Sources: sources,
 		Note: "Each service's audited methods, read from its audit-logging page vendored under specs/cloud-api/gcp/ " +
 			"by scripts/gen-gcp-audit-methods.go. logType is the audit log category the page states: ADMIN_WRITE for " +
 			"Admin Activity, and for Data Access the broadest data type among the permissions the method checks. " +

@@ -108,6 +108,12 @@ report_drift() {
     return 0
   fi
   echo "DRIFT $message"
+  # The refresh reads this list instead of sampling every upstream a second
+  # time, which alone outlasts the bump job's budget.
+  if [ -n "${SPEC_FRESHNESS_CAPTURE_DIR:-}" ]; then
+    mkdir -p "$SPEC_FRESHNESS_CAPTURE_DIR/drifted-rows"
+    printf '%s\t%s\n' "$file" "$pin" >>"$SPEC_FRESHNESS_CAPTURE_DIR/drifted-rows/$(basename "$(dirname "$sources")")"
+  fi
   fail=1
 }
 

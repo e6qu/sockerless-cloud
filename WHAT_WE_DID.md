@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## The specification refresh acts on the drift the daily check listed
+
+The daily specification refresh re-ran the whole freshness check for each
+cloud before re-vendoring anything, which spent ten of its fifteen minutes
+sampling every upstream a second time, so a refresh of some three hundred
+rows never reached its commit. The freshness check now writes each drifted
+row and the pin it measured under `drifted-rows/` in its capture directory,
+the matrix uploads that with its captures, and the refresh re-vendors
+exactly those rows, skipping one whose pin the branch it lands on has
+already moved. The bump commit stages every file the refresh and the
+derived-table generators changed, and `gen-gcp-audit-methods.go` no longer
+stamps the day it ran into its table, so regenerating an unchanged input
+changes nothing. A job that measures and then acts should hand the
+measurement over rather than take it again.
+
 ## Metric streams send closed minutes, and Firehose delivers outside its lock
 
 A CloudWatch metric stream had sent a record for every datum, and Amazon Data

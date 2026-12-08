@@ -65,8 +65,11 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   origin names (`scripts/refresh-drifted-specs.sh`): AWS SDK models, the
   Service Reference, user-guide pages on GitHub and on docs.aws.amazon.com,
   the CloudWatch captures, the transformer sources, Kudu sources, and single
-  source files through `scripts/fetch-github-source.sh`. A refused GitHub
-  answer is an upstream the check could not read, never drift.
+  source files through `scripts/fetch-github-source.sh`. The refresh acts
+  on the list of drifted rows and pins the daily check writes beside its
+  captures, skipping a row the branch it lands on has already moved, rather
+  than sampling every upstream a second time. A refused GitHub answer is an
+  upstream the check could not read, never drift.
 - **No built artifacts in git.** The console `dist/` directories are
   ignored; the network sidecar, the node agent and Amazon RDS's
   `AWSAuthenticationPlugin` are built on the container engine from embedded

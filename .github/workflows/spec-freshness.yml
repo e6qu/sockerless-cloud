@@ -153,7 +153,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SPEC_FRESHNESS_CAPTURE_DIR: ${{ runner.temp }}/spec-drift
-        run: bash scripts/refresh-drifted-specs.sh
+        # The matrix listed every row it found behind upstream under
+        # drifted-rows/. Sampling every upstream again here costs most of this
+        # job's budget, so the refresh acts on that list, and an empty one is a
+        # matrix that failed on rows it could not reach rather than on drift.
+        run: |
+          mkdir -p "$SPEC_FRESHNESS_CAPTURE_DIR/drifted-rows"
+          bash scripts/refresh-drifted-specs.sh
       - name: Land the refresh on the open pull request, or open one
         if: ${{ steps.gate.outputs.refresh == 'yes' }}
         env:
@@ -171,7 +177,7 @@ jobs:
             # Ride the open pull request: the refresh was made on its head, so
             # it adds one commit on top. A push refused because the author
             # pushed meanwhile is left for the next run, never forced over.
-            git add specs/cloud-api simulator-gcp/discovery simulator-aws/*_gen.go
+            git add -A
             git commit -m 'chore(specs): refresh the vendored specifications behind upstream' \
               -m "$(git diff --cached --name-only | sed 's/^/- /')"
             if ! git push origin "$target"; then
@@ -185,7 +191,7 @@ jobs:
           # no trail of stale ones.
           branch=spec-freshness-bump
           git checkout -b "$branch"
-          git add specs/cloud-api simulator-gcp/discovery simulator-aws/*_gen.go
+          git add -A
           git commit -m 'chore(specs): refresh the vendored specifications behind upstream' \
             -m "$(git diff --cached --name-only | sed 's/^/- /')"
           git push --force origin "$branch"

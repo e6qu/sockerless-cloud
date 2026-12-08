@@ -26,6 +26,10 @@
 # Environment:
 #   SPEC_FRESHNESS_CAPTURE_DIR   where the freshness check writes, and where
 #                                this reads captured Google documents from.
+#                                When it holds drifted-rows/, the list the
+#                                freshness run wrote, this refreshes those rows
+#                                and samples no upstream itself; otherwise it
+#                                runs the freshness check first.
 #
 # Exit status is 0 when every drifted row was refreshed, 1 when any row could
 # not be, and 2 on a usage error. A run that finds no drift is a success that
@@ -235,30 +239,52 @@ for cloud in "${CLOUDS[@]}"; do
     exit 2
     ;;
   esac
-  report="$(mktemp)"
-  # The check exits non-zero exactly when it found drift, which is the case
-  # this exists to act on.
-  bash "$ROOT/scripts/check-spec-freshness.sh" "$cloud" >"$report" 2>&1 || true
   rows="$(mktemp)"
-  grep '^DRIFT ' "$report" 2>/dev/null | sed 's/^DRIFT //; s/:.*//' >"$rows" || true
-  # Every captured document is a row the freshness run reported as drift, and
-  # that run is the one that saw upstream move. This re-check is a second
-  # sample, from another runner minutes later, and Google serves several
-  # Discovery revisions at once, so on its own it both misses rows the run
-  # captured and finds rows the run called current. The captured rows are
-  # therefore added to whatever this sample found, and a row is refreshed once.
-  if [ -n "$CAPTURE_DIR" ] && [ -d "$CAPTURE_DIR" ]; then
-    for captured in "$CAPTURE_DIR"/*; do
-      [ -f "$captured" ] || continue
-      captured_file="$(basename "$captured")"
-      # A capture belongs to the cloud whose SOURCES.md carries a row for it,
-      # which is what keeps one shared capture directory from refreshing a
-      # document through another corpus's fetcher.
-      if sources_row "$ROOT/specs/cloud-api/$cloud/SOURCES.md" "$captured_file" >/dev/null 2>&1 ||
-        sources_row "$ROOT/specs/cloud-api/$cloud/SERVICE_REFERENCE_SOURCES.md" "$captured_file" >/dev/null 2>&1; then
-        echo "$captured_file" >>"$rows"
-      fi
-    done
+  report=""
+  listed="${CAPTURE_DIR:+$CAPTURE_DIR/drifted-rows}"
+  if [ -n "$listed" ] && [ -d "$listed" ]; then
+    # The freshness run listed every row it found behind upstream, with the pin
+    # it measured. A row whose pin this tree no longer carries was refreshed on
+    # the branch already, and that branch's own CI holds it to upstream tip.
+    if [ -f "$listed/$cloud" ]; then
+      while IFS=$'\t' read -r file measured; do
+        current=""
+        if row="$(sources_row "$ROOT/specs/cloud-api/$cloud/SOURCES.md" "$file")" ||
+          row="$(sources_row "$ROOT/specs/cloud-api/$cloud/SERVICE_REFERENCE_SOURCES.md" "$file")"; then
+          current="$(field "$row" 5)"
+        fi
+        if [ "$current" = "$measured" ]; then
+          echo "$file" >>"$rows"
+        else
+          echo "skip $file: this tree pins ${current:-no row}, the freshness run measured $measured"
+        fi
+      done <"$listed/$cloud"
+    fi
+  else
+    report="$(mktemp)"
+    # The check exits non-zero exactly when it found drift, which is the case
+    # this exists to act on.
+    bash "$ROOT/scripts/check-spec-freshness.sh" "$cloud" >"$report" 2>&1 || true
+    grep '^DRIFT ' "$report" 2>/dev/null | sed 's/^DRIFT //; s/:.*//' >"$rows" || true
+    # Every captured document is a row the freshness run reported as drift, and
+    # that run is the one that saw upstream move. This re-check is a second
+    # sample, from another runner minutes later, and Google serves several
+    # Discovery revisions at once, so on its own it both misses rows the run
+    # captured and finds rows the run called current. The captured rows are
+    # therefore added to whatever this sample found, and a row is refreshed once.
+    if [ -n "$CAPTURE_DIR" ] && [ -d "$CAPTURE_DIR" ]; then
+      for captured in "$CAPTURE_DIR"/*; do
+        [ -f "$captured" ] || continue
+        captured_file="$(basename "$captured")"
+        # A capture belongs to the cloud whose SOURCES.md carries a row for it,
+        # which is what keeps one shared capture directory from refreshing a
+        # document through another corpus's fetcher.
+        if sources_row "$ROOT/specs/cloud-api/$cloud/SOURCES.md" "$captured_file" >/dev/null 2>&1 ||
+          sources_row "$ROOT/specs/cloud-api/$cloud/SERVICE_REFERENCE_SOURCES.md" "$captured_file" >/dev/null 2>&1; then
+          echo "$captured_file" >>"$rows"
+        fi
+      done
+    fi
   fi
   while read -r file; do
     [ -n "$file" ] || continue
@@ -272,12 +298,14 @@ for cloud in "${CLOUDS[@]}"; do
   rm -f "$rows"
   # A row the check could not evaluate at all is not drift, but it is not a
   # clean run either: the refresh cannot know whether that document moved.
-  if grep -q '^?     ' "$report"; then
-    echo "the freshness check could not reach every $cloud upstream:" >&2
-    grep '^?     ' "$report" >&2
-    failed=1
+  if [ -n "$report" ]; then
+    if grep -q '^?     ' "$report"; then
+      echo "the freshness check could not reach every $cloud upstream:" >&2
+      grep '^?     ' "$report" >&2
+      failed=1
+    fi
+    rm -f "$report"
   fi
-  rm -f "$report"
 done
 
 if [ "$refreshed" -gt 0 ]; then
