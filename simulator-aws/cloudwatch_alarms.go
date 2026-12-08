@@ -30,6 +30,7 @@ type CWAlarm struct {
 	ExtendedStatistic       string                 `json:"ExtendedStatistic,omitempty" cbor:"ExtendedStatistic,omitempty"`
 	Period                  int32                  `json:"Period" cbor:"Period"`
 	EvaluationPeriods       int32                  `json:"EvaluationPeriods" cbor:"EvaluationPeriods"`
+	DatapointsToAlarm       int32                  `json:"DatapointsToAlarm,omitempty" cbor:"DatapointsToAlarm,omitempty"`
 	Threshold               float64                `json:"Threshold" cbor:"Threshold"`
 	ComparisonOperator      string                 `json:"ComparisonOperator" cbor:"ComparisonOperator"`
 	TreatMissingData        string                 `json:"TreatMissingData,omitempty" cbor:"TreatMissingData,omitempty"`
@@ -103,8 +104,8 @@ func cwAlarmBreaches(v, threshold float64, op string) bool {
 	}
 }
 
-// With no datapoints in the window honour TreatMissingData; otherwise ALARM
-// only when every evaluated datapoint breaches.
+// Evaluate "M out of N" over the alarm's evaluation range, filling missing
+// periods as TreatMissingData says (cloudwatch-alarms-and-missing-data).
 func cwEvaluateAlarmState(a CWAlarm) (state, reason string) {
 	return cwEvaluateAlarmStateAt(a, time.Now())
 }
@@ -113,51 +114,21 @@ func cwEvaluateAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
 	if len(a.Metrics) > 0 {
 		return cwEvaluateMetricsAlarmStateAt(a, at)
 	}
-	period := a.Period
+	period := int64(a.Period)
 	if period <= 0 {
 		period = 60
 	}
-	evalPeriods := a.EvaluationPeriods
-	if evalPeriods <= 0 {
-		evalPeriods = 1
-	}
+	n := int(max(a.EvaluationPeriods, 1))
 	now := at.UTC().Unix()
-	windowStart := (now/int64(period))*int64(period) - int64(evalPeriods)*int64(period)
-
+	aligned := now / period * period
+	start := aligned - int64(cwEvaluationRange(n)-1)*period
 	data, _ := cwMetrics.Get(metricsKey(a.Namespace, a.MetricName, a.Dimensions))
-	buckets := cwAlarmPeriods(a, data, windowStart, now+1, int64(period), at)
-
-	if len(buckets) == 0 {
-		switch a.TreatMissingData {
-		case "notBreaching":
-			return "OK", "Threshold not crossed: missing data treated as not breaching"
-		case "breaching":
-			return "ALARM", "Threshold crossed: missing data treated as breaching"
-		default: // "missing" (default) and "ignore"
-			return "INSUFFICIENT_DATA", "Insufficient Data: no datapoints were received"
-		}
-	}
-
-	keys := make([]int64, 0, len(buckets))
-	for k := range buckets {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] > keys[j] })
-
-	evaluated, breaching := 0, 0
-	for _, k := range keys {
-		if evaluated >= int(evalPeriods) {
-			break
-		}
-		evaluated++
-		if cwAlarmBreaches(buckets[k], a.Threshold, a.ComparisonOperator) {
-			breaching++
-		}
-	}
-	if evaluated >= int(evalPeriods) && breaching == evaluated {
-		return "ALARM", fmt.Sprintf("Threshold Crossed: %d datapoints were %s the threshold (%g)", breaching, a.ComparisonOperator, a.Threshold)
-	}
-	return "OK", "Threshold not crossed"
+	buckets := cwAlarmPeriods(a, data, start, now+1, period, at)
+	slots := cwAlarmSlots(n, aligned, period, func(k int64) (bool, bool) {
+		v, ok := buckets[k]
+		return ok && cwAlarmBreaches(v, a.Threshold, a.ComparisonOperator), ok
+	})
+	return cwAlarmDecision(a, slots, fmt.Sprintf("the threshold (%g)", a.Threshold))
 }
 
 // cwAlarmStatistic is the statistic an alarm watches: its ExtendedStatistic
@@ -219,6 +190,7 @@ type cwPutMetricAlarmInput struct {
 	ExtendedStatistic       string                 `json:"ExtendedStatistic" cbor:"ExtendedStatistic"`
 	Period                  int32                  `json:"Period" cbor:"Period"`
 	EvaluationPeriods       int32                  `json:"EvaluationPeriods" cbor:"EvaluationPeriods"`
+	DatapointsToAlarm       int32                  `json:"DatapointsToAlarm" cbor:"DatapointsToAlarm"`
 	Threshold               float64                `json:"Threshold" cbor:"Threshold"`
 	ComparisonOperator      string                 `json:"ComparisonOperator" cbor:"ComparisonOperator"`
 	TreatMissingData        string                 `json:"TreatMissingData" cbor:"TreatMissingData"`
@@ -265,6 +237,7 @@ func cwPutMetricAlarm(req cwPutMetricAlarmInput) (string, string) {
 		ExtendedStatistic:       req.ExtendedStatistic,
 		Period:                  req.Period,
 		EvaluationPeriods:       req.EvaluationPeriods,
+		DatapointsToAlarm:       req.DatapointsToAlarm,
 		Threshold:               req.Threshold,
 		ComparisonOperator:      req.ComparisonOperator,
 		TreatMissingData:        req.TreatMissingData,
@@ -547,6 +520,7 @@ type cborMetricAlarm struct {
 	ExtendedStatistic       string                 `cbor:"ExtendedStatistic,omitempty"`
 	Period                  int32                  `cbor:"Period"`
 	EvaluationPeriods       int32                  `cbor:"EvaluationPeriods"`
+	DatapointsToAlarm       int32                  `cbor:"DatapointsToAlarm,omitempty"`
 	Threshold               float64                `cbor:"Threshold"`
 	ComparisonOperator      string                 `cbor:"ComparisonOperator"`
 	TreatMissingData        string                 `cbor:"TreatMissingData,omitempty"`
@@ -574,6 +548,7 @@ func cborMetricAlarmOf(a CWAlarm, state, reason string, now time.Time) cborMetri
 		ExtendedStatistic:       a.ExtendedStatistic,
 		Period:                  a.Period,
 		EvaluationPeriods:       a.EvaluationPeriods,
+		DatapointsToAlarm:       a.DatapointsToAlarm,
 		Threshold:               a.Threshold,
 		ComparisonOperator:      a.ComparisonOperator,
 		TreatMissingData:        a.TreatMissingData,
@@ -879,6 +854,7 @@ func handleCWQueryPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
 	}
 	period, _ := strconv.Atoi(r.FormValue("Period"))
 	evalPeriods, _ := strconv.Atoi(r.FormValue("EvaluationPeriods"))
+	datapointsToAlarm, _ := strconv.Atoi(r.FormValue("DatapointsToAlarm"))
 	if code, msg, ok := cwValidateMetricAlarm(r.FormValue("MetricName"), int32(period), int32(evalPeriods), r.FormValue("Statistic"), r.FormValue("ExtendedStatistic")); !ok {
 		cwQueryError(w, code, msg)
 		return
@@ -926,6 +902,7 @@ func handleCWQueryPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
 		ExtendedStatistic:       r.FormValue("ExtendedStatistic"),
 		Period:                  int32(period),
 		EvaluationPeriods:       int32(evalPeriods),
+		DatapointsToAlarm:       int32(datapointsToAlarm),
 		Threshold:               threshold,
 		ComparisonOperator:      r.FormValue("ComparisonOperator"),
 		TreatMissingData:        r.FormValue("TreatMissingData"),
@@ -976,6 +953,9 @@ func handleCWQueryDescribeAlarms(w http.ResponseWriter, r *http.Request) {
 			}
 			fmt.Fprintf(&members, "<Period>%d</Period><EvaluationPeriods>%d</EvaluationPeriods>",
 				a.Period, a.EvaluationPeriods)
+			if a.DatapointsToAlarm > 0 {
+				fmt.Fprintf(&members, "<DatapointsToAlarm>%d</DatapointsToAlarm>", a.DatapointsToAlarm)
+			}
 			fmt.Fprintf(&members, "<Threshold>%s</Threshold><ComparisonOperator>%s</ComparisonOperator>",
 				cwFormatFloat(a.Threshold), xmlEscape(a.ComparisonOperator))
 			if a.TreatMissingData != "" {

@@ -253,7 +253,9 @@ Shared mechanisms, one package each:
   and `DB_PERF_INSIGHTS` included, Metrics Insights queries without resource
   tags, single-metric and metric math anomaly detectors, and the metric
   widget's views and annotations; `GetMetricData` pages by `MaxDatapoints`
-  and expands dynamic labels. CloudWatch publishes `AWS/Usage` metrics:
+  and expands dynamic labels. Its alarms evaluate "M out of N" over
+  `DatapointsToAlarm` and `TreatMissingData` as the alarm evaluation pages
+  document. CloudWatch publishes `AWS/Usage` metrics:
   `CallCount` for the services the "AWS API usage metrics" table lists, and
   `ResourceCount` for Amazon EC2 and AWS Fargate vCPUs, Amazon ECR
   repositories and images, and Amazon Data Firehose streams. Service Quotas

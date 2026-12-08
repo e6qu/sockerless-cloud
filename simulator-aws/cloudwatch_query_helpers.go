@@ -50,6 +50,9 @@ func cwQueryMetricAlarmsXML(alarms []CWAlarm, now time.Time) string {
 			fmt.Fprintf(&members, "<Statistic>%s</Statistic>", xmlEscape(a.Statistic))
 		}
 		fmt.Fprintf(&members, "<Period>%d</Period><EvaluationPeriods>%d</EvaluationPeriods>", a.Period, a.EvaluationPeriods)
+		if a.DatapointsToAlarm > 0 {
+			fmt.Fprintf(&members, "<DatapointsToAlarm>%d</DatapointsToAlarm>", a.DatapointsToAlarm)
+		}
 		fmt.Fprintf(&members, "<Threshold>%s</Threshold><ComparisonOperator>%s</ComparisonOperator>",
 			cwFormatFloat(a.Threshold), xmlEscape(a.ComparisonOperator))
 		if a.TreatMissingData != "" {

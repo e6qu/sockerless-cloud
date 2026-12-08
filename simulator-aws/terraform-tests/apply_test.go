@@ -297,6 +297,8 @@ func TestStackProductionShape(t *testing.T) {
 	cwAlarmARN := outputs.must(t, "cloudwatch_alarm_arn")
 	require.Contains(t, cwAlarmARN, ":alarm:tf-alarm",
 		"CloudWatch metric alarm ARN must use the alarm resource path; got %s", cwAlarmARN)
+	require.Equal(t, "2", outputs.must(t, "cloudwatch_alarm_p99_datapoints_to_alarm"),
+		"aws_cloudwatch_metric_alarm datapoints_to_alarm must round-trip through DescribeAlarms")
 	require.Contains(t, outputs.must(t, "cloudwatch_composite_alarm_arn"), ":alarm:tf-composite-alarm",
 		"CloudWatch composite alarm ARN must use the alarm resource path")
 	cwDashARN := outputs.must(t, "cloudwatch_dashboard_arn")

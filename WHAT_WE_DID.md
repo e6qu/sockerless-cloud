@@ -5,6 +5,22 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon CloudWatch alarms evaluate M out of N
+
+PutMetricAlarm dropped `DatapointsToAlarm`, so every alarm needed all N
+periods to breach and an alarm Terraform made with `datapoints_to_alarm` read
+back drifted. `cloudwatch_alarm_window.go` follows the two pages the
+documentation gives the rule, vendored as `cloudwatch-alarm-evaluation` and
+`cloudwatch-alarms-and-missing-data`: the simulator reads the evaluation range
+as slots, newest first; with N or more real datapoints it judges the N most
+recent; with fewer it fills the gaps as `TreatMissingData` says; and under
+`missing` it raises a premature ALARM only when every real datapoint breaches
+and the oldest of them is at least M periods old, the rule the documentation's
+tables show. Both tables run as a unit test. Alarms, the JSON, CBOR and Query
+protocols, DescribeAlarmsForMetric and the anomaly detection band all share
+the window, and DescribeAlarms returns `DatapointsToAlarm` when an alarm set
+it. BUG-4101 keeps the evaluation members still dropped.
+
 ## The copy-paste gate holds at 120 tokens
 
 `scripts/simulators-dupl.sh` passed at 150 tokens while `dupl` found 39 clone

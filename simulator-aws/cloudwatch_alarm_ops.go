@@ -356,6 +356,9 @@ func cwJSONMetricAlarm(a CWAlarm, now time.Time) map[string]any {
 		"StateReason":             reason,
 		"StateUpdatedTimestamp":   float64(now.Unix()),
 	}
+	if a.DatapointsToAlarm > 0 {
+		entry["DatapointsToAlarm"] = a.DatapointsToAlarm
+	}
 	if a.ExtendedStatistic != "" {
 		entry["ExtendedStatistic"] = a.ExtendedStatistic
 	} else if a.Statistic != "" {

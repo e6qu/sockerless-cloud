@@ -126,3 +126,46 @@ func TestCloudWatch_MetricAlarmValidation(t *testing.T) {
 	assert.Equal(t, "MissingParameter", apiCode(err))
 	assert.Contains(t, err.Error(), "Period")
 }
+
+// TestCloudWatch_MOutOfNAlarm covers DatapointsToAlarm: over the periods
+// breaching, not breaching, breaching, a 2 out of 3 alarm goes to ALARM while a
+// 3 out of 3 alarm on the same data stays OK, and DescribeAlarms returns M.
+func TestCloudWatch_MOutOfNAlarm(t *testing.T) {
+	t.Parallel()
+	client := cloudwatchClient()
+	ns := "Custom/MOutOfNSDK"
+	now := time.Now().UTC()
+	var data []cwtypes.MetricDatum
+	for i, v := range []float64{5, 0, 5} {
+		data = append(data, cwtypes.MetricDatum{
+			MetricName: aws.String("Errors"), Value: aws.Float64(v),
+			Timestamp: aws.Time(now.Add(time.Duration(i-2) * time.Minute)),
+		})
+	}
+	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: data})
+	require.NoError(t, err)
+
+	put := func(name string, m *int32) {
+		_, err := client.PutMetricAlarm(ctx, &cloudwatch.PutMetricAlarmInput{
+			AlarmName:          aws.String(name),
+			Namespace:          aws.String(ns),
+			MetricName:         aws.String("Errors"),
+			ComparisonOperator: cwtypes.ComparisonOperatorGreaterThanThreshold,
+			EvaluationPeriods:  aws.Int32(3),
+			DatapointsToAlarm:  m,
+			Period:             aws.Int32(60),
+			Threshold:          aws.Float64(1),
+			Statistic:          cwtypes.StatisticMaximum,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = client.DeleteAlarms(ctx, &cloudwatch.DeleteAlarmsInput{AlarmNames: []string{name}}) })
+	}
+	put("sdk-m-of-n-2", aws.Int32(2))
+	put("sdk-m-of-n-3", nil)
+
+	a := awaitAlarmState(ctx, t, client, "sdk-m-of-n-2", cwtypes.StateValueAlarm, "2 of the 3 most recent datapoints breach")
+	assert.EqualValues(t, 2, aws.ToInt32(a.DatapointsToAlarm))
+	assert.EqualValues(t, 3, aws.ToInt32(a.EvaluationPeriods))
+	b := awaitAlarmState(ctx, t, client, "sdk-m-of-n-3", cwtypes.StateValueOk, "only 2 of the 3 most recent datapoints breach")
+	assert.Nil(t, b.DatapointsToAlarm, "an alarm made without DatapointsToAlarm returns none")
+}

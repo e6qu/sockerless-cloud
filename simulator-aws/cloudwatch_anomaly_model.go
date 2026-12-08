@@ -487,10 +487,11 @@ func cwEvaluateMetricsAlarmStateAt(a CWAlarm, at time.Time) (state, reason strin
 			watched = q
 		}
 	}
-	period := cwQueryPeriod(watched, a.Metrics)
-	evalPeriods := max(a.EvaluationPeriods, 1)
+	period := int64(cwQueryPeriod(watched, a.Metrics))
+	n := int(max(a.EvaluationPeriods, 1))
 	now := at.UTC().Unix()
-	start := (now/int64(period))*int64(period) - int64(evalPeriods)*int64(period)
+	aligned := now / period * period
+	start := aligned - int64(cwEvaluationRange(n)-1)*period
 	queries := make([]CWMetricDataQuery, 0, len(a.Metrics))
 	yes := true
 	for _, q := range a.Metrics {
@@ -515,46 +516,25 @@ func cwEvaluateMetricsAlarmStateAt(a CWAlarm, at time.Time) (state, reason strin
 			}
 		}
 	}
-	times := series.times(true)
-	evaluated, breaching := 0, 0
-	for _, t := range times {
-		if evaluated >= int(evalPeriods) {
-			break
+	slots := cwAlarmSlots(n, aligned, period, func(t int64) (bool, bool) {
+		v, ok := series.Points[t]
+		if !ok {
+			return false, false
 		}
-		v := series.Points[t]
-		if a.ThresholdMetricId != "" {
-			hi, okHi := upper.Points[t]
-			lo, okLo := lower.Points[t]
-			if !okHi || !okLo {
-				continue
-			}
-			evaluated++
-			if cwBandBreaches(v, lo, hi, a.ComparisonOperator) {
-				breaching++
-			}
-			continue
+		if a.ThresholdMetricId == "" {
+			return cwAlarmBreaches(v, a.Threshold, a.ComparisonOperator), true
 		}
-		evaluated++
-		if cwAlarmBreaches(v, a.Threshold, a.ComparisonOperator) {
-			breaching++
+		hi, okHi := upper.Points[t]
+		lo, okLo := lower.Points[t]
+		if !okHi || !okLo {
+			return false, false
 		}
+		return cwBandBreaches(v, lo, hi, a.ComparisonOperator), true
+	})
+	if a.ThresholdMetricId != "" {
+		return cwAlarmDecision(a, slots, "the band")
 	}
-	if evaluated == 0 {
-		switch a.TreatMissingData {
-		case "notBreaching":
-			return "OK", "Threshold not crossed: missing data treated as not breaching"
-		case "breaching":
-			return "ALARM", "Threshold crossed: missing data treated as breaching"
-		}
-		return "INSUFFICIENT_DATA", "Insufficient Data: no datapoints were received"
-	}
-	if evaluated >= int(evalPeriods) && breaching == evaluated {
-		if a.ThresholdMetricId != "" {
-			return "ALARM", fmt.Sprintf("Thresholds Crossed: %d datapoints were %s the band", breaching, a.ComparisonOperator)
-		}
-		return "ALARM", fmt.Sprintf("Threshold Crossed: %d datapoints were %s the threshold (%g)", breaching, a.ComparisonOperator, a.Threshold)
-	}
-	return "OK", "Threshold not crossed"
+	return cwAlarmDecision(a, slots, fmt.Sprintf("the threshold (%g)", a.Threshold))
 }
 
 // The watched series' period: its MetricStat's, its own Period, or that of

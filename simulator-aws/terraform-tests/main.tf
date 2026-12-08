@@ -349,7 +349,8 @@ resource "aws_cloudwatch_metric_alarm" "tf_alarm_p99" {
   alarm_name          = "tf-alarm-p99"
   alarm_description   = "terraform percentile alarm coverage"
   comparison_operator = "GreaterThanThreshold"
-  evaluation_periods  = 1
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
   metric_name         = "Latency"
   namespace           = "Custom/TF"
   period              = 300
@@ -1974,6 +1975,9 @@ output "cloudwatch_dashboard_arn" {
 }
 output "cloudwatch_alarm_arn" {
   value = aws_cloudwatch_metric_alarm.tf_alarm.arn
+}
+output "cloudwatch_alarm_p99_datapoints_to_alarm" {
+  value = tostring(aws_cloudwatch_metric_alarm.tf_alarm_p99.datapoints_to_alarm)
 }
 output "cloudwatch_composite_alarm_arn" {
   value = aws_cloudwatch_composite_alarm.tf_composite_alarm.arn

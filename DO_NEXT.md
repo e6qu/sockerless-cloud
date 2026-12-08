@@ -45,7 +45,7 @@
 - **M4: the remaining cleanups.** The AWS ARN builder; placement for the
   sites BUG-3609 names; measuring the clone groups `dupl` finds at 100 tokens.
 - **Gaps the copy-paste cleanup surfaced.** AWS Glue crawlers that crawl
-  (BUG-4096), CloudWatch M-of-N alarms (BUG-4101), CloudFront in-use
+  (BUG-4096), CloudWatch alarm evaluation settings past `DatapointsToAlarm` (BUG-4101), CloudFront in-use
   refusals and paging (BUG-4097), API Gateway REST API members (BUG-4098),
   EC2 unknown-ID refusals (BUG-4099) and RDS and ElastiCache describe paging
   (BUG-4100).
