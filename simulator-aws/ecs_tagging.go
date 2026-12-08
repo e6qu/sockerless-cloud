@@ -190,7 +190,7 @@ func handleECSTagResource(w http.ResponseWriter, r *http.Request) {
 		ecsWriteTagFault(w, fault)
 		return
 	}
-	target.replace(mergeECSTagsByKey(target.tags, req.Tags))
+	target.replace(awsMergeTags(target.tags, req.Tags))
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -216,37 +216,8 @@ func handleECSUntagResource(w http.ResponseWriter, r *http.Request) {
 		ecsWriteTagFault(w, fault)
 		return
 	}
-	drop := make(map[string]struct{}, len(req.TagKeys))
-	for _, key := range req.TagKeys {
-		drop[key] = struct{}{}
-	}
-	// Build a fresh slice: filtering in place would edit the store's own copy.
-	kept := make([]ECSTag, 0, len(target.tags))
-	for _, tag := range target.tags {
-		if _, gone := drop[tag.Key]; gone {
-			continue
-		}
-		kept = append(kept, tag)
-	}
-	target.replace(kept)
+	target.replace(awsRemoveTags(target.tags, awsTagKeySet(req.TagKeys)))
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-// "If existing tags on a resource are not specified in the request
-// parameters, they aren't changed."
-func mergeECSTagsByKey(existing, incoming []ECSTag) []ECSTag {
-	byKey := make(map[string]ECSTag, len(existing)+len(incoming))
-	for _, t := range existing {
-		byKey[t.Key] = t
-	}
-	for _, t := range incoming {
-		byKey[t.Key] = t
-	}
-	out := make([]ECSTag, 0, len(byKey))
-	for _, t := range byKey {
-		out = append(out, t)
-	}
-	return out
 }
 
 func handleECSListTagsForResource(w http.ResponseWriter, r *http.Request) {

@@ -526,17 +526,7 @@ func handleASCreateOrUpdateTags(w http.ResponseWriter, r *http.Request) {
 			Value:             r.FormValue(fmt.Sprintf("Tags.member.%d.Value", i)),
 			PropagateAtLaunch: r.FormValue(fmt.Sprintf("Tags.member.%d.PropagateAtLaunch", i)) == "true",
 		}
-		found := false
-		for j := range asg.Tags {
-			if asg.Tags[j].Key == key {
-				asg.Tags[j] = tag
-				found = true
-				break
-			}
-		}
-		if !found {
-			asg.Tags = append(asg.Tags, tag)
-		}
+		asg.Tags = awsMergeTags(asg.Tags, []ASGTag{tag})
 		autoScalingGroups.Put(asg.Name, asg)
 	}
 	asEmptyResponse(w, "CreateOrUpdateTags")
@@ -553,13 +543,7 @@ func handleASDeleteTags(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		key := r.FormValue(fmt.Sprintf("Tags.member.%d.Key", i))
-		keep := asg.Tags[:0]
-		for _, tag := range asg.Tags {
-			if tag.Key != key {
-				keep = append(keep, tag)
-			}
-		}
-		asg.Tags = keep
+		asg.Tags = awsRemoveTags(asg.Tags, map[string]bool{key: true})
 		autoScalingGroups.Put(asg.Name, asg)
 	}
 	asEmptyResponse(w, "DeleteTags")
@@ -1219,7 +1203,7 @@ func asLaunchMembers(asg *AutoScalingGroup, src ASLaunchSource, n int, cause str
 			SubnetId:      subnetID,
 			PrivateIP:     ip,
 			// The group's tag wins over a launch template tag with the same key.
-			Tags:       mergeEC2Tags(spec.instanceTags, asInstanceTags(*asg)),
+			Tags:       awsMergeTags(spec.instanceTags, asInstanceTags(*asg)),
 			LaunchTime: time.Now().UTC().Format(time.RFC3339),
 			KeyName:    spec.keyName,
 			State:      "pending",

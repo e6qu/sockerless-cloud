@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS tag sets merge and shrink in one place
+
+Each service carried its own tag merge, and several rebuilt the set through a
+Go map, so ListTagsForResource answered Step Functions, Amazon ECS, ACM and
+Amazon EC2 tags in a different order on each call. `awsMergeTags` and
+`awsRemoveTags` work on any tag shape through its `tagKey` method: a merge
+replaces a tag whose key the set holds in place and appends the rest, and a
+removal builds a new slice instead of filtering the stored one in place.
+AWS Certificate Manager's RemoveTagsFromCertificate honours a tag's value as the model
+documents: a tag given with a value goes only when the values match, and a
+key alone removes the tag whatever its value.
+
 ## AWS ARNs parse in one place
 
 Twenty-odd services each read an ARN by slicing at a marker string such as

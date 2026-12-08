@@ -86,7 +86,8 @@ wire-shape validation. A cloud's error shapes, protocol routers, sandbox
 profiles, console coordinates, request rewrites and registry behaviour live in
 that cloud's module and reach `sim` through hooks. Within the AWS simulator,
 `aws_arn.go` parses the ARNs the services read: `parseAWSARN` and the
-resource helpers on it replaced the per-service marker slicing.
+resource helpers on it replaced the per-service marker slicing. `aws_tags.go`
+merges and removes tags for every service's tag shape, in a stable order.
 
 Shared mechanisms, one package each:
 

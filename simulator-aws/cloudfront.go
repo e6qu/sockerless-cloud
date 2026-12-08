@@ -889,44 +889,6 @@ func cfFunctionNameFromARN(arn string) string {
 	return name
 }
 
-// Keep insertion order so the listed order is deterministic; AWS guarantees
-// none.
-func cfMergeTags(existing, incoming []CFTag) []CFTag {
-	values := make(map[string]string, len(existing)+len(incoming))
-	order := make([]string, 0, len(existing)+len(incoming))
-	add := func(t CFTag) {
-		if _, seen := values[t.Key]; !seen {
-			order = append(order, t.Key)
-		}
-		values[t.Key] = t.Value
-	}
-	for _, t := range existing {
-		add(t)
-	}
-	for _, t := range incoming {
-		add(t)
-	}
-	merged := make([]CFTag, 0, len(order))
-	for _, k := range order {
-		merged = append(merged, CFTag{Key: k, Value: values[k]})
-	}
-	return merged
-}
-
-func cfDropTags(existing []CFTag, keys []string) []CFTag {
-	drop := make(map[string]bool, len(keys))
-	for _, k := range keys {
-		drop[k] = true
-	}
-	kept := make([]CFTag, 0, len(existing))
-	for _, t := range existing {
-		if !drop[t.Key] {
-			kept = append(kept, t)
-		}
-	}
-	return kept
-}
-
 func handleCFListTags(w http.ResponseWriter, r *http.Request) {
 	arn := r.URL.Query().Get("Resource")
 	if arn == "" {
@@ -977,7 +939,7 @@ func handleCFTagResource(w http.ResponseWriter, r *http.Request) {
 	if !cfDecodeXML(w, r, "Tags", &body) {
 		return
 	}
-	cfRetag(w, r.URL.Query().Get("Resource"), func(tags []CFTag) []CFTag { return cfMergeTags(tags, body.Items) })
+	cfRetag(w, r.URL.Query().Get("Resource"), func(tags []CFTag) []CFTag { return awsMergeTags(tags, body.Items) })
 }
 
 func handleCFUntagResource(w http.ResponseWriter, r *http.Request) {
@@ -988,7 +950,7 @@ func handleCFUntagResource(w http.ResponseWriter, r *http.Request) {
 	if !cfDecodeXML(w, r, "TagKeys", &body) {
 		return
 	}
-	cfRetag(w, r.URL.Query().Get("Resource"), func(tags []CFTag) []CFTag { return cfDropTags(tags, body.Items) })
+	cfRetag(w, r.URL.Query().Get("Resource"), func(tags []CFTag) []CFTag { return awsRemoveTags(tags, awsTagKeySet(body.Items)) })
 }
 
 func handleCFListOACs(w http.ResponseWriter, r *http.Request) {

@@ -419,13 +419,7 @@ func handleDDBUntagResource(w http.ResponseWriter, r *http.Request) {
 	}
 	ddbTableSettingsMu.Lock()
 	settings, _ := ddbTableSettings.Get(name)
-	filtered := make([]SMTag, 0, len(settings.Tags))
-	for _, tag := range settings.Tags {
-		if !remove[tag.Key] {
-			filtered = append(filtered, tag)
-		}
-	}
-	settings.Tags = filtered
+	settings.Tags = awsRemoveTags(settings.Tags, remove)
 	ddbTableSettings.Put(name, settings)
 	ddbTableSettingsMu.Unlock()
 	writeDDBJSON(w, http.StatusOK, map[string]any{})

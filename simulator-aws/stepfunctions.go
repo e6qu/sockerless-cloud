@@ -474,7 +474,7 @@ func handleSFNTagResource(w http.ResponseWriter, r *http.Request) {
 		sfnWriteError(w, "InvalidRequest", "invalid JSON")
 		return
 	}
-	sfnRetag(w, req.ResourceArn, func(tags []SFNTag) []SFNTag { return sfnMergeTags(tags, req.Tags) })
+	sfnRetag(w, req.ResourceArn, func(tags []SFNTag) []SFNTag { return awsMergeTags(tags, req.Tags) })
 }
 
 func handleSFNUntagResource(w http.ResponseWriter, r *http.Request) {
@@ -486,7 +486,7 @@ func handleSFNUntagResource(w http.ResponseWriter, r *http.Request) {
 		sfnWriteError(w, "InvalidRequest", "invalid JSON")
 		return
 	}
-	sfnRetag(w, req.ResourceArn, func(tags []SFNTag) []SFNTag { return sfnRemoveTags(tags, req.TagKeys) })
+	sfnRetag(w, req.ResourceArn, func(tags []SFNTag) []SFNTag { return awsRemoveTags(tags, awsTagKeySet(req.TagKeys)) })
 }
 
 func handleSFNListTagsForResource(w http.ResponseWriter, r *http.Request) {
@@ -1703,30 +1703,6 @@ func sfnTagsToMap(tags []SFNTag) map[string]string {
 		m[t.Key] = t.Value
 	}
 	return m
-}
-
-func sfnMapToTags(m map[string]string) []SFNTag {
-	tags := make([]SFNTag, 0, len(m))
-	for k, v := range m {
-		tags = append(tags, SFNTag{Key: k, Value: v})
-	}
-	return tags
-}
-
-func sfnMergeTags(current, additions []SFNTag) []SFNTag {
-	tagMap := sfnTagsToMap(current)
-	for _, tag := range additions {
-		tagMap[tag.Key] = tag.Value
-	}
-	return sfnMapToTags(tagMap)
-}
-
-func sfnRemoveTags(current []SFNTag, keys []string) []SFNTag {
-	tagMap := sfnTagsToMap(current)
-	for _, key := range keys {
-		delete(tagMap, key)
-	}
-	return sfnMapToTags(tagMap)
 }
 
 // An activity is a task queue: a worker polls GetActivityTask and reports through

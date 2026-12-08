@@ -106,4 +106,24 @@ func TestACM_Tags(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(listOut), &tagsResult))
 	require.Len(t, tagsResult.Tags, 2)
+
+	// A value removes the tag only when the tag holds that value; a key
+	// alone removes it whatever its value.
+	runCLI(t, awsCLI("acm", "remove-tags-from-certificate", "--certificate-arn", arn,
+		"--tags", "Key=team,Value=data", "Key=env"))
+	listOut = runCLI(t, awsCLI("acm", "list-tags-for-certificate",
+		"--certificate-arn", arn, "--output", "json"))
+	tagsResult.Tags = nil
+	require.NoError(t, json.Unmarshal([]byte(listOut), &tagsResult))
+	require.Len(t, tagsResult.Tags, 1)
+	require.Equal(t, "team", tagsResult.Tags[0].Key)
+	require.Equal(t, "infra", tagsResult.Tags[0].Value)
+
+	runCLI(t, awsCLI("acm", "remove-tags-from-certificate", "--certificate-arn", arn,
+		"--tags", "Key=team,Value=infra"))
+	listOut = runCLI(t, awsCLI("acm", "list-tags-for-certificate",
+		"--certificate-arn", arn, "--output", "json"))
+	tagsResult.Tags = nil
+	require.NoError(t, json.Unmarshal([]byte(listOut), &tagsResult))
+	require.Empty(t, tagsResult.Tags)
 }

@@ -115,7 +115,7 @@ func handleIAMTagInstanceProfile(w http.ResponseWriter, r *http.Request) {
 	newTags := iamParseTags(r)
 	set, _ := iamInstanceProfileTagIn(acct).Get(name)
 	set.InstanceProfileName = name
-	set.Tags = iamMergeTags(set.Tags, newTags)
+	set.Tags = awsMergeTags(set.Tags, newTags)
 	iamInstanceProfileTagIn(acct).Put(name, set)
 	iamEmptyResultXML(w, "TagInstanceProfile")
 }
@@ -137,13 +137,7 @@ func handleIAMUntagInstanceProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	set, ok := iamInstanceProfileTagIn(acct).Get(name)
 	if ok {
-		kept := set.Tags[:0]
-		for _, t := range set.Tags {
-			if !remove[t.Key] {
-				kept = append(kept, t)
-			}
-		}
-		set.Tags = kept
+		set.Tags = awsRemoveTags(set.Tags, remove)
 		iamInstanceProfileTagIn(acct).Put(name, set)
 	}
 	iamEmptyResultXML(w, "UntagInstanceProfile")
@@ -305,7 +299,7 @@ func handleIAMTagPolicy(w http.ResponseWriter, r *http.Request) {
 	arn := r.FormValue("PolicyArn")
 	newTags := iamParseTags(r)
 	if !iamPolicies.Update(arn, func(p *IAMPolicy) {
-		p.Tags = iamMergeTags(p.Tags, newTags)
+		p.Tags = awsMergeTags(p.Tags, newTags)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Policy %s was not found.", arn), http.StatusNotFound)
 		return

@@ -766,19 +766,7 @@ func handleCloudTrailAddTags(w http.ResponseWriter, r *http.Request) {
 	if cloudTrailRefuseMember(w, r, trail) {
 		return
 	}
-	for _, tag := range req.TagsList {
-		found := false
-		for i := range trail.Tags {
-			if trail.Tags[i].Key == tag.Key {
-				trail.Tags[i].Value = tag.Value
-				found = true
-				break
-			}
-		}
-		if !found {
-			trail.Tags = append(trail.Tags, tag)
-		}
-	}
+	trail.Tags = awsMergeTags(trail.Tags, req.TagsList)
 	cloudTrailTrails.Put(trail.key(), trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }
@@ -799,15 +787,11 @@ func handleCloudTrailRemoveTags(w http.ResponseWriter, r *http.Request) {
 	if cloudTrailRefuseMember(w, r, trail) {
 		return
 	}
-	for _, remove := range req.TagsList {
-		keep := trail.Tags[:0]
-		for _, tag := range trail.Tags {
-			if tag.Key != remove.Key {
-				keep = append(keep, tag)
-			}
-		}
-		trail.Tags = keep
+	remove := map[string]bool{}
+	for _, tag := range req.TagsList {
+		remove[tag.Key] = true
 	}
+	trail.Tags = awsRemoveTags(trail.Tags, remove)
 	cloudTrailTrails.Put(trail.key(), trail)
 	writeAWSJSON(w, http.StatusOK, map[string]any{})
 }

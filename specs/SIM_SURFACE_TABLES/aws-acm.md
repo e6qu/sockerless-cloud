@@ -17,28 +17,28 @@ The extractor reads the route out of a single string literal, so a registration 
 
 | Op (verb + path) | sim handler | sdk-test | tf-test | paged-shape verified | notes |
 |---|---|---|---|---|---|
-| `GET /acm/email-validation/{token}` | ✓ `simulator-aws/acm.go:219::handleACMEmailValidation` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.RequestCertificate` | ✓ `simulator-aws/acm.go:221::handleACMRequestCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.DescribeCertificate` | ✓ `simulator-aws/acm.go:222::handleACMDescribeCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.DeleteCertificate` | ✓ `simulator-aws/acm.go:223::handleACMDeleteCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.ListCertificates` | ✓ `simulator-aws/acm.go:224::handleACMListCertificates` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.ListCertificateDomainValidations` | ✓ `simulator-aws/acm.go:225::handleACMListCertificateDomainValidations` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.AddTagsToCertificate` | ✓ `simulator-aws/acm.go:226::handleACMAddTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.RemoveTagsFromCertificate` | ✓ `simulator-aws/acm.go:227::handleACMRemoveTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.ListTagsForCertificate` | ✓ `simulator-aws/acm.go:228::handleACMListTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.ImportCertificate` | ✓ `simulator-aws/acm.go:229::handleACMImportCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.UpdateCertificateOptions` | ✓ `simulator-aws/acm.go:230::handleACMUpdateOptions` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.ResendValidationEmail` | ✓ `simulator-aws/acm.go:231::handleACMResendValidationEmail` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.RenewCertificate` | ✓ `simulator-aws/acm.go:232::handleACMRenewCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.GetCertificate` | ✓ `simulator-aws/acm.go:233::handleACMGetCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.ExportCertificate` | ✓ `simulator-aws/acm.go:234::handleACMExportCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.RevokeCertificate` | ✓ `simulator-aws/acm.go:235::handleACMRevokeCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.GetAccountConfiguration` | ✓ `simulator-aws/acm.go:236::handleACMGetAccountConfiguration` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.PutAccountConfiguration` | ✓ `simulator-aws/acm.go:237::handleACMPutAccountConfiguration` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.SearchCertificates` | ✓ `simulator-aws/acm.go:238::handleACMSearchCertificates` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.TagResource` | ✓ `simulator-aws/acm.go:239::handleACMTagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.UntagResource` | ✓ `simulator-aws/acm.go:240::handleACMUntagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action CertificateManager.ListTagsForResource` | ✓ `simulator-aws/acm.go:241::handleACMListTagsForResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /acm/email-validation/{token}` | ✓ `simulator-aws/acm.go:218::handleACMEmailValidation` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.RequestCertificate` | ✓ `simulator-aws/acm.go:220::handleACMRequestCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.DescribeCertificate` | ✓ `simulator-aws/acm.go:221::handleACMDescribeCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.DeleteCertificate` | ✓ `simulator-aws/acm.go:222::handleACMDeleteCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.ListCertificates` | ✓ `simulator-aws/acm.go:223::handleACMListCertificates` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.ListCertificateDomainValidations` | ✓ `simulator-aws/acm.go:224::handleACMListCertificateDomainValidations` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.AddTagsToCertificate` | ✓ `simulator-aws/acm.go:225::handleACMAddTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.RemoveTagsFromCertificate` | ✓ `simulator-aws/acm.go:226::handleACMRemoveTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.ListTagsForCertificate` | ✓ `simulator-aws/acm.go:227::handleACMListTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.ImportCertificate` | ✓ `simulator-aws/acm.go:228::handleACMImportCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.UpdateCertificateOptions` | ✓ `simulator-aws/acm.go:229::handleACMUpdateOptions` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.ResendValidationEmail` | ✓ `simulator-aws/acm.go:230::handleACMResendValidationEmail` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.RenewCertificate` | ✓ `simulator-aws/acm.go:231::handleACMRenewCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.GetCertificate` | ✓ `simulator-aws/acm.go:232::handleACMGetCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.ExportCertificate` | ✓ `simulator-aws/acm.go:233::handleACMExportCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.RevokeCertificate` | ✓ `simulator-aws/acm.go:234::handleACMRevokeCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.GetAccountConfiguration` | ✓ `simulator-aws/acm.go:235::handleACMGetAccountConfiguration` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.PutAccountConfiguration` | ✓ `simulator-aws/acm.go:236::handleACMPutAccountConfiguration` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.SearchCertificates` | ✓ `simulator-aws/acm.go:237::handleACMSearchCertificates` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.TagResource` | ✓ `simulator-aws/acm.go:238::handleACMTagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.UntagResource` | ✓ `simulator-aws/acm.go:239::handleACMUntagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action CertificateManager.ListTagsForResource` | ✓ `simulator-aws/acm.go:240::handleACMListTagsForResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

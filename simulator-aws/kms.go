@@ -307,7 +307,7 @@ func handleKMSTagResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kmsKeys.Update(keyId, func(k *KMSKey) {
-		k.Tags = mergeKMSTags(k.Tags, req.Tags)
+		k.Tags = awsMergeTags(k.Tags, req.Tags)
 	})
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
@@ -344,26 +344,6 @@ func handleKMSUntagResource(w http.ResponseWriter, r *http.Request) {
 		k.Tags = kept
 	})
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-// mergeKMSTags applies TagResource: a new value replaces the existing one for the same key.
-func mergeKMSTags(existing, incoming []KMSTag) []KMSTag {
-	out := make([]KMSTag, 0, len(existing)+len(incoming))
-	out = append(out, existing...)
-	for _, nt := range incoming {
-		replaced := false
-		for i := range out {
-			if out[i].TagKey == nt.TagKey {
-				out[i].TagValue = nt.TagValue
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			out = append(out, nt)
-		}
-	}
-	return out
 }
 
 // Automatic rotation defaults to off for customer managed keys.

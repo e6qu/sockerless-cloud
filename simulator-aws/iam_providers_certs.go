@@ -200,7 +200,7 @@ func handleIAMTagSAMLProvider(w http.ResponseWriter, r *http.Request) {
 	arn := r.FormValue("SAMLProviderArn")
 	newTags := iamParseTags(r)
 	if !iamSAMLProviders.Update(arn, func(p *IAMSAMLProvider) {
-		p.Tags = iamMergeTags(p.Tags, newTags)
+		p.Tags = awsMergeTags(p.Tags, newTags)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", "SAML provider not found", http.StatusNotFound)
 		return
@@ -212,7 +212,7 @@ func handleIAMUntagSAMLProvider(w http.ResponseWriter, r *http.Request) {
 	arn := r.FormValue("SAMLProviderArn")
 	remove := iamParseTagKeys(r)
 	if !iamSAMLProviders.Update(arn, func(p *IAMSAMLProvider) {
-		p.Tags = iamRemoveTags(p.Tags, remove)
+		p.Tags = awsRemoveTags(p.Tags, remove)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", "SAML provider not found", http.StatusNotFound)
 		return
@@ -396,7 +396,7 @@ func handleIAMTagServerCertificate(w http.ResponseWriter, r *http.Request) {
 	name := r.FormValue("ServerCertificateName")
 	newTags := iamParseTags(r)
 	if !iamServerCertsIn(acct).Update(name, func(c *IAMServerCertificate) {
-		c.Tags = iamMergeTags(c.Tags, newTags)
+		c.Tags = awsMergeTags(c.Tags, newTags)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("The Server Certificate with name %s cannot be found.", name), http.StatusNotFound)
 		return
@@ -409,7 +409,7 @@ func handleIAMUntagServerCertificate(w http.ResponseWriter, r *http.Request) {
 	name := r.FormValue("ServerCertificateName")
 	remove := iamParseTagKeys(r)
 	if !iamServerCertsIn(acct).Update(name, func(c *IAMServerCertificate) {
-		c.Tags = iamRemoveTags(c.Tags, remove)
+		c.Tags = awsRemoveTags(c.Tags, remove)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("The Server Certificate with name %s cannot be found.", name), http.StatusNotFound)
 		return
@@ -492,16 +492,6 @@ func iamParseTagKeys(r *http.Request) map[string]bool {
 		remove[k] = true
 	}
 	return remove
-}
-
-func iamRemoveTags(tags []IAMTag, remove map[string]bool) []IAMTag {
-	kept := tags[:0]
-	for _, t := range tags {
-		if !remove[t.Key] {
-			kept = append(kept, t)
-		}
-	}
-	return kept
 }
 
 // iamMapToTags converts a map-backed tag set (OIDC providers store tags as a

@@ -17,7 +17,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -311,23 +310,7 @@ func handleACMTagResource(w http.ResponseWriter, r *http.Request) {
 		acmWriteError(w, "ResourceNotFoundException", "Could not find resource "+req.ResourceArn)
 		return
 	}
-	tagMap := map[string]string{}
-	for _, t := range current {
-		tagMap[t.Key] = t.Value
-	}
-	for _, t := range req.Tags {
-		tagMap[t.Key] = t.Value
-	}
-	keys := make([]string, 0, len(tagMap))
-	for k := range tagMap {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	merged := make([]acmTag, 0, len(tagMap))
-	for _, k := range keys {
-		merged = append(merged, acmTag{Key: k, Value: tagMap[k]})
-	}
-	acmSetResourceTags(req.ResourceArn, merged)
+	acmSetResourceTags(req.ResourceArn, awsMergeTags(current, req.Tags))
 	acmWriteJSON(w, http.StatusOK, struct{}{})
 }
 
@@ -342,17 +325,7 @@ func handleACMUntagResource(w http.ResponseWriter, r *http.Request) {
 		acmWriteError(w, "ResourceNotFoundException", "Could not find resource "+req.ResourceArn)
 		return
 	}
-	drop := map[string]bool{}
-	for _, k := range req.TagKeys {
-		drop[k] = true
-	}
-	kept := make([]acmTag, 0, len(current))
-	for _, t := range current {
-		if !drop[t.Key] {
-			kept = append(kept, t)
-		}
-	}
-	acmSetResourceTags(req.ResourceArn, kept)
+	acmSetResourceTags(req.ResourceArn, awsRemoveTags(current, awsTagKeySet(req.TagKeys)))
 	acmWriteJSON(w, http.StatusOK, struct{}{})
 }
 
@@ -1079,25 +1052,17 @@ func handleACMAddTags(w http.ResponseWriter, r *http.Request) {
 		acmWriteError(w, "ResourceNotFoundException", "Could not find certificate "+req.CertificateArn)
 		return
 	}
-	tagMap := map[string]string{}
-	for _, t := range stored.Tags {
-		tagMap[t.Key] = t.Value
-	}
-	for _, t := range req.Tags {
-		tagMap[t.Key] = t.Value
-	}
-	merged := make([]acmTag, 0, len(tagMap))
-	for k, v := range tagMap {
-		merged = append(merged, acmTag{Key: k, Value: v})
-	}
-	stored.Tags = merged
+	stored.Tags = awsMergeTags(stored.Tags, req.Tags)
 	acmCertificates.Put(id, stored)
 	acmWriteJSON(w, http.StatusOK, struct{}{})
 }
 
 type acmRemoveTagsReq struct {
-	CertificateArn string   `json:"CertificateArn"`
-	Tags           []acmTag `json:"Tags"`
+	CertificateArn string `json:"CertificateArn"`
+	Tags           []struct {
+		Key   string  `json:"Key"`
+		Value *string `json:"Value"`
+	} `json:"Tags"`
 }
 
 func handleACMRemoveTags(w http.ResponseWriter, r *http.Request) {
@@ -1113,16 +1078,16 @@ func handleACMRemoveTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	drop := map[string]bool{}
-	for _, t := range req.Tags {
-		drop[t.Key] = true
-	}
-	kept := stored.Tags[:0]
 	for _, t := range stored.Tags {
-		if !drop[t.Key] {
-			kept = append(kept, t)
+		for _, remove := range req.Tags {
+			// A value names the one tag the caller means; a tag under the key
+			// with any other value stays.
+			if remove.Key == t.Key && (remove.Value == nil || *remove.Value == t.Value) {
+				drop[t.Key] = true
+			}
 		}
 	}
-	stored.Tags = kept
+	stored.Tags = awsRemoveTags(stored.Tags, drop)
 	acmCertificates.Put(id, stored)
 	acmWriteJSON(w, http.StatusOK, struct{}{})
 }

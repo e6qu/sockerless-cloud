@@ -13,31 +13,31 @@ func handleCreateTags(w http.ResponseWriter, r *http.Request) {
 	tags := parseIndexedTags(r, "Tag")
 	for _, id := range resources {
 		if strings.HasPrefix(id, "i-") {
-			ec2Instances.Update(id, func(inst *EC2Instance) { inst.Tags = mergeEC2Tags(inst.Tags, tags) })
+			ec2Instances.Update(id, func(inst *EC2Instance) { inst.Tags = awsMergeTags(inst.Tags, tags) })
 		}
 		if strings.HasPrefix(id, "eni-") {
-			ec2NetworkInterfaces.Update(id, func(eni *EC2NetworkInterface) { eni.Tags = mergeEC2Tags(eni.Tags, tags) })
+			ec2NetworkInterfaces.Update(id, func(eni *EC2NetworkInterface) { eni.Tags = awsMergeTags(eni.Tags, tags) })
 		}
 		if strings.HasPrefix(id, "vol-") {
-			ec2Volumes.Update(id, func(vol *EC2Volume) { vol.Tags = mergeEC2Tags(vol.Tags, tags) })
+			ec2Volumes.Update(id, func(vol *EC2Volume) { vol.Tags = awsMergeTags(vol.Tags, tags) })
 		}
 		if strings.HasPrefix(id, "snap-") {
-			ec2Snapshots.Update(id, func(snap *EC2Snapshot) { snap.Tags = mergeEC2Tags(snap.Tags, tags) })
+			ec2Snapshots.Update(id, func(snap *EC2Snapshot) { snap.Tags = awsMergeTags(snap.Tags, tags) })
 		}
 		if strings.HasPrefix(id, "acl-") {
-			ec2NetworkAcls.Update(id, func(acl *EC2NetworkAcl) { acl.Tags = mergeEC2Tags(acl.Tags, tags) })
+			ec2NetworkAcls.Update(id, func(acl *EC2NetworkAcl) { acl.Tags = awsMergeTags(acl.Tags, tags) })
 		}
 		if strings.HasPrefix(id, "pcx-") {
-			ec2VpcPeerings.Update(id, func(pcx *EC2VpcPeeringConnection) { pcx.Tags = mergeEC2Tags(pcx.Tags, tags) })
+			ec2VpcPeerings.Update(id, func(pcx *EC2VpcPeeringConnection) { pcx.Tags = awsMergeTags(pcx.Tags, tags) })
 		}
 		if strings.HasPrefix(id, "pl-") {
-			ec2ManagedPrefixLists.Update(id, func(pl *EC2ManagedPrefixList) { pl.Tags = mergeEC2Tags(pl.Tags, tags) })
+			ec2ManagedPrefixLists.Update(id, func(pl *EC2ManagedPrefixList) { pl.Tags = awsMergeTags(pl.Tags, tags) })
 		}
 		if strings.HasPrefix(id, "fl-") {
-			ec2FlowLogs.Update(id, func(fl *EC2FlowLog) { fl.Tags = mergeEC2Tags(fl.Tags, tags) })
+			ec2FlowLogs.Update(id, func(fl *EC2FlowLog) { fl.Tags = awsMergeTags(fl.Tags, tags) })
 		}
 		if strings.HasPrefix(id, "eigw-") {
-			ec2EgressOnlyGateways.Update(id, func(eigw *EC2EgressOnlyInternetGateway) { eigw.Tags = mergeEC2Tags(eigw.Tags, tags) })
+			ec2EgressOnlyGateways.Update(id, func(eigw *EC2EgressOnlyInternetGateway) { eigw.Tags = awsMergeTags(eigw.Tags, tags) })
 		}
 	}
 	w.Header().Set("Content-Type", "text/xml")
@@ -170,19 +170,4 @@ func parseIndexedTags(r *http.Request, prefix string) []EC2Tag {
 		tags = append(tags, EC2Tag{Key: key, Value: r.FormValue(fmt.Sprintf("%s.%d.Value", prefix, i))})
 	}
 	return tags
-}
-
-func mergeEC2Tags(existing, updates []EC2Tag) []EC2Tag {
-	byKey := map[string]string{}
-	for _, t := range existing {
-		byKey[t.Key] = t.Value
-	}
-	for _, t := range updates {
-		byKey[t.Key] = t.Value
-	}
-	var out []EC2Tag
-	for key, value := range byKey {
-		out = append(out, EC2Tag{Key: key, Value: value})
-	}
-	return out
 }

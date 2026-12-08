@@ -240,7 +240,7 @@ func handleIAMTagRole(w http.ResponseWriter, r *http.Request) {
 	name := r.FormValue("RoleName")
 	newTags := iamParseTags(r)
 	if !iamRolesIn(acct).Update(name, func(role *IAMRole) {
-		role.Tags = iamMergeTags(role.Tags, newTags)
+		role.Tags = awsMergeTags(role.Tags, newTags)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Role %s not found", name), http.StatusNotFound)
 		return
@@ -260,37 +260,12 @@ func handleIAMUntagRole(w http.ResponseWriter, r *http.Request) {
 		remove[k] = true
 	}
 	if !iamRolesIn(acct).Update(name, func(role *IAMRole) {
-		kept := role.Tags[:0]
-		for _, t := range role.Tags {
-			if !remove[t.Key] {
-				kept = append(kept, t)
-			}
-		}
-		role.Tags = kept
+		role.Tags = awsRemoveTags(role.Tags, remove)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Role %s not found", name), http.StatusNotFound)
 		return
 	}
 	iamEmptyResultXML(w, "UntagRole")
-}
-
-// iamMergeTags applies TagRole's upsert: overwrite existing keys in place and append new ones.
-func iamMergeTags(existing, incoming []IAMTag) []IAMTag {
-	out := append([]IAMTag(nil), existing...)
-	for _, nt := range incoming {
-		found := false
-		for i := range out {
-			if out[i].Key == nt.Key {
-				out[i].Value = nt.Value
-				found = true
-				break
-			}
-		}
-		if !found {
-			out = append(out, nt)
-		}
-	}
-	return out
 }
 
 // Some deserializers (UpdateRole) require the empty <{op}Result/> node; the others skip it.
