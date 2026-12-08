@@ -29,6 +29,7 @@ func amplifyResetStores(t *testing.T) {
 	s3Buckets_ = sim.MakeStore[S3Bucket](nil, "s3_buckets")
 	s3Objects = sim.MakeStore[S3Object](nil, "s3_objects")
 	s3ObjectVersions = sim.MakeStore[s3ObjectVersion](nil, "s3_object_versions")
+	s3ObjectAnnotations = sim.MakeStore[s3Annotation](nil, "s3_object_annotations")
 	s3ObjectTags = sim.MakeStore[map[string]string](nil, "s3_object_tags")
 	s3BucketConfigs = sim.MakeStore[S3BucketConfig](nil, "s3_bucket_configs")
 	dir := t.TempDir()

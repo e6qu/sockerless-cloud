@@ -15,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/e6qu/sockerless-cloud/sim"
 )
 
 // iamServiceReferenceOperations is one vendored Service Reference document's
@@ -285,6 +287,10 @@ func TestOperationsAreAuthorizedAsTheirActions(t *testing.T) {
 }
 
 func TestS3OperationsAreAuthorizedAsTheirActions(t *testing.T) {
+	objects, annotations := s3Objects, s3ObjectAnnotations
+	t.Cleanup(func() { s3Objects, s3ObjectAnnotations = objects, annotations })
+	s3Objects = sim.MakeStore[S3Object](nil, "s3_objects")
+	s3ObjectAnnotations = sim.MakeStore[s3Annotation](nil, "s3_object_annotations")
 	object := "arn:aws:s3:::dest/key"
 	copyRequest := httptest.NewRequest(http.MethodPut, "/dest/key", nil)
 	copyRequest.Header.Set("x-amz-copy-source", "/src/some%20key?versionId=v1")
@@ -292,6 +298,17 @@ func TestS3OperationsAreAuthorizedAsTheirActions(t *testing.T) {
 	if got, want := targetStrings(s3AuthorizationTargets(copyRequest, "CopyObject", []string{object})),
 		[]string{"s3:GetObjectVersion arn:aws:s3:::src/some key", "s3:PutObject " + object, "s3:PutObjectTagging " + object}; !reflect.DeepEqual(got, want) {
 		t.Errorf("CopyObject targets = %v, want %v", got, want)
+	}
+	source := s3ObjectKey("src", "some key")
+	s3ObjectAnnotations.Put(s3AnnotationKey(source, "v1", "label"), s3Annotation{Owner: source, VersionID: "v1", Name: "label"})
+	if got, want := targetStrings(s3AuthorizationTargets(copyRequest, "CopyObject", []string{object})),
+		[]string{"s3:GetObjectAnnotation arn:aws:s3:::src/some key", "s3:GetObjectVersion arn:aws:s3:::src/some key",
+			"s3:PutObject " + object, "s3:PutObjectAnnotation " + object, "s3:PutObjectTagging " + object}; !reflect.DeepEqual(got, want) {
+		t.Errorf("CopyObject of an annotated version targets = %v, want %v", got, want)
+	}
+	copyRequest.Header.Set("x-amz-object-annotation-directive", "EXCLUDE")
+	if got := targetStrings(s3AuthorizationTargets(copyRequest, "CopyObject", []string{object})); len(got) != 3 {
+		t.Errorf("CopyObject excluding annotations targets = %v", got)
 	}
 
 	list := httptest.NewRequest(http.MethodGet, "/dest?list-type=2", nil)

@@ -248,6 +248,12 @@ func handleS3InitiateMultipart(w http.ResponseWriter, r *http.Request) {
 		refusal.write(w, r, key)
 		return
 	}
+	checksumAlgorithm := strings.ToUpper(r.Header.Get("x-amz-checksum-algorithm"))
+	checksumType := strings.ToUpper(r.Header.Get("x-amz-checksum-type"))
+	if problem := s3MultipartChecksumProblem(checksumAlgorithm, checksumType); problem != "" {
+		S3ErrorXML(w, "InvalidRequest", problem, key, sim.RequestID(r.Context()), http.StatusBadRequest)
+		return
+	}
 	uploadID := sim.NewUUID()
 	contentType := r.Header.Get("Content-Type")
 	s3MultipartUploads.Put(uploadID, S3MultipartUpload{
@@ -264,8 +270,8 @@ func handleS3InitiateMultipart(w http.ResponseWriter, r *http.Request) {
 		System:       s3RequestSystemMetadata(r.Header),
 		Tags:         tags,
 
-		ChecksumAlgorithm: strings.ToUpper(r.Header.Get("x-amz-checksum-algorithm")),
-		ChecksumType:      strings.ToUpper(r.Header.Get("x-amz-checksum-type")),
+		ChecksumAlgorithm: checksumAlgorithm,
+		ChecksumType:      checksumType,
 	})
 	result := struct {
 		XMLName  xml.Name `xml:"InitiateMultipartUploadResult"`
@@ -407,6 +413,12 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 			bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
 		return
 	}
+	statedAlgorithm, statedChecksum, _, _ := s3RequestedChecksum(r.Header)
+	if statedChecksum != "" && mp.ChecksumAlgorithm == "" && !s3UnnamedCompleteChecksums[statedAlgorithm] {
+		S3ErrorXML(w, "InvalidRequest", "The upload was created without the "+statedAlgorithm+" checksum algorithm.",
+			key, sim.RequestID(r.Context()), http.StatusBadRequest)
+		return
+	}
 
 	refs := make([]string, 0, len(req.Parts))
 	// partMD5s accumulates the raw 16-byte MD5 digests of each part
@@ -464,6 +476,15 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 	checksum, err := s3MultipartChecksum(mp, req.Parts, assembled)
 	if err != nil {
 		S3ErrorXML(w, "InternalError", err.Error(), bucket, sim.RequestID(r.Context()), http.StatusInternalServerError)
+		return
+	}
+	if checksum.Type == "FULL_OBJECT" && statedAlgorithm == checksum.Algorithm && statedChecksum != "" && statedChecksum != checksum.Value {
+		if err := s3Bodies.Remove(assembled); err != nil {
+			S3ErrorXML(w, "InternalError", err.Error(), bucket, sim.RequestID(r.Context()), http.StatusInternalServerError)
+			return
+		}
+		S3ErrorXML(w, "BadDigest", "The checksum you specified did not match the calculated checksum.",
+			key, sim.RequestID(r.Context()), http.StatusBadRequest)
 		return
 	}
 	assembledObject.Checksum = checksum

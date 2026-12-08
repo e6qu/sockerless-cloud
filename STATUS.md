@@ -263,7 +263,10 @@ Shared mechanisms, one package each:
   through PutObject as its role, AWS Private CA writes CRLs and audit
   reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes
   data protection findings through it as `delivery.logs.amazonaws.com`;
-  An object keeps its system metadata, CopyObject follows its metadata and
+  Amazon S3 checksums uploads, parts, annotations and copies with all ten
+  algorithms of the integrity page, MD5, SHA-512 and the xxHash family
+  among them, under the page's multipart rules. An object keeps its system
+  metadata, CopyObject follows its metadata and
   tagging directives and copy-source conditions, checksums the copy and
   carries the source version's annotations unless told to exclude them,
   object annotations hang off one object version under the naming, size,

@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 serves all ten checksum algorithms
+
+Amazon S3 had checksummed with five of the ten algorithms
+s3-checking-object-integrity-upload lists, so an upload that named MD5,
+SHA-512 or an xxHash variant was checksummed as though it named none. The
+simulator now serves all ten, the xxHash family through the canonical
+big-endian digests of xxHash's own implementations. CreateMultipartUpload
+refuses a full object checksum of an algorithm that does not linearize and
+a composite CRC-64/NVME one, CompleteMultipartUpload refuses a stated
+checksum of an algorithm the upload never named unless the page lets that
+pass, and a full object checksum a completion states must match the
+assembled object. The unit tests that build stores by hand did not build
+the annotation store the copy and store paths now read: a test that wires
+globals by hand has to wire every one the code under test reaches.
+
 ## Amazon S3 annotations hang off an object version
 
 Amazon S3 object annotations had been kept per key, so a new version, a
