@@ -1532,7 +1532,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon SNS delivery status
             cloud: aws
-            tf_packages: "./sns-delivery-status ./iam-root-user ./iam-multi-account ./cloudtrail-member-account ./cloudtrail-organization-trail"
+            tf_packages: "./sns-delivery-status ./iam-root-user ./iam-multi-account ./cloudtrail-member-account ./cloudtrail-organization-trail ./iam-organizations-service-linked-role"
             timeout_minutes: 12
           - suite: aws AWS Lambda concurrency
             cloud: aws

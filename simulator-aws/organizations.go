@@ -165,6 +165,7 @@ func registerOrganizations(r *AWSRouter, srv *sim.Server) {
 	orgServiceAccess = sim.MakeStore[OrgServiceAccess](srv.DB(), "org_service_access")
 	orgResourcePolicies = sim.MakeStore[OrgResourcePolicy](srv.DB(), "org_resource_policies")
 	orgTags = sim.MakeStore[OrgTags](srv.DB(), "org_tags")
+	iamSLRUsage["organizations.amazonaws.com"] = orgServiceLinkedRoleUsage
 
 	orgEnsureDefault()
 	orgAttachFullAWSAccessToUncovered()

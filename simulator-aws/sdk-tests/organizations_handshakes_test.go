@@ -8,6 +8,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	orgtypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
 	"github.com/stretchr/testify/assert"
@@ -297,6 +298,18 @@ func migrateToAllFeatures(t *testing.T) {
 	assert.Equal(t, orgtypes.OrganizationFeatureSetAll, org.Organization.FeatureSet)
 	_, err = mgmt.EnableAllFeatures(ctx, &organizations.EnableAllFeaturesInput{})
 	assertHandshakeConstraint(t, err, orgtypes.HandshakeConstraintViolationExceptionReasonOrganizationAlreadyHasAllFeatures)
+
+	deletion, err := createdIAM.DeleteServiceLinkedRole(ctx, &iam.DeleteServiceLinkedRoleInput{RoleName: orgRole})
+	require.NoError(t, err)
+	deletionStatus, err := createdIAM.GetServiceLinkedRoleDeletionStatus(ctx, &iam.GetServiceLinkedRoleDeletionStatusInput{DeletionTaskId: deletion.DeletionTaskId})
+	require.NoError(t, err)
+	assert.Equal(t, iamtypes.DeletionTaskStatusTypeFailed, deletionStatus.Status, "all features keep the role in use")
+	require.NotNil(t, deletionStatus.Reason)
+	assert.NotEmpty(t, aws.ToString(deletionStatus.Reason.Reason))
+	require.Len(t, deletionStatus.Reason.RoleUsageList, 1)
+	assert.Equal(t, []string{aws.ToString(org.Organization.Arn)}, deletionStatus.Reason.RoleUsageList[0].Resources)
+	_, err = createdIAM.GetRole(ctx, &iam.GetRoleInput{RoleName: orgRole})
+	require.NoError(t, err, "a failed deletion task leaves the role")
 	// The default organization the other tests read enables SCPs.
 	_, err = mgmt.EnablePolicyType(ctx, enableSCPs)
 	require.NoError(t, err)

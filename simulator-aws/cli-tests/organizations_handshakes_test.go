@@ -101,6 +101,13 @@ func cliMigrateToAllFeatures(t *testing.T) {
 
 	assert.Equal(t, "ACCEPTED", text("organizations", "accept-handshake", "--handshake-id", parent, "--query", "Handshake.State"))
 	assert.Equal(t, "ALL", text("organizations", "describe-organization", "--query", "Organization.FeatureSet"))
+	task := strings.TrimSpace(runCLI(t, created.asSession(awsCLI("iam", "delete-service-linked-role",
+		"--role-name", "AWSServiceRoleForOrganizations", "--query", "DeletionTaskId", "--output", "text"))))
+	assert.Equal(t, "FAILED\t"+text("organizations", "describe-organization", "--query", "Organization.Arn"),
+		strings.TrimSpace(runCLI(t, created.asSession(awsCLI("iam", "get-service-linked-role-deletion-status", "--deletion-task-id", task,
+			"--query", "[Status, Reason.RoleUsageList[0].Resources[0]]", "--output", "text")))),
+		"all features keep the role in use")
+	runCLI(t, created.asSession(awsCLI("iam", "get-role", "--role-name", "AWSServiceRoleForOrganizations")))
 	// The default organization the other tests read enables SCPs.
 	runCLI(t, awsCLI("organizations", "enable-policy-type", "--root-id", root, "--policy-type", "SERVICE_CONTROL_POLICY"))
 }

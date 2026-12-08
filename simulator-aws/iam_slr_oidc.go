@@ -13,9 +13,8 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim"
 )
 
-// Unlike AWS, CreateServiceLinkedRole accepts any service principal, and
-// GetServiceLinkedRoleDeletionStatus reports SUCCEEDED at once rather than
-// passing through IN_PROGRESS.
+// Unlike AWS, CreateServiceLinkedRole accepts any service principal, and a
+// deletion task ends at once rather than passing through IN_PROGRESS.
 
 type IAMServiceLinkedRole struct {
 	RoleName                 string
@@ -37,16 +36,33 @@ type IAMOIDCProvider struct {
 	Tags           map[string]string
 }
 
+// IAMSLRDeletionTask is a DeleteServiceLinkedRole task: FAILED, with the
+// linked service's usage of the role, when the service still uses it.
+type IAMSLRDeletionTask struct {
+	Status string
+	Reason string
+	Usage  []IAMRoleUsage
+}
+
+type IAMRoleUsage struct {
+	Region    string
+	Resources []string
+}
+
 var (
 	iamSLRs          sim.Store[IAMServiceLinkedRole]
 	iamOIDCProviders sim.Store[IAMOIDCProvider]
-	iamSLRDeletions  sim.Store[string]
+	iamSLRDeletions  sim.Store[IAMSLRDeletionTask]
 )
+
+// iamSLRUsage holds, per linked service, what still uses that service's role
+// in an account; DeleteServiceLinkedRole fails while it reports any usage.
+var iamSLRUsage = map[string]func(account string) (reason string, usage []IAMRoleUsage){}
 
 func registerIAMSLRandOIDC(r *AWSQueryRouter, srv *sim.Server) {
 	iamSLRs = sim.MakeStore[IAMServiceLinkedRole](srv.DB(), "iam_slrs")
 	iamOIDCProviders = sim.MakeStore[IAMOIDCProvider](srv.DB(), "iam_oidc_providers")
-	iamSLRDeletions = sim.MakeStore[string](srv.DB(), "iam_service_linked_role_deletions")
+	iamSLRDeletions = sim.MakeStore[IAMSLRDeletionTask](srv.DB(), "iam_service_linked_role_deletion_tasks")
 
 	r.Register("CreateServiceLinkedRole", handleIAMCreateServiceLinkedRole)
 	r.Register("DeleteServiceLinkedRole", handleIAMDeleteServiceLinkedRole)
@@ -193,14 +209,23 @@ func handleIAMCreateServiceLinkedRole(w http.ResponseWriter, r *http.Request) {
 func handleIAMDeleteServiceLinkedRole(w http.ResponseWriter, r *http.Request) {
 	acct := iamRequestAccount(r)
 	name := r.FormValue("RoleName")
-	if _, ok := iamSLRsIn(acct).Get(name); !ok {
+	role, ok := iamSLRsIn(acct).Get(name)
+	if !ok {
 		iamErrorXML(w, "NoSuchEntity", "Service-linked role "+name+" not found.", http.StatusNotFound)
 		return
 	}
-	iamSLRsIn(acct).Delete(name)
-	iamRolesIn(acct).Delete(name) // remove the shadow record
+	task := IAMSLRDeletionTask{Status: "SUCCEEDED"}
+	if inUse := iamSLRUsage[role.ServicePrincipal]; inUse != nil {
+		if reason, usage := inUse(acct); reason != "" {
+			task = IAMSLRDeletionTask{Status: "FAILED", Reason: reason, Usage: usage}
+		}
+	}
+	if task.Status == "SUCCEEDED" {
+		iamSLRsIn(acct).Delete(name)
+		iamRolesIn(acct).Delete(name) // remove the shadow record
+	}
 	taskID := iamRandomID("task_", 16)
-	iamSLRDeletions.Put(taskID, "SUCCEEDED")
+	iamSLRDeletions.Put(taskID, task)
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DeleteServiceLinkedRoleResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/">
   <DeleteServiceLinkedRoleResult><DeletionTaskId>%s</DeletionTaskId></DeleteServiceLinkedRoleResult>
@@ -210,16 +235,28 @@ func handleIAMDeleteServiceLinkedRole(w http.ResponseWriter, r *http.Request) {
 
 func handleIAMGetSLRDeletionStatus(w http.ResponseWriter, r *http.Request) {
 	taskID := r.FormValue("DeletionTaskId")
-	status, ok := iamSLRDeletions.Get(taskID)
+	task, ok := iamSLRDeletions.Get(taskID)
 	if !ok {
 		iamErrorXML(w, "NoSuchEntity", "Deletion task "+taskID+" was not found.", http.StatusNotFound)
 		return
 	}
+	var reason strings.Builder
+	if task.Status == "FAILED" {
+		fmt.Fprintf(&reason, "<Reason><Reason>%s</Reason><RoleUsageList>", html.EscapeString(task.Reason))
+		for _, usage := range task.Usage {
+			fmt.Fprintf(&reason, "<member><Region>%s</Region><Resources>", html.EscapeString(usage.Region))
+			for _, resource := range usage.Resources {
+				fmt.Fprintf(&reason, "<member>%s</member>", html.EscapeString(resource))
+			}
+			reason.WriteString("</Resources></member>")
+		}
+		reason.WriteString("</RoleUsageList></Reason>")
+	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<GetServiceLinkedRoleDeletionStatusResponse xmlns="https://iam.amazonaws.com/doc/2010-05-08/">
-  <GetServiceLinkedRoleDeletionStatusResult><Status>%s</Status></GetServiceLinkedRoleDeletionStatusResult>
+  <GetServiceLinkedRoleDeletionStatusResult><Status>%s</Status>%s</GetServiceLinkedRoleDeletionStatusResult>
   <ResponseMetadata><RequestId>%s</RequestId></ResponseMetadata>
-</GetServiceLinkedRoleDeletionStatusResponse>`, status, sim.NewUUID())
+</GetServiceLinkedRoleDeletionStatusResponse>`, task.Status, reason.String(), sim.NewUUID())
 }
 
 func iamOIDCArn(acct string, providerURL string) string {

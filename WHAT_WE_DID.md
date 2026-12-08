@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## IAM keeps a service-linked role its linked service still uses
+
+DeleteServiceLinkedRole deleted any service-linked role at once. The IAM
+model has the deletion task fail while the linked service still uses the
+role, and GetServiceLinkedRoleDeletionStatus return the reason with the
+resources that use it. Each linked service registers in `iamSLRUsage` what
+uses its role in an account; a deletion task the service reports usage for
+ends `FAILED` with that reason and `RoleUsageList`, and leaves the role.
+Organizations reports `AWSServiceRoleForOrganizations` in use in every
+account of an organization with all features, which organizations-invites
+lets an account delete the role only without.
+
 ## AWS CloudTrail logs the StopLogging call that stops a trail
 
 StopLogging turned the trail off inside its handler, before the recorder,

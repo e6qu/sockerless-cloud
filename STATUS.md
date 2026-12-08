@@ -224,8 +224,10 @@ Shared mechanisms, one package each:
   accounts pass through `PENDING_CLOSURE` with a `CloseAccountResult`
   CloudTrail service event, and invitations and the migration to all features run through handshakes
   their parties answer.
-  Member accounts hold `AWSServiceRoleForOrganizations`, and the migration
-  to all features asks a created account that deleted it to recreate it.
+  Member accounts hold `AWSServiceRoleForOrganizations`, which IAM keeps in
+  use while the organization has all features, so a deletion task for it
+  fails, and the migration to all features asks a created account that
+  deleted it to recreate it.
   AWS CloudTrail keeps an event history and trails per account, a member
   account's trail delivers its events to a bucket another account owns, an
   organization trail delivers every account's events and digests under the

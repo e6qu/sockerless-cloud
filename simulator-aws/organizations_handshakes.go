@@ -406,6 +406,18 @@ func orgEnsureServiceLinkedRole(account string) {
 	iamEnsureServiceLinkedRole(account, "organizations.amazonaws.com", "")
 }
 
+// orgServiceLinkedRoleUsage holds AWSServiceRoleForOrganizations in use in a
+// member of an organization with all features: organizations-invites.md.gz
+// lets the account delete it only under consolidated billing alone.
+func orgServiceLinkedRoleUsage(account string) (string, []IAMRoleUsage) {
+	org, ok := orgOrg.Get(orgSingletonKey)
+	if !ok || org.FeatureSet != "ALL" || !iamOrganizationMember(account) {
+		return "", nil
+	}
+	return "The organization " + org.Id + " has all features enabled and uses this role.",
+		[]IAMRoleUsage{{Region: awsRegion(), Resources: []string{org.Arn}}}
+}
+
 func handleOrgAcceptHandshake(w http.ResponseWriter, r *http.Request) {
 	orgHandshakeRespond(w, r, "ACCEPTED", orgHandshakeReceivedBy, orgAccepting)
 }
