@@ -45,16 +45,23 @@ func (f *awsFileResponse) Write(p []byte) (int, error) {
 // awsGetObjectTo reads an object through GetObject as actor into w and
 // returns its size; a refusal returns Amazon S3's error code and message.
 func awsGetObjectTo(ctx context.Context, actor awsActor, bucket, key string, w io.Writer) (int64, error) {
+	size, _, err := awsGetObjectHeaderTo(ctx, actor, bucket, key, w)
+	return size, err
+}
+
+// awsGetObjectHeaderTo is awsGetObjectTo that also returns the response's
+// headers, Content-Type among them.
+func awsGetObjectHeaderTo(ctx context.Context, actor awsActor, bucket, key string, w io.Writer) (int64, http.Header, error) {
 	response := &awsFileResponse{w: w, header: http.Header{}}
 	if err := awsCallStream(ctx, actor, "s3", http.MethodGet,
 		"/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), nil, nil, response); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if response.status >= http.StatusMultipleChoices {
 		code, message := awsXMLError(response.refusal.Bytes())
-		return 0, fmt.Errorf("%s: %s", code, message)
+		return 0, nil, fmt.Errorf("%s: %s", code, message)
 	}
-	return response.size, response.err
+	return response.size, response.header, response.err
 }
 
 // awsListObjectKeys lists the keys under prefix through ListObjectsV2 as

@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Amplify reads Amazon S3 deployment sources as its service principal
+
+StartDeployment with an `s3://` source had copied the objects straight from
+the store, past the bucket policy and the key policy. deploy-with-sdks has the bucket owner grant
+`amplify.amazonaws.com` s3:ListBucket and s3:GetObject under an
+`aws:SourceArn` condition on the percent-encoded branch ARN, so Amplify now
+lists a BUCKET_PREFIX source through ListObjectsV2 and reads each object
+through GetObject as that service principal, presenting the encoded ARN; a
+branch the policy does not name fails StartDeployment with Amazon S3's
+AccessDenied. The vendoring script accepts a page whose title follows a
+banner pointing at a newer guide, as the Amplify Hosting guide's pages do.
+
 ## Aurora's restore from Amazon S3 reads the backup as the ingestion role
 
 RestoreDBClusterFromS3 had checked the ingestion role's identity policy and

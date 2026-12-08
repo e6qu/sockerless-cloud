@@ -268,7 +268,9 @@ Shared mechanisms, one package each:
   storage; VM Import/Export reads each disk image through GetObject as its
   service role, which it assumes with the external ID `vmimport`; Aurora's
   restore from Amazon S3 lists the backup prefix through ListObjectsV2 and
-  reads each file through GetObject as the ingestion role; AWS Glue
+  reads each file through GetObject as the ingestion role; AWS Amplify
+  reads an `s3://` deployment source the same way as `amplify.amazonaws.com`,
+  presenting the percent-encoded branch ARN as `aws:SourceArn`; AWS Glue
   reads a job's script through GetObject
   as the job's role when the run starts; Amazon Data Firehose delivers
   through PutObject as its role, AWS Private CA writes CRLs and audit

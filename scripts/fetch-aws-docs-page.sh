@@ -36,8 +36,9 @@ trap 'rm -rf "$work"' EXIT
 
 echo "Fetching https://$HOST/$PAGE_PATH.md"
 curl -sSL --fail --max-time 60 -o "$work/page.md" "https://$HOST/$PAGE_PATH.md"
-if ! grep -m1 -v '^[[:space:]]*$' "$work/page.md" | grep -q '^# '; then
-  echo "error: $PAGE_PATH.md does not start with a Markdown title" >&2
+# Some guides print a banner pointing at a newer guide above the title.
+if ! grep -v '^[[:space:]]*$' "$work/page.md" | head -n 5 | grep -q '^# '; then
+  echo "error: $PAGE_PATH.md has no Markdown title among its first lines" >&2
   exit 1
 fi
 SHA="$(sha256sum "$work/page.md" | cut -d' ' -f1)"

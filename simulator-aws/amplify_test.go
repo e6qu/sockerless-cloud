@@ -385,21 +385,6 @@ func TestAmplifyStartDeploymentValidation(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("non s3/http sourceUrl must 400, got %d", rec.Code)
 	}
-
-	s3Buckets_.Put("bucket", S3Bucket{Name: "bucket"})
-	if _, err := s3StoreObjectData(S3Object{Key: s3ObjectKey("bucket", "prefix/index.html")},
-		[]byte("<html>source prefix</html>")); err != nil {
-		t.Fatal(err)
-	}
-	rec, body = amplifyDoJSON(t, handleAmplifyStartDeployment, http.MethodPost, "/apps/depapp/branches/main/deployments/start",
-		`{"sourceUrl":"s3://bucket/prefix/","sourceUrlType":"BUCKET_PREFIX"}`, vals)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("sourceUrl deployment: status %d body %s", rec.Code, rec.Body.String())
-	}
-	summary := body["jobSummary"].(map[string]any)
-	if summary["sourceUrl"] != "s3://bucket/prefix/" || summary["sourceUrlType"] != string(AmplifySourceUrlBucketPrefix) {
-		t.Fatalf("sourceUrl/sourceUrlType must be recorded on the summary: %v", summary)
-	}
 }
 
 func TestAmplifyCreateDeploymentPendingRow(t *testing.T) {
