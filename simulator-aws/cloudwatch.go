@@ -391,6 +391,10 @@ func registerCloudWatchLogs(r *AWSRouter, srv *sim.Server) {
 		log.Fatalf("cloudwatch logs: %v", err)
 	}
 
+	// logs-cloudtrail-logged-actions leaves PutLogEvents off the actions
+	// CloudTrail logs, which also keeps a trail's own delivery to a log group
+	// from logging itself.
+	cloudTrailDeclareUnlogged("logs.amazonaws.com", "PutLogEvents")
 	r.Register("Logs_20140328.CreateLogGroup", handleCWCreateLogGroup)
 	r.Register("Logs_20140328.DescribeLogGroups", handleCWDescribeLogGroups)
 	r.Register("Logs_20140328.DeleteLogGroup", handleCWDeleteLogGroup)

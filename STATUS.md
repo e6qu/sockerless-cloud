@@ -282,8 +282,11 @@ Shared mechanisms, one package each:
   REPLICA. AWS CloudTrail trails keep every CreateTrail and UpdateTrail
   setting and deliver their log files through PutObject as
   `cloudtrail.amazonaws.com`, under the bucket policy and, with a KMS key,
-  under its key policy, and CreateTrail and UpdateTrail refuse a bucket or a
-  key whose policy would refuse that delivery. UpdateObjectEncryption re-keys the version it addresses to a full
+  under its key policy, publish a notification of each log file to the
+  trail's Amazon SNS topic as `cloudtrail.amazonaws.com` and write each event
+  into the trail's CloudWatch Logs log group as the trail's role, and
+  CreateTrail and UpdateTrail refuse a bucket, key, topic or role that would
+  refuse that delivery. UpdateObjectEncryption re-keys the version it addresses to a full
   SSE-KMS key ARN of the bucket owner's account and leaves a version under
   Object Lock as it is. AWS CodeBuild uploads artifacts SSE-KMS under
   the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.

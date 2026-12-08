@@ -24,6 +24,20 @@ request's condition keys too, not only the source's, so a key policy's
 trails, the Terraform stack's and the console's new buckets carry the bucket
 policy the CloudTrail User Guide gives.
 
+A trail with an Amazon SNS topic publishes, after each log file, the
+notification cloudtrail-sns-notifications shows, as `cloudtrail.amazonaws.com`
+on the trail's behalf, so the topic policy decides; a trail with a CloudWatch
+Logs log group writes each event into the stream
+`<account>_CloudTrail_<region>` as its CloudWatch Logs role. CreateTrail and
+UpdateTrail refuse a topic whose policy would refuse the notification, a log
+group without a role or a role without a log group, a log group that does not
+exist, and a role that does not trust CloudTrail or allow the role policy the
+User Guide gives, and GetTrailStatus reports each channel's latest delivery
+and error. CloudTrail does not log CloudWatch Logs PutLogEvents, which
+logs-cloudtrail-logged-actions leaves off its list, so a trail's own writes
+to its log group do not feed back into the trail; the trail creates its log
+stream only while the stream is missing, because CreateLogStream is logged.
+
 ## Amazon S3 replicates through the bucket's replication configuration
 
 PutBucketReplication had stored a configuration that nothing read, and a

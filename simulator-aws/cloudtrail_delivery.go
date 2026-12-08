@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -50,6 +51,10 @@ func (s cloudTrailTrailSettings) apply(trail *CloudTrailTrail) (code, message st
 			*dst = *src
 		}
 	}
+	if s.SnsTopicName != nil && *s.SnsTopicName != "" && !strings.HasPrefix(*s.SnsTopicName, "arn:") &&
+		!cloudTrailTopicNamePattern.MatchString(*s.SnsTopicName) {
+		return "InvalidSnsTopicNameException", "SNS topic name " + *s.SnsTopicName + " is not valid", http.StatusBadRequest
+	}
 	set(&trail.SnsTopicName, s.SnsTopicName)
 	set(&trail.CloudWatchLogsLogGroupArn, s.CloudWatchLogsLogGroupArn)
 	set(&trail.CloudWatchLogsRoleArn, s.CloudWatchLogsRoleArn)
@@ -59,6 +64,62 @@ func (s cloudTrailTrailSettings) apply(trail *CloudTrailTrail) (code, message st
 	flag(&trail.IsOrganizationTrail, s.IsOrganizationTrail)
 	if s.RecursiveLogging != nil {
 		trail.RecursiveLoggingDisabled = !*s.RecursiveLogging
+	}
+	return "", "", 0
+}
+
+// cloudtrail-sns-notifications: 1 to 256 ASCII letters, digits, underscores
+// or hyphens.
+var cloudTrailTopicNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+
+// cloudTrailTopicARN is the ARN of the topic SnsTopicName names, by name or by
+// ARN.
+func cloudTrailTopicARN(trail CloudTrailTrail) string {
+	if trail.SnsTopicName == "" || strings.HasPrefix(trail.SnsTopicName, "arn:") {
+		return trail.SnsTopicName
+	}
+	return snsTopicARN(trail.SnsTopicName)
+}
+
+// cloudTrailLogStream is the stream cloudtrail-cloudwatch-logs-naming names:
+// <account>_CloudTrail_<region>.
+func cloudTrailLogStream() string {
+	return awsAccountID() + "_CloudTrail_" + awsRegion()
+}
+
+// cloudTrailLogGroupName reads the group's name out of a log group ARN,
+// arn:aws:logs:<region>:<account>:log-group:<name>:*.
+func cloudTrailLogGroupName(groupARN string) (string, bool) {
+	_, rest, ok := strings.Cut(groupARN, ":log-group:")
+	if !ok || !strings.HasPrefix(groupARN, "arn:aws:logs:"+awsRegion()+":"+awsAccountID()+":") {
+		return "", false
+	}
+	name := strings.TrimSuffix(rest, ":*")
+	return name, name != "" && !strings.Contains(name, ":")
+}
+
+// cloudTrailLogsProblem refuses a CloudWatch Logs delivery CloudTrail could
+// not make: a log group without a role or a role without a log group, a log
+// group that does not exist, and a role CloudTrail cannot assume or that does
+// not allow the role policy cloudtrail-cloudwatch-logs-role-policy gives.
+func cloudTrailLogsProblem(trail CloudTrailTrail) (code, message string, status int) {
+	if trail.CloudWatchLogsLogGroupArn == "" && trail.CloudWatchLogsRoleArn == "" {
+		return "", "", 0
+	}
+	if trail.CloudWatchLogsRoleArn == "" {
+		return "InvalidCloudWatchLogsRoleArnException", "You must specify a role ARN for the CloudWatch Logs log group.", http.StatusBadRequest
+	}
+	group, ok := cloudTrailLogGroupName(trail.CloudWatchLogsLogGroupArn)
+	if !ok {
+		return "InvalidCloudWatchLogsLogGroupArnException", "CloudWatch Logs log group ARN " + trail.CloudWatchLogsLogGroupArn + " is not valid.", http.StatusBadRequest
+	}
+	if _, exists := cwLogGroups.Get(group); !exists {
+		return "InvalidCloudWatchLogsLogGroupArnException", "CloudWatch Logs log group " + group + " does not exist.", http.StatusBadRequest
+	}
+	stream := strings.TrimSuffix(trail.CloudWatchLogsLogGroupArn, ":*") + ":log-stream:" + cloudTrailLogStream()
+	if err := iamValidateServiceRole(trail.CloudWatchLogsRoleArn, "cloudtrail.amazonaws.com",
+		map[string]string{"logs:CreateLogStream": stream, "logs:PutLogEvents": stream}); err != nil {
+		return "InvalidCloudWatchLogsRoleArnException", "Access denied. Verify in IAM that the role has adequate permissions: " + err.Error(), http.StatusBadRequest
 	}
 	return "", "", 0
 }
@@ -82,6 +143,15 @@ func cloudTrailDeliveryProblem(trail CloudTrailTrail) (code, message string, sta
 		"arn:aws:s3:::"+trail.S3BucketName+"/"+cloudTrailLogPrefix(trail)+"x", "service:"+src.Service, ctx)
 	if readsACL != "allowed" || writes != "allowed" {
 		return "InsufficientS3BucketPolicyException", "Incorrect S3 bucket policy is detected for bucket: " + trail.S3BucketName, http.StatusForbidden
+	}
+	if topic := cloudTrailTopicARN(trail); topic != "" {
+		_, exists := snsTopics.Get(topic[strings.LastIndex(topic, ":")+1:])
+		if !exists || !iamEvalServiceInitiated(iamResourcePolicyDocsForARN(topic), "sns:Publish", topic, src) {
+			return "InsufficientSnsTopicPolicyException", "SNS Topic does not exist or the topic policy is incorrect!", http.StatusForbidden
+		}
+	}
+	if code, message, status := cloudTrailLogsProblem(trail); code != "" {
+		return code, message, status
 	}
 	if trail.KmsKeyId == "" {
 		return "", "", 0
@@ -133,10 +203,10 @@ func cloudTrailObjectKey(trail CloudTrailTrail, at time.Time) string {
 // trail's behalf with the bucket-owner-full-control ACL, so the bucket
 // policy decides, and SSE-KMS under the trail's key with the trail's ARN in
 // the encryption context, so the key policy decides.
-func cloudTrailDeliverTo(trail CloudTrailTrail, event CloudTrailEvent) error {
+func cloudTrailDeliverTo(trail CloudTrailTrail, event CloudTrailEvent) (string, error) {
 	body, err := cloudTrailLogBody(event)
 	if err != nil {
-		return err
+		return "", err
 	}
 	header := http.Header{}
 	header.Set("Content-Type", "application/json")
@@ -144,7 +214,7 @@ func cloudTrailDeliverTo(trail CloudTrailTrail, event CloudTrailEvent) error {
 	if trail.KmsKeyId != "" {
 		encryptionContext, err := json.Marshal(map[string]string{"aws:cloudtrail:arn": trail.ARN})
 		if err != nil {
-			return err
+			return "", err
 		}
 		header.Set(s3SSEHeader, "aws:kms")
 		header.Set(s3SSEKMSKeyHeader, trail.KmsKeyId)
@@ -155,11 +225,70 @@ func cloudTrailDeliverTo(trail CloudTrailTrail, event CloudTrailEvent) error {
 		awsActor{Service: "cloudtrail.amazonaws.com", Source: trail.ARN}, "s3",
 		http.MethodPut, "/"+trail.S3BucketName+"/"+(&url.URL{Path: key}).EscapedPath(), header, body)
 	if err != nil {
-		return fmt.Errorf("write s3://%s/%s: %w", trail.S3BucketName, key, err)
+		return "", fmt.Errorf("write s3://%s/%s: %w", trail.S3BucketName, key, err)
 	}
 	if status >= http.StatusBadRequest {
 		code, message := awsXMLError(response)
-		return fmt.Errorf("write s3://%s/%s: %s: %s", trail.S3BucketName, key, code, message)
+		return "", fmt.Errorf("write s3://%s/%s: %s: %s", trail.S3BucketName, key, code, message)
+	}
+	return key, nil
+}
+
+// cloudTrailNotify publishes the notification cloudtrail-sns-notifications
+// shows to the trail's topic as cloudtrail.amazonaws.com, so the topic policy
+// decides.
+func cloudTrailNotify(trail CloudTrailTrail, key string) error {
+	message, err := json.Marshal(map[string]any{"s3Bucket": trail.S3BucketName, "s3ObjectKey": []string{key}})
+	if err != nil {
+		return err
+	}
+	status, header, response, err := awsCallQuery(context.Background(),
+		awsActor{Service: "cloudtrail.amazonaws.com", Source: trail.ARN}, "sns", "Publish", "2010-03-31",
+		url.Values{"TopicArn": {cloudTrailTopicARN(trail)}, "Message": {string(message)}})
+	return cloudTrailCallError(status, header, response, err)
+}
+
+// cloudTrailSendToLogs writes the event into the trail's log group as the
+// trail's CloudWatch Logs role, in the stream cloudtrail-cloudwatch-logs-naming
+// names, created on first delivery.
+func cloudTrailSendToLogs(trail CloudTrailTrail, event CloudTrailEvent) error {
+	group, ok := cloudTrailLogGroupName(trail.CloudWatchLogsLogGroupArn)
+	if !ok {
+		return fmt.Errorf("CloudWatch Logs log group ARN %s is not valid", trail.CloudWatchLogsLogGroupArn)
+	}
+	actor := awsActor{Service: "cloudtrail.amazonaws.com", Source: trail.ARN, Role: trail.CloudWatchLogsRoleArn}
+	stream := cloudTrailLogStream()
+	// CreateLogStream is an action CloudTrail logs: creating the stream only
+	// when it is missing keeps the event of its creation from creating it again.
+	if _, exists := cwLogStreams.Get(cwEventsKey(group, stream)); !exists {
+		status, header, response, err := awsCallJSON(context.Background(), actor, "logs", "Logs_20140328.CreateLogStream",
+			"application/x-amz-json-1.1", map[string]any{"logGroupName": group, "logStreamName": stream})
+		if code, _ := awsJSONError(header, response); code != "ResourceAlreadyExistsException" {
+			if err := cloudTrailCallError(status, header, response, err); err != nil {
+				return err
+			}
+		}
+	}
+	at, err := time.Parse(time.RFC3339, event.EventTime)
+	if err != nil {
+		return err
+	}
+	status, header, response, err := awsCallJSON(context.Background(), actor, "logs", "Logs_20140328.PutLogEvents",
+		"application/x-amz-json-1.1", map[string]any{"logGroupName": group, "logStreamName": stream,
+			"logEvents": []map[string]any{{"timestamp": at.UnixMilli(), "message": cloudTrailEventRecordJSON(event)}}})
+	return cloudTrailCallError(status, header, response, err)
+}
+
+func cloudTrailCallError(status int, header http.Header, response []byte, err error) error {
+	if err != nil {
+		return err
+	}
+	if status >= http.StatusBadRequest {
+		code, message := awsJSONError(header, response)
+		if code == "" {
+			code, message = awsXMLError(response)
+		}
+		return fmt.Errorf("%s: %s", code, message)
 	}
 	return nil
 }

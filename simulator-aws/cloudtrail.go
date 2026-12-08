@@ -48,8 +48,12 @@ type CloudTrailTrail struct {
 type CloudTrailDelivery struct {
 	LatestDelivery string
 	// LatestDeliveryError is empty when the attempt succeeded.
-	LatestDeliveryAttempt string `json:",omitempty"`
-	LatestDeliveryError   string `json:",omitempty"`
+	LatestDeliveryAttempt             string `json:",omitempty"`
+	LatestDeliveryError               string `json:",omitempty"`
+	LatestNotification                string `json:",omitempty"`
+	LatestNotificationError           string `json:",omitempty"`
+	LatestCloudWatchLogsDelivery      string `json:",omitempty"`
+	LatestCloudWatchLogsDeliveryError string `json:",omitempty"`
 }
 
 // A channel routes events from a partner or custom Source into event data
@@ -323,6 +327,18 @@ func handleCloudTrailGetTrailStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		if delivery.LatestDeliveryError != "" {
 			resp["LatestDeliveryError"] = delivery.LatestDeliveryError
+		}
+		if delivery.LatestNotification != "" {
+			resp["LatestNotificationTime"] = cloudTrailEpochSeconds(delivery.LatestNotification)
+		}
+		if delivery.LatestNotificationError != "" {
+			resp["LatestNotificationError"] = delivery.LatestNotificationError
+		}
+		if delivery.LatestCloudWatchLogsDelivery != "" {
+			resp["LatestCloudWatchLogsDeliveryTime"] = cloudTrailEpochSeconds(delivery.LatestCloudWatchLogsDelivery)
+		}
+		if delivery.LatestCloudWatchLogsDeliveryError != "" {
+			resp["LatestCloudWatchLogsDeliveryError"] = delivery.LatestCloudWatchLogsDeliveryError
 		}
 	}
 	writeAWSJSON(w, http.StatusOK, resp)
@@ -850,10 +866,7 @@ func cloudTrailSummary(trail CloudTrailTrail) map[string]any {
 	}
 	if trail.SnsTopicName != "" {
 		resp["SnsTopicName"] = trail.SnsTopicName
-		resp["SnsTopicARN"] = trail.SnsTopicName
-		if !strings.HasPrefix(trail.SnsTopicName, "arn:") {
-			resp["SnsTopicARN"] = fmt.Sprintf("arn:aws:sns:%s:%s:%s", awsRegion(), awsAccountID(), trail.SnsTopicName)
-		}
+		resp["SnsTopicARN"] = cloudTrailTopicARN(trail)
 	}
 	return resp
 }
@@ -1112,6 +1125,21 @@ func cloudTrailReadOnly(eventName string) bool {
 // cloudTrailDeclareDataEvents; everything else is a management event.
 var cloudTrailDataEventOps = map[string]map[string]bool{}
 
+// cloudTrailUnloggedOps are the operations a service's guide leaves off the
+// actions CloudTrail logs for it.
+var cloudTrailUnloggedOps = map[string]map[string]bool{}
+
+func cloudTrailDeclareUnlogged(source string, ops ...string) {
+	m := cloudTrailUnloggedOps[source]
+	if m == nil {
+		m = map[string]bool{}
+		cloudTrailUnloggedOps[source] = m
+	}
+	for _, op := range ops {
+		m[op] = true
+	}
+}
+
 // Call it from a service's register function, beside its r.Register calls.
 func cloudTrailDeclareDataEvents(source string, ops ...string) {
 	m := cloudTrailDataEventOps[source]
@@ -1134,7 +1162,7 @@ func cloudTrailShouldRecord(r *http.Request, source, eventName string) bool {
 	if cloudTrailAccessKeyID(r) == "" {
 		return false
 	}
-	return !cloudTrailIsDataEvent(source, eventName)
+	return !cloudTrailIsDataEvent(source, eventName) && !cloudTrailUnloggedOps[source][eventName]
 }
 
 func awsRequestOperationName(r *http.Request) string {
@@ -1229,7 +1257,7 @@ func cloudTrailDeliverEvent(event CloudTrailEvent) {
 		if _, ok := s3Buckets_.Get(trail.S3BucketName); !ok {
 			continue
 		}
-		err := cloudTrailDeliverTo(trail, event)
+		key, err := cloudTrailDeliverTo(trail, event)
 		cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
 			delivery.LatestDeliveryAttempt = event.EventTime
 			delivery.LatestDeliveryError = ""
@@ -1239,6 +1267,28 @@ func cloudTrailDeliverEvent(event CloudTrailEvent) {
 			}
 			delivery.LatestDelivery = event.EventTime
 		})
+		if err == nil && trail.SnsTopicName != "" {
+			notifyErr := cloudTrailNotify(trail, key)
+			cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
+				delivery.LatestNotificationError = ""
+				if notifyErr != nil {
+					delivery.LatestNotificationError = notifyErr.Error()
+					return
+				}
+				delivery.LatestNotification = event.EventTime
+			})
+		}
+		if trail.CloudWatchLogsLogGroupArn != "" {
+			logsErr := cloudTrailSendToLogs(trail, event)
+			cloudTrailDeliveries.Upsert(trail.Name, func(delivery *CloudTrailDelivery) {
+				delivery.LatestCloudWatchLogsDeliveryError = ""
+				if logsErr != nil {
+					delivery.LatestCloudWatchLogsDeliveryError = logsErr.Error()
+					return
+				}
+				delivery.LatestCloudWatchLogsDelivery = event.EventTime
+			})
+		}
 	}
 }
 
