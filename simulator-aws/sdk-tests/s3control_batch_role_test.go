@@ -7,6 +7,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
+	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3control"
@@ -120,4 +122,43 @@ func TestS3Control_BatchJobRunsAsItsRole(t *testing.T) {
 		assert.Equal(t, s3types.ServerSideEncryptionAwsKms, head.ServerSideEncryption)
 		assert.Equal(t, keyArn, aws.ToString(head.SSEKMSKeyId))
 	})
+}
+
+// TestS3Control_BatchJobInvokesLambdaAsItsRole: a LambdaInvoke task calls
+// Lambda's Invoke API as the job's role, so a role without
+// lambda:InvokeFunction fails the task with Lambda's refusal.
+func TestS3Control_BatchJobInvokesLambdaAsItsRole(t *testing.T) {
+	t.Parallel()
+	bucket := uniquename.New("batch-role-lambda")
+	_, err := s3Client().CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+	require.NoError(t, err)
+	lc := lambdaClient()
+	function, err := lc.CreateFunction(ctx, &lambda.CreateFunctionInput{
+		FunctionName:  aws.String(uniquename.New("batch-role-lambda-fn")),
+		Role:          aws.String(serviceRole(t, "lambda.amazonaws.com")),
+		PackageType:   lambdatypes.PackageTypeImage,
+		Code:          &lambdatypes.FunctionCode{ImageUri: aws.String(lambdaHandlerImageName)},
+		Architectures: nativeLambdaArchitectures(),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = lc.DeleteFunction(ctx, &lambda.DeleteFunctionInput{FunctionName: function.FunctionName})
+	})
+	roleArn := createServiceRole(t, uniquename.New("batch-role-no-invoke"), "batchoperations.s3.amazonaws.com",
+		"s3:GetObject", "s3:GetObjectVersion", "s3:PutObject")
+
+	jobID := s3BatchJobOver(t, bucket, roleArn, &s3ctypes.JobOperation{
+		LambdaInvoke: &s3ctypes.LambdaInvokeOperation{FunctionArn: function.FunctionArn},
+	})
+	job := awaitS3BatchJob(t, s3ControlClient(), jobID, s3BatchJobSettled)
+	require.NotNil(t, job.ProgressSummary)
+	assert.Equal(t, int64(1), aws.ToInt64(job.ProgressSummary.NumberOfTasksFailed))
+	var failed []string
+	for _, results := range s3BatchCompletionReport(t, s3Client(), bucket, "reports/job-"+jobID) {
+		if results.status == "failed" {
+			failed = results.rows
+		}
+	}
+	require.Len(t, failed, 1)
+	assert.True(t, strings.HasPrefix(failed[0], bucket+",object.txt,,failed,403,PermanentFailure,AccessDeniedException:"), failed[0])
 }

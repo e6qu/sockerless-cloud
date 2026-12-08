@@ -348,6 +348,7 @@ type cliS3BatchJob struct {
 	ProgressSummary struct {
 		TotalNumberOfTasks     int `json:"TotalNumberOfTasks"`
 		NumberOfTasksSucceeded int `json:"NumberOfTasksSucceeded"`
+		NumberOfTasksFailed    int `json:"NumberOfTasksFailed"`
 	} `json:"ProgressSummary"`
 }
 
@@ -371,4 +372,66 @@ func TestS3ControlCLI_ListRegionalBuckets(t *testing.T) {
 	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
 	listed := s3ControlCLI(t, "list-regional-buckets")
 	assert.Contains(t, listed, bucket)
+}
+
+// TestS3ControlCLI_BatchJobInvokesLambdaAsItsRole runs a LambdaInvoke job
+// whose role may read the manifest but not call lambda:InvokeFunction:
+// Batch Operations calls Lambda as the role, so the task fails.
+func TestS3ControlCLI_BatchJobInvokesLambdaAsItsRole(t *testing.T) {
+	t.Parallel()
+	bucket, roleName, fnName := "cli-batch-lambda-bucket", "cli-batch-lambda-role", "cli-batch-lambda-fn"
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	var function struct {
+		FunctionArn string `json:"FunctionArn"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("lambda", "create-function",
+		"--function-name", fnName,
+		"--package-type", "Image",
+		"--code", "ImageUri="+lambdaHandlerImageName,
+		"--architectures", nativeLambdaArchitecture(),
+		"--role", cliServiceRole(t, "lambda.amazonaws.com")))), &function))
+	t.Cleanup(func() { _ = awsCLI("lambda", "delete-function", "--function-name", fnName).Run() })
+	runCLI(t, awsCLI("iam", "create-role", "--role-name", roleName,
+		"--assume-role-policy-document",
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`))
+	runCLI(t, awsCLI("iam", "put-role-policy", "--role-name", roleName, "--policy-name", "batch-operations",
+		"--policy-document", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",`+
+			`"Action":["s3:GetObject","s3:GetObjectVersion"],"Resource":"*"}]}`))
+	t.Cleanup(func() {
+		_ = awsCLI("iam", "delete-role-policy", "--role-name", roleName, "--policy-name", "batch-operations").Run()
+		_ = awsCLI("iam", "delete-role", "--role-name", roleName).Run()
+	})
+
+	manifestLocal := filepath.Join(tmpDir, "batch-lambda-manifest.csv")
+	require.NoError(t, os.WriteFile(manifestLocal, []byte(bucket+",object.txt\n"), 0o644))
+	var manifestPut struct {
+		ETag string `json:"ETag"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket,
+		"--key", "manifest.csv", "--body", manifestLocal))), &manifestPut))
+
+	var created struct {
+		JobId string `json:"JobId"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(s3ControlCLI(t, "create-job",
+		"--client-request-token", "cli-batch-lambda-token",
+		"--priority", "10",
+		"--role-arn", "arn:aws:iam::"+s3ControlCLIAccount+":role/"+roleName,
+		"--operation", fmt.Sprintf(`{"LambdaInvoke":{"FunctionArn":%q}}`, function.FunctionArn),
+		"--report", `{"Enabled":false}`,
+		"--no-confirmation-required",
+		"--manifest", fmt.Sprintf(
+			`{"Spec":{"Format":"S3BatchOperations_CSV_20180820","Fields":["Bucket","Key"]},`+
+				`"Location":{"ObjectArn":"arn:aws:s3:::%s/manifest.csv","ETag":%q}}`,
+			bucket, manifestPut.ETag))), &created))
+
+	var described struct {
+		Job cliS3BatchJob `json:"Job"`
+	}
+	require.Eventually(t, func() bool {
+		require.NoError(t, json.Unmarshal([]byte(s3ControlCLI(t, "describe-job", "--job-id", created.JobId)), &described))
+		return described.Job.Status == "Complete" || described.Job.Status == "Failed"
+	}, 90*time.Second, 200*time.Millisecond)
+	assert.Equal(t, 1, described.Job.ProgressSummary.NumberOfTasksFailed)
+	assert.Equal(t, 0, described.Job.ProgressSummary.NumberOfTasksSucceeded)
 }

@@ -619,33 +619,43 @@ func s3BatchLambdaEvent(job S3BatchJob, operation s3ControlXMLNode, task S3Batch
 	}
 }
 
-// s3RunBatchLambdaInvoke invokes the job's function with one task and reads
-// the task's outcome from the result the function returns for it.
+// s3RunBatchLambdaInvoke invokes the job's function with one task through
+// Lambda's Invoke API as the job's role, which needs lambda:InvokeFunction
+// (s3-batch-ops-iam-role-policies.md.gz), and reads the task's outcome from
+// the result the function returns for it.
 func s3RunBatchLambdaInvoke(ctx context.Context, job S3BatchJob, task S3BatchTask) (s3BatchTaskOutcome, bool) {
 	operation, _ := job.Operation.Child("LambdaInvoke")
 	arn := operation.ChildText("FunctionArn")
-	fn, ok := lambdaFunctions.Get(ebLambdaNameFromARN(arn))
-	if !ok {
-		return s3BatchTaskFailure("PermanentFailure", http.StatusBadRequest,
-			fmt.Sprintf("the function %s does not exist", arn)), false
-	}
 	payload, err := json.Marshal(s3BatchLambdaEvent(job, operation, task))
 	if err != nil {
 		return s3BatchTaskFailure("PermanentFailure", http.StatusBadRequest,
 			fmt.Sprintf("build the task event: %v", err)), false
 	}
-	out, unhandled, refused := invokeLambdaViaRuntimeAPI(ctx, fn, payload)
+	actor := awsActor{Service: "batchoperations.s3.amazonaws.com", Source: s3BatchJobARN(job.AccountID, job.JobID), Role: job.RoleArn}
+	status, header, out, err := awsCall(ctx, actor, "lambda", http.MethodPost,
+		"/2015-03-31/functions/"+url.PathEscape(arn)+"/invocations", http.Header{"Content-Type": {"application/json"}}, payload)
 	if ctx.Err() != nil {
 		return s3BatchTaskOutcome{}, true
 	}
-	if refused != nil {
-		// Lambda refused the invocation, so no result names the task, and a
-		// task without one takes treatMissingKeysAs, which defaults to
-		// TemporaryFailure (s3-batch-ops-invoke-lambda.md.gz).
-		return s3BatchTaskOutcome{status: s3BatchTaskRedrive, code: "TemporaryFailure",
-			http: http.StatusInternalServerError, message: refused.Message}, false
+	if err != nil {
+		var refused *awsCallError
+		if errors.As(err, &refused) {
+			return s3BatchTaskFailure("PermanentFailure", refused.Status, refused.Code+": "+refused.Message), false
+		}
+		return s3BatchTaskFailure("PermanentFailure", http.StatusInternalServerError, err.Error()), false
 	}
-	if unhandled {
+	if status >= http.StatusBadRequest {
+		code, message := awsJSONError(header, out)
+		if status == http.StatusTooManyRequests || status >= http.StatusInternalServerError {
+			// Lambda refused the invocation, so no result names the task, and a
+			// task without one takes treatMissingKeysAs, which defaults to
+			// TemporaryFailure (s3-batch-ops-invoke-lambda.md.gz).
+			return s3BatchTaskOutcome{status: s3BatchTaskRedrive, code: "TemporaryFailure",
+				http: http.StatusInternalServerError, message: message}, false
+		}
+		return s3BatchTaskFailure("PermanentFailure", status, code+": "+message), false
+	}
+	if header.Get("X-Amz-Function-Error") != "" {
 		return s3BatchTaskFailure("PermanentFailure", http.StatusBadRequest,
 			"the function failed: "+strings.TrimSpace(string(out))), false
 	}

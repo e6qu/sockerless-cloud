@@ -5,6 +5,16 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 Batch Operations invokes AWS Lambda as the job's role
+
+A LambdaInvoke task had handed its event straight to the function's
+execution environment, so the job's role never needed
+`lambda:InvokeFunction`. Each task calls Lambda's Invoke API as the role
+`batchoperations.s3.amazonaws.com` assumes for the job, as
+s3-batch-ops-iam-role-policies lists; Lambda's refusal of the role fails the
+task with its status and code, and a throttle or service error leaves the
+task without a result, so it takes TemporaryFailure and is redriven.
+
 ## AWS CodeBuild encrypts its artifacts under the project's key
 
 CodeBuild had uploaded artifacts through PutObject as its service role but
