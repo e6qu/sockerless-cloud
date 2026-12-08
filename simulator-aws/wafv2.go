@@ -1175,7 +1175,7 @@ func handleWAFListTagsForResource(w http.ResponseWriter, r *http.Request) {
 
 // wafScopeFromARN derives the Scope from a web ACL ARN's "global/" or "regional/" path.
 func wafScopeFromARN(arn string) string {
-	if strings.Contains(arn, ":global/") {
+	if parsed, ok := parseAWSARN(arn); ok && strings.HasPrefix(parsed.Resource, "global/") {
 		return "CLOUDFRONT"
 	}
 	return "REGIONAL"

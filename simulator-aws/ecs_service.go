@@ -283,11 +283,10 @@ func validateECSServiceRegistries(raw json.RawMessage) (string, string) {
 
 // Accepts arn:…:service/<cluster>/<name> and the older arn:…:service/<name>.
 func ecsServiceFromARN(arn string) (clusterName, key string, svc ECSService, ok bool) {
-	idx := strings.Index(arn, ":service/")
-	if idx < 0 {
+	rest, found := awsARNResourceID(arn, "service")
+	if !found {
 		return "", "", ECSService{}, false
 	}
-	rest := arn[idx+len(":service/"):]
 	if parts := strings.SplitN(rest, "/", 2); len(parts) == 2 {
 		clusterName, key = parts[0], ecsServiceKey(parts[0], parts[1])
 	} else {

@@ -274,10 +274,7 @@ func sqsParseRedrivePolicy(attrs map[string]string) (dlqARN string, maxReceiveCo
 }
 
 func sqsNameFromARN(arn string) string {
-	if i := strings.LastIndex(arn, ":"); i >= 0 {
-		return arn[i+1:]
-	}
-	return arn
+	return awsNameOrARN(arn)
 }
 
 // sqsEnqueueRedrives moves each message to the dead-letter queue dlqARN names,

@@ -114,8 +114,8 @@ func rdsRetiredIdentifier(blue string) string {
 }
 
 func rdsInstanceIdentifierFromARN(arn string) string {
-	if i := strings.LastIndex(arn, ":db:"); i >= 0 {
-		return arn[i+len(":db:"):]
+	if id, ok := awsARNResourceID(arn, "db"); ok {
+		return id
 	}
 	return arn
 }

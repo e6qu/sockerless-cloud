@@ -1773,11 +1773,7 @@ func handleCBDeleteSourceCredentials(w http.ResponseWriter, r *http.Request) {
 }
 
 func cbNameFromARN(arn string) string {
-	parts := strings.Split(arn, "/")
-	if len(parts) >= 2 {
-		return parts[len(parts)-1]
-	}
-	return arn
+	return awsARNPathName(arn)
 }
 
 func cbString(v any) string {

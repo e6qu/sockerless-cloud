@@ -65,10 +65,8 @@ func kinesisChannelStreamName(arn string) string {
 // kinesisChannelNameFromARN reads the channel a request addresses. Every
 // channel operation but the create and the list is addressed by ARN.
 func kinesisChannelNameFromARN(arn string) string {
-	if i := strings.LastIndex(arn, ":channel/"); i >= 0 {
-		return arn[i+len(":channel/"):]
-	}
-	return ""
+	id, _ := awsARNResourceID(arn, "channel")
+	return id
 }
 
 func handleKinesisCreateChannel(w http.ResponseWriter, r *http.Request) {

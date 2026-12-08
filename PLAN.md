@@ -281,14 +281,18 @@ unifies; this pull request carries those it lands, and the rest stay planned.
 
 Intra-module work that makes the code smaller and the gates tighter; no wire
 behaviour changes. This pull request landed every item marked *landed*; the
-ARN and tag-set helpers, the rest of placement everywhere and the 120-token
-step stay planned.
+ARN builder and tag-set helpers, the rest of placement everywhere and the
+120-token step stay planned.
 
 - **AWS request decoding and errors** — *landed*. Every JSON body goes
   through `sim.ReadJSON`, and `awsWriteError` writes each protocol's envelope
   in place of the twenty-five per-service writers. Closed BUG-3610.
-- **ARN builder and parser** for AWS (about 200 hand-built ARNs and 24
-  `*FromARN` parsers) and **tag-set helpers** (the eight tag-merge copies).
+- **AWS ARN parser** — *landed*. `parseAWSARN` in `aws_arn.go` splits an ARN
+  into its six fields, and the services' `*FromARN` parsers read the resource
+  through it, `awsARNResourceID`, `awsNameOrARN` and `awsARNPathName` instead
+  of slicing at a marker string.
+- **ARN builder** for AWS (about 200 hand-built ARNs) and **tag-set helpers**
+  (the eight tag-merge copies).
 - **Azure resource IDs and ARM CRUD** — *landed*. One ARM resource ID builder
   and one generic ARM CRUD shape for the network and Event Grid resources.
 - **Split giant registration closures and files** — *landed*. `registerIAM`,

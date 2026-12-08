@@ -466,16 +466,16 @@ func glueWriteError(w http.ResponseWriter, code string, msg string) {
 	awsWriteError(w, awsErrorEnvelope{Protocol: awsJSON11, Model: "glue"}, http.StatusBadRequest, code, msg, "")
 }
 
-// glueResourceFromARN splits the last colon segment of a Glue ARN, so
-// arn:aws:glue:us-east-1:123:job/my-job yields ("job", "my-job").
 func glueResourceFromARN(arn string) (resType, name string) {
-	idx := strings.LastIndex(arn, ":")
-	resource := arn[idx+1:]
-	slash := strings.Index(resource, "/")
-	if slash < 0 {
+	resource := arn
+	if parsed, ok := parseAWSARN(arn); ok {
+		resource = parsed.Resource
+	}
+	resType, name, ok := strings.Cut(resource, "/")
+	if !ok {
 		return "job", resource
 	}
-	return resource[:slash], resource[slash+1:]
+	return resType, name
 }
 
 func glueString(v any) string {

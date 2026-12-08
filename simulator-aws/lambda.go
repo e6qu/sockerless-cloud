@@ -1217,8 +1217,7 @@ func lambdaConfigurationFromVersion(v LambdaVersion) lambdaFunctionConfiguration
 
 // lambdaESMUUIDFromARN is the mapping an event source mapping ARN names.
 func lambdaESMUUIDFromARN(arn string) (string, bool) {
-	_, uuid, found := strings.Cut(arn, ":event-source-mapping:")
-	return uuid, found
+	return awsARNResourceID(arn, "event-source-mapping")
 }
 
 // lambdaUpdateESMTags changes an event source mapping's tags, reporting false

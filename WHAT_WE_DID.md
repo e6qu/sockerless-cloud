@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS ARNs parse in one place
+
+Twenty-odd services each read an ARN by slicing at a marker string such as
+`":function:"` or `"distribution/"`, and one of them sliced from the marker's
+index without checking that it was there. `parseAWSARN` splits an ARN into
+partition, service, region, account and resource, and the parsers read the
+resource from it: `awsARNResourceID` for a resource type's ID,
+`awsNameOrARN` for a parameter that takes a name or an ARN, and
+`awsARNPathName` where the resource's last "/" segment keeps a ":" of its
+own, as in a Batch `job-definition/name:revision` or a CodeBuild
+`build/project:id`. A value that is not an ARN never matches a resource type.
+
 ## IAM keeps a service-linked role its linked service still uses
 
 DeleteServiceLinkedRole deleted any service-linked role at once. The IAM

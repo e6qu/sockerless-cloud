@@ -471,7 +471,7 @@ func s3ValidateOLAPConfiguration(account string, cfg S3ObjectLambdaConfiguration
 		if arn == "" {
 			return "ContentTransformation must name an AwsLambda FunctionArn", false
 		}
-		if _, ok := lambdaFunctions.Get(ebLambdaNameFromARN(arn)); !ok {
+		if _, ok := lambdaFunctions.Get(lambdaFunctionNameFromARN(arn)); !ok {
 			return "The transformation function " + arn + " does not exist", false
 		}
 	}
@@ -687,7 +687,7 @@ func s3ObjectLambdaGetObject(w http.ResponseWriter, r *http.Request, olap S3Obje
 			"The Object Lambda access point has no GetObject transformation", http.StatusBadRequest)
 		return
 	}
-	fn, ok := lambdaFunctions.Get(ebLambdaNameFromARN(fnARN))
+	fn, ok := lambdaFunctions.Get(lambdaFunctionNameFromARN(fnARN))
 	if !ok {
 		s3ObjectLambdaError(w, r, "NoSuchLambdaFunction",
 			"The transformation function "+fnARN+" does not exist", http.StatusNotFound)

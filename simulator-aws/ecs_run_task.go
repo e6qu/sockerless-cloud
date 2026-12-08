@@ -143,8 +143,8 @@ func ecsUpdateContainerInstanceTaskCounts(key string, pendingDelta, runningDelta
 
 func ecsContainerInstanceKeyFromARN(arn string) string {
 	resource := arn
-	if i := strings.LastIndex(resource, ":"); i >= 0 {
-		resource = resource[i+1:]
+	if parsed, ok := parseAWSARN(arn); ok {
+		resource = parsed.Resource
 	}
 	parts := strings.Split(resource, "/")
 	if len(parts) < 3 {

@@ -877,27 +877,16 @@ func handleCFDeleteOAC(w http.ResponseWriter, r *http.Request) {
 }
 
 func cfDistributionIDFromARN(arn string) string {
-	const prefix = "distribution/"
-	i := strings.LastIndex(arn, prefix)
-	if i < 0 {
-		return ""
-	}
-	return arn[i+len(prefix):]
+	id, _ := awsARNResourceID(arn, "distribution")
+	return id
 }
 
 // Accepts the stage-qualified (…/LIVE) and unqualified forms; "" for other
 // ARNs, which the tagging handlers route to distributions.
 func cfFunctionNameFromARN(arn string) string {
-	const prefix = "function/"
-	i := strings.LastIndex(arn, prefix)
-	if i < 0 {
-		return ""
-	}
-	rest := arn[i+len(prefix):]
-	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
-		return rest[:slash]
-	}
-	return rest
+	id, _ := awsARNResourceID(arn, "function")
+	name, _, _ := strings.Cut(id, "/")
+	return name
 }
 
 // Keep insertion order so the listed order is deterministic; AWS guarantees

@@ -84,7 +84,9 @@ SQLite (`Store`, `PrefixStore`, cached stores, generations and
 plane with its upstream image ingest, diagnostics (`/debug/inflight`, `/debug/stores`) and runtime
 wire-shape validation. A cloud's error shapes, protocol routers, sandbox
 profiles, console coordinates, request rewrites and registry behaviour live in
-that cloud's module and reach `sim` through hooks.
+that cloud's module and reach `sim` through hooks. Within the AWS simulator,
+`aws_arn.go` parses the ARNs the services read: `parseAWSARN` and the
+resource helpers on it replaced the per-service marker slicing.
 
 Shared mechanisms, one package each:
 

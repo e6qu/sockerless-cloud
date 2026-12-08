@@ -295,12 +295,8 @@ func amplifyAppARN(id string) string {
 }
 
 func amplifyAppIDFromARN(arn string) string {
-	const marker = ":apps/"
-	index := strings.LastIndex(arn, marker)
-	if index < 0 {
-		return ""
-	}
-	return arn[index+len(marker):]
+	id, _ := awsARNResourceID(arn, "apps")
+	return id
 }
 
 func amplifySetWAFConfiguration(appARN, webACLARN string) bool {

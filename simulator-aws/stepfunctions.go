@@ -1685,11 +1685,16 @@ func handleSFNStopExecution(w http.ResponseWriter, r *http.Request) {
 }
 
 func sfnNameFromARN(arn string) string {
-	parts := strings.Split(arn, ":")
-	if len(parts) >= 7 {
-		return parts[6]
+	parsed, ok := parseAWSARN(arn)
+	if !ok {
+		return arn
 	}
-	return arn
+	_, rest, ok := strings.Cut(parsed.Resource, ":")
+	if !ok {
+		return arn
+	}
+	name, _, _ := strings.Cut(rest, ":")
+	return name
 }
 
 func sfnTagsToMap(tags []SFNTag) map[string]string {

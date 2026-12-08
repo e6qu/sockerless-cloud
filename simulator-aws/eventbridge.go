@@ -1142,20 +1142,6 @@ func ebEventPatternMatches(patternJSON string, event map[string]any) bool {
 	return awsPatternMatches(pattern, event)
 }
 
-// lambdaFunctions is keyed by unqualified name, so drop any qualifier.
-func ebLambdaNameFromARN(arn string) string {
-	const marker = ":function:"
-	i := strings.Index(arn, marker)
-	if i < 0 {
-		return ""
-	}
-	name := arn[i+len(marker):]
-	if j := strings.Index(name, ":"); j >= 0 {
-		name = name[:j]
-	}
-	return name
-}
-
 func handleEBCreateArchive(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ArchiveName      string `json:"ArchiveName"`

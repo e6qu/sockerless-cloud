@@ -626,13 +626,7 @@ func iamPolicyDocsForArn(arn string) []iamPolicyDoc {
 }
 
 func iamNameFromArn(arn string) string {
-	if i := strings.LastIndex(arn, "/"); i >= 0 {
-		return arn[i+1:]
-	}
-	if i := strings.LastIndex(arn, ":"); i >= 0 {
-		return arn[i+1:]
-	}
-	return arn
+	return awsNameOrARN(arn)
 }
 
 // Type is the policyOwnerEntityType (USER, ROLE or GROUP).

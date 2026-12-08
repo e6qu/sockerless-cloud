@@ -42,8 +42,8 @@
 - **Core-service gaps.** Azure Managed Disks as block devices (BUG-3931),
   Cloud Monitoring (BUG-3522) and Filestore; the managed caches' remaining
   gaps (BUG-3835, BUG-3840 and BUG-3845).
-- **M4: the remaining cleanups.** The AWS ARN builder and parser and the
-  tag-set helpers; placement for the sites BUG-3609 names; clearing the 39
+- **M4: the remaining cleanups.** The AWS ARN builder and the tag-set
+  helpers; placement for the sites BUG-3609 names; clearing the 39
   clone groups `dupl` finds at 120 tokens, then lowering
   `scripts/simulators-dupl.sh` to 120.
 - **After M3's libraries** — every PLAN M3 item has landed; the

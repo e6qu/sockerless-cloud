@@ -200,10 +200,7 @@ func snsTopicStored(name string) bool {
 }
 
 func snsTopicNameFromARN(arn string) string {
-	if i := strings.LastIndex(arn, ":"); i >= 0 {
-		return arn[i+1:]
-	}
-	return arn
+	return awsNameOrARN(arn)
 }
 
 func handleSNSListTopics(w http.ResponseWriter, r *http.Request) {

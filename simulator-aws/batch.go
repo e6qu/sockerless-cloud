@@ -2146,11 +2146,7 @@ func handleBatchGetJobQueueSnapshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func batchNameFromARN(arn string) string {
-	parts := strings.Split(arn, "/")
-	if len(parts) >= 2 {
-		return parts[len(parts)-1]
-	}
-	return arn
+	return awsARNPathName(arn)
 }
 
 func batchJobDefKey(nameOrARN string) string {
