@@ -65,6 +65,9 @@ type s3ReplicationRule struct {
 		EncryptionConfiguration struct {
 			ReplicaKmsKeyID string `xml:"ReplicaKmsKeyID"`
 		} `xml:"EncryptionConfiguration"`
+		Metrics struct {
+			Status string `xml:"Status"`
+		} `xml:"Metrics"`
 	} `xml:"Destination"`
 }
 
@@ -309,9 +312,35 @@ func s3ReplicateToDestinations(ctx context.Context, bucket, key string, version 
 		if s3ReplicationEligible(version.Object, rule) {
 			objectErr, annotationsErr := s3ReplicateTo(ctx, config.Role, bucket, key, version, rule)
 			errs, annotationErrs = append(errs, objectErr), append(annotationErrs, annotationsErr)
+			if objectErr != nil && ctx.Err() == nil {
+				s3NotifyReplicationFailure(bucket, key, version.Object, rule, objectErr)
+			}
 		}
 	}
 	return errors.Join(errs...), errors.Join(annotationErrs...)
+}
+
+// s3NotifyReplicationFailure publishes s3:Replication:OperationFailedReplication
+// with the failure reason, which Amazon S3 does only for a rule with S3
+// Replication metrics on (s3-replication-metrics-events).
+func s3NotifyReplicationFailure(bucket, key string, obj S3Object, rule s3ReplicationRule, err error) {
+	var failure *s3ReplicationFailure
+	if rule.Destination.Metrics.Status != "Enabled" || !errors.As(err, &failure) {
+		return
+	}
+	const event = "Replication:OperationFailedReplication"
+	record := s3EventNotificationRecord(bucket, key, event, obj.ETag, obj.Size, s3VersionLabel(obj.VersionID))
+	record["eventVersion"] = "2.2"
+	record["userIdentity"] = map[string]any{"principalId": "s3.amazonaws.com"}
+	record["requestParameters"] = map[string]any{"sourceIPAddress": "s3.amazonaws.com"}
+	record["replicationEventData"] = map[string]any{
+		"replicationRuleId": rule.ID,
+		"destinationBucket": "arn:aws:s3:::" + rule.destinationBucket(),
+		"s3Operation":       "OBJECT_PUT",
+		"requestTime":       obj.LastModified.UTC().Format("2006-01-02T15:04:05.000Z"),
+		"failureReason":     failure.Reason,
+	}
+	s3DispatchNotification(bucket, key, event, record)
 }
 
 // s3ReplicationRequest is a request signed as the replication role, which

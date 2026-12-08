@@ -49,6 +49,129 @@ func receiveOne(t *testing.T, sqsClient *sqs.Client, url string, wait int32) (st
 	return "", false
 }
 
+type s3EventRecord struct {
+	EventVersion string `json:"eventVersion"`
+	EventName    string `json:"eventName"`
+	EventSource  string `json:"eventSource"`
+	UserIdentity struct {
+		PrincipalID string `json:"principalId"`
+	} `json:"userIdentity"`
+	S3 struct {
+		ConfigurationID string `json:"configurationId"`
+		Bucket          struct {
+			Name string `json:"name"`
+		} `json:"bucket"`
+		Object struct {
+			Key       string `json:"key"`
+			VersionID string `json:"versionId"`
+		} `json:"object"`
+	} `json:"s3"`
+	ReplicationEventData struct {
+		ReplicationRuleID string `json:"replicationRuleId"`
+		DestinationBucket string `json:"destinationBucket"`
+		S3Operation       string `json:"s3Operation"`
+		RequestTime       string `json:"requestTime"`
+		FailureReason     string `json:"failureReason"`
+	} `json:"replicationEventData"`
+}
+
+func s3EventRecordOf(t *testing.T, body string) s3EventRecord {
+	t.Helper()
+	var envelope struct {
+		Records []s3EventRecord `json:"Records"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &envelope))
+	require.Len(t, envelope.Records, 1)
+	return envelope.Records[0]
+}
+
+// s3NotifiedQueue makes a queue whose policy admits Amazon S3 from bucket,
+// gives bucket the notification configuration configure builds for the
+// queue's ARN, and takes the s3:TestEvent the configuration sends.
+func s3NotifiedQueue(t *testing.T, bucket string, configure func(queueARN string) *s3types.NotificationConfiguration) string {
+	t.Helper()
+	sqsc := sqsClient()
+	url, arn := queueArnAndURL(t, sqsc, "evt-q")
+	_, err := sqsc.SetQueueAttributes(ctx, &sqs.SetQueueAttributesInput{
+		QueueUrl: aws.String(url),
+		Attributes: map[string]string{string(sqstypes.QueueAttributeNamePolicy): fmt.Sprintf(
+			`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"s3.amazonaws.com"},`+
+				`"Action":"sqs:SendMessage","Resource":%q,"Condition":{"ArnLike":{"aws:SourceArn":%q}}}]}`, arn, "arn:aws:s3:::"+bucket)},
+	})
+	require.NoError(t, err)
+	_, err = s3Client().PutBucketNotificationConfiguration(ctx, &s3.PutBucketNotificationConfigurationInput{
+		Bucket: aws.String(bucket), NotificationConfiguration: configure(arn),
+	})
+	require.NoError(t, err)
+	_, got := receiveOne(t, sqsc, url, 20)
+	require.True(t, got, "S3 sends the validated queue a test event")
+	return url
+}
+
+// TestS3_EventNotification_FiltersAndCreateEvents gives a queue configuration
+// no Id, which Amazon S3 assigns and names in each record's
+// configurationId, and a prefix and suffix filter, which keep the queue from
+// hearing about other keys. CopyObject and CompleteMultipartUpload notify
+// under their own event names.
+func TestS3_EventNotification_FiltersAndCreateEvents(t *testing.T) {
+	t.Parallel()
+	c := s3Client()
+	bucket := uniquename.New("evt-filter-bucket")
+	s3CreateBucket(t, c, bucket)
+	url := s3NotifiedQueue(t, bucket, func(queueARN string) *s3types.NotificationConfiguration {
+		return &s3types.NotificationConfiguration{QueueConfigurations: []s3types.QueueConfiguration{{
+			QueueArn: aws.String(queueARN), Events: []s3types.Event{"s3:ObjectCreated:*"},
+			Filter: &s3types.NotificationConfigurationFilter{Key: &s3types.S3KeyFilter{FilterRules: []s3types.FilterRule{
+				{Name: s3types.FilterRuleNamePrefix, Value: aws.String("in/")},
+				{Name: s3types.FilterRuleNameSuffix, Value: aws.String(".txt")},
+			}}},
+		}}}
+	})
+	stored, err := c.GetBucketNotificationConfiguration(ctx, &s3.GetBucketNotificationConfigurationInput{Bucket: aws.String(bucket)})
+	require.NoError(t, err)
+	require.Len(t, stored.QueueConfigurations, 1)
+	assignedID := aws.ToString(stored.QueueConfigurations[0].Id)
+	assert.NotEmpty(t, assignedID, "Amazon S3 assigns an Id to a configuration that names none")
+	require.NotNil(t, stored.QueueConfigurations[0].Filter)
+	assert.Len(t, stored.QueueConfigurations[0].Filter.Key.FilterRules, 2)
+
+	put := func(key string) {
+		_, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String(key), Body: bytes.NewReader([]byte("x"))})
+		require.NoError(t, err)
+	}
+	put("out/a.txt")
+	put("in/a.bin")
+	put("in/source.txt")
+	_, err = c.CopyObject(ctx, &s3.CopyObjectInput{Bucket: aws.String(bucket), Key: aws.String("in/copy.txt"),
+		CopySource: aws.String(bucket + "/in/source.txt")})
+	require.NoError(t, err)
+	upload, err := c.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String("in/parts.txt")})
+	require.NoError(t, err)
+	part, err := c.UploadPart(ctx, &s3.UploadPartInput{Bucket: aws.String(bucket), Key: aws.String("in/parts.txt"),
+		UploadId: upload.UploadId, PartNumber: aws.Int32(1), Body: bytes.NewReader([]byte("part"))})
+	require.NoError(t, err)
+	_, err = c.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{Bucket: aws.String(bucket), Key: aws.String("in/parts.txt"),
+		UploadId: upload.UploadId, MultipartUpload: &s3types.CompletedMultipartUpload{
+			Parts: []s3types.CompletedPart{{ETag: part.ETag, PartNumber: aws.Int32(1)}},
+		}})
+	require.NoError(t, err)
+
+	want := map[string]string{
+		"in/source.txt": "ObjectCreated:Put",
+		"in/copy.txt":   "ObjectCreated:Copy",
+		"in/parts.txt":  "ObjectCreated:CompleteMultipartUpload",
+	}
+	got := map[string]string{}
+	for len(got) < len(want) {
+		body, ok := receiveOne(t, sqsClient(), url, 20)
+		require.True(t, ok, "S3 delivers every write the filter admits; got %v", got)
+		rec := s3EventRecordOf(t, body)
+		assert.Equal(t, assignedID, rec.S3.ConfigurationID)
+		got[rec.S3.Object.Key] = rec.EventName
+	}
+	assert.Equal(t, want, got, "the filter keeps out/a.txt and in/a.bin from the queue")
+}
+
 // TestS3_EventNotification_SQSDelivery expects a QueueConfiguration on
 // s3:ObjectCreated:* to deliver an S3 event record to a queue whose policy
 // admits s3.amazonaws.com (Principal Service with ArnLike SourceArn), and
@@ -149,27 +272,12 @@ func TestS3_EventNotification_SQSDelivery(t *testing.T) {
 	body, got := receiveOne(t, sqsc, allowedURL, 20)
 	require.True(t, got, "S3 must deliver the event to the authorized queue")
 
-	var envelope struct {
-		Records []struct {
-			EventName   string `json:"eventName"`
-			EventSource string `json:"eventSource"`
-			S3          struct {
-				Bucket struct {
-					Name string `json:"name"`
-				} `json:"bucket"`
-				Object struct {
-					Key string `json:"key"`
-				} `json:"object"`
-			} `json:"s3"`
-		} `json:"Records"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(body), &envelope))
-	require.Len(t, envelope.Records, 1)
-	rec := envelope.Records[0]
+	rec := s3EventRecordOf(t, body)
 	assert.Equal(t, "aws:s3", rec.EventSource)
 	assert.Equal(t, "ObjectCreated:Put", rec.EventName)
 	assert.Equal(t, bucket, rec.S3.Bucket.Name)
 	assert.Equal(t, "path/to/object.txt", rec.S3.Object.Key)
+	assert.Equal(t, "allowed", rec.S3.ConfigurationID)
 
 	// Negative: the policy-less queue receives nothing. S3 dispatched both
 	// destinations for the one PutObject, and the authorized one has already

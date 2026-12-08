@@ -501,6 +501,7 @@ func handleS3CompleteMultipart(w http.ResponseWriter, r *http.Request) {
 	s3DeleteUpload(uploadID)
 	s3SetObjectTags(bucket, key, mp.Tags)
 	s3ScheduleReplication(bucket, key, completed, mp.Tags)
+	s3FireObjectNotifications(bucket, key, "ObjectCreated:CompleteMultipartUpload", completed.ETag, completed.Size, s3VersionLabel(completed.VersionID))
 
 	// Location is AWS's `https://<bucket>.s3.amazonaws.com/<key>` URL. Clients treat
 	// it as metadata and use the bucket and key, though the host resolves to AWS
@@ -945,6 +946,7 @@ func handleS3CopyObject(w http.ResponseWriter, r *http.Request) {
 	}
 	s3SetObjectTags(dstBucket, dstKey, tags)
 	s3ScheduleReplication(dstBucket, dstKey, stored, tags)
+	s3FireObjectNotifications(dstBucket, dstKey, "ObjectCreated:Copy", stored.ETag, stored.Size, s3VersionLabel(stored.VersionID))
 	result := struct {
 		XMLName      xml.Name       `xml:"CopyObjectResult"`
 		Xmlns        string         `xml:"xmlns,attr"`

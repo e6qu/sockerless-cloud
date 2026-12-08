@@ -189,6 +189,14 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 				return
 			}
 		}
+		withIDs, err := s3AssignNotificationIDs(body)
+		if err != nil {
+			S3ErrorXML(w, "MalformedXML",
+				"The XML you provided was not well-formed or did not validate against our published schema",
+				bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
+			return
+		}
+		body = withIDs
 	}
 	contentType := r.Header.Get("Content-Type")
 	if contentType == "" {

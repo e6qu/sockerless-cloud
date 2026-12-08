@@ -168,6 +168,50 @@ func TestS3_ReplicationFailsWithoutPermission(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestS3_ReplicationFailureNotifies: a rule with S3 Replication metrics on
+// publishes s3:Replication:OperationFailedReplication, naming the rule, the
+// destination and the failure reason, when a version fails to replicate.
+func TestS3_ReplicationFailureNotifies(t *testing.T) {
+	t.Parallel()
+	c := s3Client()
+	source := s3VersionedBucket(t, c, "repl-notify-source", s3types.BucketVersioningStatusEnabled)
+	dest := s3VersionedBucket(t, c, "repl-notify-dest", s3types.BucketVersioningStatusEnabled)
+	rule := s3PrefixRule("", dest, 1, s3types.DeleteMarkerReplicationStatusDisabled)
+	rule.Destination.Metrics = &s3types.Metrics{Status: s3types.MetricsStatusEnabled}
+	_, err := c.PutBucketReplication(ctx, &s3.PutBucketReplicationInput{
+		Bucket: aws.String(source),
+		ReplicationConfiguration: &s3types.ReplicationConfiguration{
+			Role:  aws.String(s3ReplicationRole(t, "s3:GetObjectVersionForReplication", "s3:GetObjectVersionAcl")),
+			Rules: []s3types.ReplicationRule{rule},
+		},
+	})
+	require.NoError(t, err)
+	queue := s3NotifiedQueue(t, source, func(queueARN string) *s3types.NotificationConfiguration {
+		return &s3types.NotificationConfiguration{QueueConfigurations: []s3types.QueueConfiguration{{
+			Id: aws.String("replication-failures"), QueueArn: aws.String(queueARN),
+			Events: []s3types.Event{s3types.EventS3ReplicationOperationFailedReplication},
+		}}}
+	})
+
+	put, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(source), Key: aws.String("object.txt"), Body: strings.NewReader("data")})
+	require.NoError(t, err)
+	body, ok := receiveOne(t, sqsClient(), queue, 20)
+	require.True(t, ok, "S3 notifies the failed replication")
+	rec := s3EventRecordOf(t, body)
+	assert.Equal(t, "Replication:OperationFailedReplication", rec.EventName)
+	assert.Equal(t, "2.2", rec.EventVersion)
+	assert.Equal(t, "s3.amazonaws.com", rec.UserIdentity.PrincipalID)
+	assert.Equal(t, "replication-failures", rec.S3.ConfigurationID)
+	assert.Equal(t, "object.txt", rec.S3.Object.Key)
+	assert.Equal(t, aws.ToString(put.VersionId), rec.S3.Object.VersionID)
+	assert.Equal(t, aws.ToString(rule.ID), rec.ReplicationEventData.ReplicationRuleID)
+	assert.Equal(t, "arn:aws:s3:::"+dest, rec.ReplicationEventData.DestinationBucket)
+	assert.Equal(t, "OBJECT_PUT", rec.ReplicationEventData.S3Operation)
+	assert.Equal(t, "DstPutObjectNotPermitted", rec.ReplicationEventData.FailureReason)
+	assert.NotEmpty(t, rec.ReplicationEventData.RequestTime)
+	assert.Equal(t, s3types.ReplicationStatusFailed, awaitS3ReplicationStatus(t, c, source, "object.txt", aws.ToString(put.VersionId)))
+}
+
 // TestS3_ReplicationRuleSelection: with two rules for one destination the
 // higher priority decides, a tag filter selects by the tags the write gave
 // the object, and SSE-KMS objects replicate only when the rule selects them,

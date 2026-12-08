@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/e6qu/sockerless-cloud/sim"
 )
 
 // On a successful object create or remove, S3 sends the event to every target
@@ -30,30 +33,110 @@ type s3NotificationConfiguration struct {
 }
 
 type s3QueueNotification struct {
-	ID     string   `xml:"Id"`
-	Queue  string   `xml:"Queue"`
-	Events []string `xml:"Event"`
+	ID     string                `xml:"Id"`
+	Queue  string                `xml:"Queue"`
+	Events []string              `xml:"Event"`
+	Filter *s3NotificationFilter `xml:"Filter"`
 }
 
 type s3TopicNotification struct {
-	ID     string   `xml:"Id"`
-	Topic  string   `xml:"Topic"`
-	Events []string `xml:"Event"`
+	ID     string                `xml:"Id"`
+	Topic  string                `xml:"Topic"`
+	Events []string              `xml:"Event"`
+	Filter *s3NotificationFilter `xml:"Filter"`
 }
 
 // s3LambdaNotification is the canonical S3 wire shape
 // (CloudFunctionConfiguration / CloudFunction).
 type s3LambdaNotification struct {
-	ID            string   `xml:"Id"`
-	CloudFunction string   `xml:"CloudFunction"`
-	Events        []string `xml:"Event"`
+	ID            string                `xml:"Id"`
+	CloudFunction string                `xml:"CloudFunction"`
+	Events        []string              `xml:"Event"`
+	Filter        *s3NotificationFilter `xml:"Filter"`
 }
 
 // s3LambdaNotificationAlt accepts the LambdaFunctionConfiguration/LambdaFunctionArn spelling of the same target.
 type s3LambdaNotificationAlt struct {
-	ID            string   `xml:"Id"`
-	CloudFunction string   `xml:"LambdaFunctionArn"`
-	Events        []string `xml:"Event"`
+	ID            string                `xml:"Id"`
+	CloudFunction string                `xml:"LambdaFunctionArn"`
+	Events        []string              `xml:"Event"`
+	Filter        *s3NotificationFilter `xml:"Filter"`
+}
+
+// s3NotificationFilter selects the object keys a destination hears about by
+// the prefix and suffix its FilterRules name.
+type s3NotificationFilter struct {
+	Rules []struct {
+		Name  string `xml:"Name"`
+		Value string `xml:"Value"`
+	} `xml:"S3Key>FilterRule"`
+}
+
+func (f *s3NotificationFilter) admits(key string) bool {
+	if f == nil {
+		return true
+	}
+	for _, rule := range f.Rules {
+		switch {
+		case strings.EqualFold(rule.Name, "prefix") && !strings.HasPrefix(key, rule.Value):
+			return false
+		case strings.EqualFold(rule.Name, "suffix") && !strings.HasSuffix(key, rule.Value):
+			return false
+		}
+	}
+	return true
+}
+
+// s3NotificationConfigurationElements are the destination configurations a
+// NotificationConfiguration holds, each of which carries an Id.
+var s3NotificationConfigurationElements = map[string]bool{
+	"QueueConfiguration": true, "TopicConfiguration": true,
+	"CloudFunctionConfiguration": true, "LambdaFunctionConfiguration": true,
+}
+
+// s3AssignNotificationIDs gives every destination configuration that names
+// no Id one, as Amazon S3 assigns, and leaves the rest of the document as
+// written.
+func s3AssignNotificationIDs(body []byte) ([]byte, error) {
+	type insertion struct {
+		at int64
+		id string
+	}
+	var inserts []insertion
+	dec := xml.NewDecoder(bytes.NewReader(body))
+	depth, start, hasID := 0, int64(0), false
+	for {
+		tok, err := dec.RawToken()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+			switch {
+			case depth == 2 && s3NotificationConfigurationElements[t.Name.Local]:
+				start, hasID = dec.InputOffset(), false
+			case depth == 3 && t.Name.Local == "Id":
+				hasID = true
+			}
+		case xml.EndElement:
+			if depth == 2 && s3NotificationConfigurationElements[t.Name.Local] && !hasID && dec.InputOffset() != start {
+				inserts = append(inserts, insertion{at: start, id: base64.StdEncoding.EncodeToString([]byte(sim.NewUUID()))})
+			}
+			depth--
+		}
+	}
+	out := make([]byte, 0, len(body)+len(inserts)*72)
+	last := int64(0)
+	for _, in := range inserts {
+		out = append(out, body[last:in.at]...)
+		out = append(out, "<Id>"+in.id+"</Id>"...)
+		last = in.at
+	}
+	return append(out, body[last:]...), nil
 }
 
 // s3EventMatches reports whether a configured event filter (e.g.
@@ -81,9 +164,9 @@ func s3EventListMatches(configured []string, occurred string) bool {
 	return false
 }
 
-// s3EventNotificationJSON builds an S3 event-notification record (Records[].s3)
-// for the object and event ("ObjectCreated:Put").
-func s3EventNotificationJSON(bucket, key, eventName, etag string, size int64, versionID string) string {
+// s3EventNotificationRecord builds an S3 event-notification record
+// (Records[].s3) for the object and event ("ObjectCreated:Put").
+func s3EventNotificationRecord(bucket, key, eventName, etag string, size int64, versionID string) map[string]any {
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	object := map[string]any{
 		"key":       key,
@@ -95,7 +178,7 @@ func s3EventNotificationJSON(bucket, key, eventName, etag string, size int64, ve
 	if versionID != "" && s3VersioningStatus(bucket) != "" {
 		object["versionId"] = versionID
 	}
-	record := map[string]any{
+	return map[string]any{
 		"eventVersion": "2.1",
 		"eventSource":  "aws:s3",
 		"awsRegion":    awsRegion(),
@@ -113,15 +196,20 @@ func s3EventNotificationJSON(bucket, key, eventName, etag string, size int64, ve
 			"object": object,
 		},
 	}
-	envelope := map[string]any{"Records": []any{record}}
-	b, _ := json.Marshal(envelope)
-	return string(b)
 }
 
 // s3FireObjectNotifications dispatches the bucket's stored NotificationConfiguration
 // for one object event. eventName is the concrete S3 event name without the
 // "s3:" prefix (e.g. "ObjectCreated:Put", "ObjectRemoved:Delete").
 func s3FireObjectNotifications(bucket, key, eventName, etag string, size int64, versionID string) {
+	s3DispatchNotification(bucket, key, eventName, s3EventNotificationRecord(bucket, key, eventName, etag, size, versionID))
+}
+
+// s3DispatchNotification sends record to every destination of the bucket's
+// NotificationConfiguration whose Event list matches eventName and whose
+// filter admits key, naming the destination's configuration in the record's
+// configurationId.
+func s3DispatchNotification(bucket, key, eventName string, record map[string]any) {
 	body, _, _, ok := getStoredBucketSubresource(bucket, "notification")
 	if !ok {
 		return
@@ -132,37 +220,48 @@ func s3FireObjectNotifications(bucket, key, eventName, etag string, size int64, 
 	}
 
 	qualified := "s3:" + eventName
-	eventJSON := s3EventNotificationJSON(bucket, key, eventName, etag, size, versionID)
 	src := s3NotificationSource(bucket)
+	entity, ok := record["s3"].(map[string]any)
+	if !ok {
+		panic("s3 event record without its s3 entity")
+	}
+	message := func(configurationID string) string {
+		entity["configurationId"] = configurationID
+		b, err := json.Marshal(map[string]any{"Records": []any{record}})
+		if err != nil {
+			panic(err)
+		}
+		return string(b)
+	}
 
 	for _, qc := range cfg.QueueConfigurations {
-		if qc.Queue == "" || !s3EventListMatches(qc.Events, qualified) {
+		if qc.Queue == "" || !s3EventListMatches(qc.Events, qualified) || !qc.Filter.admits(key) {
 			continue
 		}
 		if !iamAuthorizeServiceDelivery(qc.Queue, "sqs:SendMessage", src) {
 			continue
 		}
-		sqsEnqueueByARN(qc.Queue, eventJSON)
+		sqsEnqueueByARN(qc.Queue, message(qc.ID))
 	}
 
 	for _, tc := range cfg.TopicConfigurations {
-		if tc.Topic == "" || !s3EventListMatches(tc.Events, qualified) {
+		if tc.Topic == "" || !s3EventListMatches(tc.Events, qualified) || !tc.Filter.admits(key) {
 			continue
 		}
 		if !iamAuthorizeServiceDelivery(tc.Topic, "sns:Publish", src) {
 			continue
 		}
-		s3PublishToTopic(tc.Topic, eventJSON)
+		s3PublishToTopic(tc.Topic, message(tc.ID))
 	}
 
 	for _, lc := range cfg.lambdaTargets() {
-		if lc.CloudFunction == "" || !s3EventListMatches(lc.Events, qualified) {
+		if lc.CloudFunction == "" || !s3EventListMatches(lc.Events, qualified) || !lc.Filter.admits(key) {
 			continue
 		}
 		if !iamAuthorizeServiceDelivery(lc.CloudFunction, "lambda:InvokeFunction", src) {
 			continue
 		}
-		s3InvokeLambda(lc.CloudFunction, []byte(eventJSON))
+		s3InvokeLambda(lc.CloudFunction, []byte(message(lc.ID)))
 	}
 }
 

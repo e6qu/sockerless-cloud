@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon S3 event notifications filter, name their configuration and report failed replications
+
+Amazon S3 event notifications had reached every destination whose event list
+matched, whatever its key filter, carried no `configurationId`, and fired only
+for PutObject and deletes. Each destination now hears only the keys its prefix
+and suffix rules admit, each record names the destination's configuration,
+PutBucketNotificationConfiguration assigns an Id to a configuration that names
+none (inserted into the stored document so every other element stays as
+written), and CopyObject and CompleteMultipartUpload send
+`ObjectCreated:Copy` and `ObjectCreated:CompleteMultipartUpload`. A
+replication rule with S3 Replication metrics on publishes
+`s3:Replication:OperationFailedReplication` with the rule, the destination and
+the failure reason s3-replication-metrics-events tabulates, which the
+simulator's replication already classified each failure by.
+
 ## AWS CloudTrail delivers global service events by the trail's scope
 
 A trail had logged every event the simulator recorded whatever its
