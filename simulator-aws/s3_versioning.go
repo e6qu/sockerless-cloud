@@ -311,6 +311,27 @@ func s3SetDeleteHeaders(w http.ResponseWriter, result s3DeleteResult) {
 	}
 }
 
+// s3MissingKeyRefused reports whether a read of a key that does not exist
+// answers 403 rather than NoSuchKey: GetObject, HeadObject and
+// GetObjectAttributes on a general purpose bucket reveal the absence only to a
+// caller allowed s3:ListBucket on the bucket.
+func s3MissingKeyRefused(r *http.Request, bucket string) bool {
+	switch s3ObjectOperationName(r, nil) {
+	case "GetObject", "HeadObject", "GetObjectAttributes":
+	default:
+		return false
+	}
+	if s3DirectoryBucketZone(bucket) != "" {
+		return false
+	}
+	target := iamAuthorizationTarget{action: "s3:ListBucket", resource: s3BucketARN(bucket)}
+	if iamAccessKeyIDFromRequest(r) == "" {
+		return !s3AnonymousAllowed(r, target)
+	}
+	allowed, _, registered := iamAuthorizeWithContext(r, target.action, target.resource, nil)
+	return registered && !allowed
+}
+
 // s3AddressedVersion resolves the object version a request addresses: the
 // version its versionId query names, or the current object. When there is
 // none it writes the error S3 answers and reports false: NoSuchVersion for a
@@ -324,6 +345,10 @@ func s3AddressedVersion(w http.ResponseWriter, r *http.Request) (s3ObjectVersion
 		if current, ok := s3Objects.Get(storeKey); ok {
 			tags, _ := s3ObjectTags.Get(storeKey)
 			return s3ObjectVersion{Object: current, Tags: tags}, true
+		}
+		if s3MissingKeyRefused(r, bucket) {
+			S3ErrorXML(w, "AccessDenied", "Access Denied", key, sim.RequestID(r.Context()), http.StatusForbidden)
+			return s3ObjectVersion{}, false
 		}
 		if marker, ok := s3LatestDeleteMarker(storeKey); ok {
 			w.Header().Set("x-amz-delete-marker", "true")

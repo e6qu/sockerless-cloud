@@ -428,7 +428,7 @@ func handleS3GetMultiRegionAccessPointPolicyStatus(w http.ResponseWriter, r *htt
 	WriteXML(w, http.StatusOK, struct {
 		XMLName  xml.Name `xml:"GetMultiRegionAccessPointPolicyStatusResult"`
 		IsPublic bool     `xml:"Established>IsPublic"`
-	}{IsPublic: s3PolicyIsPublic(mrap.EstablishedPolicy)})
+	}{IsPublic: s3PolicyIsPublicAt(mrap.EstablishedPolicy, true)})
 }
 
 func handleS3GetMultiRegionAccessPointRoutes(w http.ResponseWriter, r *http.Request) {

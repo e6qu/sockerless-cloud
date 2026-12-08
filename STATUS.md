@@ -304,8 +304,10 @@ Shared mechanisms, one package each:
   CloudWatch. A new bucket starts at Object Ownership `BucketOwnerEnforced`
   with Block Public Access on; ACL headers on object writes store the
   object's ACL, and Block Public Access refuses public ACLs and policies.
-  Event
-  notifications honour each configuration's prefix and suffix filter, name it
+  S3 Control serves the account's Block Public Access, which every bucket and
+  access point of the account meets, and access points keep their own
+  settings. A read of a missing key answers 403 to a caller not allowed
+  `s3:ListBucket`. Event notifications honour each configuration's prefix and suffix filter, name it
   in `configurationId` (Amazon S3 assigns an Id to one that names none), and
   fire for PutObject, CopyObject, CompleteMultipartUpload, deletes, tagging,
   ACL changes, retention, annotations, multipart parts and aborts, and

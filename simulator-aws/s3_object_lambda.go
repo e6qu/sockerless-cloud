@@ -36,6 +36,10 @@ type S3AccessPoint struct {
 	VPCID        string `json:"vpcId,omitempty"`
 	CreationDate string `json:"creationDate"`
 	Policy       string `json:"policy,omitempty"`
+	// PublicAccessBlock is the access point's own Block Public Access
+	// configuration, fixed at creation; nil reads as every setting on, the
+	// default an access point created without one gets.
+	PublicAccessBlock *s3PublicAccessBlock `json:"publicAccessBlock,omitempty"`
 	// Scope narrows what the access point admits — the prefixes it reaches and
 	// the operations it allows. Nil until one is put, which is the unrestricted
 	// access point every create makes.
@@ -183,7 +187,8 @@ func handleS3CreateAccessPoint(w http.ResponseWriter, r *http.Request) {
 		VpcConfiguration *struct {
 			VpcID string `xml:"VpcId"`
 		} `xml:"VpcConfiguration"`
-		Tags []struct {
+		PublicAccessBlock *s3PublicAccessBlock `xml:"PublicAccessBlockConfiguration"`
+		Tags              []struct {
 			Key   string `xml:"Key"`
 			Value string `xml:"Value"`
 		} `xml:"Tags>Tag"`
@@ -214,8 +219,9 @@ func handleS3CreateAccessPoint(w http.ResponseWriter, r *http.Request) {
 	}
 	ap := S3AccessPoint{
 		Name: name, AccountID: account, Bucket: req.Bucket,
-		BucketAcctID: req.BucketAccountID,
-		CreationDate: time.Now().UTC().Format(time.RFC3339),
+		BucketAcctID:      req.BucketAccountID,
+		CreationDate:      time.Now().UTC().Format(time.RFC3339),
+		PublicAccessBlock: req.PublicAccessBlock,
 	}
 	if req.VpcConfiguration != nil {
 		ap.VPCID = req.VpcConfiguration.VpcID
@@ -243,19 +249,21 @@ func handleS3GetAccessPoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	WriteXML(w, http.StatusOK, struct {
-		XMLName        xml.Name `xml:"GetAccessPointResult"`
-		Name           string   `xml:"Name"`
-		Bucket         string   `xml:"Bucket"`
-		NetworkOrigin  string   `xml:"NetworkOrigin"`
-		CreationDate   string   `xml:"CreationDate"`
-		Alias          string   `xml:"Alias"`
-		AccessPointArn string   `xml:"AccessPointArn"`
+		XMLName           xml.Name            `xml:"GetAccessPointResult"`
+		Name              string              `xml:"Name"`
+		Bucket            string              `xml:"Bucket"`
+		NetworkOrigin     string              `xml:"NetworkOrigin"`
+		PublicAccessBlock s3PublicAccessBlock `xml:"PublicAccessBlockConfiguration"`
+		CreationDate      string              `xml:"CreationDate"`
+		Alias             string              `xml:"Alias"`
+		AccessPointArn    string              `xml:"AccessPointArn"`
 	}{
 		Name: ap.Name, Bucket: ap.Bucket,
-		NetworkOrigin:  s3AccessPointNetworkOrigin(ap),
-		CreationDate:   ap.CreationDate,
-		Alias:          s3AccessPointAlias(ap.Name, ap.AccountID),
-		AccessPointArn: s3AccessPointARN(ap.AccountID, ap.Name),
+		NetworkOrigin:     s3AccessPointNetworkOrigin(ap),
+		PublicAccessBlock: ap.publicAccessBlock(),
+		CreationDate:      ap.CreationDate,
+		Alias:             s3AccessPointAlias(ap.Name, ap.AccountID),
+		AccessPointArn:    s3AccessPointARN(ap.AccountID, ap.Name),
 	})
 }
 
@@ -315,6 +323,16 @@ func handleS3PutAccessPointPolicy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	ap, ok := s3AccessPoints.Get(s3AccessPointKey(account, name))
+	if !ok {
+		s3ControlError(w, "NoSuchAccessPoint", "The specified accesspoint does not exist", http.StatusNotFound)
+		return
+	}
+	ap.Policy = policy
+	if s3AccessPointBlock(ap).BlockPublicPolicy && s3AccessPointPolicyIsPublic(ap) {
+		s3ControlError(w, "AccessDenied", "Access Denied", http.StatusForbidden)
+		return
+	}
 	if !s3AccessPoints.Update(s3AccessPointKey(account, name), func(ap *S3AccessPoint) { ap.Policy = policy }) {
 		s3ControlError(w, "NoSuchAccessPoint", "The specified accesspoint does not exist", http.StatusNotFound)
 		return
@@ -358,7 +376,7 @@ func handleS3GetAccessPointPolicyStatus(w http.ResponseWriter, r *http.Request) 
 	WriteXML(w, http.StatusOK, struct {
 		XMLName  xml.Name `xml:"GetAccessPointPolicyStatusResult"`
 		IsPublic bool     `xml:"PolicyStatus>IsPublic"`
-	}{IsPublic: s3PolicyIsPublic(ap.Policy)})
+	}{IsPublic: s3AccessPointPolicyIsPublic(ap)})
 }
 
 // s3ReadPolicyBody reads the policy document a Put*Policy request carries.
@@ -624,7 +642,7 @@ func handleS3GetAccessPointPolicyStatusForObjectLambda(w http.ResponseWriter, r 
 	WriteXML(w, http.StatusOK, struct {
 		XMLName  xml.Name `xml:"GetAccessPointPolicyStatusForObjectLambdaResult"`
 		IsPublic bool     `xml:"PolicyStatus>IsPublic"`
-	}{IsPublic: s3PolicyIsPublic(olap.Policy)})
+	}{IsPublic: s3PolicyIsPublicAt(olap.Policy, true)})
 }
 
 // s3ObjectLambdaError writes an error on the S3 data plane, where the error

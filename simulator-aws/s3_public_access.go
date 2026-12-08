@@ -115,6 +115,38 @@ var s3PublicPolicyKeys = map[string]bool{
 // allows names fixed principals, or confines a statement that allows
 // everyone to fixed values of one of s3PublicPolicyKeys.
 func s3PolicyIsPublic(policy string) bool {
+	return s3PolicyIsPublicAt(policy, false)
+}
+
+// s3AccessPointPolicyIsPublic applies the access point rules: one with a VPC
+// network origin is never public
+// (s3-access-control-block-public-access, "Access points").
+func s3AccessPointPolicyIsPublic(ap S3AccessPoint) bool {
+	return ap.VPCID == "" && s3PolicyIsPublicAt(ap.Policy, true)
+}
+
+// s3AccessPointBlock is the Block Public Access configuration a request
+// through an access point meets: the most restrictive of the access point's,
+// its bucket's when the same account owns both, and its account's.
+func s3AccessPointBlock(ap S3AccessPoint) s3PublicAccessBlock {
+	block := ap.publicAccessBlock().mostRestrictive(s3AccountPublicAccessBlockOf(ap.AccountID))
+	if ap.BucketAcctID == "" || ap.BucketAcctID == ap.AccountID {
+		block = block.mostRestrictive(s3BucketPublicAccessBlockOf(ap.Bucket))
+	}
+	return block
+}
+
+func (ap S3AccessPoint) publicAccessBlock() s3PublicAccessBlock {
+	if ap.PublicAccessBlock == nil {
+		return s3PublicAccessBlock{true, true, true, true}
+	}
+	return *ap.PublicAccessBlock
+}
+
+// s3PolicyIsPublicAt evaluates a bucket policy or, with accessPoint, an access
+// point policy, where a wildcard s3:DataAccessPointArn no longer keeps a
+// statement non-public.
+func s3PolicyIsPublicAt(policy string, accessPoint bool) bool {
 	if policy == "" {
 		return false
 	}
@@ -139,7 +171,7 @@ func s3PolicyIsPublic(policy string) bool {
 			continue
 		}
 		if _, ok := statement["NotPrincipal"]; ok || s3PrincipalIsPublic(statement["Principal"]) {
-			if !s3ConditionFixesAccess(statement["Condition"]) {
+			if !s3ConditionFixesAccess(statement["Condition"], accessPoint) {
 				return true
 			}
 		}
@@ -174,7 +206,7 @@ func s3PrincipalIsPublic(raw json.RawMessage) bool {
 // s3ConditionFixesAccess reports whether a Condition block confines a
 // statement to fixed values of a key that makes it non-public, through an
 // operator that matches the key rather than its absence or its negation.
-func s3ConditionFixesAccess(raw json.RawMessage) bool {
+func s3ConditionFixesAccess(raw json.RawMessage, accessPoint bool) bool {
 	var condition map[string]map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &condition) != nil {
 		return false
@@ -194,7 +226,7 @@ func s3ConditionFixesAccess(raw json.RawMessage) bool {
 				continue
 			}
 			values := s3StringOrList(value)
-			if len(values) > 0 && s3FixedConditionValues(name, values) {
+			if len(values) > 0 && s3FixedConditionValues(name, values, accessPoint) {
 				return true
 			}
 		}
@@ -202,7 +234,7 @@ func s3ConditionFixesAccess(raw json.RawMessage) bool {
 	return false
 }
 
-func s3FixedConditionValues(key string, values []string) bool {
+func s3FixedConditionValues(key string, values []string, accessPoint bool) bool {
 	for _, value := range values {
 		switch key {
 		case "aws:sourceip":
@@ -218,7 +250,11 @@ func s3FixedConditionValues(key string, values []string) bool {
 				return false
 			}
 		case "s3:dataaccesspointarn":
-			// An access point name may be a wildcard while the account is fixed.
+			if accessPoint && !s3FixedPolicyValue(value) {
+				return false
+			}
+			// In a bucket policy an access point name may be a wildcard while
+			// the account is fixed.
 			parts := strings.SplitN(value, ":", 6)
 			if len(parts) != 6 || !s3FixedPolicyValue(strings.Join(parts[:5], ":")) {
 				return false

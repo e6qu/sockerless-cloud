@@ -230,6 +230,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	registerS3Express(srv)
 	registerS3ControlJobs(srv)
 	registerS3ControlStorageLens(srv)
+	registerS3ControlPublicAccessBlock(srv)
 	registerS3ControlAccessGrants(srv)
 	registerS3ControlMultiRegion(srv)
 	registerS3ControlMisc(srv)

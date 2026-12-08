@@ -17,6 +17,7 @@ TestIAMAccountReportsCLI_OrganizationsRootAndSTS	changes an account-wide setting
 TestIAMCLI_AccountPasswordPolicy	changes an account-wide setting other tests read
 TestIAM_AccountAlias_CLI	changes an account-wide setting other tests read
 TestKinesisCLI_AccountSettings	changes an account-wide setting other tests read
+TestLambdaCLI_CodeStorageUsage	reads the account-wide code storage other tests change
 TestLogsAccountAndQueryPolicyCLI	changes an account-wide setting other tests read
 TestLogs_AccountSubscriptionPolicyCLI	changes an account-wide setting other tests read
 TestLogs_AccountTransformerAndRetentionPoliciesCLI	changes an account-wide setting other tests read
@@ -31,5 +32,5 @@ TestOrganizationsCLI_Tags	creates, changes or deletes the account's one organiza
 TestOrganizationsCLI_zzCreateDeleteOrganization	creates, changes or deletes the account's one organization, which other tests read
 TestOrganizations_ListPoliciesFilterCLI	creates, changes or deletes the account's one organization, which other tests read
 TestRDSCLI_AccountAttributes	reads account-wide quota usage other tests change
+TestS3ControlCLI_AccountPublicAccessBlock	changes an account-wide setting other tests read
 TestSSMCLI_ServiceSetting	changes a service-wide setting other tests read
-TestLambdaCLI_CodeStorageUsage	reads the account-wide code storage other tests change

@@ -5,6 +5,30 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## S3 Control serves account-level Block Public Access
+
+S3 Control's PutPublicAccessBlock, GetPublicAccessBlock and
+DeletePublicAccessBlock keep the account's Block Public Access settings,
+authorized as `s3:PutAccountPublicAccessBlock` and
+`s3:GetAccountPublicAccessBlock`. Every bucket of the account meets the most
+restrictive of its own settings and the account's, so the account's
+`BlockPublicPolicy` refuses a public bucket policy even where the bucket's
+block is lifted. CreateAccessPoint keeps the access point's own
+`PublicAccessBlockConfiguration`, all on when the request names none, and
+GetAccessPoint returns it; PutAccessPointPolicy refuses a public policy under
+the access point's, its bucket's or its account's `BlockPublicPolicy`. The
+public-policy evaluator takes an access point flag: a wildcard
+`s3:DataAccessPointArn` keeps a bucket policy non-public but leaves an access
+point policy public, and an access point with a VPC network origin is never
+public. Tests that change the account's settings are listed in their suite's
+`serial-tests.txt` and run without `t.Parallel()`, so they finish before
+the parallel ones start.
+
+GetObject, HeadObject and GetObjectAttributes on a general purpose bucket
+answer a key that does not exist with 404 only to a caller allowed
+`s3:ListBucket` on the bucket, as the Smithy model documents; any other
+caller, anonymous ones included, gets 403 `AccessDenied`.
+
 ## Amazon S3 starts buckets private and refuses public access
 
 CreateBucket gives a general purpose bucket the settings S3 gives every new

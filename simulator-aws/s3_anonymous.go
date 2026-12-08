@@ -225,7 +225,7 @@ func s3BucketPublicAccessBlockOf(bucket string) s3PublicAccessBlock {
 	if body, _, _, ok := getStoredBucketSubresource(bucket, "publicAccessBlock"); ok {
 		_ = xml.Unmarshal(body, &block)
 	}
-	return block
+	return block.mostRestrictive(s3AccountPublicAccessBlockOf(awsAccountID()))
 }
 
 func s3BucketOwnerEnforced(bucket string) bool {

@@ -21,6 +21,7 @@ TestIAM_AccountPasswordPolicy	changes an account-wide setting other tests read
 TestIAM_ChangePassword	changes an account-wide setting other tests read
 TestIAM_OrganizationsRoot	changes a service-wide setting other tests read
 TestKinesisSDK_AccountSettings	changes an account-wide setting other tests read
+TestLambda_CodeStorageUsage	reads the account-wide code storage other tests change
 TestLogs_AccountDataProtectionIsCumulative	changes an account-wide setting other tests read
 TestLogs_AccountPolicyRoundTrip	changes an account-wide setting other tests read
 TestLogs_AccountRetentionPolicy	changes an account-wide setting other tests read
@@ -48,6 +49,6 @@ TestS3Control_AccessGrantsInstanceIsAuthorizedAgainstTheInstance	creates or dele
 TestS3Control_AccessGrantsLocationAlsoAuthorizesPassingItsRole	creates or deletes the account's one S3 Access Grants instance, which other tests create
 TestS3_AccessGrantTagsAreTheGrantsResourceTags	creates or deletes the account's one S3 Access Grants instance, which other tests create
 TestS3_AccessGrantsInstanceArnConditionKeyScopesTheGrant	creates or deletes the account's one S3 Access Grants instance, which other tests create
+TestS3_AccountPublicAccessBlock	changes an account-wide setting other tests read
 TestSNSEmailAndEmailJSONUseRealSMTP	listens on port 25, the one SMTP port mail delivery dials
 TestSSM_ServiceSetting	changes a service-wide setting other tests read
-TestLambda_CodeStorageUsage	reads the account-wide code storage other tests change
