@@ -441,7 +441,10 @@ tf_registry_value() {
   fi
   mkdir -p "$(dirname "$cache_file")" || return
   for attempt in 1 2 3; do
+    # The registry answers 502 in bursts that outlast a few seconds of
+    # retries, and a version of unknown age is never adopted.
     if response=$(curl -fsSL --connect-timeout 8 --max-time 15 \
+        --retry 4 --retry-delay 5 --retry-all-errors --retry-max-time 60 \
         "$terraform_registry/v1/providers/$endpoint" 2>"$cache_file.err") &&
         value=$(jq -er --arg version "$version" "$query" <<<"$response" 2>>"$cache_file.err") &&
         [[ -n "$value" ]]; then
