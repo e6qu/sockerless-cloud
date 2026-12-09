@@ -187,7 +187,7 @@ func handleLambdaCreateEventSourceMapping(w http.ResponseWriter, r *http.Request
 		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
 		return
 	}
-	if strings.HasPrefix(req.EventSourceArn, "arn:aws:sqs:") {
+	if awsIsARNOf(req.EventSourceArn, "sqs") {
 		queueName := snsTopicNameFromARN(req.EventSourceArn)
 		if _, exists := sqsQueues.Get(queueName); !exists {
 			AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound,
@@ -195,7 +195,7 @@ func handleLambdaCreateEventSourceMapping(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	kinesis := strings.HasPrefix(req.EventSourceArn, "arn:aws:kinesis:")
+	kinesis := awsIsARNOf(req.EventSourceArn, "kinesis")
 	if kinesis {
 		var exists bool
 		if lambdaKinesisConsumerARN(req.EventSourceArn) {

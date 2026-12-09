@@ -655,7 +655,7 @@ func handleIAMGetPolicyVersion(w http.ResponseWriter, r *http.Request) {
 	if versionID == "" {
 		versionID = policy.DefaultVersionId
 	}
-	if arn == iamECSVolumePolicyARN && versionID != policy.DefaultVersionId {
+	if arn == iamECSVolumePolicyARN() && versionID != policy.DefaultVersionId {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Policy version %s was not found.", versionID), http.StatusNotFound)
 		return
 	}

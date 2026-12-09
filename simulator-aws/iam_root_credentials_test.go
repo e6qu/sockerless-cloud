@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/e6qu/sockerless-cloud/sim"
 )
 
 // The management account's root user signs with the access key AWS issues it
@@ -18,19 +16,20 @@ import (
 const testRootAccessKey = "AKIAROOTCONSOLEKEY01"
 
 func resetRootCredentialState(t *testing.T) {
-	keys, temp, users, profiles, certs, devices := iamAccessKeys, iamTempCreds, iamUsers, iamLoginProfiles, iamSigningCerts, iamVirtualMFADevices
-	userPolicies := iamUserPolicies
-	t.Cleanup(func() {
-		iamAccessKeys, iamTempCreds, iamUsers, iamLoginProfiles, iamSigningCerts, iamVirtualMFADevices = keys, temp, users, profiles, certs, devices
-		iamUserPolicies = userPolicies
-	})
-	iamAccessKeys = sim.NewStateStore[IAMAccessKey]()
-	iamTempCreds = sim.NewStateStore[IAMTempCred]()
-	iamUsers = sim.NewStateStore[IAMUser]()
-	iamUserPolicies = sim.NewStateStore[IAMUserPolicy]()
-	iamLoginProfiles = sim.NewStateStore[IAMLoginProfile]()
-	iamSigningCerts = sim.NewStateStore[IAMSigningCertificate]()
-	iamVirtualMFADevices = sim.NewStateStore[IAMVirtualMFADevice]()
+	swapInFreshStore(t, &iamAccessKeys)
+	swapInFreshStore(t, &iamTempCreds)
+	swapInFreshStore(t, &iamUsers)
+	swapInFreshStore(t, &iamUserPolicies)
+	swapInFreshStore(t, &iamUserAttached)
+	swapInFreshStore(t, &iamUserBoundaries)
+	swapInFreshStore(t, &iamGroups)
+	swapInFreshStore(t, &iamGroupMembers)
+	swapInFreshStore(t, &iamGroupPolicies)
+	swapInFreshStore(t, &iamGroupAttached)
+	swapInFreshStore(t, &iamLoginProfiles)
+	swapInFreshStore(t, &iamSigningCerts)
+	swapInFreshStore(t, &iamVirtualMFADevices)
+	swapInFreshStore(t, &stsTokenKeys)
 	seedRootAdminCredential()
 	iamAccessKeys.Put(testRootAccessKey, IAMAccessKey{AccessKeyId: testRootAccessKey, SecretAccessKey: "root-secret",
 		Status: "Active", CreateDate: time.Now().UTC().Format(time.RFC3339)})

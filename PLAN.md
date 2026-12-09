@@ -296,8 +296,8 @@ rest of placement everywhere and the 100-token measurement stay planned.
 - **ARN builder** — *landed*. `awsARNOf`, `awsRegionalARN` and
   `awsGlobalARN` in `aws_partition.go` build the ARNs the services wrote by
   hand, in the partition the SDKs resolve the Region to from the partitions
-  model the AWS SDK tests' SDK carries; the prefix checks and fixed ARNs that
-  still name `aws` are BUG-4104.
+  model the AWS SDK tests' SDK carries. `awsARNOfService`, `awsIsARNOf` and
+  `awsBareARNResource` in `aws_arn.go` read an ARN only in that partition.
 - **Azure resource IDs and ARM CRUD** — *landed*. One ARM resource ID builder
   and one generic ARM CRUD shape for the network and Event Grid resources.
 - **Split giant registration closures and files** — *landed*. `registerIAM`,

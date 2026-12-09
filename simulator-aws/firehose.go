@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -225,7 +224,8 @@ func firehosePutServiceRecord(arn string, data []byte) (string, error) {
 }
 
 func firehoseBucketName(arn string) string {
-	return strings.TrimPrefix(arn, "arn:aws:s3:::")
+	bucket, _ := awsBareARNResource(arn, "s3")
+	return bucket
 }
 
 // firehoseError answers code with the status firehose.smithy.json.gz gives
@@ -248,7 +248,7 @@ func firehoseGet(w http.ResponseWriter, name string) (FirehoseDeliveryStream, bo
 }
 
 func firehoseNormalizeS3(input firehoseS3Create) (FirehoseS3Destination, error) {
-	if input.BucketARN == "" || !strings.HasPrefix(input.BucketARN, "arn:aws:s3:::") {
+	if input.BucketARN == "" || !s3IsBucketARN(input.BucketARN) {
 		return FirehoseS3Destination{}, fmt.Errorf("BucketARN must identify an Amazon S3 bucket")
 	}
 	bucketName := firehoseBucketName(input.BucketARN)

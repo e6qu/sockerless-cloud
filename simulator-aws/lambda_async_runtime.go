@@ -248,15 +248,15 @@ func lambdaDeliverAsyncDestination(ctx context.Context, function LambdaFunction,
 		xmlErrors bool
 	)
 	switch {
-	case strings.HasPrefix(destinationARN, "arn:aws:sqs:"):
+	case awsIsARNOf(destinationARN, "sqs"):
 		queue := destinationARN[strings.LastIndex(destinationARN, ":")+1:]
 		status, header, response, err = awsCallJSON(ctx, actor, "sqs", "AmazonSQS.SendMessage", "application/x-amz-json-1.0",
 			map[string]any{"QueueUrl": sqsQueueURL(queue), "MessageBody": string(body)})
-	case strings.HasPrefix(destinationARN, "arn:aws:sns:"):
+	case awsIsARNOf(destinationARN, "sns"):
 		xmlErrors = true
 		status, header, response, err = awsCallQuery(ctx, actor, "sns", "Publish", "2010-03-31",
 			url.Values{"TopicArn": {destinationARN}, "Message": {string(body)}})
-	case strings.HasPrefix(destinationARN, "arn:aws:events:"):
+	case awsIsARNOf(destinationARN, "events"):
 		status, header, response, err = awsCallJSON(ctx, actor, "events", "AWSEvents.PutEvents", "application/x-amz-json-1.1",
 			map[string]any{"Entries": []map[string]any{{
 				"Source":       "lambda",
@@ -268,13 +268,13 @@ func lambdaDeliverAsyncDestination(ctx context.Context, function LambdaFunction,
 		if err == nil && status < http.StatusBadRequest {
 			return ebPutEventsEntryError(response)
 		}
-	case strings.HasPrefix(destinationARN, "arn:aws:s3:::") && record.S3Key != "":
+	case s3IsBucketARN(destinationARN) && record.S3Key != "":
 		xmlErrors = true
-		bucket := strings.TrimPrefix(destinationARN, "arn:aws:s3:::")
+		bucket, _ := awsBareARNResource(destinationARN, "s3")
 		status, header, response, err = awsCall(ctx, actor, "s3", http.MethodPut,
 			"/"+bucket+"/"+(&url.URL{Path: record.S3Key}).EscapedPath(),
 			http.Header{"Content-Type": {"application/json"}}, body)
-	case strings.HasPrefix(destinationARN, "arn:aws:lambda:"):
+	case awsIsARNOf(destinationARN, "lambda"):
 		status, header, response, err = awsCall(ctx, actor, "lambda", http.MethodPost,
 			"/2015-03-31/functions/"+url.PathEscape(destinationARN)+"/invocations",
 			http.Header{"X-Amz-Invocation-Type": {"Event"}, "Content-Type": {"application/json"}}, body)

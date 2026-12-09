@@ -267,8 +267,8 @@ func s3CopySourceARN(r *http.Request) (arn, version string, ok bool) {
 // each key, the body left in place for the handler.
 func s3DeleteObjectsTargets(r *http.Request) []iamAuthorizationTarget {
 	bucket := ""
-	if arn := s3RequestResourceARN(r); strings.HasPrefix(arn, "arn:aws:s3:::") {
-		bucket = strings.TrimPrefix(arn, "arn:aws:s3:::")
+	if path, ok := awsBareARNResource(s3RequestResourceARN(r), "s3"); ok {
+		bucket = path
 	}
 	if r.Body == nil || bucket == "" {
 		return nil

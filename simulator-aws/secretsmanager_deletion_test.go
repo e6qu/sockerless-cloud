@@ -17,6 +17,7 @@ func resetSMDeletionStores(t *testing.T) {
 	smSecrets = sim.MakeStore[SMSecret](nil, "sm_secrets")
 	iamResourcePolicies = sim.MakeStore[IAMResourcePolicy](nil, "iam_resource_policies")
 	smDeletions = deadline.New(sim.MakeStore[deadline.Entry](nil, "sm_secret_deletions"), smSettleDeletion)
+	smRotations = deadline.New(sim.MakeStore[deadline.Entry](nil, "sm_secret_rotations"), smSettleScheduledRotation)
 }
 
 func putSMTestSecret(name string) {

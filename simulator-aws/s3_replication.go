@@ -130,7 +130,10 @@ func (r s3ReplicationRule) priority() int {
 
 // destinationBucket is the bucket name the rule's Destination ARN names.
 func (r s3ReplicationRule) destinationBucket() string {
-	return strings.TrimPrefix(r.Destination.Bucket, "arn:aws:s3:::")
+	if bucket, ok := awsBareARNResource(r.Destination.Bucket, "s3"); ok {
+		return bucket
+	}
+	return r.Destination.Bucket
 }
 
 // s3ReplicationConfigOf is the bucket's replication configuration, when it has one.

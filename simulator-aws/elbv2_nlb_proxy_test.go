@@ -20,6 +20,9 @@ func elbv2InitStoresForTest(t *testing.T) {
 		t.Fatalf("new server: %v", err)
 	}
 	registerELBv2(NewAWSQueryRouter(), srv)
+	// The health checker asks Amazon ECS to reconcile the services behind a
+	// target group.
+	ecsServices = sim.MakeStore[ECSService](nil, "ecs_services")
 	// Stop the health checker with the test, or it keeps checking the next test's
 	// stores.
 	t.Cleanup(srv.StopBackground)

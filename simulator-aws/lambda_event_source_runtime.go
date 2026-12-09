@@ -23,7 +23,7 @@ var (
 )
 
 func lambdaESMPollsSQS(mapping LambdaEventSourceMapping) bool {
-	return mapping.State == "Enabled" && strings.HasPrefix(mapping.EventSourceArn, "arn:aws:sqs:")
+	return mapping.State == "Enabled" && awsIsARNOf(mapping.EventSourceArn, "sqs")
 }
 
 // startLambdaEventSourcePollers runs a poller for each enabled Amazon SQS

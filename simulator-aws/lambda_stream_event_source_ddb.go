@@ -22,7 +22,7 @@ func lambdaESMPollsDynamoDB(mapping LambdaEventSourceMapping) bool {
 // lambdaDynamoDBStreamARN reports an ARN of the form
 // arn:aws:dynamodb:<region>:<account>:table/<name>/stream/<label>.
 func lambdaDynamoDBStreamARN(arn string) bool {
-	return strings.HasPrefix(arn, "arn:aws:dynamodb:") && strings.Contains(arn, "/stream/")
+	return awsIsARNOf(arn, "dynamodb") && strings.Contains(arn, "/stream/")
 }
 
 // lambdaDynamoDBShardKeys lists the pollers of the stream's shard until every

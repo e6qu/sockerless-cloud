@@ -14,7 +14,7 @@ import (
 // TargetResource bucket, under TargetKeyPrefix when the operation names one.
 func s3BatchCopyTarget(operation s3ControlXMLNode, key string) (bucket, targetKey string, err error) {
 	target := operation.ChildText("TargetResource")
-	bucket, ok := strings.CutPrefix(target, "arn:aws:s3:::")
+	bucket, ok := awsBareARNResource(target, "s3")
 	if !ok || bucket == "" {
 		return "", "", fmt.Errorf("the copy operation's TargetResource %q is not a bucket ARN", target)
 	}

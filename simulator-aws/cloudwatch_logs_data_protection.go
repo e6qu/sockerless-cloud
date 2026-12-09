@@ -182,7 +182,7 @@ func cwCompileDataProtection(doc string) (*cwCompiledProtection, error) {
 			continue
 		}
 		seen[id] = true
-		if name, ok := strings.CutPrefix(id, cwDataIdentifierArnPrefix); ok {
+		if name, ok := cwManagedDataIdentifierName(id); ok {
 			det, managed := cwManagedDataIdentifiers[name]
 			if !managed {
 				return nil, fmt.Errorf("unknown managed data identifier: %s", id)

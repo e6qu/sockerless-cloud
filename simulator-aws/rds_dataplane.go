@@ -590,10 +590,7 @@ func rdsValidateIAMAuthToken(endpoints []string, resourceID, user, token string)
 	)
 	request.TLS = &tls.ConnectionState{}
 	request.RemoteAddr = "127.0.0.1:0"
-	resource := fmt.Sprintf(
-		"arn:aws:rds-db:%s:%s:dbuser:%s/%s",
-		awsRegion(), awsAccountID(), resourceID, user,
-	)
+	resource := awsRegionalARN("rds-db", "dbuser:"+resourceID+"/"+user)
 	allowed, _, registered := iamAuthorize(request, "rds-db:connect", resource)
 	return !registered || allowed
 }

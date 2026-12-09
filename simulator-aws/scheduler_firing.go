@@ -181,7 +181,7 @@ func fireSchedule(s Schedule) {
 // as the schedule's execution role.
 func schedulerAttemptTarget(ctx context.Context, scheduleArn string, t schedulerTarget) delivery.Outcome {
 	actor := awsActor{Service: "scheduler.amazonaws.com", Source: scheduleArn, Role: t.RoleArn}
-	if strings.HasPrefix(t.Arn, schedulerUniversalTargetPrefix) {
+	if _, universal := schedulerUniversalTarget(t.Arn); universal {
 		return fireUniversalTarget(ctx, actor, t)
 	}
 	switch {
@@ -215,21 +215,28 @@ func schedulerAttemptTarget(ctx context.Context, scheduleArn string, t scheduler
 			map[string]any{"StreamARN": t.Arn, "PartitionKey": t.KinesisParameters.PartitionKey,
 				"Data": base64.StdEncoding.EncodeToString([]byte(t.Input))})
 		return ebCallResult(status, header, body, err, false)
-	case strings.HasPrefix(t.Arn, "arn:aws:events:") && strings.Contains(t.Arn, ":event-bus/") && t.EventBridgeParameters != nil:
+	case awsIsARNOf(t.Arn, "events") && strings.Contains(t.Arn, ":event-bus/") && t.EventBridgeParameters != nil:
 		return fireEventBridgeTarget(ctx, actor, t)
 	}
 	return delivery.Permanent(ebTargetError{"UnsupportedTarget", "the simulator does not invoke targets of this service: " + t.Arn})
 }
 
-// schedulerUniversalTargetPrefix begins a universal target ARN,
-// arn:aws:scheduler:::aws-sdk:<service>:<apiAction>, which calls any API
-// action with the target's Input as the request.
-const schedulerUniversalTargetPrefix = "arn:aws:scheduler:::aws-sdk:"
+// schedulerUniversalTarget reads a universal target ARN,
+// arn:<partition>:scheduler:::aws-sdk:<service>:<apiAction>, which calls any
+// API action with the target's Input as the request.
+func schedulerUniversalTarget(arn string) (string, bool) {
+	resource, ok := awsBareARNResource(arn, "scheduler")
+	if !ok {
+		return "", false
+	}
+	return strings.CutPrefix(resource, "aws-sdk:")
+}
 
 // fireUniversalTarget calls the API action the target ARN names, as the
 // schedule's execution role, with the Input as its request parameters.
 func fireUniversalTarget(ctx context.Context, actor awsActor, t schedulerTarget) delivery.Outcome {
-	service, action, ok := strings.Cut(strings.TrimPrefix(t.Arn, schedulerUniversalTargetPrefix), ":")
+	integration, _ := schedulerUniversalTarget(t.Arn)
+	service, action, ok := strings.Cut(integration, ":")
 	if !ok || service == "" || action == "" || strings.Contains(action, ":") || !awsSDKImplemented(service) {
 		return delivery.Permanent(ebTargetError{"UnsupportedTarget", "the simulator does not invoke targets of this service: " + t.Arn})
 	}
@@ -321,7 +328,7 @@ func schedulerFinishDelivery(item delivery.Item[schedulerDelivery], reason deliv
 	target := schedulerParseTarget(item.Payload.Target)
 	cwEvalLogger.Info().Str("schedule", item.Payload.ScheduleArn).Str("target", target.Arn).Str("reason", string(reason)).
 		Str("error", item.LastError).Msg("EventBridge Scheduler could not invoke its target")
-	if target.DeadLetterConfig == nil || !strings.HasPrefix(target.DeadLetterConfig.Arn, "arn:aws:sqs:") {
+	if target.DeadLetterConfig == nil || !awsIsARNOf(target.DeadLetterConfig.Arn, "sqs") {
 		return
 	}
 	dlq := target.DeadLetterConfig.Arn

@@ -926,7 +926,7 @@ func sqApplyTemplate(account string) {
 	if associated, _ := sqAssociation.Get(orgSingletonKey); !associated {
 		return
 	}
-	requester := fmt.Sprintf(`{"accountId":"%s","callerArn":"arn:aws:iam::%s:root"}`, account, account)
+	requester := fmt.Sprintf(`{"accountId":"%s","callerArn":"%s"}`, account, iamRootArn(account))
 	for _, e := range sqTemplate.List() {
 		q, ok := sqCatalogIndex[e.ServiceCode+"/"+e.QuotaCode]
 		if !ok || e.DesiredValue <= sqAppliedQuota(account, e.AwsRegion, q) {

@@ -562,7 +562,7 @@ func ec2PrincipalType(principal string) string {
 		return "Role"
 	case strings.Contains(principal, ":user/"):
 		return "User"
-	case strings.HasPrefix(principal, "arn:aws:iam::") && strings.HasSuffix(principal, ":root"):
+	case iamIsRootArn(principal):
 		return "Account"
 	default:
 		return "Account"
@@ -815,7 +815,7 @@ func handleDescribeSecondaryNetworks(w http.ResponseWriter, r *http.Request) {
 func secondaryNetworkXML(sn EC2SecondaryNetwork) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<secondaryNetworkId>%s</secondaryNetworkId>", sn.SecondaryNetworkId)
-	fmt.Fprintf(&b, "<secondaryNetworkArn>arn:aws:ec2:%s:%s:secondary-network/%s</secondaryNetworkArn>", awsRegion(), sn.OwnerId, sn.SecondaryNetworkId)
+	fmt.Fprintf(&b, "<secondaryNetworkArn>%s</secondaryNetworkArn>", awsARNOf("ec2", awsRegion(), sn.OwnerId, "secondary-network/"+sn.SecondaryNetworkId))
 	fmt.Fprintf(&b, "<ownerId>%s</ownerId>", sn.OwnerId)
 	fmt.Fprintf(&b, "<type>%s</type>", sn.Type)
 	fmt.Fprintf(&b, "<state>%s</state>", sn.State)
@@ -895,7 +895,7 @@ func handleDescribeSecondarySubnets(w http.ResponseWriter, r *http.Request) {
 func secondarySubnetXML(ss EC2SecondarySubnet) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<secondarySubnetId>%s</secondarySubnetId>", ss.SecondarySubnetId)
-	fmt.Fprintf(&b, "<secondarySubnetArn>arn:aws:ec2:%s:%s:secondary-subnet/%s</secondarySubnetArn>", awsRegion(), ss.OwnerId, ss.SecondarySubnetId)
+	fmt.Fprintf(&b, "<secondarySubnetArn>%s</secondarySubnetArn>", awsARNOf("ec2", awsRegion(), ss.OwnerId, "secondary-subnet/"+ss.SecondarySubnetId))
 	fmt.Fprintf(&b, "<secondaryNetworkId>%s</secondaryNetworkId>", ss.SecondaryNetworkId)
 	if ss.SecondaryNetworkType != "" {
 		fmt.Fprintf(&b, "<secondaryNetworkType>%s</secondaryNetworkType>", ss.SecondaryNetworkType)

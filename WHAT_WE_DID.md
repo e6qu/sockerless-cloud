@@ -19,14 +19,37 @@ requires; `scripts/gen-aws-partitions.go` copies it, and a pre-commit hook
 fails when the copy and that SDK version's differ. `awsARNOf`,
 `awsRegionalARN` and `awsGlobalARN` build every ARN those sites built; an ARN
 in another Region, such as a Multi-Region Access Point request in
-`us-west-2`, takes that Region's partition. Prefix checks and fixed ARNs, an
-AWS managed policy's among them, still name `aws` (BUG-4104).
+`us-west-2`, takes that Region's partition. The readers follow it too:
+`awsARNOfService`, `awsIsARNOf` and `awsBareARNResource` parse an ARN and
+accept it only in the configured partition, so the routers that sent a target
+by its `arn:aws:sqs:` prefix, the Amazon S3 bucket and Step Functions service
+integration readers, the root user checks and the AWS managed policy, data
+identifier and AWS Private CA template ARNs no longer name `aws`. The
+root-task policies keep their documents as the IAM User Guide prints them and
+take the partition of the ARN that names them when read.
 
 AWS CloudTrail `LookupEvents` sorted the whole event history before matching
 the lookup attribute, parsing both `EventTime`s inside the comparator, on every
 page. Late in the SDK suite one paginated lookup outlasted the ten seconds
 `TestCloudTrailRecordsRESTServiceAPICallsSDK` waits. It matches first and
 parses each time once, in the same order.
+
+## Every AWS unit test runs alone
+
+Thirteen unit tests of `simulator-aws` passed only after another test had
+opened the stores they read, and panicked on a nil store when run by name:
+the root user's credential tests, the CloudWatch Logs sink tests, the Network
+Load Balancer proxy, two KMS resource-ARN tests, the Route 53 resolver's, two
+Amazon RDS lifecycle tests and the Secrets Manager recovery window. Each now
+opens what its code path reads; `swapInFreshStore` in `store_swap_test.go`
+swaps an empty store in for the test and restores the old one after it.
+Running each test by name (`go test -run '^Name$'`) finds the next one.
+
+`TestPerformanceInsights_PostgreSQL_SDK` read the first of the minute buckets
+`GetResourceMetrics` returns for a ten-second window. Performance Insights
+aligns a 60-second period to the clock, so the window can straddle two
+minutes and the first bucket hold only the idle second before the statement
+began; the test takes the busiest bucket.
 
 ## Amazon CloudWatch alarms evaluate M out of N
 

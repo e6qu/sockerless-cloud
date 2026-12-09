@@ -317,6 +317,14 @@ func s3PutObjectIf(q *s3Requester, bucket, key string, body io.Reader, contentTy
 	return obj, nil
 }
 
+// s3IsBucketARN reports whether arn names a bucket, arn:<partition>:s3:::<bucket>,
+// rather than an access point, an Access Grants instance or another resource
+// of the s3 service.
+func s3IsBucketARN(arn string) bool {
+	_, ok := awsBareARNResource(arn, "s3")
+	return ok
+}
+
 // s3BucketARN returns the bucket's ARN; S3 bucket ARNs are global (arn:aws:s3:::bucket-name).
 func s3BucketARN(bucket string) string {
 	return awsARNOf("s3", "", "", bucket)

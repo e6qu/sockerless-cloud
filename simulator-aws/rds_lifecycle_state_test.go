@@ -193,6 +193,9 @@ func TestRDSClusterStopAndStartFollowTheMembersEngines(t *testing.T) {
 	rdsInstances = sim.MakeStore[RDSInstance](nil, "rds_instances")
 	rdsClusters = sim.MakeStore[RDSCluster](nil, "rds_clusters")
 	kmsKeyMaterial = sim.MakeStore[[]byte](nil, "kms_key_material")
+	swapInFreshStore(t, &rdsParamGroups)
+	swapInFreshStore(t, &rdsEngineLogs)
+	swapInFreshStore(t, &rdsCertificates)
 	clusterID, memberID := "lifecycle-cluster", "lifecycle-cluster-writer"
 	rdsClusters.Put(clusterID, RDSCluster{DBClusterIdentifier: clusterID, Engine: "postgres", Status: "available"})
 	member := RDSInstance{DBInstanceIdentifier: memberID, Engine: "postgres", EngineVersion: "16.15", DBInstanceStatus: "available", DBClusterIdentifier: clusterID, MasterUsername: "admin"}

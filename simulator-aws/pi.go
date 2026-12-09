@@ -173,7 +173,7 @@ func piRequestARNs(r *http.Request, op string, input map[string]any) []string {
 	if region == "" {
 		region = awsRegion()
 	}
-	prefix := "arn:aws:pi:" + region + ":" + awsAccountID() + ":"
+	prefix := awsARNOf("pi", region, awsAccountID(), "")
 	service, identifier := str("ServiceType"), str("Identifier")
 	if identifier == "" {
 		return []string{"*"}

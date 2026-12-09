@@ -215,7 +215,8 @@ func iamRoleByArn(arn string) (IAMRole, bool) {
 func iamRootArn(account string) string { return awsARNOf("iam", "", account, "root") }
 
 func iamIsRootArn(arn string) bool {
-	return strings.HasPrefix(arn, "arn:aws:iam::") && strings.HasSuffix(arn, ":root")
+	root, ok := awsARNOfService(arn, "iam")
+	return ok && root.Region == "" && root.Resource == "root"
 }
 
 func iamIsServiceLinkedRole(role IAMRole) bool {

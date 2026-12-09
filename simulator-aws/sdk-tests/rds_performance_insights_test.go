@@ -141,7 +141,13 @@ func TestPerformanceInsights_PostgreSQL_SDK(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, byUser.MetricList, 1)
 	require.NotEmpty(t, byUser.MetricList[0].DataPoints)
-	assert.GreaterOrEqual(t, aws.ToFloat64(byUser.MetricList[0].DataPoints[0].Value), 1.0)
+	// Minute buckets align to the clock, so the window can straddle two and
+	// the first hold only the idle second before the statement began.
+	busiest := 0.0
+	for _, point := range byUser.MetricList[0].DataPoints {
+		busiest = max(busiest, aws.ToFloat64(point.Value))
+	}
+	assert.GreaterOrEqual(t, busiest, 1.0)
 
 	dims, err := c.ListAvailableResourceDimensions(testContext, &pi.ListAvailableResourceDimensionsInput{
 		ServiceType: pitypes.ServiceTypeRds, Identifier: aws.String(resource), Metrics: []string{"db.load"},

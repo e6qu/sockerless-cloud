@@ -418,7 +418,7 @@ func (rs ecRestore) begin() {
 // An RDB file in Amazon S3, as arn:aws:s3:::bucket/key names it; the message
 // says why it cannot load.
 func ecS3RDB(arn string) (cacheengine.ImportSource, string) {
-	path, ok := strings.CutPrefix(arn, "arn:aws:s3:::")
+	path, ok := awsBareARNResource(arn, "s3")
 	bucket, key, found := strings.Cut(path, "/")
 	if !ok || !found || bucket == "" || key == "" {
 		return cacheengine.ImportSource{}, fmt.Sprintf("%s is not the ARN of an Amazon S3 object.", arn)

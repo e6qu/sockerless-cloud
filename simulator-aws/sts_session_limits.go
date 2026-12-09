@@ -333,34 +333,45 @@ func stsSpendRequestMFA(r *http.Request, mfa bool) *stsRequestError {
 	return nil
 }
 
-// stsRootTaskPolicies are the AWS managed root-task policies that scope an
+// stsRootTaskPolicies are, by name, the AWS managed root-task policies that scope an
 // AssumeRoot session, as the IAM User Guide publishes them. The guide lists
 // SQSUnlockQueuePolicy's statements and the operations it serves but not its
 // document; its document here grants those operations to the root user only.
 var stsRootTaskPolicies = map[string]string{
-	"arn:aws:iam::aws:policy/root-task/IAMAuditRootUserCredentials": `{"Version":"2012-10-17","Statement":[
+	"IAMAuditRootUserCredentials": `{"Version":"2012-10-17","Statement":[
 		{"Sid":"DenyAllOtherActionsOnAnyResource","Effect":"Deny","NotAction":["iam:ListAccessKeys","iam:ListSigningCertificates","iam:GetLoginProfile","iam:ListMFADevices","iam:GetAccountSummary","iam:GetUser","iam:GetAccessKeyLastUsed"],"Resource":"*"},
 		{"Sid":"DenyAuditingCredentialsOnNonRootUserResource","Effect":"Deny","Action":["iam:ListAccessKeys","iam:ListSigningCertificates","iam:GetLoginProfile","iam:ListMFADevices","iam:GetUser","iam:GetAccessKeyLastUsed"],"NotResource":"arn:aws:iam::*:root"}]}`,
-	"arn:aws:iam::aws:policy/root-task/IAMCreateRootUserPassword": `{"Version":"2012-10-17","Statement":[
+	"IAMCreateRootUserPassword": `{"Version":"2012-10-17","Statement":[
 		{"Sid":"DenyAllOtherActionsOnAnyResource","Effect":"Deny","NotAction":["iam:CreateLoginProfile","iam:GetLoginProfile"],"Resource":"*"},
 		{"Sid":"DenyCreatingPasswordOnNonRootUserResource","Effect":"Deny","Action":["iam:CreateLoginProfile","iam:GetLoginProfile"],"NotResource":"arn:aws:iam::*:root"}]}`,
-	"arn:aws:iam::aws:policy/root-task/IAMDeleteRootUserCredentials": `{"Version":"2012-10-17","Statement":[
+	"IAMDeleteRootUserCredentials": `{"Version":"2012-10-17","Statement":[
 		{"Sid":"DenyAllOtherActionsOnAnyResource","Effect":"Deny","NotAction":["iam:DeleteAccessKey","iam:DeleteSigningCertificate","iam:DeleteLoginProfile","iam:DeactivateMFADevice","iam:ListAccessKeys","iam:ListSigningCertificates","iam:GetLoginProfile","iam:ListMFADevices","iam:GetUser","iam:GetAccessKeyLastUsed"],"Resource":"*"},
 		{"Sid":"DenyDeletingRootUserCredentialsOnNonRootUserResource","Effect":"Deny","Action":["iam:DeleteAccessKey","iam:DeleteSigningCertificate","iam:DeleteLoginProfile","iam:DeactivateMFADevice","iam:ListAccessKeys","iam:ListSigningCertificates","iam:GetLoginProfile","iam:ListMFADevices","iam:GetUser","iam:GetAccessKeyLastUsed"],"NotResource":"arn:aws:iam::*:root"}]}`,
-	"arn:aws:iam::aws:policy/root-task/S3UnlockBucketPolicy": `{"Version":"2012-10-17","Statement":[
+	"S3UnlockBucketPolicy": `{"Version":"2012-10-17","Statement":[
 		{"Sid":"DenyAllOtherActionsOnAnyResource","Effect":"Deny","NotAction":["s3:DeleteBucketPolicy","s3:PutBucketPolicy","s3:GetBucketPolicy","s3:ListAllMyBuckets"],"Resource":"*"},
 		{"Sid":"DenyManagingBucketPolicyForNonRootCallers","Effect":"Deny","Action":["s3:DeleteBucketPolicy","s3:PutBucketPolicy","s3:GetBucketPolicy","s3:ListAllMyBuckets"],"Resource":"*","Condition":{"ArnNotLike":{"aws:PrincipalArn":"arn:aws:iam::*:root"}}}]}`,
-	"arn:aws:iam::aws:policy/root-task/SQSUnlockQueuePolicy": `{"Version":"2012-10-17","Statement":[
+	"SQSUnlockQueuePolicy": `{"Version":"2012-10-17","Statement":[
 		{"Sid":"DenyAllOtherActionsOnAnyResource","Effect":"Deny","NotAction":["sqs:ListQueues","sqs:GetQueueUrl","sqs:GetQueueAttributes","sqs:SetQueueAttributes"],"Resource":"*"},
 		{"Sid":"DenyActionsForNonRootUser","Effect":"Deny","Action":["sqs:ListQueues","sqs:GetQueueUrl","sqs:GetQueueAttributes","sqs:SetQueueAttributes"],"Resource":"*","Condition":{"ArnNotLike":{"aws:PrincipalArn":"arn:aws:iam::*:root"}}}]}`,
 }
 
+// stsRootTaskPolicy reads the root-task policy that
+// arn:<partition>:iam::aws:policy/root-task/<name> names, its document's ARNs in
+// that partition.
 func stsRootTaskPolicy(arn string) (iamPolicyDoc, bool) {
-	raw, ok := stsRootTaskPolicies[arn]
+	policy, ok := awsARNOfService(arn, "iam")
+	if !ok || policy.Region != "" || policy.AccountID != "aws" {
+		return iamPolicyDoc{}, false
+	}
+	name, ok := strings.CutPrefix(policy.Resource, "policy/root-task/")
 	if !ok {
 		return iamPolicyDoc{}, false
 	}
-	doc, err := parseIAMPolicy(raw)
+	raw, ok := stsRootTaskPolicies[name]
+	if !ok {
+		return iamPolicyDoc{}, false
+	}
+	doc, err := parseIAMPolicy(strings.ReplaceAll(raw, "arn:aws:", "arn:"+policy.Partition+":"))
 	if err != nil {
 		panic(fmt.Sprintf("root-task policy %s does not parse: %v", arn, err))
 	}

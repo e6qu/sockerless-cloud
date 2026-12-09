@@ -63,3 +63,26 @@ func awsARNPathName(s string) string {
 	}
 	return arn.Resource[strings.LastIndex(arn.Resource, "/")+1:]
 }
+
+// awsARNOfService parses s as an ARN of service in the simulator's partition;
+// a service refuses an ARN of another partition.
+func awsARNOfService(s, service string) (awsARN, bool) {
+	a, ok := parseAWSARN(s)
+	return a, ok && a.Partition == awsPartition() && a.Service == service
+}
+
+func awsIsARNOf(s, service string) bool {
+	_, ok := awsARNOfService(s, service)
+	return ok
+}
+
+// awsBareARNResource returns the resource of an ARN of service that names
+// neither Region nor account: an Amazon S3 bucket or object, or a Step
+// Functions service integration.
+func awsBareARNResource(s, service string) (string, bool) {
+	a, ok := awsARNOfService(s, service)
+	if !ok || a.Region != "" || a.AccountID != "" {
+		return "", false
+	}
+	return a.Resource, true
+}

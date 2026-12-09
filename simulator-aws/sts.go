@@ -896,9 +896,9 @@ func handleSTSAssumeRoot(w http.ResponseWriter, r *http.Request) {
 		stsErrorXML(w, "ValidationError", "TaskPolicyArn is required", http.StatusBadRequest)
 		return
 	}
-	if _, ok := stsRootTaskPolicies[taskPolicy]; !ok {
+	if _, ok := stsRootTaskPolicy(taskPolicy); !ok {
 		stsErrorXML(w, "ValidationError",
-			fmt.Sprintf("The TaskPolicyArn %s is not one of the root-task policies under arn:aws:iam::aws:policy/root-task/.", taskPolicy),
+			fmt.Sprintf("The TaskPolicyArn %s is not one of the root-task policies under %s.", taskPolicy, awsARNOf("iam", "", "aws", "policy/root-task/")),
 			http.StatusBadRequest)
 		return
 	}
@@ -907,7 +907,9 @@ func handleSTSAssumeRoot(w http.ResponseWriter, r *http.Request) {
 		reqErr.write(w)
 		return
 	}
-	target = strings.TrimSuffix(strings.TrimPrefix(target, "arn:aws:iam::"), ":root")
+	if root, ok := awsARNOfService(target, "iam"); ok && root.Resource == "root" {
+		target = root.AccountID
+	}
 	if reqErr := stsAssumeRootAllowed(r, target); reqErr != nil {
 		reqErr.write(w)
 		return
@@ -953,7 +955,7 @@ func stsAssumeRootAllowed(r *http.Request, target string) *stsRequestError {
 	}
 	member, ok := orgAccounts.Get(target)
 	if !ok || target == org.MasterAccountId || member.Status != "ACTIVE" {
-		return stsAccessDenied("User: %s is not authorized to perform: sts:AssumeRoot on resource: arn:aws:iam::%s:root because it is not a member account of the organization.", caller.Arn, target)
+		return stsAccessDenied("User: %s is not authorized to perform: sts:AssumeRoot on resource: %s because it is not a member account of the organization.", caller.Arn, iamRootArn(target))
 	}
 	return nil
 }

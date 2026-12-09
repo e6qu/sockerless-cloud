@@ -462,7 +462,7 @@ func privateCAIssueCertificate(ca privateCA, csrPEM []byte, signingAlgorithm, te
 		Serial: serial.String(), Subject: csr.Subject.String(),
 		IssuedAt: float64(now.UnixMilli()) / 1000, NotBefore: float64(start.UnixMilli()) / 1000,
 		NotAfter: float64(end.UnixMilli()) / 1000, Status: "ISSUED",
-		TemplateARN: firstNonEmpty(templateARN, privateCAEndEntityTemplate),
+		TemplateARN: firstNonEmpty(templateARN, privateCAEndEntityTemplate()),
 	}, nil
 }
 
@@ -494,7 +494,7 @@ func privateCAIssueManagedCertificate(caARN, commonName string, dnsNames []strin
 	issued, err := privateCAIssueCertificate(ca,
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),
 		ca.CertificateAuthorityConfiguration.SigningAlgorithm,
-		privateCAEndEntityTemplate,
+		privateCAEndEntityTemplate(),
 		&privateCAValidity{Value: 395, Type: "DAYS"}, nil)
 	if err != nil {
 		return privateCAIssuedCertificate{}, "", nil, err
@@ -549,7 +549,7 @@ func handlePrivateCAIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.TemplateArn == "" {
-		req.TemplateArn = "arn:aws:acm-pca:::template/EndEntityCertificate/V1"
+		req.TemplateArn = privateCAEndEntityTemplate()
 	}
 	idempotencyKey := ca.ARN + "/" + req.IdempotencyToken
 	if req.IdempotencyToken != "" {
@@ -1262,7 +1262,9 @@ func handlePrivateCACreateAudit(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"AuditReportId": id, "S3Key": key})
 }
 
-const privateCAEndEntityTemplate = "arn:aws:acm-pca:::template/EndEntityCertificate/V1"
+func privateCAEndEntityTemplate() string {
+	return awsARNOf("acm-pca", "", "", "template/EndEntityCertificate/V1")
+}
 
 // privateCAAuditRow is one certificate of an audit report, in the columns and
 // formats privateca-audit-report lists.
@@ -1293,7 +1295,7 @@ func privateCAAuditRowOf(certificate privateCAIssuedCertificate) privateCAAuditR
 		CertificateARN: certificate.ARN, Serial: privateCAHexSerial(serial), Subject: certificate.Subject,
 		NotBefore: stamp(certificate.NotBefore), NotAfter: stamp(certificate.NotAfter), IssuedAt: stamp(certificate.IssuedAt),
 		RevokedAt: stamp(certificate.RevokedAt), RevocationReason: certificate.Reason,
-		TemplateARN: firstNonEmpty(certificate.TemplateARN, privateCAEndEntityTemplate),
+		TemplateARN: firstNonEmpty(certificate.TemplateARN, privateCAEndEntityTemplate()),
 	}
 }
 

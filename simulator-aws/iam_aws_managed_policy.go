@@ -2,7 +2,9 @@ package main
 
 import _ "embed"
 
-const iamECSVolumePolicyARN = "arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRolePolicyForVolumes"
+func iamECSVolumePolicyARN() string {
+	return awsARNOf("iam", "", "aws", "policy/service-role/AmazonECSInfrastructureRolePolicyForVolumes")
+}
 
 // AWS IAM GetPolicyVersion v5. The public policy reference documents the
 // version and its permissions for the ECS infrastructure role.
@@ -14,7 +16,7 @@ var iamECSVolumePolicyDocument string
 // AWS-managed policy documents are immutable to callers. Keep them out of
 // the store used by operations that modify customer-managed policies.
 func iamReadPolicy(arn string) (IAMPolicy, bool) {
-	if arn == iamECSVolumePolicyARN {
+	if arn == iamECSVolumePolicyARN() {
 		return IAMPolicy{
 			PolicyName:       "AmazonECSInfrastructureRolePolicyForVolumes",
 			PolicyId:         "ANPAZKAPJZG4JRAUMLGMS",

@@ -185,7 +185,7 @@ func lambdaParsePollerKey(key string) (uuid, shardID string, slot int) {
 }
 
 func lambdaESMPollsKinesis(mapping LambdaEventSourceMapping) bool {
-	return mapping.State == "Enabled" && strings.HasPrefix(mapping.EventSourceArn, "arn:aws:kinesis:")
+	return mapping.State == "Enabled" && awsIsARNOf(mapping.EventSourceArn, "kinesis")
 }
 
 // lambdaKinesisStreamName is the stream an ARN of the form

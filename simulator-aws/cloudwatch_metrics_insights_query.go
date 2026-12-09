@@ -2,12 +2,13 @@ package main
 
 import (
 	"fmt"
-	"github.com/e6qu/sockerless-cloud/sim/metricstat"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/e6qu/sockerless-cloud/sim/metricstat"
 )
 
 // A Metrics Insights query, as "Query components and syntax in CloudWatch

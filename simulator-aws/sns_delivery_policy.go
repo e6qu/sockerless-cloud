@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strings"
 	"time"
 )
 
@@ -138,7 +137,7 @@ func snsValidateDeliveryAttributes(attributes map[string]string) error {
 		if err := json.Unmarshal([]byte(raw), &policy); err != nil {
 			return fmt.Errorf("RedrivePolicy: %w", err)
 		}
-		if !strings.HasPrefix(policy.DeadLetterTargetArn, "arn:aws:sqs:") {
+		if !awsIsARNOf(policy.DeadLetterTargetArn, "sqs") {
 			return fmt.Errorf("RedrivePolicy: deadLetterTargetArn must be an Amazon SQS queue ARN")
 		}
 	}

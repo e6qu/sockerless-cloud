@@ -10,7 +10,7 @@ import (
 var glueTargetNamespacePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9_]*[a-z0-9])?$`)
 
 func glueTargetIsS3TablesBucket(arn string) bool {
-	return strings.HasPrefix(arn, "arn:aws:s3tables:") && strings.Contains(arn, ":bucket/")
+	return awsIsARNOf(arn, "s3tables") && strings.Contains(arn, ":bucket/")
 }
 
 // glueCreateIntegrationConfig applies TargetNamespace's rules to a

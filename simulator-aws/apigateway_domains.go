@@ -87,7 +87,7 @@ func apigwDomainKey(r *http.Request) string {
 // does not exist, is not ISSUED, or lives outside the Region the endpoint
 // type requires, or returns "".
 func apigwCheckCertificate(arn, region string) string {
-	if !strings.HasPrefix(arn, "arn:aws:acm:"+region+":") {
+	if certificate, ok := awsARNOfService(arn, "acm"); !ok || certificate.Region != region {
 		return fmt.Sprintf("Certificate %s must be in Region %s", arn, region)
 	}
 	stored, ok := acmCertificates.Get(acmARNToID(arn))

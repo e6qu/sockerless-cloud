@@ -462,7 +462,7 @@ func s3BatchManifestTasks(job S3BatchJob) ([]S3BatchTask, error) {
 
 // s3BucketKeyFromARN splits an S3 object ARN into its bucket and key.
 func s3BucketKeyFromARN(arn string) (string, string, bool) {
-	rest, ok := strings.CutPrefix(arn, "arn:aws:s3:::")
+	rest, ok := awsBareARNResource(arn, "s3")
 	if !ok {
 		return "", "", false
 	}
@@ -741,7 +741,7 @@ func s3WriteBatchCompletionReport(job S3BatchJob) error {
 		return nil
 	}
 	bucketArn := job.Report.ChildText("Bucket")
-	bucket, ok := strings.CutPrefix(bucketArn, "arn:aws:s3:::")
+	bucket, ok := awsBareARNResource(bucketArn, "s3")
 	if !ok || bucket == "" || strings.Contains(bucket, "/") {
 		return fmt.Errorf("the report bucket %q is not a bucket ARN", bucketArn)
 	}

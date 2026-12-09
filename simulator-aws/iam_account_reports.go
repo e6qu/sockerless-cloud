@@ -406,8 +406,8 @@ func iamBuildCredentialReportCSV(acct string) string {
 	root := iamCredentialOwner{Account: acct}
 	rk1Active, rk1Rotated, rk2Active, rk2Rotated := iamCredentialReportKeys(iamAccessKeysForUser(acct, ""))
 	rc1Active, rc1Rotated, rc2Active, rc2Rotated := iamCredentialReportCerts(root)
-	fmt.Fprintf(&b, "<root_account>,arn:aws:iam::%s:root,%s,not_supported,not_supported,not_supported,not_supported,%s,%s,%s,N/A,N/A,N/A,%s,%s,N/A,N/A,N/A,%s,%s,%s,%s\n",
-		acct, iamAccountCreateDate(acct), boolToCSV(iamOwnerMFAActive(root)),
+	fmt.Fprintf(&b, "<root_account>,%s,%s,not_supported,not_supported,not_supported,not_supported,%s,%s,%s,N/A,N/A,N/A,%s,%s,N/A,N/A,N/A,%s,%s,%s,%s\n",
+		iamRootArn(acct), iamAccountCreateDate(acct), boolToCSV(iamOwnerMFAActive(root)),
 		rk1Active, rk1Rotated, rk2Active, rk2Rotated, rc1Active, rc1Rotated, rc2Active, rc2Rotated)
 
 	users := iamUsersIn(acct).List()

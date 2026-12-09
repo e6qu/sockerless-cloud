@@ -66,7 +66,7 @@ func s3WriteAnonymousDeny(w http.ResponseWriter, r *http.Request) {
 // anonymous principal its action. A bucket that does not exist grants
 // nothing and refuses nothing: S3 answers NoSuchBucket.
 func s3AnonymousAllowed(r *http.Request, target iamAuthorizationTarget) bool {
-	path, general := strings.CutPrefix(target.resource, "arn:aws:s3:::")
+	path, general := awsBareARNResource(target.resource, "s3")
 	if !general {
 		return false
 	}

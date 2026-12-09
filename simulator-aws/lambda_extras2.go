@@ -797,8 +797,8 @@ func lambdaLayerPolicyDocument(layer string, version int64, stmts []lambdaLayerP
 			cond = fmt.Sprintf(`,"Condition":{"StringEquals":{"aws:PrincipalOrgID":%q}}`, s.Organization)
 		}
 		sb = append(sb, fmt.Sprintf(
-			`{"Sid":%q,"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::%s:root"},"Action":%q,"Resource":%q%s}`,
-			s.StatementId, s.Principal, s.Action, resource, cond))
+			`{"Sid":%q,"Effect":"Allow","Principal":{"AWS":%q},"Action":%q,"Resource":%q%s}`,
+			s.StatementId, iamRootArn(s.Principal), s.Action, resource, cond))
 	}
 	joined := ""
 	for i, s := range sb {
@@ -817,8 +817,8 @@ func lambdaLayerStatementJSON(layer string, version int64, p lambdaLayerPermissi
 		cond = fmt.Sprintf(`,"Condition":{"StringEquals":{"aws:PrincipalOrgID":%q}}`, p.Organization)
 	}
 	return fmt.Sprintf(
-		`{"Sid":%q,"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::%s:root"},"Action":%q,"Resource":%q%s}`,
-		p.StatementId, p.Principal, p.Action, resource, cond)
+		`{"Sid":%q,"Effect":"Allow","Principal":{"AWS":%q},"Action":%q,"Resource":%q%s}`,
+		p.StatementId, iamRootArn(p.Principal), p.Action, resource, cond)
 }
 
 func lambdaNewRevisionID() string {

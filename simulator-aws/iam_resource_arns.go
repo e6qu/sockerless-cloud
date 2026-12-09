@@ -601,9 +601,9 @@ func iamSNSResourceARNs(r *http.Request, types []string, region, account string)
 	// A subscription is addressed by its own ARN, which is the topic's with the
 	// subscription id appended — and the reference declares the topic as what
 	// these authorize against, so the topic is what the gate asks for.
-	if a := first("SubscriptionArn"); strings.HasPrefix(a, "arn:") {
-		if i := strings.LastIndex(a, ":"); i > len("arn:aws:sns:") {
-			return []string{a[:i]}
+	if a := first("SubscriptionArn"); a != "" {
+		if subscription, ok := parseAWSARN(a); ok && subscription.Service == "sns" && strings.Contains(subscription.Resource, ":") {
+			return []string{a[:strings.LastIndex(a, ":")]}
 		}
 	}
 	if name := first("Name"); name != "" {

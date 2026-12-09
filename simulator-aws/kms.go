@@ -184,7 +184,7 @@ func kmsKeyMetadata(key KMSKey) map[string]any {
 
 // kmsDefaultKeyPolicyJSON returns the default key policy AWS KMS gives a key created without one.
 func kmsDefaultKeyPolicyJSON() string {
-	return fmt.Sprintf(`{"Version":"2012-10-17","Id":"key-default-1","Statement":[{"Sid":"Enable IAM User Permissions","Effect":"Allow","Principal":{"AWS":"arn:aws:iam::%s:root"},"Action":"kms:*","Resource":"*"}]}`, awsAccountID())
+	return fmt.Sprintf(`{"Version":"2012-10-17","Id":"key-default-1","Statement":[{"Sid":"Enable IAM User Permissions","Effect":"Allow","Principal":{"AWS":"%s"},"Action":"kms:*","Resource":"*"}]}`, iamRootArn(awsAccountID()))
 }
 
 // handleKMSGetKeyPolicy returns the stored policy, or the default key policy.

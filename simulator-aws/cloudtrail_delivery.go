@@ -131,7 +131,8 @@ func cloudTrailLogStream(trail CloudTrailTrail, account string) string {
 func cloudTrailLogGroupName(trail CloudTrailTrail) (string, bool) {
 	groupARN := trail.CloudWatchLogsLogGroupArn
 	_, rest, ok := strings.Cut(groupARN, ":log-group:")
-	if !ok || !strings.HasPrefix(groupARN, "arn:aws:logs:"+awsRegion()+":"+trail.account()+":") {
+	group, parsed := awsARNOfService(groupARN, "logs")
+	if !ok || !parsed || group.Region != awsRegion() || group.AccountID != trail.account() {
 		return "", false
 	}
 	name := strings.TrimSuffix(rest, ":*")

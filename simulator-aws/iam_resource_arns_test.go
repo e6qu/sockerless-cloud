@@ -1557,6 +1557,8 @@ func TestIAMResourceARNs_KMSAliasCarriesItsPrefixOnce(t *testing.T) {
 
 // A key is named by KeyId, which may be a bare identifier or an ARN already.
 func TestIAMResourceARNs_KMSKeyTakesEitherSpelling(t *testing.T) {
+	swapInFreshStore(t, &kmsKeys)
+	swapInFreshStore(t, &kmsAliases)
 	const arn = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
 	assertDerivedARNs(t,
 		iamKMSRequest("DescribeKey", `{"KeyId":"1234abcd-12ab-34cd-56ef-1234567890ab"}`),
@@ -1569,6 +1571,8 @@ func TestIAMResourceARNs_KMSKeyTakesEitherSpelling(t *testing.T) {
 // The whole point, end to end: a policy scoped to one key allows that key and
 // denies another.
 func TestIAMEnforce_KMSKeyScopedGrant(t *testing.T) {
+	swapInFreshStore(t, &kmsKeys)
+	swapInFreshStore(t, &kmsAliases)
 	const granted = "arn:aws:kms:us-east-1:123456789012:key/granted-key"
 	doc := mustDoc(t, `{"Version":"2012-10-17","Statement":[{
 		"Effect":"Allow","Action":["kms:DescribeKey","kms:Decrypt"],
@@ -2497,7 +2501,7 @@ func TestIAMPassedRolesDenyWhenTheBodyCannotBeRead(t *testing.T) {
 	body.WriteString(`","roleArn":"arn:aws:iam::123456789012:role/hidden"}`)
 
 	got := iamPassedRoleARNs(iamJSONRequest("AmazonEC2ContainerServiceV20141113.RunTask", body.String()))
-	if len(got) != 1 || got[0] != iamUnreadableRoleARN {
+	if len(got) != 1 || got[0] != iamUnreadableRoleARN() {
 		t.Fatalf("passed roles = %v, want the unreadable sentinel — a body the gate cannot read must not read as naming no role", got)
 	}
 

@@ -295,8 +295,8 @@ func sgrItemXML(rule EC2SecurityGroupRule) string {
 	if rule.Description != "" {
 		fmt.Fprintf(&b, "<description>%s</description>", rule.Description)
 	}
-	fmt.Fprintf(&b, "<securityGroupRuleArn>arn:aws:ec2:%s:%s:security-group-rule/%s</securityGroupRuleArn>",
-		awsRegion(), rule.GroupOwner, rule.RuleId)
+	fmt.Fprintf(&b, "<securityGroupRuleArn>%s</securityGroupRuleArn>",
+		awsARNOf("ec2", awsRegion(), rule.GroupOwner, "security-group-rule/"+rule.RuleId))
 	// The SDK reads rule tags from <tagSet>, not <tags>.
 	b.WriteString(writeTagSetXML(rule.Tags))
 	b.WriteString("</item>")

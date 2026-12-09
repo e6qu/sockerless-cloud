@@ -181,7 +181,9 @@ func iamEnforcePassRole(w http.ResponseWriter, r *http.Request, action string) b
 
 // iamUnreadableRoleARN stands for a role the gate could not read from an
 // oversized body. No policy names it, so the PassRole check denies.
-const iamUnreadableRoleARN = "arn:aws:iam::unreadable-request-body:role/unreadable"
+func iamUnreadableRoleARN() string {
+	return awsARNOf("iam", "", "unreadable-request-body", "role/unreadable")
+}
 
 func iamEnforcePassRoleWith(w http.ResponseWriter, r *http.Request, action string,
 	deny func(http.ResponseWriter, *http.Request, iamDenial)) bool {
@@ -243,7 +245,7 @@ func iamPassedRoleARNs(r *http.Request) []string {
 		// The body did not fit, so the scan cannot rule out a role. No operation that
 		// passes a role carries an upload, so treat an oversized body as naming a role
 		// no policy grants.
-		roles = append(roles, iamUnreadableRoleARN)
+		roles = append(roles, iamUnreadableRoleARN())
 	}
 	// Query-protocol services carry the role as a form parameter.
 	_ = r.ParseForm()
@@ -257,7 +259,8 @@ func iamPassedRoleARNs(r *http.Request) []string {
 }
 
 func iamIsRoleARN(v string) bool {
-	return strings.HasPrefix(v, "arn:aws:iam::") && strings.Contains(v, ":role/")
+	role, ok := awsARNOfService(v, "iam")
+	return ok && role.Region == "" && strings.HasPrefix(role.Resource, "role/")
 }
 
 func iamWalkXMLText(body []byte, visit func(string)) {
@@ -383,9 +386,9 @@ func iamAuthorizeDenial(r *http.Request, action, resource string, extra map[stri
 		// so look the policy up under the bucket ARN while still evaluating it
 		// against the object ARN.
 		policyARN := resource
-		if strings.HasPrefix(resource, "arn:aws:s3:::") {
-			if i := strings.IndexByte(resource[len("arn:aws:s3:::"):], '/'); i >= 0 {
-				policyARN = resource[:len("arn:aws:s3:::")+i]
+		if path, ok := awsBareARNResource(resource, "s3"); ok {
+			if bucket, _, object := strings.Cut(path, "/"); object {
+				policyARN = strings.TrimSuffix(resource, path) + bucket
 			}
 		}
 		rdocs := iamResourcePolicyDocsForARN(policyARN)
@@ -484,7 +487,7 @@ func iamResourceOwnerAccount(arn string) string {
 	if acct := iamArnAccount(arn); acct != "" {
 		return acct
 	}
-	bucket, ok := strings.CutPrefix(arn, "arn:aws:s3:::")
+	bucket, ok := awsBareARNResource(arn, "s3")
 	if !ok {
 		return ""
 	}
@@ -510,8 +513,8 @@ func iamCrossAccount(principalArn, resource string) bool {
 	// AWS Organizations admits a member account to its organization's
 	// resources, and a handshake's parties to the handshake, by its own rules
 	// (orgAdmitCaller, orgHandshakeRespond), not as a cross-account request.
-	if organizations, ok := strings.CutPrefix(resource, "arn:aws:organizations::"); ok &&
-		(iamOrganizationMember(caller) || strings.Contains(organizations, ":handshake/")) {
+	if organizations, ok := awsARNOfService(resource, "organizations"); ok && organizations.Region == "" &&
+		(iamOrganizationMember(caller) || strings.HasPrefix(organizations.Resource, "handshake/")) {
 		return false
 	}
 	owner := iamResourceOwnerAccount(resource)
@@ -551,7 +554,7 @@ func iamResourcePolicyAdmitsAccount(docs []iamPolicyDoc, action, resource, calle
 // serve.
 func iamRootManagesOwnPolicy(r *http.Request, action, resource, principalArn string) bool {
 	owner := iamResourceOwnerAccount(resource)
-	if owner == "" || principalArn != "arn:aws:iam::"+owner+":root" {
+	if owner == "" || principalArn != iamRootArn(owner) {
 		return false
 	}
 	switch action {
