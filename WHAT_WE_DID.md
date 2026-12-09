@@ -5,6 +5,31 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon CloudWatch alarms honour warm-up, wall clock windows and low sample counts
+
+PutMetricAlarm dropped `EvaluateLowSampleCountPercentile`, `EvaluationWindow`
+and `WarmUpConfiguration`, so DescribeAlarms returned none of them and
+Terraform's `evaluate_low_sample_count_percentiles`, `evaluation_window` and
+`warm_up_configuration` drifted. `cloudwatch_alarm_settings.go` follows the
+pages vendored as `cloudwatch-alarm-warm-up`,
+`cloudwatch-alarm-evaluation-window` and
+`cloudwatch-percentiles-with-low-samples`. A wall clock window takes a period
+of a minute, five minutes, an hour, a day or a week, and a time zone that is an
+IANA name or an offset on the five-minute grid. It evaluates only completed
+periods aligned to that zone: a day starts at local midnight and a week at
+Monday 00:00. An alarm that ignores low sample counts keeps its state while a
+period holds fewer samples than the percentile needs: 10/(1-p) above the
+median, 10/p below it. A new alarm with a warm-up stays in INSUFFICIENT_DATA
+with `EvaluationState` `IN_WARM_UP`. It ends the warm-up once the window has
+filled, or after the whole duration when
+`OnlyStartEvaluatingAfterWarmUpPeriodEnds` is true. An update never starts a
+warm-up. DescribeAlarms returns the settings, the metric's `Unit` and
+`AlarmConfigurationUpdatedTimestamp`. It reports the times the alarm stored for
+`StateUpdatedTimestamp` and `StateTransitionedTimestamp`, not the time of the
+read. terraform-provider-aws sends no evaluation window for a
+`wall_clock_window` block without a `timezone`. BUG-4101 keeps PromQL alarms,
+evaluation intervals and the sliding window's end.
+
 ## The Amazon SNS delivery status Terraform shard splits in two
 
 The `tf (aws Amazon SNS delivery status)` job ran eight Terraform packages and

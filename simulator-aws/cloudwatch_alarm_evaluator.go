@@ -63,7 +63,11 @@ func cwEvaluateAlarm(a CWAlarm) {
 		var before CWAlarm
 		dispatched := false
 		updated := cwAlarms.Update(alarm.AlarmName, func(x *CWAlarm) {
-			newState, reason = cwEvaluateAlarmState(*x)
+			outcome := cwAlarmOutcomeAt(*x, time.Now())
+			newState, reason = outcome.state, outcome.reason
+			if outcome.warmUpOver && x.WarmUpConfiguration != nil {
+				x.WarmUpEnded = true
+			}
 			// A SetAlarmState lasts until this evaluation returns the alarm to
 			// its actual state.
 			x.ManualState, x.ManualStateReason = "", ""

@@ -477,10 +477,10 @@ func cwEnsureAlarmAnomalyDetectors(a CWAlarm) {
 	}
 }
 
-// cwEvaluateMetricsAlarmStateAt evaluates an alarm on a Metrics array: the
+// cwMetricsAlarmOutcomeAt evaluates an alarm on a Metrics array: the
 // watched series over the latest EvaluationPeriods periods, against the
 // static Threshold or, with a ThresholdMetricId, the anomaly band.
-func cwEvaluateMetricsAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
+func cwMetricsAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 	var watched CWMetricDataQuery
 	for _, q := range a.Metrics {
 		if q.Id != a.ThresholdMetricId && q.returns() {
@@ -491,6 +491,11 @@ func cwEvaluateMetricsAlarmStateAt(a CWAlarm, at time.Time) (state, reason strin
 	n := int(max(a.EvaluationPeriods, 1))
 	now := at.UTC().Unix()
 	aligned := now / period * period
+	end := now + 1
+	if _, ok := a.wallClock(); ok {
+		end = aligned
+		aligned -= period
+	}
 	start := aligned - int64(cwEvaluationRange(n)-1)*period
 	queries := make([]CWMetricDataQuery, 0, len(a.Metrics))
 	yes := true
@@ -498,9 +503,9 @@ func cwEvaluateMetricsAlarmStateAt(a CWAlarm, at time.Time) (state, reason strin
 		q.ReturnData = &yes
 		queries = append(queries, q)
 	}
-	results, err := cwEvaluateMetricQueries(cwMathOptions{alarm: true, now: at}, queries, start, now+1)
+	results, err := cwEvaluateMetricQueries(cwMathOptions{alarm: true, now: at}, queries, start, end)
 	if err != nil {
-		return "INSUFFICIENT_DATA", "Unable to evaluate the alarm's metric math: " + err.Error()
+		return cwAlarmOutcome{state: "INSUFFICIENT_DATA", reason: "Unable to evaluate the alarm's metric math: " + err.Error(), warmUpOver: true}
 	}
 	var series cwMetricSeries
 	var upper, lower *cwMetricSeries
@@ -531,10 +536,21 @@ func cwEvaluateMetricsAlarmStateAt(a CWAlarm, at time.Time) (state, reason strin
 		}
 		return cwBandBreaches(v, lo, hi, a.ComparisonOperator), true
 	})
-	if a.ThresholdMetricId != "" {
-		return cwAlarmDecision(a, slots, "the band")
+	earliest, any := int64(0), false
+	for t := range series.Points {
+		if !any || t < earliest {
+			earliest, any = t, true
+		}
 	}
-	return cwAlarmDecision(a, slots, fmt.Sprintf("the threshold (%g)", a.Threshold))
+	if cwWarmingUp(a, at, any && slots[0].present && earliest <= now-int64(n)*period) {
+		return cwWarmUpOutcome()
+	}
+	what := fmt.Sprintf("the threshold (%g)", a.Threshold)
+	if a.ThresholdMetricId != "" {
+		what = "the band"
+	}
+	state, reason := cwAlarmDecision(a, slots, what)
+	return cwAlarmOutcome{state: state, reason: reason, warmUpOver: true}
 }
 
 // The watched series' period: its MetricStat's, its own Period, or that of

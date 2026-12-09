@@ -43,6 +43,14 @@ type CWAlarm struct {
 	InsufficientDataActions []string               `json:"InsufficientDataActions,omitempty" cbor:"InsufficientDataActions,omitempty"`
 	Tags                    map[string]string      `json:"Tags,omitempty" cbor:"Tags,omitempty"`
 	ActionConfiguration     *cwActionConfiguration `json:"ActionConfiguration,omitempty" cbor:"ActionConfiguration,omitempty"`
+
+	EvaluateLowSampleCountPercentile string                 `json:"EvaluateLowSampleCountPercentile,omitempty" cbor:"EvaluateLowSampleCountPercentile,omitempty"`
+	EvaluationWindow                 *cwEvaluationWindow    `json:"EvaluationWindow,omitempty" cbor:"EvaluationWindow,omitempty"`
+	WarmUpConfiguration              *cwWarmUpConfiguration `json:"WarmUpConfiguration,omitempty" cbor:"WarmUpConfiguration,omitempty"`
+	// CreatedTimestamp starts the warm-up, which runs once, from creation.
+	CreatedTimestamp              int64 `json:"CreatedTimestamp,omitempty" cbor:"CreatedTimestamp,omitempty"`
+	ConfigurationUpdatedTimestamp int64 `json:"ConfigurationUpdatedTimestamp,omitempty" cbor:"ConfigurationUpdatedTimestamp,omitempty"`
+	WarmUpEnded                   bool  `json:"WarmUpEnded,omitempty" cbor:"WarmUpEnded,omitempty"`
 	// A SetAlarmState, until the evaluator's next pass clears it.
 	ManualState       string `json:"-" cbor:"-"`
 	ManualStateReason string `json:"-" cbor:"-"`
@@ -104,31 +112,60 @@ func cwAlarmBreaches(v, threshold float64, op string) bool {
 	}
 }
 
-// Evaluate "M out of N" over the alarm's evaluation range, filling missing
-// periods as TreatMissingData says (cloudwatch-alarms-and-missing-data).
-func cwEvaluateAlarmState(a CWAlarm) (state, reason string) {
-	return cwEvaluateAlarmStateAt(a, time.Now())
+// cwEvaluateAlarmStateAt evaluates "M out of N" over the alarm's evaluation
+// range, filling missing periods as TreatMissingData says
+// (cloudwatch-alarms-and-missing-data).
+func cwEvaluateAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
+	o := cwAlarmOutcomeAt(a, at)
+	return o.state, o.reason
 }
 
-func cwEvaluateAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
+func cwAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 	if len(a.Metrics) > 0 {
-		return cwEvaluateMetricsAlarmStateAt(a, at)
+		return cwMetricsAlarmOutcomeAt(a, at)
 	}
 	period := int64(a.Period)
 	if period <= 0 {
 		period = 60
 	}
 	n := int(max(a.EvaluationPeriods, 1))
-	now := at.UTC().Unix()
-	aligned := now / period * period
-	start := aligned - int64(cwEvaluationRange(n)-1)*period
+	count := cwEvaluationRange(n)
+	var starts, ends []int64
+	if loc, ok := a.wallClock(); ok {
+		starts, ends = cwWallClockSlots(at, loc, period, count)
+	} else {
+		now := at.UTC().Unix()
+		aligned := now / period * period
+		for i := range count {
+			start := aligned - int64(i)*period
+			starts, ends = append(starts, start), append(ends, min(start+period, now+1))
+		}
+	}
 	data, _ := cwMetrics.Get(metricsKey(a.Namespace, a.MetricName, a.Dimensions))
-	buckets := cwAlarmPeriods(a, data, start, now+1, period, at)
-	slots := cwAlarmSlots(n, aligned, period, func(k int64) (bool, bool) {
-		v, ok := buckets[k]
-		return ok && cwAlarmBreaches(v, a.Threshold, a.ComparisonOperator), ok
-	})
-	return cwAlarmDecision(a, slots, fmt.Sprintf("the threshold (%g)", a.Threshold))
+	periods, earliest, any := cwSlotPeriods(data, starts, ends, at)
+	stat := cwAlarmStatistic(a)
+	slots := make([]cwSlot, count)
+	samples := 0.0
+	for i, p := range periods {
+		if p == nil {
+			continue
+		}
+		if i < n {
+			samples += p.Count()
+		}
+		if v, ok := stat.of(p); ok {
+			slots[i] = cwSlot{present: true, breaches: cwAlarmBreaches(v, a.Threshold, a.ComparisonOperator)}
+		}
+	}
+	windowFull := any && slots[0].present && earliest <= at.Unix()-int64(n)*period
+	if cwWarmingUp(a, at, windowFull) {
+		return cwWarmUpOutcome()
+	}
+	if cwLowSampleCount(a, samples) {
+		return cwAlarmOutcome{state: cwStateOrInsufficient(a.StateValue), reason: a.StateReason, warmUpOver: true}
+	}
+	state, reason := cwAlarmDecision(a, slots, fmt.Sprintf("the threshold (%g)", a.Threshold))
+	return cwAlarmOutcome{state: state, reason: reason, warmUpOver: true}
 }
 
 // cwAlarmStatistic is the statistic an alarm watches: its ExtendedStatistic
@@ -203,6 +240,10 @@ type cwPutMetricAlarmInput struct {
 	ActionConfiguration     *cwActionConfiguration `json:"ActionConfiguration" cbor:"ActionConfiguration"`
 	Metrics                 []CWMetricDataQuery    `json:"Metrics" cbor:"Metrics"`
 	ThresholdMetricId       string                 `json:"ThresholdMetricId" cbor:"ThresholdMetricId"`
+
+	EvaluateLowSampleCountPercentile string                 `json:"EvaluateLowSampleCountPercentile" cbor:"EvaluateLowSampleCountPercentile"`
+	EvaluationWindow                 *cwEvaluationWindow    `json:"EvaluationWindow" cbor:"EvaluationWindow"`
+	WarmUpConfiguration              *cwWarmUpConfiguration `json:"WarmUpConfiguration" cbor:"WarmUpConfiguration"`
 }
 
 // cwPutMetricAlarm validates and stores an alarm, answering the refusal's code and message, or "" when it stored it.
@@ -222,34 +263,40 @@ func cwPutMetricAlarm(req cwPutMetricAlarmInput) (string, string) {
 	if code, msg, ok := cwValidateActionConfiguration(req.ActionConfiguration); !ok {
 		return code, msg
 	}
+	if code, msg, ok := cwValidateEvaluationSettings(req.EvaluateLowSampleCountPercentile, req.EvaluationWindow, req.WarmUpConfiguration, cwAlarmMetricPeriods(req.Period, req.Metrics)); !ok {
+		return code, msg
+	}
 	actionsEnabled := true
 	if req.ActionsEnabled != nil {
 		actionsEnabled = *req.ActionsEnabled
 	}
 	cwStoreMetricAlarm(CWAlarm{
-		AlarmName:               req.AlarmName,
-		AlarmArn:                cwAlarmArn(req.AlarmName),
-		AlarmDescription:        req.AlarmDescription,
-		Namespace:               req.Namespace,
-		MetricName:              req.MetricName,
-		Dimensions:              req.Dimensions,
-		Statistic:               req.Statistic,
-		ExtendedStatistic:       req.ExtendedStatistic,
-		Period:                  req.Period,
-		EvaluationPeriods:       req.EvaluationPeriods,
-		DatapointsToAlarm:       req.DatapointsToAlarm,
-		Threshold:               req.Threshold,
-		ComparisonOperator:      req.ComparisonOperator,
-		TreatMissingData:        req.TreatMissingData,
-		Unit:                    req.Unit,
-		ActionsEnabled:          actionsEnabled,
-		AlarmActions:            req.AlarmActions,
-		OKActions:               req.OKActions,
-		InsufficientDataActions: req.InsufficientDataActions,
-		Tags:                    cwResolveAlarmTags(req.Tags, req.AlarmName),
-		ActionConfiguration:     req.ActionConfiguration,
-		Metrics:                 req.Metrics,
-		ThresholdMetricId:       req.ThresholdMetricId,
+		EvaluateLowSampleCountPercentile: req.EvaluateLowSampleCountPercentile,
+		EvaluationWindow:                 req.EvaluationWindow,
+		WarmUpConfiguration:              req.WarmUpConfiguration,
+		AlarmName:                        req.AlarmName,
+		AlarmArn:                         cwAlarmArn(req.AlarmName),
+		AlarmDescription:                 req.AlarmDescription,
+		Namespace:                        req.Namespace,
+		MetricName:                       req.MetricName,
+		Dimensions:                       req.Dimensions,
+		Statistic:                        req.Statistic,
+		ExtendedStatistic:                req.ExtendedStatistic,
+		Period:                           req.Period,
+		EvaluationPeriods:                req.EvaluationPeriods,
+		DatapointsToAlarm:                req.DatapointsToAlarm,
+		Threshold:                        req.Threshold,
+		ComparisonOperator:               req.ComparisonOperator,
+		TreatMissingData:                 req.TreatMissingData,
+		Unit:                             req.Unit,
+		ActionsEnabled:                   actionsEnabled,
+		AlarmActions:                     req.AlarmActions,
+		OKActions:                        req.OKActions,
+		InsufficientDataActions:          req.InsufficientDataActions,
+		Tags:                             cwResolveAlarmTags(req.Tags, req.AlarmName),
+		ActionConfiguration:              req.ActionConfiguration,
+		Metrics:                          req.Metrics,
+		ThresholdMetricId:                req.ThresholdMetricId,
 	})
 	return "", ""
 }
@@ -534,34 +581,64 @@ type cborMetricAlarm struct {
 	StateValue              string                 `cbor:"StateValue"`
 	StateReason             string                 `cbor:"StateReason,omitempty"`
 	StateUpdatedTimestamp   time.Time              `cbor:"StateUpdatedTimestamp"`
+
+	Unit                               string                 `cbor:"Unit,omitempty"`
+	AlarmConfigurationUpdatedTimestamp time.Time              `cbor:"AlarmConfigurationUpdatedTimestamp"`
+	StateTransitionedTimestamp         time.Time              `cbor:"StateTransitionedTimestamp"`
+	EvaluateLowSampleCountPercentile   string                 `cbor:"EvaluateLowSampleCountPercentile,omitempty"`
+	EvaluationWindow                   *cwEvaluationWindow    `cbor:"EvaluationWindow,omitempty"`
+	WarmUpConfiguration                *cwWarmUpConfiguration `cbor:"WarmUpConfiguration,omitempty"`
+	EvaluationState                    string                 `cbor:"EvaluationState,omitempty"`
 }
 
-func cborMetricAlarmOf(a CWAlarm, state, reason string, now time.Time) cborMetricAlarm {
+// cwAlarmTimes are when an alarm's configuration and its state last changed;
+// a record stored before either was kept reads as now.
+func cwAlarmTimes(a CWAlarm, now time.Time) (configured, stateUpdated time.Time) {
+	configured, stateUpdated = now, now
+	if a.ConfigurationUpdatedTimestamp > 0 {
+		configured = time.Unix(a.ConfigurationUpdatedTimestamp, 0).UTC()
+	}
+	if a.StateUpdatedTimestamp > 0 {
+		stateUpdated = time.Unix(a.StateUpdatedTimestamp, 0).UTC()
+	}
+	return configured, stateUpdated
+}
+
+func cborMetricAlarmOf(a CWAlarm, o cwAlarmOutcome, now time.Time) cborMetricAlarm {
+	configured, stateUpdated := cwAlarmTimes(a, now)
+	state, reason := o.state, o.reason
 	return cborMetricAlarm{
-		AlarmName:               a.AlarmName,
-		AlarmArn:                a.AlarmArn,
-		AlarmDescription:        a.AlarmDescription,
-		Namespace:               a.Namespace,
-		MetricName:              a.MetricName,
-		Dimensions:              a.Dimensions,
-		Statistic:               a.Statistic,
-		ExtendedStatistic:       a.ExtendedStatistic,
-		Period:                  a.Period,
-		EvaluationPeriods:       a.EvaluationPeriods,
-		DatapointsToAlarm:       a.DatapointsToAlarm,
-		Threshold:               a.Threshold,
-		ComparisonOperator:      a.ComparisonOperator,
-		TreatMissingData:        a.TreatMissingData,
-		ActionsEnabled:          a.ActionsEnabled,
-		AlarmActions:            a.AlarmActions,
-		OKActions:               a.OKActions,
-		InsufficientDataActions: a.InsufficientDataActions,
-		ActionConfiguration:     a.ActionConfiguration,
-		Metrics:                 a.Metrics,
-		ThresholdMetricId:       a.ThresholdMetricId,
-		StateValue:              state,
-		StateReason:             reason,
-		StateUpdatedTimestamp:   now,
+		Unit:                               a.Unit,
+		AlarmConfigurationUpdatedTimestamp: configured,
+		StateTransitionedTimestamp:         stateUpdated,
+		EvaluateLowSampleCountPercentile:   a.EvaluateLowSampleCountPercentile,
+		EvaluationWindow:                   a.EvaluationWindow,
+		WarmUpConfiguration:                a.WarmUpConfiguration,
+		EvaluationState:                    o.evaluationState,
+		AlarmName:                          a.AlarmName,
+		AlarmArn:                           a.AlarmArn,
+		AlarmDescription:                   a.AlarmDescription,
+		Namespace:                          a.Namespace,
+		MetricName:                         a.MetricName,
+		Dimensions:                         a.Dimensions,
+		Statistic:                          a.Statistic,
+		ExtendedStatistic:                  a.ExtendedStatistic,
+		Period:                             a.Period,
+		EvaluationPeriods:                  a.EvaluationPeriods,
+		DatapointsToAlarm:                  a.DatapointsToAlarm,
+		Threshold:                          a.Threshold,
+		ComparisonOperator:                 a.ComparisonOperator,
+		TreatMissingData:                   a.TreatMissingData,
+		ActionsEnabled:                     a.ActionsEnabled,
+		AlarmActions:                       a.AlarmActions,
+		OKActions:                          a.OKActions,
+		InsufficientDataActions:            a.InsufficientDataActions,
+		ActionConfiguration:                a.ActionConfiguration,
+		Metrics:                            a.Metrics,
+		ThresholdMetricId:                  a.ThresholdMetricId,
+		StateValue:                         state,
+		StateReason:                        reason,
+		StateUpdatedTimestamp:              stateUpdated,
 	}
 }
 
@@ -585,11 +662,11 @@ func handleCWCBORDescribeAlarms(w http.ResponseWriter, r *http.Request) {
 	if cwWantAlarmType(req.AlarmTypes, "MetricAlarm") {
 		alarms := make([]cborMetricAlarm, 0)
 		for _, a := range cwListAlarms(req.AlarmNames) {
-			state, reason := cwAlarmEffectiveState(a)
-			if req.StateValue != "" && req.StateValue != state {
+			o := cwAlarmEffectiveOutcome(a)
+			if req.StateValue != "" && req.StateValue != o.state {
 				continue
 			}
-			alarms = append(alarms, cborMetricAlarmOf(a, state, reason, now))
+			alarms = append(alarms, cborMetricAlarmOf(a, o, now))
 		}
 		resp["MetricAlarms"] = alarms
 	}
@@ -770,9 +847,15 @@ func cwStateOrInsufficient(state string) string {
 func cwStoreMetricAlarm(a CWAlarm) {
 	now := time.Now().UTC()
 	existing, exists := cwAlarms.Get(a.AlarmName)
+	a.CreatedTimestamp, a.ConfigurationUpdatedTimestamp = now.Unix(), now.Unix()
+	a.StateUpdatedTimestamp = now.Unix()
 	if exists {
 		a.StateValue, a.StateReason, a.StateUpdatedTimestamp = existing.StateValue, existing.StateReason, existing.StateUpdatedTimestamp
 		a.ManualState, a.ManualStateReason = existing.ManualState, existing.ManualStateReason
+		a.CreatedTimestamp = existing.CreatedTimestamp
+		// An update changes a running warm-up but never starts one, and one
+		// that ended, or that the update drops, stays over.
+		a.WarmUpEnded = existing.WarmUpEnded || existing.WarmUpConfiguration == nil || a.WarmUpConfiguration == nil
 	}
 	cwAlarms.Put(a.AlarmName, a)
 	cwEnsureAlarmAnomalyDetectors(a)
@@ -890,31 +973,44 @@ func handleCWQueryPutMetricAlarm(w http.ResponseWriter, r *http.Request) {
 		cwQueryError(w, code, msg)
 		return
 	}
+	window, warmUp, invalid := cwQueryEvaluationSettings(r)
+	if invalid != "" {
+		cwQueryError(w, "InvalidParameterValue", invalid)
+		return
+	}
+	lowSample := r.FormValue("EvaluateLowSampleCountPercentile")
+	if code, msg, ok := cwValidateEvaluationSettings(lowSample, window, warmUp, cwAlarmMetricPeriods(int32(period), metrics)); !ok {
+		cwQueryError(w, code, msg)
+		return
+	}
 	tags := cwQueryTags(r)
 	cwStoreMetricAlarm(CWAlarm{
-		AlarmName:               name,
-		AlarmArn:                cwAlarmArn(name),
-		AlarmDescription:        r.FormValue("AlarmDescription"),
-		Namespace:               r.FormValue("Namespace"),
-		MetricName:              r.FormValue("MetricName"),
-		Dimensions:              cwQueryDimensions(r, "Dimensions"),
-		Statistic:               r.FormValue("Statistic"),
-		ExtendedStatistic:       r.FormValue("ExtendedStatistic"),
-		Period:                  int32(period),
-		EvaluationPeriods:       int32(evalPeriods),
-		DatapointsToAlarm:       int32(datapointsToAlarm),
-		Threshold:               threshold,
-		ComparisonOperator:      r.FormValue("ComparisonOperator"),
-		TreatMissingData:        r.FormValue("TreatMissingData"),
-		Unit:                    r.FormValue("Unit"),
-		ActionsEnabled:          actionsEnabled,
-		AlarmActions:            cwQueryStringList(r, "AlarmActions"),
-		OKActions:               cwQueryStringList(r, "OKActions"),
-		InsufficientDataActions: cwQueryStringList(r, "InsufficientDataActions"),
-		Tags:                    cwResolveAlarmTags(tags, name),
-		ActionConfiguration:     actionConfiguration,
-		Metrics:                 metrics,
-		ThresholdMetricId:       r.FormValue("ThresholdMetricId"),
+		EvaluateLowSampleCountPercentile: lowSample,
+		EvaluationWindow:                 window,
+		WarmUpConfiguration:              warmUp,
+		AlarmName:                        name,
+		AlarmArn:                         cwAlarmArn(name),
+		AlarmDescription:                 r.FormValue("AlarmDescription"),
+		Namespace:                        r.FormValue("Namespace"),
+		MetricName:                       r.FormValue("MetricName"),
+		Dimensions:                       cwQueryDimensions(r, "Dimensions"),
+		Statistic:                        r.FormValue("Statistic"),
+		ExtendedStatistic:                r.FormValue("ExtendedStatistic"),
+		Period:                           int32(period),
+		EvaluationPeriods:                int32(evalPeriods),
+		DatapointsToAlarm:                int32(datapointsToAlarm),
+		Threshold:                        threshold,
+		ComparisonOperator:               r.FormValue("ComparisonOperator"),
+		TreatMissingData:                 r.FormValue("TreatMissingData"),
+		Unit:                             r.FormValue("Unit"),
+		ActionsEnabled:                   actionsEnabled,
+		AlarmActions:                     cwQueryStringList(r, "AlarmActions"),
+		OKActions:                        cwQueryStringList(r, "OKActions"),
+		InsufficientDataActions:          cwQueryStringList(r, "InsufficientDataActions"),
+		Tags:                             cwResolveAlarmTags(tags, name),
+		ActionConfiguration:              actionConfiguration,
+		Metrics:                          metrics,
+		ThresholdMetricId:                r.FormValue("ThresholdMetricId"),
 	})
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<PutMetricAlarmResponse %s><ResponseMetadata><RequestId>%s</RequestId></ResponseMetadata></PutMetricAlarmResponse>`,
@@ -929,10 +1025,12 @@ func handleCWQueryDescribeAlarms(w http.ResponseWriter, r *http.Request) {
 	var members strings.Builder
 	if cwWantAlarmType(alarmTypes, "MetricAlarm") {
 		for _, a := range cwListAlarms(names) {
-			state, reason := cwAlarmEffectiveState(a)
+			o := cwAlarmEffectiveOutcome(a)
+			state, reason := o.state, o.reason
 			if stateFilter != "" && stateFilter != state {
 				continue
 			}
+			configured, stateUpdated := cwAlarmTimes(a, now)
 			members.WriteString("<member>")
 			fmt.Fprintf(&members, "<AlarmName>%s</AlarmName><AlarmArn>%s</AlarmArn>", xmlEscape(a.AlarmName), xmlEscape(a.AlarmArn))
 			if a.AlarmDescription != "" {
@@ -974,8 +1072,13 @@ func handleCWQueryDescribeAlarms(w http.ResponseWriter, r *http.Request) {
 			if a.ThresholdMetricId != "" {
 				fmt.Fprintf(&members, "<ThresholdMetricId>%s</ThresholdMetricId>", xmlEscape(a.ThresholdMetricId))
 			}
-			fmt.Fprintf(&members, "<StateValue>%s</StateValue><StateReason>%s</StateReason><StateUpdatedTimestamp>%s</StateUpdatedTimestamp>",
-				state, xmlEscape(reason), now.Format(time.RFC3339))
+			if a.Unit != "" {
+				fmt.Fprintf(&members, "<Unit>%s</Unit>", xmlEscape(a.Unit))
+			}
+			members.WriteString(cwEvaluationSettingsXML(a, o.evaluationState))
+			fmt.Fprintf(&members, "<AlarmConfigurationUpdatedTimestamp>%s</AlarmConfigurationUpdatedTimestamp>", configured.Format(time.RFC3339))
+			fmt.Fprintf(&members, "<StateValue>%s</StateValue><StateReason>%s</StateReason><StateUpdatedTimestamp>%s</StateUpdatedTimestamp><StateTransitionedTimestamp>%s</StateTransitionedTimestamp>",
+				state, xmlEscape(reason), stateUpdated.Format(time.RFC3339), stateUpdated.Format(time.RFC3339))
 			members.WriteString("</member>")
 		}
 	}
