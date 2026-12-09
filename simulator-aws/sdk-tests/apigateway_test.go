@@ -138,11 +138,12 @@ func TestAPIGateway_RestApiLifecycle(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = c.PutIntegration(ctx, &apigateway.PutIntegrationInput{
-		RestApiId:  aws.String(apiId),
-		ResourceId: aws.String(childId),
-		HttpMethod: aws.String("GET"),
-		Type:       "HTTP_PROXY",
-		Uri:        aws.String("https://example.com"),
+		RestApiId:             aws.String(apiId),
+		ResourceId:            aws.String(childId),
+		HttpMethod:            aws.String("GET"),
+		Type:                  "HTTP_PROXY",
+		IntegrationHttpMethod: aws.String("GET"),
+		Uri:                   aws.String("https://example.com"),
 	})
 	require.NoError(t, err)
 

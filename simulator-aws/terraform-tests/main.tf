@@ -934,6 +934,45 @@ resource "aws_api_gateway_integration_response" "tf_rest_integration_response" {
   }
 }
 
+resource "aws_api_gateway_request_validator" "tf_rest_validator" {
+  rest_api_id                 = aws_api_gateway_rest_api.tf_rest_api.id
+  name                        = "tf-params"
+  validate_request_parameters = true
+}
+
+resource "aws_api_gateway_resource" "tf_rest_item" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api.id
+  parent_id   = aws_api_gateway_resource.tf_rest_resource.id
+  path_part   = "{id}"
+}
+
+resource "aws_api_gateway_method" "tf_rest_item_get" {
+  rest_api_id          = aws_api_gateway_rest_api.tf_rest_api.id
+  resource_id          = aws_api_gateway_resource.tf_rest_item.id
+  http_method          = "GET"
+  authorization        = "NONE"
+  operation_name       = "GetItem"
+  request_validator_id = aws_api_gateway_request_validator.tf_rest_validator.id
+
+  request_parameters = {
+    "method.request.path.id" = true
+  }
+}
+
+resource "aws_api_gateway_integration" "tf_rest_item_get" {
+  rest_api_id             = aws_api_gateway_rest_api.tf_rest_api.id
+  resource_id             = aws_api_gateway_resource.tf_rest_item.id
+  http_method             = aws_api_gateway_method.tf_rest_item_get.http_method
+  type                    = "HTTP"
+  integration_http_method = "GET"
+  uri                     = "https://items.example.com/{id}"
+  cache_key_parameters    = ["method.request.path.id"]
+
+  request_parameters = {
+    "integration.request.path.id" = "method.request.path.id"
+  }
+}
+
 resource "aws_api_gateway_deployment" "tf_rest_deployment" {
   rest_api_id = aws_api_gateway_rest_api.tf_rest_api.id
   description = "terraform API Gateway REST deployment"
@@ -941,6 +980,7 @@ resource "aws_api_gateway_deployment" "tf_rest_deployment" {
   depends_on = [
     aws_api_gateway_integration.tf_rest_integration,
     aws_api_gateway_integration_response.tf_rest_integration_response,
+    aws_api_gateway_integration.tf_rest_item_get,
   ]
 }
 
@@ -2894,4 +2934,16 @@ output "apigw_regional_settings" {
     aws_api_gateway_rest_api.tf_rest_api_regional.api_key_source,
     tostring(aws_api_gateway_rest_api.tf_rest_api_regional.disable_execute_api_endpoint),
   ]))
+}
+
+output "apigw_item_method" {
+  value = join(",", [
+    aws_api_gateway_resource.tf_rest_item.path,
+    aws_api_gateway_method.tf_rest_item_get.operation_name,
+    aws_api_gateway_method.tf_rest_item_get.request_validator_id == aws_api_gateway_request_validator.tf_rest_validator.id ? "validated" : "unvalidated",
+    aws_api_gateway_integration.tf_rest_item_get.cache_namespace == aws_api_gateway_resource.tf_rest_item.id ? "own-namespace" : aws_api_gateway_integration.tf_rest_item_get.cache_namespace,
+    aws_api_gateway_integration.tf_rest_item_get.connection_type,
+    aws_api_gateway_integration.tf_rest_item_get.passthrough_behavior,
+    tostring(aws_api_gateway_integration.tf_rest_item_get.timeout_milliseconds),
+  ])
 }

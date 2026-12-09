@@ -88,6 +88,8 @@ func registerAPIGatewayComplete(srv *sim.Server) {
 	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}", cloudTrailRecordedREST("UpdateMethod", src, apiResource, handleAPIGWUpdateMethod))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/responses/{statusCode}", cloudTrailRecordedREST("UpdateMethodResponse", src, apiResource, handleAPIGWUpdateMethodResponse))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/integration", cloudTrailRecordedREST("UpdateIntegration", src, apiResource, handleAPIGWUpdateIntegration))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/integration/responses/{statusCode}", cloudTrailRecordedREST("UpdateIntegrationResponse", src, apiResource, handleAPIGWUpdateIntegrationResponse))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/authorizers/{authorizerId}", cloudTrailRecordedREST("UpdateAuthorizer", src, apiResource, handleAPIGWUpdateAuthorizer))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/models/{modelName}", cloudTrailRecordedREST("UpdateModel", src, apiResource, handleAPIGWUpdateModel))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/requestvalidators/{requestValidatorId}", cloudTrailRecordedREST("UpdateRequestValidator", src, apiResource, handleAPIGWUpdateRequestValidator))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/stages/{stageName}", cloudTrailRecordedREST("UpdateStage", src, apiResource, handleAPIGWUpdateStage))
@@ -190,109 +192,6 @@ func handleAPIGWUpdateResource(w http.ResponseWriter, r *http.Request) {
 	}
 	apigwResources.Put(key, res)
 	sim.WriteJSON(w, http.StatusOK, res)
-}
-
-func handleAPIGWUpdateMethod(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	key := apigwMethodKey(apiId, resourceId, httpMethod)
-	m, ok := apigwMethods.Get(key)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Method identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "authorizationType":
-			m.AuthorizationType = op.Value
-		case "apiKeyRequired":
-			m.ApiKeyRequired = op.Value == "true"
-		}
-	}
-	apigwMethods.Put(key, m)
-	if in, ok := apigwIntegrations.Get(key); ok {
-		m.MethodIntegration = &in
-	}
-	sim.WriteJSON(w, http.StatusOK, m)
-}
-
-func handleAPIGWUpdateMethodResponse(w http.ResponseWriter, r *http.Request) {
-	key := apigwMethodResponseKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"), sim.PathParam(r, "statusCode"))
-	mr, ok := apigwMethodResponses.Get(key)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Method Response identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		path := strings.TrimPrefix(op.Path, "/")
-		switch {
-		case strings.HasPrefix(path, "responseModels/"):
-			if mr.ResponseModels == nil {
-				mr.ResponseModels = map[string]string{}
-			}
-			mr.ResponseModels[apigwUnescapePatchKey(strings.TrimPrefix(path, "responseModels/"))] = op.Value
-		case strings.HasPrefix(path, "responseParameters/"):
-			if mr.ResponseParameters == nil {
-				mr.ResponseParameters = map[string]bool{}
-			}
-			mr.ResponseParameters[apigwUnescapePatchKey(strings.TrimPrefix(path, "responseParameters/"))] = op.Value == "true"
-		}
-	}
-	apigwMethodResponses.Put(key, mr)
-	// The model gives UpdateMethodResponse a 201.
-	sim.WriteJSON(w, http.StatusCreated, mr)
-}
-
-func handleAPIGWUpdateIntegration(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	key := apigwMethodKey(apiId, resourceId, httpMethod)
-	in, ok := apigwIntegrations.Get(key)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Integration identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "uri":
-			in.Uri = op.Value
-		case "timeoutInMillis":
-			if n, err := strconv.Atoi(op.Value); err == nil {
-				in.TimeoutInMillis = n
-			}
-		case "passthroughBehavior":
-			in.PassthroughBehavior = op.Value
-		case "contentHandling":
-			in.ContentHandling = op.Value
-		case "cacheNamespace":
-			in.CacheNamespace = op.Value
-		}
-	}
-	apigwIntegrations.Put(key, in)
-	sim.WriteJSON(w, http.StatusOK, in)
 }
 
 func handleAPIGWUpdateModel(w http.ResponseWriter, r *http.Request) {
@@ -477,14 +376,6 @@ func handleAPIGWUpdateUsage(w http.ResponseWriter, r *http.Request) {
 		"endDate":     now.Format("2006-01-02"),
 		"values":      map[string][][]int64{keyId: {{limit - remaining, remaining}}},
 	})
-}
-
-func apigwUnescapePatchKey(s string) string {
-	// Patch paths escape "/" and "~" per JSON Pointer (~1, ~0); content-type map
-	// keys carry them.
-	s = strings.ReplaceAll(s, "~1", "/")
-	s = strings.ReplaceAll(s, "~0", "~")
-	return s
 }
 
 func handleAPIGWTagResource(w http.ResponseWriter, r *http.Request) {

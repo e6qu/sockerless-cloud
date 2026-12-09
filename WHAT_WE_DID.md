@@ -5,6 +5,27 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon API Gateway methods and integrations keep every member
+
+PutMethod stores `authorizerId`, `requestValidatorId`, `operationName` and
+`authorizationScopes`, refuses an authorization type the service lacks, an
+authorizer that is missing or of the wrong kind, scopes on anything but a
+Cognito user pool authorizer, a missing request validator and a method that
+already exists. PutIntegration stores the connection, credentials, cache key
+parameters, TLS configuration, response transfer mode and integration
+target, fills the documented defaults (an `INTERNET` connection,
+`WHEN_NO_MATCH` pass-through, a 29-second timeout and the resource ID as cache
+namespace), refuses an HTTP or AWS integration without its HTTP method, a
+timeout outside 50 ms to 29 s on an edge-optimized API and a cache key the
+method does not declare, and drops the old integration's responses.
+GetMethod and GetIntegration answer with their method and integration
+responses, GetResources and GetResource with `resourceMethods`, whole under
+`embed=methods`. UpdateMethod, UpdateIntegration, UpdateMethodResponse,
+UpdateIntegrationResponse and UpdateAuthorizer apply each path and `op` of
+the patch-operations table and refuse the rest; the last two had not been
+served at all. DeleteResource removes the resources beneath it, and
+DeleteMethod and DeleteIntegration their responses.
+
 ## Amazon API Gateway REST APIs keep every member
 
 CreateRestApi stores `version`, `binaryMediaTypes`, `minimumCompressionSize`,

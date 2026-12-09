@@ -43,33 +43,52 @@ type APIGWResource struct {
 	ParentId  string `json:"parentId,omitempty"`
 	PathPart  string `json:"pathPart,omitempty"`
 	Path      string `json:"path"`
+	// GetResources and GetResource fill this on the way out; the store never
+	// holds it.
+	ResourceMethods map[string]any `json:"resourceMethods,omitempty"`
 }
 
 type APIGWMethod struct {
-	HttpMethod        string            `json:"httpMethod"`
-	ResourceId        string            `json:"-"`
-	RestApiId         string            `json:"-"`
-	AuthorizationType string            `json:"authorizationType,omitempty"`
-	ApiKeyRequired    bool              `json:"apiKeyRequired,omitempty"`
-	RequestParameters map[string]bool   `json:"requestParameters,omitempty"`
-	RequestModels     map[string]string `json:"requestModels,omitempty"`
-	MethodResponses   map[string]any    `json:"methodResponses,omitempty"`
-	MethodIntegration *APIGWIntegration `json:"methodIntegration,omitempty"`
+	HttpMethod          string                         `json:"httpMethod"`
+	ResourceId          string                         `json:"-"`
+	RestApiId           string                         `json:"-"`
+	AuthorizationType   string                         `json:"authorizationType,omitempty"`
+	AuthorizerId        string                         `json:"authorizerId,omitempty"`
+	ApiKeyRequired      bool                           `json:"apiKeyRequired"`
+	RequestValidatorId  string                         `json:"requestValidatorId,omitempty"`
+	OperationName       string                         `json:"operationName,omitempty"`
+	RequestParameters   map[string]bool                `json:"requestParameters,omitempty"`
+	RequestModels       map[string]string              `json:"requestModels,omitempty"`
+	AuthorizationScopes []string                       `json:"authorizationScopes,omitempty"`
+	MethodResponses     map[string]APIGWMethodResponse `json:"methodResponses,omitempty"`
+	MethodIntegration   *APIGWIntegration              `json:"methodIntegration,omitempty"`
+}
+
+type APIGWTlsConfig struct {
+	InsecureSkipVerification bool `json:"insecureSkipVerification"`
 }
 
 type APIGWIntegration struct {
-	HttpMethod            string            `json:"-"`
-	ResourceId            string            `json:"-"`
-	RestApiId             string            `json:"-"`
-	Type                  string            `json:"type"`
-	Uri                   string            `json:"uri,omitempty"`
-	IntegrationHttpMethod string            `json:"httpMethod,omitempty"`
-	RequestTemplates      map[string]string `json:"requestTemplates,omitempty"`
-	RequestParameters     map[string]string `json:"requestParameters,omitempty"`
-	CacheNamespace        string            `json:"cacheNamespace,omitempty"`
-	TimeoutInMillis       int               `json:"timeoutInMillis,omitempty"`
-	PassthroughBehavior   string            `json:"passthroughBehavior,omitempty"`
-	ContentHandling       string            `json:"contentHandling,omitempty"`
+	HttpMethod            string                              `json:"-"`
+	ResourceId            string                              `json:"-"`
+	RestApiId             string                              `json:"-"`
+	Type                  string                              `json:"type"`
+	Uri                   string                              `json:"uri,omitempty"`
+	IntegrationHttpMethod string                              `json:"httpMethod,omitempty"`
+	ConnectionType        string                              `json:"connectionType,omitempty"`
+	ConnectionId          string                              `json:"connectionId,omitempty"`
+	Credentials           string                              `json:"credentials,omitempty"`
+	RequestTemplates      map[string]string                   `json:"requestTemplates,omitempty"`
+	RequestParameters     map[string]string                   `json:"requestParameters,omitempty"`
+	CacheNamespace        string                              `json:"cacheNamespace,omitempty"`
+	CacheKeyParameters    []string                            `json:"cacheKeyParameters"`
+	TimeoutInMillis       int                                 `json:"timeoutInMillis,omitempty"`
+	PassthroughBehavior   string                              `json:"passthroughBehavior,omitempty"`
+	ContentHandling       string                              `json:"contentHandling,omitempty"`
+	TlsConfig             *APIGWTlsConfig                     `json:"tlsConfig,omitempty"`
+	ResponseTransferMode  string                              `json:"responseTransferMode,omitempty"`
+	IntegrationTarget     string                              `json:"integrationTarget,omitempty"`
+	IntegrationResponses  map[string]APIGWIntegrationResponse `json:"integrationResponses,omitempty"`
 }
 
 // Keyed by `<restApiId>/<resourceId>/<httpMethod>/<statusCode>`.
@@ -327,163 +346,6 @@ func handleAPIGWCreateResource(w http.ResponseWriter, r *http.Request) {
 	}
 	apigwResources.Put(apiId+"/"+res.Id, res)
 	sim.WriteJSON(w, http.StatusCreated, res)
-}
-
-func handleAPIGWListResources(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	all := apigwResources.List()
-	var out []APIGWResource
-	for _, res := range all {
-		if res.RestApiId == apiId {
-			out = append(out, res)
-		}
-	}
-	if out == nil {
-		out = []APIGWResource{}
-	}
-	_ = all
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
-}
-
-func handleAPIGWGetResource(w http.ResponseWriter, r *http.Request) {
-	res, ok := apigwResources.Get(sim.PathParam(r, "restApiId") + "/" + sim.PathParam(r, "resourceId"))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Resource identifier specified")
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, res)
-}
-
-func handleAPIGWDeleteResource(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	if !apigwResources.Delete(apiId + "/" + resourceId) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Resource identifier specified")
-		return
-	}
-	for _, m := range apigwMethods.List() {
-		if m.RestApiId == apiId && m.ResourceId == resourceId {
-			apigwMethods.Delete(apigwMethodKey(apiId, resourceId, m.HttpMethod))
-		}
-	}
-	for _, in := range apigwIntegrations.List() {
-		if in.RestApiId == apiId && in.ResourceId == resourceId {
-			apigwIntegrations.Delete(apigwMethodKey(apiId, resourceId, in.HttpMethod))
-		}
-	}
-	w.WriteHeader(http.StatusAccepted)
-}
-
-func handleAPIGWPutMethod(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	var req struct {
-		AuthorizationType string            `json:"authorizationType"`
-		ApiKeyRequired    bool              `json:"apiKeyRequired"`
-		RequestParameters map[string]bool   `json:"requestParameters"`
-		RequestModels     map[string]string `json:"requestModels"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if _, ok := apigwResources.Get(apiId + "/" + resourceId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Resource identifier specified")
-		return
-	}
-	m := APIGWMethod{
-		HttpMethod:        httpMethod,
-		ResourceId:        resourceId,
-		RestApiId:         apiId,
-		AuthorizationType: req.AuthorizationType,
-		ApiKeyRequired:    req.ApiKeyRequired,
-		RequestParameters: req.RequestParameters,
-		RequestModels:     req.RequestModels,
-	}
-	apigwMethods.Put(apigwMethodKey(apiId, resourceId, httpMethod), m)
-	sim.WriteJSON(w, http.StatusCreated, m)
-}
-
-func handleAPIGWGetMethod(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	m, ok := apigwMethods.Get(apigwMethodKey(apiId, resourceId, httpMethod))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Method identifier specified")
-		return
-	}
-	if in, ok := apigwIntegrations.Get(apigwMethodKey(apiId, resourceId, httpMethod)); ok {
-		m.MethodIntegration = &in
-	}
-	sim.WriteJSON(w, http.StatusOK, m)
-}
-
-func handleAPIGWDeleteMethod(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	if !apigwMethods.Delete(apigwMethodKey(apiId, resourceId, httpMethod)) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Method identifier specified")
-		return
-	}
-	apigwIntegrations.Delete(apigwMethodKey(apiId, resourceId, httpMethod))
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWPutIntegration(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	var req struct {
-		Type                  string            `json:"type"`
-		Uri                   string            `json:"uri"`
-		IntegrationHttpMethod string            `json:"httpMethod"`
-		RequestTemplates      map[string]string `json:"requestTemplates"`
-		RequestParameters     map[string]string `json:"requestParameters"`
-		CacheNamespace        string            `json:"cacheNamespace"`
-		TimeoutInMillis       int               `json:"timeoutInMillis"`
-		PassthroughBehavior   string            `json:"passthroughBehavior"`
-		ContentHandling       string            `json:"contentHandling"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	in := APIGWIntegration{
-		HttpMethod:            httpMethod,
-		ResourceId:            resourceId,
-		RestApiId:             apiId,
-		Type:                  req.Type,
-		Uri:                   req.Uri,
-		IntegrationHttpMethod: req.IntegrationHttpMethod,
-		RequestTemplates:      req.RequestTemplates,
-		RequestParameters:     req.RequestParameters,
-		CacheNamespace:        req.CacheNamespace,
-		TimeoutInMillis:       req.TimeoutInMillis,
-		PassthroughBehavior:   req.PassthroughBehavior,
-		ContentHandling:       req.ContentHandling,
-	}
-	apigwIntegrations.Put(apigwMethodKey(apiId, resourceId, httpMethod), in)
-	sim.WriteJSON(w, http.StatusCreated, in)
-}
-
-func handleAPIGWGetIntegration(w http.ResponseWriter, r *http.Request) {
-	in, ok := apigwIntegrations.Get(apigwMethodKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod")))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Integration identifier specified")
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, in)
-}
-
-func handleAPIGWDeleteIntegration(w http.ResponseWriter, r *http.Request) {
-	if !apigwIntegrations.Delete(apigwMethodKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"))) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Integration identifier specified")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func handleAPIGWCreateDeployment(w http.ResponseWriter, r *http.Request) {
@@ -1143,6 +1005,10 @@ func handleAPIGWCreateAuthorizer(w http.ResponseWriter, r *http.Request) {
 		IdentityValidationExpression: req.IdentityValidationExpression,
 		AuthorizerResultTtlInSeconds: req.AuthorizerResultTtlInSeconds,
 		RestApiId:                    restApiId,
+	}
+	if msg := apigwCheckAuthorizer(&a); msg != "" {
+		AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+		return
 	}
 	apigwAuthorizers.Put(restApiId+"/"+a.Id, a)
 	sim.WriteJSON(w, http.StatusCreated, a)
