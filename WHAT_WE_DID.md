@@ -2053,8 +2053,11 @@ restored bases to avoid registry quota failures. The Amplify freshness check
 used the published Smithy model for Branch after its Markdown URL returned 404.
 The signed runtime package check prefetched its pinned Alpine base with the
 shared registry retries before running the package installation controls.
-The browser jobs fetched the pinned passt packages from a dated Ubuntu
-snapshot after the live archive timed out. Both architecture hashes matched.
+The browser jobs fetch the pinned passt package, Ubuntu 24.04's release
+build, from the release pool of the Ubuntu archive and Ubuntu Ports, and keep
+the verified package in the Actions cache: the live archive had timed out and
+the dated snapshot that replaced it then answered 5xx for every attempt, so
+only a cached copy keeps either host's outage out of the job.
 
 ## AWS console account controls
 

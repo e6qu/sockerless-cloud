@@ -2064,9 +2064,14 @@ jobs:
       # unprivileged user namespace, and Ubuntu 24.04's AppArmor denies
       # capabilities there to every program without a profile granting them,
       # which the runner image leaves in force.
+      # A cached copy of the package keeps the archive's outages out of the job.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/passt
+          key: passt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-passt.sh') }}
       - name: Install pasta and allow unprivileged user namespaces
         run: |
-          bash scripts/install-passt.sh
+          bash scripts/install-passt.sh ~/.cache/passt
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
