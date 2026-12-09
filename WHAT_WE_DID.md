@@ -2532,7 +2532,7 @@ to verify routing and retention across an upgrade.
 
 ## Runtime security patches
 
-The simulator, sidecar and microVM-agent builders adopted Go 1.27.4. The
+The simulator, sidecar and microVM-agent builders adopted Go 1.27.5. The
 runtime images moved to Alpine 3.25 and installed exact signed packages from
 its main repository through SHA-256 manifests for AMD64 and ARM64, including
 OpenSSL 3.5.10-r0 and zlib 1.4-r0. Installation

@@ -28,7 +28,7 @@ import (
 
 const memberImage = "mirror.gcr.io/library/busybox:latest"
 
-const guestImage = "mirror.gcr.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
+const guestImage = "mirror.gcr.io/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d"
 
 // The agent's proof, on a host with /dev/kvm: the agent starts as a container
 // on an engine network, a guest built from an OCI image boots on that network

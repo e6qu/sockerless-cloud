@@ -1,7 +1,7 @@
 # The build images come from mirror.gcr.io, Google's copy of Docker's official
 # images, pinned to the index digest Docker Hub serves for the same tag: Docker
 # Hub limits anonymous pulls per address, and shared CI runners exhaust it.
-FROM mirror.gcr.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM mirror.gcr.io/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS builder
 WORKDIR /src
 # The context carries the console bundle at simulator-gcp/dist, which the
 # binary embeds with -tags console: build it first (the build-console action,

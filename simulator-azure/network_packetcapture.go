@@ -128,7 +128,7 @@ var packetCaptureSessions sync.Map
 //go:embed pcapagent/filter/*.go pcapagent/cmd/pcapagent/*.go
 var pcapAgentSource embed.FS
 
-const pcapAgentGoImage = "mirror.gcr.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
+const pcapAgentGoImage = "mirror.gcr.io/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d"
 
 const pcapAgentDockerfile = `FROM ` + pcapAgentGoImage + ` AS build
 WORKDIR /src

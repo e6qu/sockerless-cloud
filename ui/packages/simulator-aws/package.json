@@ -12,7 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@cloudscape-design/components": "3.0.1435",
+    "@cloudscape-design/components": "3.0.1436",
     "@cloudscape-design/design-tokens": "^3.0.120",
     "@cloudscape-design/global-styles": "^1.0.73",
     "@sockerless/ui-core": "workspace:*",
@@ -30,7 +30,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.0.1",
-    "knip": "^6.53.0",
+    "knip": "^6.54.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",

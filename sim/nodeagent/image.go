@@ -31,7 +31,7 @@ var sources embed.FS
 const (
 	firecrackerVersion = "v1.15.1"
 	kernelVersion      = "6.1.155"
-	goImage            = "mirror.gcr.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
+	goImage            = "mirror.gcr.io/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d"
 	runtimeImage       = "mirror.gcr.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
 )
 
