@@ -335,6 +335,17 @@ either, and the digest chain test failed about half its runs. Of the keys
 valid at an instant the newest signs, and the test verifies each digest
 under the key its `digestPublicKeyFingerprint` names, as a validator does.
 
+## CI keeps base-image subsets under their own cache prefix
+
+The warm job's small image sets (the Amazon RDS stacks' three images, the
+contributing tutorial's two) had saved under the same
+`base-images-<os>-<arch>-<cloud>-` prefix as the cloud's whole set, so a job
+whose exact key missed restored the newest subset through its restore key
+and pulled every other image from the registries, which ran an AWS CLI shard
+past its fifteen-minute budget before its tests began. The subsets save
+under `base-images-subset-`, and a whole set falls back only to an earlier
+whole set.
+
 ## CI installs the Azure CLI from its repository alone
 
 Microsoft's one-line installer refreshes every apt source the runner carries,

@@ -376,7 +376,10 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.cache/sockerless/base-images.tar
-          key: base-images-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
+          # A subset lives under its own prefix: a whole set's restore key
+          # would otherwise fall back to a newer three-image subset and fetch
+          # every other image from the registry.
+          key: ${{ (matrix.base_images || matrix.base_images_match) && 'base-images-subset' || 'base-images' }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
           restore-keys: ${{ !matrix.base_images && !matrix.base_images_match && format('base-images-{0}-{1}-{2}-', runner.os, runner.arch, matrix.cloud) || '' }}
       - name: Fetch the base images
         if: steps.base-images.outputs.cache-hit != 'true'
@@ -1684,7 +1687,7 @@ jobs:
           # once for the whole workflow rather than once per job, which is
           # what a cap counted in bytes actually responds to. A changed set restores
           # the nearest earlier entry and fetches only the images it lacks.
-          key: base-images-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
+          key: ${{ (matrix.base_images) && 'base-images-subset' || 'base-images' }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
           # A stack's own small set falls back to nothing: an earlier entry is
           # the cloud's whole archive, and loading it is the cost the small
           # set exists to avoid.
@@ -1909,7 +1912,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ~/.cache/sockerless/base-images.tar
-          key: base-images-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
+          key: ${{ (matrix.base_images_match) && 'base-images-subset' || 'base-images' }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
           restore-keys: ${{ !matrix.base_images_match && format('base-images-{0}-{1}-{2}-', runner.os, runner.arch, matrix.cloud) || '' }}
       - name: Load or fetch the base images
         if: matrix.base_images != 'none'
