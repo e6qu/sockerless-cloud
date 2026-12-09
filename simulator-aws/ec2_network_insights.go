@@ -35,7 +35,10 @@ type EC2NetworkInsightsAnalysis struct {
 	NetworkInsightsPathId      string
 	StartDate                  string
 	Status                     string
+	StatusMessage              string
 	NetworkPathFound           bool
+	ForwardPathComponents      []EC2PathComponent
+	Explanations               []EC2Explanation
 	Tags                       []EC2Tag
 }
 
@@ -222,7 +225,7 @@ func handleCreateNetworkInsightsPath(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDescribeNetworkInsightsPaths(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "NetworkInsightsPathIds")
+	ids := ec2ParamList(r, "NetworkInsightsPathId")
 	var b strings.Builder
 	b.WriteString("<networkInsightsPathSet>")
 	for _, p := range ec2NetworkInsightsPaths.List() {
@@ -283,9 +286,13 @@ func nipTagSetXML(tags []EC2Tag) string {
 	return writeTagSetXML(tags)
 }
 
+// The analysis traces the path when it starts; the reply reports it running,
+// as the service's does, and DescribeNetworkInsightsAnalyses reports the
+// finished trace.
 func handleStartNetworkInsightsAnalysis(w http.ResponseWriter, r *http.Request) {
 	pathID := r.FormValue("NetworkInsightsPathId")
-	if _, ok := ec2NetworkInsightsPaths.Get(pathID); !ok {
+	path, ok := ec2NetworkInsightsPaths.Get(pathID)
+	if !ok {
 		ec2ErrorXML(w, "InvalidNetworkInsightsPathId.NotFound", "network insights path not found: "+pathID, http.StatusBadRequest)
 		return
 	}
@@ -295,19 +302,27 @@ func handleStartNetworkInsightsAnalysis(w http.ResponseWriter, r *http.Request) 
 		NetworkInsightsAnalysisArn: ec2ResourceArn("network-insights-analysis", id),
 		NetworkInsightsPathId:      pathID,
 		StartDate:                  ec2NowRFC3339Milli(),
-		// The analysis settles at once as a reachable path with no findings; the
-		// simulator computes no hop-by-hop topology.
-		Status:           "succeeded",
-		NetworkPathFound: true,
-		Tags:             parseTags(r),
+		Status:                     "running",
+		Tags:                       parseTags(r),
+	}
+	reply := a
+	res := niaAnalyze(path)
+	a.Status = "succeeded"
+	a.NetworkPathFound, a.ForwardPathComponents = res.found, res.forward
+	if res.explanation != nil {
+		a.Explanations = []EC2Explanation{*res.explanation}
+	}
+	if res.untraced != "" {
+		a.Status = "failed"
+		a.StatusMessage = "The simulator does not trace a path through " + res.untraced + "."
 	}
 	ec2NetworkInsightsAnalyses.Put(id, a)
 	ec2WriteResponse(w, "StartNetworkInsightsAnalysis",
-		"<networkInsightsAnalysis>"+niaBodyXML(a)+"</networkInsightsAnalysis>")
+		"<networkInsightsAnalysis>"+niaBodyXML(reply)+"</networkInsightsAnalysis>")
 }
 
 func handleDescribeNetworkInsightsAnalyses(w http.ResponseWriter, r *http.Request) {
-	ec2DescribeUnder(w, r, ec2NetworkInsightsAnalyses.List(), "NetworkInsightsAnalysisIds", "NetworkInsightsPathId",
+	ec2DescribeUnder(w, r, ec2NetworkInsightsAnalyses.List(), "NetworkInsightsAnalysisId", "NetworkInsightsPathId",
 		func(a EC2NetworkInsightsAnalysis) (string, string) {
 			return a.NetworkInsightsAnalysisId, a.NetworkInsightsPathId
 		},
@@ -332,7 +347,14 @@ func niaBodyXML(a EC2NetworkInsightsAnalysis) string {
 	fmt.Fprintf(&b, "<networkInsightsPathId>%s</networkInsightsPathId>", a.NetworkInsightsPathId)
 	fmt.Fprintf(&b, "<startDate>%s</startDate>", a.StartDate)
 	fmt.Fprintf(&b, "<status>%s</status>", a.Status)
-	fmt.Fprintf(&b, "<networkPathFound>%t</networkPathFound>", a.NetworkPathFound)
+	if a.StatusMessage != "" {
+		fmt.Fprintf(&b, "<statusMessage>%s</statusMessage>", a.StatusMessage)
+	}
+	if a.Status == "succeeded" {
+		fmt.Fprintf(&b, "<networkPathFound>%t</networkPathFound>", a.NetworkPathFound)
+		b.WriteString(niaPathComponentsXML("forwardPathComponentSet", a.ForwardPathComponents))
+		b.WriteString(niaExplanationsXML(a.Explanations))
+	}
 	b.WriteString(nipTagSetXML(a.Tags))
 	return b.String()
 }
@@ -355,7 +377,7 @@ func handleCreateNetworkInsightsAccessScope(w http.ResponseWriter, r *http.Reque
 }
 
 func handleDescribeNetworkInsightsAccessScopes(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "NetworkInsightsAccessScopeIds")
+	ids := ec2ParamList(r, "NetworkInsightsAccessScopeId")
 	var b strings.Builder
 	b.WriteString("<networkInsightsAccessScopeSet>")
 	for _, s := range ec2NetworkInsightsAccessScopes.List() {
@@ -430,7 +452,7 @@ func handleStartNetworkInsightsAccessScopeAnalysis(w http.ResponseWriter, r *htt
 }
 
 func handleDescribeNetworkInsightsAccessScopeAnalyses(w http.ResponseWriter, r *http.Request) {
-	ec2DescribeUnder(w, r, ec2NetworkInsightsScopeAnalyses.List(), "NetworkInsightsAccessScopeAnalysisIds", "NetworkInsightsAccessScopeId",
+	ec2DescribeUnder(w, r, ec2NetworkInsightsScopeAnalyses.List(), "NetworkInsightsAccessScopeAnalysisId", "NetworkInsightsAccessScopeId",
 		func(a EC2NetworkInsightsAccessScopeAnalysis) (string, string) {
 			return a.NetworkInsightsAccessScopeAnalysisId, a.NetworkInsightsAccessScopeId
 		}, nisaBodyXML, "DescribeNetworkInsightsAccessScopeAnalyses", "networkInsightsAccessScopeAnalysisSet")
@@ -504,7 +526,7 @@ func handleCreateRouteServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDescribeRouteServers(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "RouteServerIds")
+	ids := ec2ParamList(r, "RouteServerId")
 	var b strings.Builder
 	b.WriteString("<routeServerSet>")
 	for _, rs := range ec2RouteServers.List() {
@@ -650,7 +672,7 @@ func handleCreateRouteServerEndpoint(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDescribeRouteServerEndpoints(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "RouteServerEndpointIds")
+	ids := ec2ParamList(r, "RouteServerEndpointId")
 	var b strings.Builder
 	b.WriteString("<routeServerEndpointSet>")
 	for _, ep := range ec2RouteServerEndpoints.List() {
@@ -729,7 +751,7 @@ func handleCreateRouteServerPeer(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDescribeRouteServerPeers(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "RouteServerPeerIds")
+	ids := ec2ParamList(r, "RouteServerPeerId")
 	var b strings.Builder
 	b.WriteString("<routeServerPeerSet>")
 	for _, p := range ec2RouteServerPeers.List() {

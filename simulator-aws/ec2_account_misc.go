@@ -449,9 +449,6 @@ func handleAttachClassicLinkVpc(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	groups := ec2ParamList(r, "SecurityGroupId")
-	if len(groups) == 0 {
-		groups = ec2ParamList(r, "Groups")
-	}
 	ec2ClassicLinks.Put(instanceID, EC2ClassicLink{InstanceId: instanceID, VpcId: vpcID, GroupIds: groups})
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<AttachClassicLinkVpcResponse %s><requestId>%s</requestId><return>true</return></AttachClassicLinkVpcResponse>`,

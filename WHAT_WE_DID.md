@@ -4393,6 +4393,21 @@ fails once the row closes or the operation is served.
   in the IPAM pool and allocates it to the public IPv4 pool that holds it, as
   the vendored `ipam-byoip-transfer-ipv4.md.gz` tutorial shows; the first call
   reports `pending-transfer` and a repeat reports `complete-transfer`.
+- **Amazon EC2 Reachability Analyzer.** StartNetworkInsightsAnalysis traces
+  the path from its source network interface through the simulator's own
+  state: the source's security group egress rules, its subnet's network ACL,
+  the subnet's route table, then a local route, a VPC peering connection, a
+  zonal public NAT gateway or an internet gateway, and on to the
+  destination's network ACL and security group ingress rules. A found path
+  lists each hop in `ForwardPathComponents`; a blocked one names the blocking
+  component in `Explanations` with the explanation code AWS documents
+  (`ENI_SG_RULES_MISMATCH`, `SUBNET_ACL_RESTRICTION`,
+  `NO_ROUTE_TO_DESTINATION`, `BAD_STATE_ROUTE`,
+  `IGW_PUBLIC_IP_ASSOCIATION_FOR_EGRESS`). A component the simulator does not
+  trace fails the analysis with a `StatusMessage` rather than a guessed
+  answer. An Amazon EC2 Query list parameter takes its wire name from the
+  Smithy `xmlName` (`NetworkInsightsAnalysisId.N`, not the member name), and
+  the Describe filters read those names.
 - **Elastic Load Balancing.** A Network Load Balancer holds
   `EnablePrefixForIpv6SourceNat`, `off` until set; the setting is `on` only on
   a dualstack load balancer, and a subnet mapping's `SourceNatIpv6Prefix` needs

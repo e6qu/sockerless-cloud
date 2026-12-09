@@ -5,38 +5,54 @@ import (
 	"testing"
 )
 
+// TestEC2CLI_NetworkInsights expects an analysis to find the path a security
+// group admits and to name the security group that refuses another port.
 func TestEC2CLI_NetworkInsights(t *testing.T) {
 	t.Parallel()
-	pathID := strings.TrimSpace(runCLI(t, awsCLI("ec2", "create-network-insights-path",
-		"--source", "eni-cli-source", "--destination", "eni-cli-destination",
-		"--protocol", "tcp", "--destination-port", "443",
-		"--tag-specifications", "ResourceType=network-insights-path,Tags=[{Key=Name,Value=nip-cli}]",
-		"--query", "NetworkInsightsPath.NetworkInsightsPathId", "--output", "text")))
-	if !strings.HasPrefix(pathID, "nip-") {
-		t.Fatalf("expected nip id, got %q", pathID)
-	}
-	defer runCLIIgnore(awsCLI("ec2", "delete-network-insights-path", "--network-insights-path-id", pathID))
+	text := func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) }
+	vpc := text("ec2", "create-vpc", "--cidr-block", "10.235.0.0/16", "--query", "Vpc.VpcId", "--output", "text")
+	subnetA := text("ec2", "create-subnet", "--vpc-id", vpc, "--cidr-block", "10.235.1.0/24", "--query", "Subnet.SubnetId", "--output", "text")
+	subnetB := text("ec2", "create-subnet", "--vpc-id", vpc, "--cidr-block", "10.235.2.0/24", "--query", "Subnet.SubnetId", "--output", "text")
+	srcSG := text("ec2", "create-security-group", "--group-name", "nia-cli-src", "--description", "client", "--vpc-id", vpc, "--query", "GroupId", "--output", "text")
+	dstSG := text("ec2", "create-security-group", "--group-name", "nia-cli-dst", "--description", "server", "--vpc-id", vpc, "--query", "GroupId", "--output", "text")
+	runCLI(t, awsCLI("ec2", "authorize-security-group-ingress", "--group-id", dstSG,
+		"--ip-permissions", "IpProtocol=tcp,FromPort=443,ToPort=443,UserIdGroupPairs=[{GroupId="+srcSG+"}]"))
+	eniA := text("ec2", "create-network-interface", "--subnet-id", subnetA, "--groups", srcSG, "--query", "NetworkInterface.NetworkInterfaceId", "--output", "text")
+	eniB := text("ec2", "create-network-interface", "--subnet-id", subnetB, "--groups", dstSG, "--query", "NetworkInterface.NetworkInterfaceId", "--output", "text")
 
-	descPort := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-network-insights-paths",
-		"--network-insights-path-ids", pathID,
-		"--query", "NetworkInsightsPaths[0].DestinationPort", "--output", "text")))
-	if descPort != "443" {
-		t.Fatalf("destination port = %q, want 443", descPort)
+	analyze := func(port, query string) string {
+		pathID := text("ec2", "create-network-insights-path",
+			"--source", eniA, "--destination", eniB, "--protocol", "tcp", "--destination-port", port,
+			"--tag-specifications", "ResourceType=network-insights-path,Tags=[{Key=Name,Value=nip-cli}]",
+			"--query", "NetworkInsightsPath.NetworkInsightsPathId", "--output", "text")
+		if !strings.HasPrefix(pathID, "nip-") {
+			t.Fatalf("expected nip id, got %q", pathID)
+		}
+		t.Cleanup(func() {
+			runCLIIgnore(awsCLI("ec2", "delete-network-insights-path", "--network-insights-path-id", pathID))
+		})
+		if got := text("ec2", "describe-network-insights-paths", "--network-insights-path-ids", pathID,
+			"--query", "NetworkInsightsPaths[0].DestinationPort", "--output", "text"); got != port {
+			t.Fatalf("destination port = %q, want %s", got, port)
+		}
+		started := text("ec2", "start-network-insights-analysis", "--network-insights-path-id", pathID,
+			"--query", "NetworkInsightsAnalysis.[NetworkInsightsAnalysisId,Status]", "--output", "text")
+		anaID, status, _ := strings.Cut(started, "\t")
+		if !strings.HasPrefix(anaID, "nia-") || status != "running" {
+			t.Fatalf("start-network-insights-analysis: got %q, want a running nia-", started)
+		}
+		t.Cleanup(func() {
+			runCLIIgnore(awsCLI("ec2", "delete-network-insights-analysis", "--network-insights-analysis-id", anaID))
+		})
+		return text("ec2", "describe-network-insights-analyses", "--network-insights-analysis-ids", anaID,
+			"--query", "NetworkInsightsAnalyses[0]."+query, "--output", "text")
 	}
 
-	anaID := strings.TrimSpace(runCLI(t, awsCLI("ec2", "start-network-insights-analysis",
-		"--network-insights-path-id", pathID,
-		"--query", "NetworkInsightsAnalysis.NetworkInsightsAnalysisId", "--output", "text")))
-	if !strings.HasPrefix(anaID, "nia-") {
-		t.Fatalf("expected nia id, got %q", anaID)
+	if got := analyze("443", "[Status,NetworkPathFound,ForwardPathComponents[-1].Component.Id]"); got != "succeeded\tTrue\t"+eniB {
+		t.Fatalf("analysis of the admitted port: got %q", got)
 	}
-	defer runCLIIgnore(awsCLI("ec2", "delete-network-insights-analysis", "--network-insights-analysis-id", anaID))
-
-	anaStatus := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-network-insights-analyses",
-		"--network-insights-analysis-ids", anaID,
-		"--query", "NetworkInsightsAnalyses[0].Status", "--output", "text")))
-	if anaStatus != "succeeded" {
-		t.Fatalf("analysis status = %q, want succeeded", anaStatus)
+	if got := analyze("22", "[NetworkPathFound,Explanations[0].ExplanationCode,Explanations[0].Direction,Explanations[0].NetworkInterface.Id]"); got != "False\tENI_SG_RULES_MISMATCH\tingress\t"+eniB {
+		t.Fatalf("analysis of a refused port: got %q", got)
 	}
 
 	scopeID := strings.TrimSpace(runCLI(t, awsCLI("ec2", "create-network-insights-access-scope",
