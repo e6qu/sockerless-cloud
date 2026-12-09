@@ -930,14 +930,22 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 		var res sim.ProcessResult
 		bg.WatchThen(func() { res = h.Wait() }, func() {
 			aciHandles.CompareAndDelete(key, h)
+			// A container the group's stop ended stays Stopped.
+			exited := false
 			aciRuntimeRecords.Update(key, func(rec *aciRuntimeRecord) {
+				if rec.State != ACIStateRunning || rec.ContainerID != h.ID() {
+					return
+				}
+				exited = true
 				rec.State = ACIStateTerminated
 				rec.ExitCode = res.ExitCode
 				rec.FinishTime = time.Now().UTC().Format(time.RFC3339Nano)
 			})
-			aciContainerGroups.Update(groupID, func(stored *ACIContainerGroup) {
-				aciSetGroupState(stored, ACIStateTerminated)
-			})
+			if exited {
+				aciContainerGroups.Update(groupID, func(stored *ACIContainerGroup) {
+					aciSetGroupState(stored, ACIStateTerminated)
+				})
+			}
 		})
 	}
 	aciContainerGroups.Update(group.ID, func(stored *ACIContainerGroup) {
@@ -951,16 +959,28 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 	return nil
 }
 
+// aciStopGroupContainers stops each container through its handle, the
+// members before the first container whose namespace they share; a handle
+// removes its workload once it exits.
 func aciStopGroupContainers(group ACIContainerGroup) {
-	for _, c := range aciContainers(&group) {
-		name, _ := c["name"].(string)
+	containers := aciContainers(&group)
+	for i := len(containers) - 1; i >= 0; i-- {
+		name, _ := containers[i]["name"].(string)
 		key := aciRuntimeKey(group.ID, name)
-		if rec, ok := aciRuntimeRecords.Get(key); ok && rec.ContainerID != "" {
-			sim.StopAndRemoveContainer(rec.ContainerID, 5*time.Second)
-			rec.State = ACIStateStopped
-			rec.FinishTime = time.Now().UTC().Format(time.RFC3339Nano)
-			aciRuntimeRecords.Put(key, rec)
+		rec, ok := aciRuntimeRecords.Get(key)
+		if !ok || rec.ContainerID == "" {
+			continue
 		}
+		rec.State = ACIStateStopped
+		aciRuntimeRecords.Put(key, rec)
+		if h, ok := aciHandle(key); ok {
+			aciHandles.CompareAndDelete(key, h)
+			h.Stop()
+			<-h.Exited()
+		}
+		aciRuntimeRecords.Update(key, func(rec *aciRuntimeRecord) {
+			rec.FinishTime = time.Now().UTC().Format(time.RFC3339Nano)
+		})
 	}
 	aciContainerGroups.Update(group.ID, func(stored *ACIContainerGroup) {
 		aciSetGroupState(stored, ACIStateStopped)

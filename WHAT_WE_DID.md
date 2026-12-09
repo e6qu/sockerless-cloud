@@ -167,11 +167,17 @@ policy violation, and the command runs on a terminal of the request's
 `terminalSize`. Attach streams the lines the container writes after the
 client attached, from the same sink its logs fill, and closes when the
 container exits; an ACI container has no standard input, so what the client
-sends goes nowhere. ECS Exec keeps its pipes, which `cat`, `tar` and `gzip`
+sends goes nowhere. A group's stop ends each container through its handle,
+members before the container whose namespace they share, and the handle
+removes the workload; a container the stop ended stays `Stopped` rather than
+reading as having exited on its own. ECS Exec keeps its pipes, which `cat`, `tar` and `gzip`
 need, and its Session Manager framing. App Service sitecontainers remove
 their volumes through `sim.RemoveVolumeSettled`. The KVM job runs terminal
-and piped sessions on a guest and a member, and the microVM shards run the
-Container Instances and ECS Exec tests on Firecracker.
+and piped sessions on a guest and a member, the microVM shards run the
+Container Instances and ECS Exec tests on Firecracker, and a CLI test drives
+`az container exec`, whose websockets trust the operator's authority through
+`WEBSOCKET_CLIENT_CA_BUNDLE` as its HTTP requests do through
+`REQUESTS_CA_BUNDLE`.
 
 ## App Service reads its instance through the placement backend
 
