@@ -46,8 +46,7 @@
 - **Gaps the copy-paste cleanup surfaced.** AWS Glue crawlers that crawl
   (BUG-4096), CloudWatch alarm evaluation settings past `DatapointsToAlarm` (BUG-4101), CloudFront in-use
   refusals and paging (BUG-4097), API Gateway REST API members (BUG-4098),
-  EC2 unknown-ID refusals (BUG-4099), RDS and ElastiCache describe paging
-  (BUG-4100), Compute Engine zones and regions (BUG-4105), Reachability
+  EC2 unknown-ID refusals (BUG-4099), Compute Engine zones and regions (BUG-4105), Reachability
   Analyzer paths (BUG-4106), EC2 BYOIP and ID-format state (BUG-4107) and AWS
   Glue crawler conditions (BUG-4110).
 - **After M3's libraries** — every PLAN M3 item has landed; the

@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon RDS and Amazon ElastiCache describes page
+
+The describes that share `awsQueryDescribeNamed` (DB subnet groups, DB and DB
+cluster parameter groups, option groups, event subscriptions, DB proxies, DB
+security groups, cache subnet groups, cache parameter groups and global
+replication groups) answer `MaxRecords` resources at a time in name order, 100
+unless set, and a `Marker` naming the next page's first resource. A
+`MaxRecords` outside the 20–100 the models document is refused with
+InvalidParameterValue; DescribeGlobalReplicationGroups documents no range and
+takes any positive value. They had answered every resource in one page.
+
 ## AWS ARNs take the partition of their Region
 
 Some three hundred sites built ARNs by hand as `fmt.Sprintf("arn:aws:…")` or
