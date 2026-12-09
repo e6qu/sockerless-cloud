@@ -743,53 +743,45 @@ func rdsRemoveRole(store sim.Store[rdsRoleSet], resID, roleArn, feature string) 
 }
 
 func handleRDSAddRoleToCluster(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("DBClusterIdentifier")
-	roleArn := r.FormValue("RoleArn")
-	if _, ok := rdsClusterIn(r, id); !ok {
-		rdsErrorXML(w, "DBClusterNotFoundFault", fmt.Sprintf("DBCluster %q not found", id), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	if roleArn == "" {
-		rdsErrorXML(w, "MissingParameter", "RoleArn is required", http.StatusBadRequest, sim.RequestID(r.Context()))
-		return
-	}
-	rdsAddRole(rdsClusterRoles, id, roleArn, r.FormValue("FeatureName"))
-	rdsXMLResponse(w, "AddRoleToDBCluster", "", sim.RequestID(r.Context()))
+	rdsChangeClusterRole(w, r, rdsAddRole, "AddRoleToDBCluster")
 }
 
 func handleRDSRemoveRoleFromCluster(w http.ResponseWriter, r *http.Request) {
+	rdsChangeClusterRole(w, r, rdsRemoveRole, "RemoveRoleFromDBCluster")
+}
+
+func rdsChangeClusterRole(w http.ResponseWriter, r *http.Request, change func(store sim.Store[rdsRoleSet], resID, roleArn, feature string), action string) {
 	id := r.FormValue("DBClusterIdentifier")
 	if _, ok := rdsClusterIn(r, id); !ok {
 		rdsErrorXML(w, "DBClusterNotFoundFault", fmt.Sprintf("DBCluster %q not found", id), http.StatusNotFound, sim.RequestID(r.Context()))
 		return
 	}
-	rdsRemoveRole(rdsClusterRoles, id, r.FormValue("RoleArn"), r.FormValue("FeatureName"))
-	rdsXMLResponse(w, "RemoveRoleFromDBCluster", "", sim.RequestID(r.Context()))
+	rdsChangeRole(w, r, rdsClusterRoles, id, change, action, "RoleArn")
 }
 
 func handleRDSAddRoleToInstance(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("DBInstanceIdentifier")
-	roleArn := r.FormValue("RoleArn")
-	if _, ok := rdsInstanceIn(r, id); !ok {
-		rdsErrorXML(w, "DBInstanceNotFound", fmt.Sprintf("DBInstance %q not found", id), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	if roleArn == "" {
-		rdsErrorXML(w, "MissingParameter", "RoleArn is required", http.StatusBadRequest, sim.RequestID(r.Context()))
-		return
-	}
-	rdsAddRole(rdsInstanceRoles, id, roleArn, r.FormValue("FeatureName"))
-	rdsXMLResponse(w, "AddRoleToDBInstance", "", sim.RequestID(r.Context()))
+	rdsChangeInstanceRole(w, r, rdsAddRole, "AddRoleToDBInstance")
 }
 
 func handleRDSRemoveRoleFromInstance(w http.ResponseWriter, r *http.Request) {
+	rdsChangeInstanceRole(w, r, rdsRemoveRole, "RemoveRoleFromDBInstance")
+}
+
+func rdsChangeInstanceRole(w http.ResponseWriter, r *http.Request, change func(store sim.Store[rdsRoleSet], resID, roleArn, feature string), action string) {
 	id := r.FormValue("DBInstanceIdentifier")
 	if _, ok := rdsInstanceIn(r, id); !ok {
 		rdsErrorXML(w, "DBInstanceNotFound", fmt.Sprintf("DBInstance %q not found", id), http.StatusNotFound, sim.RequestID(r.Context()))
 		return
 	}
-	rdsRemoveRole(rdsInstanceRoles, id, r.FormValue("RoleArn"), r.FormValue("FeatureName"))
-	rdsXMLResponse(w, "RemoveRoleFromDBInstance", "", sim.RequestID(r.Context()))
+	rdsChangeRole(w, r, rdsInstanceRoles, id, change, action, "RoleArn", "FeatureName")
+}
+
+func rdsChangeRole(w http.ResponseWriter, r *http.Request, store sim.Store[rdsRoleSet], id string, change func(store sim.Store[rdsRoleSet], resID, roleArn, feature string), action string, required ...string) {
+	if !rdsRequireParams(w, r, required...) {
+		return
+	}
+	change(store, id, r.FormValue("RoleArn"), r.FormValue("FeatureName"))
+	rdsXMLResponse(w, action, "", sim.RequestID(r.Context()))
 }
 
 func renderRDSDBSecurityGroup(g RDSDBSecurityGroup) string {

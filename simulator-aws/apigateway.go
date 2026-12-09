@@ -691,70 +691,64 @@ func apigwMethodResponseKey(restApiId, resourceId, httpMethod, statusCode string
 }
 
 func handleAPIGWPutMethodResponse(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	statusCode := sim.PathParam(r, "statusCode")
-	var req APIGWMethodResponse
-	if err := sim.ReadJSON(r, &req); err != nil {
-		sim.WriteJSON(w, http.StatusBadRequest, map[string]string{"message": "invalid request body: " + err.Error()})
-		return
-	}
-	req.StatusCode = statusCode
-	key := apigwMethodResponseKey(restApiId, resourceId, httpMethod, statusCode)
-	apigwMethodResponses.Put(key, req)
-	sim.WriteJSON(w, http.StatusCreated, req)
+	apigwPutStatusResponse(w, r, apigwMethods, "Invalid Method identifier specified", apigwMethodResponses,
+		func(mr *APIGWMethodResponse, status string) { mr.StatusCode = status })
 }
 
 func handleAPIGWGetMethodResponse(w http.ResponseWriter, r *http.Request) {
-	key := apigwMethodResponseKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"), sim.PathParam(r, "statusCode"))
-	mr, ok := apigwMethodResponses.Get(key)
-	if !ok {
-		sim.WriteJSON(w, http.StatusNotFound, map[string]string{"message": "method response not found"})
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, mr)
+	apigwGetStatusResponse(w, r, apigwMethodResponses)
 }
 
 func handleAPIGWDeleteMethodResponse(w http.ResponseWriter, r *http.Request) {
-	key := apigwMethodResponseKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"), sim.PathParam(r, "statusCode"))
-	if !apigwMethodResponses.Delete(key) {
-		sim.WriteJSON(w, http.StatusNotFound, map[string]string{"message": "method response not found"})
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	apigwDeleteStatusResponse(w, r, apigwMethodResponses)
 }
 
 func handleAPIGWPutIntegrationResponse(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	statusCode := sim.PathParam(r, "statusCode")
-	var req APIGWIntegrationResponse
-	if err := sim.ReadJSON(r, &req); err != nil {
-		sim.WriteJSON(w, http.StatusBadRequest, map[string]string{"message": "invalid request body: " + err.Error()})
-		return
-	}
-	req.StatusCode = statusCode
-	key := apigwMethodResponseKey(restApiId, resourceId, httpMethod, statusCode)
-	apigwIntegrationResponses.Put(key, req)
-	sim.WriteJSON(w, http.StatusCreated, req)
+	apigwPutStatusResponse(w, r, apigwIntegrations, "No integration defined for method", apigwIntegrationResponses,
+		func(ir *APIGWIntegrationResponse, status string) { ir.StatusCode = status })
 }
 
 func handleAPIGWGetIntegrationResponse(w http.ResponseWriter, r *http.Request) {
-	key := apigwMethodResponseKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"), sim.PathParam(r, "statusCode"))
-	ir, ok := apigwIntegrationResponses.Get(key)
-	if !ok {
-		sim.WriteJSON(w, http.StatusNotFound, map[string]string{"message": "integration response not found"})
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, ir)
+	apigwGetStatusResponse(w, r, apigwIntegrationResponses)
 }
 
 func handleAPIGWDeleteIntegrationResponse(w http.ResponseWriter, r *http.Request) {
-	key := apigwMethodResponseKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"), sim.PathParam(r, "statusCode"))
-	if !apigwIntegrationResponses.Delete(key) {
-		sim.WriteJSON(w, http.StatusNotFound, map[string]string{"message": "integration response not found"})
+	apigwDeleteStatusResponse(w, r, apigwIntegrationResponses)
+}
+
+func apigwStatusResponseKey(r *http.Request) string {
+	return apigwMethodResponseKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"), sim.PathParam(r, "statusCode"))
+}
+
+// apigwPutStatusResponse stores a method or integration response for the path's status code, refusing one whose
+// method or integration does not exist.
+func apigwPutStatusResponse[P, T any](w http.ResponseWriter, r *http.Request, parents sim.Store[P], missingParent string, store sim.Store[T], setStatus func(*T, string)) {
+	if _, ok := parents.Get(apigwMethodKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"))); !ok {
+		AWSError(w, "NotFoundException", missingParent, http.StatusNotFound)
+		return
+	}
+	var req T
+	if err := sim.ReadJSON(r, &req); err != nil {
+		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+		return
+	}
+	setStatus(&req, sim.PathParam(r, "statusCode"))
+	store.Put(apigwStatusResponseKey(r), req)
+	sim.WriteJSON(w, http.StatusCreated, req)
+}
+
+func apigwGetStatusResponse[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T]) {
+	resp, ok := store.Get(apigwStatusResponseKey(r))
+	if !ok {
+		AWSError(w, "NotFoundException", "Invalid Response status code specified", http.StatusNotFound)
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, resp)
+}
+
+func apigwDeleteStatusResponse[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T]) {
+	if !store.Delete(apigwStatusResponseKey(r)) {
+		AWSError(w, "NotFoundException", "Invalid Response status code specified", http.StatusNotFound)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -291,16 +291,9 @@ func handleOrgUpdateResponsibilityTransfer(w http.ResponseWriter, r *http.Reques
 		AWSError(w, "InvalidInputException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	t, ok := orgResponsibilityTransfers.Get(req.Id)
-	if !ok {
-		AWSError(w, "ResponsibilityTransferNotFoundException", "We can't find a responsibility transfer with the Id that you specified.", http.StatusBadRequest)
-		return
-	}
-	if req.Name != "" {
-		t.Name = req.Name
-	}
-	orgResponsibilityTransfers.Put(t.Id, t)
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"ResponsibilityTransfer": orgResponsibilityTransferToMap(t)})
+	orgRename(w, orgResponsibilityTransfers, req.Id, req.Name, "ResponsibilityTransferNotFoundException",
+		"We can't find a responsibility transfer with the Id that you specified.", func(t *OrgResponsibilityTransfer) *string { return &t.Name },
+		"ResponsibilityTransfer", orgResponsibilityTransferToMap)
 }
 
 // handleOrgTerminateResponsibilityTransfer ends an in-flight transfer. The

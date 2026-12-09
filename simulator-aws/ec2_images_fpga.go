@@ -196,35 +196,13 @@ func handleDescribeFpgaImages(w http.ResponseWriter, r *http.Request) {
 }
 
 func ec2FpgaImageMatchesFilters(img EC2FpgaImage, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "fpga-image-id":
-			if !ec2StrInValues(img.FpgaImageId, vals) {
-				return false
-			}
-		case "fpga-image-global-id":
-			if !ec2StrInValues(img.FpgaImageGlobalId, vals) {
-				return false
-			}
-		case "name":
-			if !ec2StrInValues(img.Name, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(img.State, vals) {
-				return false
-			}
-		case "owner-id":
-			if !ec2StrInValues(img.OwnerId, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, img.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"fpga-image-id":        img.FpgaImageId,
+		"fpga-image-global-id": img.FpgaImageGlobalId,
+		"name":                 img.Name,
+		"state":                img.State,
+		"owner-id":             img.OwnerId,
+	}, img.Tags)
 }
 
 func handleCopyFpgaImage(w http.ResponseWriter, r *http.Request) {

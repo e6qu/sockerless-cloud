@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"path"
 	"sort"
 	"strings"
 
@@ -195,153 +196,68 @@ func registerGCSBuckets(srv *sim.Server, buckets sim.Store[Bucket]) {
 }
 
 func registerGCSBucketACLs(srv *sim.Server, buckets sim.Store[Bucket], bucketExists func(http.ResponseWriter, string) bool) {
-	key := func(bucket, entity string) string { return bucket + "\x00" + entity }
-	build := func(r *http.Request, bucket, entity, role string) GCSBucketACL {
-		email, team := gcsACLEmailFor(entity)
-		return GCSBucketACL{
-			Kind:        "storage#bucketAccessControl",
-			ID:          bucket + "/" + entity,
-			SelfLink:    gcpSelfLink(r, "/storage/v1/b/"+bucket+"/acl/"+entity),
-			Bucket:      bucket,
-			Entity:      entity,
-			Role:        role,
-			Email:       email,
-			ProjectTeam: team,
-			Etag:        "CAE=",
-		}
-	}
-
-	srv.HandleFunc("GET /storage/v1/b/{bucket}/acl", func(w http.ResponseWriter, r *http.Request) {
-		bucket := sim.PathParam(r, "bucket")
-		if !bucketExists(w, bucket) {
-			return
-		}
-		items := gcsBucketACLs.Filter(func(a GCSBucketACL) bool { return a.Bucket == bucket })
-		sort.Slice(items, func(i, j int) bool { return items[i].Entity < items[j].Entity })
-		if items == nil {
-			items = []GCSBucketACL{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "storage#bucketAccessControls", "items": items})
-	})
-
-	srv.HandleFunc("GET /storage/v1/b/{bucket}/acl/{entity}", func(w http.ResponseWriter, r *http.Request) {
-		bucket, entity := sim.PathParam(r, "bucket"), sim.PathParam(r, "entity")
-		acl, ok := gcsBucketACLs.Get(key(bucket, entity))
-		if !ok {
-			gcsErrorf(w, http.StatusNotFound, "NOT_FOUND", "no ACL entry for entity %q on bucket %q", entity, bucket)
-			return
-		}
-		sim.WriteJSON(w, http.StatusOK, acl)
-	})
-
-	insert := func(w http.ResponseWriter, r *http.Request) {
-		bucket := sim.PathParam(r, "bucket")
-		if !bucketExists(w, bucket) {
-			return
-		}
-		var in GCSBucketACL
-		if err := sim.ReadJSON(r, &in); err != nil {
-			gcsErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
-			return
-		}
-		if in.Entity == "" || in.Role == "" {
-			gcsRequired(w, "entity and role are required")
-			return
-		}
-		acl := build(r, bucket, in.Entity, in.Role)
-		gcsBucketACLs.Put(key(bucket, in.Entity), acl)
-		sim.WriteJSON(w, http.StatusOK, acl)
-	}
-	srv.HandleFunc("POST /storage/v1/b/{bucket}/acl", insert)
-
-	update := func(w http.ResponseWriter, r *http.Request) {
-		gcsUpdateACL(w, r, gcsBucketACLs, bucketExists, "ACL", func(in GCSBucketACL) string { return in.Role }, key, build)
-	}
-	srv.HandleFunc("PUT /storage/v1/b/{bucket}/acl/{entity}", update)
-	srv.HandleFunc("PATCH /storage/v1/b/{bucket}/acl/{entity}", update)
-
-	srv.HandleFunc("DELETE /storage/v1/b/{bucket}/acl/{entity}", func(w http.ResponseWriter, r *http.Request) {
-		bucket, entity := sim.PathParam(r, "bucket"), sim.PathParam(r, "entity")
-		if !gcsBucketACLs.Delete(key(bucket, entity)) {
-			gcsErrorf(w, http.StatusNotFound, "NOT_FOUND", "no ACL entry for entity %q on bucket %q", entity, bucket)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
+	registerGCSACLRoutes(srv, "/storage/v1/b/{bucket}/acl", gcsBucketACLs, bucketExists, "ACL", "storage#bucketAccessControls",
+		func(e gcsACLFields) GCSBucketACL {
+			return GCSBucketACL{Kind: "storage#bucketAccessControl", ID: e.id, SelfLink: e.selfLink, Bucket: e.bucket,
+				Entity: e.entity, Role: e.role, Email: e.email, ProjectTeam: e.team, Etag: e.etag}
+		})
 }
 
 func registerGCSDefaultObjectACLs(srv *sim.Server, buckets sim.Store[Bucket], bucketExists func(http.ResponseWriter, string) bool) {
-	key := func(bucket, entity string) string { return bucket + "\x00" + entity }
-	build := func(r *http.Request, bucket, entity, role string) GCSObjectACL {
+	registerGCSACLRoutes(srv, "/storage/v1/b/{bucket}/defaultObjectAcl", gcsObjectDefACLs, bucketExists, "default object ACL", "storage#objectAccessControls",
+		func(e gcsACLFields) GCSObjectACL {
+			return GCSObjectACL{Kind: "storage#objectAccessControl", ID: e.id, SelfLink: e.selfLink, Bucket: e.bucket,
+				Entity: e.entity, Role: e.role, Email: e.email, ProjectTeam: e.team, Etag: e.etag}
+		})
+}
+
+// gcsACLFields are the fields of an access control entry, whichever list holds
+// it.
+type gcsACLFields struct {
+	id, selfLink, bucket, entity, role, email, etag string
+	team                                            *gcsProjectTeam
+}
+
+// registerGCSACLRoutes mounts one of a bucket's access control lists at
+// route, whose entries store holds; what labels its errors, listKind its
+// list, and entry types an entry's fields.
+func registerGCSACLRoutes[A gcsACLEntry](srv *sim.Server, route string, store sim.Store[A], bucketExists func(http.ResponseWriter, string) bool,
+	what, listKind string, entry func(gcsACLFields) A) {
+	collection := path.Base(route)
+	build := func(r *http.Request, bucket, entity, role string) A {
 		email, team := gcsACLEmailFor(entity)
-		return GCSObjectACL{
-			Kind:        "storage#objectAccessControl",
-			ID:          bucket + "/" + entity,
-			SelfLink:    gcpSelfLink(r, "/storage/v1/b/"+bucket+"/defaultObjectAcl/"+entity),
-			Bucket:      bucket,
-			Entity:      entity,
-			Role:        role,
-			Email:       email,
-			ProjectTeam: team,
-			Etag:        "CAE=",
-		}
+		return entry(gcsACLFields{
+			id:       bucket + "/" + entity,
+			selfLink: gcpSelfLink(r, "/storage/v1/b/"+bucket+"/"+collection+"/"+entity),
+			bucket:   bucket,
+			entity:   entity,
+			role:     role,
+			email:    email,
+			etag:     "CAE=",
+			team:     team,
+		})
 	}
-
-	srv.HandleFunc("GET /storage/v1/b/{bucket}/defaultObjectAcl", func(w http.ResponseWriter, r *http.Request) {
-		bucket := sim.PathParam(r, "bucket")
-		if !bucketExists(w, bucket) {
-			return
-		}
-		items := gcsObjectDefACLs.Filter(func(a GCSObjectACL) bool { return a.Bucket == bucket })
-		sort.Slice(items, func(i, j int) bool { return items[i].Entity < items[j].Entity })
-		if items == nil {
-			items = []GCSObjectACL{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "storage#objectAccessControls", "items": items})
+	srv.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
+		gcsListACL(w, r, store, bucketExists, listKind)
 	})
-
-	srv.HandleFunc("GET /storage/v1/b/{bucket}/defaultObjectAcl/{entity}", func(w http.ResponseWriter, r *http.Request) {
-		bucket, entity := sim.PathParam(r, "bucket"), sim.PathParam(r, "entity")
-		acl, ok := gcsObjectDefACLs.Get(key(bucket, entity))
-		if !ok {
-			gcsErrorf(w, http.StatusNotFound, "NOT_FOUND", "no default object ACL entry for entity %q on bucket %q", entity, bucket)
-			return
+	srv.HandleFunc("GET "+route+"/{entity}", func(w http.ResponseWriter, r *http.Request) {
+		if acl, ok := gcsFindACL(w, r, store, bucketExists, what); ok {
+			sim.WriteJSON(w, http.StatusOK, acl)
 		}
-		sim.WriteJSON(w, http.StatusOK, acl)
 	})
-
-	srv.HandleFunc("POST /storage/v1/b/{bucket}/defaultObjectAcl", func(w http.ResponseWriter, r *http.Request) {
-		bucket := sim.PathParam(r, "bucket")
-		if !bucketExists(w, bucket) {
-			return
-		}
-		var in GCSObjectACL
-		if err := sim.ReadJSON(r, &in); err != nil {
-			gcsErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
-			return
-		}
-		if in.Entity == "" || in.Role == "" {
-			gcsRequired(w, "entity and role are required")
-			return
-		}
-		acl := build(r, bucket, in.Entity, in.Role)
-		gcsObjectDefACLs.Put(key(bucket, in.Entity), acl)
-		sim.WriteJSON(w, http.StatusOK, acl)
+	srv.HandleFunc("POST "+route, func(w http.ResponseWriter, r *http.Request) {
+		gcsInsertACL(w, r, store, bucketExists, build)
 	})
-
 	update := func(w http.ResponseWriter, r *http.Request) {
-		gcsUpdateACL(w, r, gcsObjectDefACLs, bucketExists, "default object ACL", func(in GCSObjectACL) string { return in.Role }, key, build)
+		gcsUpdateACL(w, r, store, bucketExists, what, build)
 	}
-	srv.HandleFunc("PUT /storage/v1/b/{bucket}/defaultObjectAcl/{entity}", update)
-	srv.HandleFunc("PATCH /storage/v1/b/{bucket}/defaultObjectAcl/{entity}", update)
-
-	srv.HandleFunc("DELETE /storage/v1/b/{bucket}/defaultObjectAcl/{entity}", func(w http.ResponseWriter, r *http.Request) {
-		bucket, entity := sim.PathParam(r, "bucket"), sim.PathParam(r, "entity")
-		if !gcsObjectDefACLs.Delete(key(bucket, entity)) {
-			gcsErrorf(w, http.StatusNotFound, "NOT_FOUND", "no default object ACL entry for entity %q on bucket %q", entity, bucket)
-			return
+	srv.HandleFunc("PUT "+route+"/{entity}", update)
+	srv.HandleFunc("PATCH "+route+"/{entity}", update)
+	srv.HandleFunc("DELETE "+route+"/{entity}", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := gcsFindACL(w, r, store, bucketExists, what); ok {
+			store.Delete(gcsACLKey(sim.PathParam(r, "bucket"), sim.PathParam(r, "entity")))
+			w.WriteHeader(http.StatusNoContent)
 		}
-		w.WriteHeader(http.StatusNoContent)
 	})
 }
 
@@ -512,24 +428,88 @@ func registerGCSBucketLifecycle(srv *sim.Server, buckets sim.Store[Bucket], obje
 	})
 }
 
-// gcsUpdateACL answers the update of an entity's entry in a bucket's ACL of
-// store, which holds what; the entry takes the role the body names.
-func gcsUpdateACL[I, A any](w http.ResponseWriter, r *http.Request, store sim.Store[A], bucketExists func(http.ResponseWriter, string) bool,
-	what string, role func(I) string, key func(bucket, entity string) string, build func(r *http.Request, bucket, entity, role string) A) {
-	bucket, entity := sim.PathParam(r, "bucket"), sim.PathParam(r, "entity")
-	if _, ok := store.Get(key(bucket, entity)); !ok {
-		if !bucketExists(w, bucket) {
-			return
-		}
-		gcsErrorf(w, http.StatusNotFound, "NOT_FOUND", "no %s entry for entity %q on bucket %q", what, entity, bucket)
+// gcsACLEntry is an entry of a bucket's ACL or default object ACL.
+type gcsACLEntry interface {
+	aclEntry() (bucket, entity, role string)
+}
+
+func (a GCSBucketACL) aclEntry() (bucket, entity, role string) { return a.Bucket, a.Entity, a.Role }
+
+func (a GCSObjectACL) aclEntry() (bucket, entity, role string) { return a.Bucket, a.Entity, a.Role }
+
+// gcsListACL answers the entries of a bucket's ACL of one kind, in entity
+// order.
+func gcsListACL[A gcsACLEntry](w http.ResponseWriter, r *http.Request, store sim.Store[A], bucketExists func(http.ResponseWriter, string) bool, kind string) {
+	bucket := sim.PathParam(r, "bucket")
+	if !bucketExists(w, bucket) {
 		return
 	}
-	var in I
+	items := store.Filter(func(a A) bool {
+		b, _, _ := a.aclEntry()
+		return b == bucket
+	})
+	sort.Slice(items, func(i, j int) bool {
+		_, ei, _ := items[i].aclEntry()
+		_, ej, _ := items[j].aclEntry()
+		return ei < ej
+	})
+	if items == nil {
+		items = []A{}
+	}
+	sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": kind, "items": items})
+}
+
+// gcsInsertACL answers the insert of an entity's entry in a bucket's ACL of
+// one kind.
+func gcsInsertACL[A gcsACLEntry](w http.ResponseWriter, r *http.Request, store sim.Store[A], bucketExists func(http.ResponseWriter, string) bool,
+	build func(r *http.Request, bucket, entity, role string) A) {
+	bucket := sim.PathParam(r, "bucket")
+	if !bucketExists(w, bucket) {
+		return
+	}
+	var in A
 	if err := sim.ReadJSON(r, &in); err != nil {
 		gcsErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	acl := build(r, bucket, entity, role(in))
-	store.Put(key(bucket, entity), acl)
+	_, entity, role := in.aclEntry()
+	if entity == "" || role == "" {
+		gcsRequired(w, "entity and role are required")
+		return
+	}
+	acl := build(r, bucket, entity, role)
+	store.Put(gcsACLKey(bucket, entity), acl)
+	sim.WriteJSON(w, http.StatusOK, acl)
+}
+
+func gcsACLKey(bucket, entity string) string { return bucket + "\x00" + entity }
+
+// gcsFindACL reads the entry of the entity the request names in a bucket's ACL
+// of store, which holds what.
+func gcsFindACL[A gcsACLEntry](w http.ResponseWriter, r *http.Request, store sim.Store[A], bucketExists func(http.ResponseWriter, string) bool, what string) (A, bool) {
+	bucket, entity := sim.PathParam(r, "bucket"), sim.PathParam(r, "entity")
+	acl, ok := store.Get(gcsACLKey(bucket, entity))
+	if !ok && bucketExists(w, bucket) {
+		gcsErrorf(w, http.StatusNotFound, "NOT_FOUND", "no %s entry for entity %q on bucket %q", what, entity, bucket)
+	}
+	return acl, ok
+}
+
+// gcsUpdateACL answers the update of an entity's entry in a bucket's ACL of
+// store, which holds what; the entry takes the role the body names.
+func gcsUpdateACL[A gcsACLEntry](w http.ResponseWriter, r *http.Request, store sim.Store[A], bucketExists func(http.ResponseWriter, string) bool,
+	what string, build func(r *http.Request, bucket, entity, role string) A) {
+	if _, ok := gcsFindACL(w, r, store, bucketExists, what); !ok {
+		return
+	}
+	var in A
+	if err := sim.ReadJSON(r, &in); err != nil {
+		gcsErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
+		return
+	}
+	bucket, entity := sim.PathParam(r, "bucket"), sim.PathParam(r, "entity")
+	_, _, role := in.aclEntry()
+	acl := build(r, bucket, entity, role)
+	store.Put(gcsACLKey(bucket, entity), acl)
 	sim.WriteJSON(w, http.StatusOK, acl)
 }

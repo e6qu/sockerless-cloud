@@ -116,15 +116,7 @@ func handleGlueDeleteDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueDatabases.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Database not found: "+req.Name)
-		return
-	}
-	glueDatabases.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueDatabases, req.Name, "Database", "")
 }
 
 func handleGlueUpdateDatabase(w http.ResponseWriter, r *http.Request) {

@@ -409,7 +409,7 @@ Mechanisms two or three clouds still implement separately (`PLAN.md`, M3):
 - An ARN builder and parser for AWS, and shared tag-set helpers.
 - Every workload through `sim/placement`, including the Azure App Service and
   Container Instances paths that still reach the engine directly.
-- The copy-paste gate lowered from 150 to 120 tokens, clearing what it finds.
+- The copy-paste gate lowered from 150 to 100 tokens, clearing what it finds.
 
 ## How this compares with LocalStack and Floci
 

@@ -455,58 +455,39 @@ func handleCMCreateHttpNamespace(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCMGetNamespace(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Id string `json:"Id"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidInput", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.Id == "" {
-		AWSError(w, "InvalidInput", "Id is required", http.StatusBadRequest)
-		return
-	}
-
-	ns, ok := cmNamespaces.Get(req.Id)
+	id, ok := cmReadID(w, r)
 	if !ok {
-		AWSErrorf(w, "NamespaceNotFound", http.StatusBadRequest,
-			"Namespace '%s' not found", req.Id)
 		return
 	}
 
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"Namespace": cmNamespaceView(ns),
-	})
+	ns, ok := awsFind(w, cmNamespaces, id, "NamespaceNotFound", "Namespace '%s' not found")
+	if !ok {
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, map[string]any{"Namespace": cmNamespaceView(ns)})
 }
 
 func handleCMDeleteNamespace(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Id string `json:"Id"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidInput", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.Id == "" {
-		AWSError(w, "InvalidInput", "Id is required", http.StatusBadRequest)
+	id, ok := cmReadID(w, r)
+	if !ok {
 		return
 	}
 
-	ns, ok := cmNamespaces.Get(req.Id)
+	ns, ok := cmNamespaces.Get(id)
 	if !ok {
 		AWSErrorf(w, "NamespaceNotFound", http.StatusBadRequest,
-			"Namespace '%s' not found", req.Id)
+			"Namespace '%s' not found", id)
 		return
 	}
-	if cmNamespaceHasServices(req.Id) {
+	if cmNamespaceHasServices(id) {
 		AWSErrorf(w, "ResourceInUse", http.StatusBadRequest,
-			"Namespace '%s' contains services and can't be deleted", req.Id)
+			"Namespace '%s' contains services and can't be deleted", id)
 		return
 	}
 
 	cmDeleteHostedZone(ns)
-	cmNamespaces.Delete(req.Id)
-	cmNamespaceVPCs.Delete(req.Id)
+	cmNamespaces.Delete(id)
+	cmNamespaceVPCs.Delete(id)
 	cmTags.Delete(ns.Arn)
 	operationId := sim.NewUUID()
 	now := time.Now().Unix()
@@ -514,8 +495,8 @@ func handleCMDeleteNamespace(w http.ResponseWriter, r *http.Request) {
 		OperationId: operationId,
 		Status:      "SUCCESS",
 		Type:        "DELETE_NAMESPACE",
-		NamespaceId: req.Id,
-		Targets:     map[string]string{"NAMESPACE": req.Id},
+		NamespaceId: id,
+		Targets:     map[string]string{"NAMESPACE": id},
 		CreateDate:  now,
 		UpdateDate:  now,
 	})
@@ -694,22 +675,15 @@ func handleCMCreateService(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCMGetService(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Id string `json:"Id"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidInput", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.Id == "" {
-		AWSError(w, "InvalidInput", "Id is required", http.StatusBadRequest)
+	id, ok := cmReadID(w, r)
+	if !ok {
 		return
 	}
 
-	svc, ok := cmServices.Get(req.Id)
+	svc, ok := cmServices.Get(id)
 	if !ok {
 		AWSErrorf(w, "ServiceNotFound", http.StatusBadRequest,
-			"Service '%s' not found", req.Id)
+			"Service '%s' not found", id)
 		return
 	}
 
@@ -1209,33 +1183,26 @@ func cmServiceSummary(svc CMService) map[string]any {
 }
 
 func handleCMDeleteService(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Id string `json:"Id"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidInput", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.Id == "" {
-		AWSError(w, "InvalidInput", "Id is required", http.StatusBadRequest)
+	id, ok := cmReadID(w, r)
+	if !ok {
 		return
 	}
 
-	svc, ok := cmServices.Get(req.Id)
+	svc, ok := cmServices.Get(id)
 	if !ok {
 		AWSErrorf(w, "ServiceNotFound", http.StatusBadRequest,
-			"Service '%s' not found", req.Id)
+			"Service '%s' not found", id)
 		return
 	}
-	if cmServiceHasInstances(req.Id) {
+	if cmServiceHasInstances(id) {
 		AWSErrorf(w, "ResourceInUse", http.StatusBadRequest,
-			"Service '%s' contains instances and can't be deleted", req.Id)
+			"Service '%s' contains instances and can't be deleted", id)
 		return
 	}
 
-	cmServices.Delete(req.Id)
-	cmServiceAttributes.Delete(req.Id)
-	cmServiceRevisions.Delete(req.Id)
+	cmServices.Delete(id)
+	cmServiceAttributes.Delete(id)
+	cmServiceRevisions.Delete(id)
 	cmTags.Delete(svc.Arn)
 
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
@@ -1838,4 +1805,20 @@ func handleCMListOperations(w http.ResponseWriter, r *http.Request) {
 		out["NextToken"] = next
 	}
 	sim.WriteJSON(w, http.StatusOK, out)
+}
+
+// cmReadID reads the Id of a request that carries nothing else.
+func cmReadID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var req struct {
+		Id string `json:"Id"`
+	}
+	if err := sim.ReadJSON(r, &req); err != nil {
+		AWSError(w, "InvalidInput", "Invalid request body", http.StatusBadRequest)
+		return "", false
+	}
+	if req.Id == "" {
+		AWSError(w, "InvalidInput", "Id is required", http.StatusBadRequest)
+		return "", false
+	}
+	return req.Id, true
 }

@@ -567,31 +567,12 @@ func handleDescribeVpcPeeringConnections(w http.ResponseWriter, r *http.Request)
 }
 
 func vpcPeeringMatchesFilters(pcx EC2VpcPeeringConnection, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "vpc-peering-connection-id":
-			if !ec2StrInValues(pcx.VpcPeeringConnectionId, vals) {
-				return false
-			}
-		case "requester-vpc-info.vpc-id":
-			if !ec2StrInValues(pcx.RequesterVpcId, vals) {
-				return false
-			}
-		case "accepter-vpc-info.vpc-id":
-			if !ec2StrInValues(pcx.AccepterVpcId, vals) {
-				return false
-			}
-		case "status-code":
-			if !ec2StrInValues(pcx.StatusCode, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, pcx.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"vpc-peering-connection-id": pcx.VpcPeeringConnectionId,
+		"requester-vpc-info.vpc-id": pcx.RequesterVpcId,
+		"accepter-vpc-info.vpc-id":  pcx.AccepterVpcId,
+		"status-code":               pcx.StatusCode,
+	}, pcx.Tags)
 }
 
 func handleAcceptVpcPeeringConnection(w http.ResponseWriter, r *http.Request) {
@@ -669,27 +650,11 @@ func handleDescribeManagedPrefixLists(w http.ResponseWriter, r *http.Request) {
 }
 
 func managedPrefixListMatchesFilters(pl EC2ManagedPrefixList, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "prefix-list-id":
-			if !ec2StrInValues(pl.PrefixListId, vals) {
-				return false
-			}
-		case "prefix-list-name":
-			if !ec2StrInValues(pl.PrefixListName, vals) {
-				return false
-			}
-		case "owner-id":
-			if !ec2StrInValues(pl.OwnerId, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, pl.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"prefix-list-id":   pl.PrefixListId,
+		"prefix-list-name": pl.PrefixListName,
+		"owner-id":         pl.OwnerId,
+	}, pl.Tags)
 }
 
 func handleDeleteManagedPrefixList(w http.ResponseWriter, r *http.Request) {
@@ -806,51 +771,17 @@ func flowLogBodyXML(fl EC2FlowLog) string {
 }
 
 func handleDescribeFlowLogs(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "FlowLogId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, fl := range ec2FlowLogs.List() {
-		if len(ids) > 0 && !ec2StrInValues(fl.FlowLogId, ids) {
-			continue
-		}
-		if !flowLogMatchesFilters(fl, filters) {
-			continue
-		}
-		items.WriteString("<item>" + flowLogBodyXML(fl) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeFlowLogsResponse %s>
-  <requestId>%s</requestId>
-  <flowLogSet>%s</flowLogSet>
-</DescribeFlowLogsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2FlowLogs.List(), []ec2ParamKey[EC2FlowLog]{{"FlowLogId", func(it EC2FlowLog) string { return it.FlowLogId }}},
+		flowLogMatchesFilters, func(it EC2FlowLog) string { return "<item>" + flowLogBodyXML(it) + "</item>" }, "DescribeFlowLogs", "flowLogSet")
 }
 
 func flowLogMatchesFilters(fl EC2FlowLog, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "flow-log-id":
-			if !ec2StrInValues(fl.FlowLogId, vals) {
-				return false
-			}
-		case "resource-id":
-			if !ec2StrInValues(fl.ResourceId, vals) {
-				return false
-			}
-		case "traffic-type":
-			if !ec2StrInValues(fl.TrafficType, vals) {
-				return false
-			}
-		case "log-destination-type":
-			if !ec2StrInValues(fl.LogDestinationType, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, fl.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"flow-log-id":          fl.FlowLogId,
+		"resource-id":          fl.ResourceId,
+		"traffic-type":         fl.TrafficType,
+		"log-destination-type": fl.LogDestinationType,
+	}, fl.Tags)
 }
 
 func handleDeleteFlowLogs(w http.ResponseWriter, r *http.Request) {

@@ -279,15 +279,7 @@ func handleGlueDeleteCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueCatalogs.Get(req.CatalogId); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Catalog not found: "+req.CatalogId)
-		return
-	}
-	glueCatalogs.Delete(req.CatalogId)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueCatalogs, req.CatalogId, "Catalog", "")
 }
 
 // Omit Tags: the Catalog shape does not carry it; tags ride GetTags.
@@ -464,16 +456,7 @@ func handleGlueDeleteTableOptimizer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	key := glueTableOptimizerKey(req.DatabaseName, req.TableName, req.Type)
-	if _, ok := glueTableOptimizers.Get(key); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Table optimizer not found")
-		return
-	}
-	glueTableOptimizers.Delete(key)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteKey(w, glueTableOptimizers, glueTableOptimizerKey(req.DatabaseName, req.TableName, req.Type), "Table optimizer not found", "")
 }
 
 func handleGlueListTableOptimizerRuns(w http.ResponseWriter, r *http.Request) {
@@ -991,15 +974,7 @@ func handleGlueDeleteIntegrationResourceProperty(w http.ResponseWriter, r *http.
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueIntegResProps.Get(req.ResourceArn); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Integration resource property not found: "+req.ResourceArn)
-		return
-	}
-	glueIntegResProps.Delete(req.ResourceArn)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueIntegResProps, req.ResourceArn, "Integration resource property", "")
 }
 
 func handleGlueListIntegrationResourceProperties(w http.ResponseWriter, r *http.Request) {
@@ -1217,14 +1192,5 @@ func handleGlueDeleteIntegrationTableProperties(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	key := glueIntegTablePropKey(req.ResourceArn, req.TableName)
-	if _, ok := glueIntegTableProps.Get(key); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Integration table properties not found")
-		return
-	}
-	glueIntegTableProps.Delete(key)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteKey(w, glueIntegTableProps, glueIntegTablePropKey(req.ResourceArn, req.TableName), "Integration table properties not found", "")
 }

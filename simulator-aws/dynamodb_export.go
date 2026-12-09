@@ -161,16 +161,8 @@ func ddbExportDescription(e DDBExport) map[string]any {
 }
 
 func handleDDBExportTableToPointInTime(w http.ResponseWriter, r *http.Request) {
-	var req ddbExportRequest
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	token := req.ClientToken
-	request := req
-	request.ClientToken = ""
-	arn, ok := ddbIdempotent(w, ddbExportTokens, token, request, "ExportConflictException",
-		func() (string, error) { return ddbStartExport(w, r, req) })
+	arn, ok := ddbIdempotent(w, r, ddbExportTokens, "ExportConflictException",
+		func(req *ddbExportRequest) *string { return &req.ClientToken }, ddbStartExport)
 	if !ok {
 		return
 	}

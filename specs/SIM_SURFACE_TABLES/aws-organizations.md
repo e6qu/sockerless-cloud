@@ -70,6 +70,16 @@ The extractor reads the route out of a single string literal, so a registration 
 | `Action AWSOrganizationsV20161128.TagResource` | ✓ `simulator-aws/organizations.go:237::handleOrgTagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action AWSOrganizationsV20161128.UntagResource` | ✓ `simulator-aws/organizations.go:238::handleOrgUntagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action AWSOrganizationsV20161128.ListTagsForResource` | ✓ `simulator-aws/organizations.go:239::handleOrgListTagsForResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.LeaveOrganization` | ✓ `simulator-aws/organizations_extra.go:35::handleOrgLeaveOrganization` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.CreateGovCloudAccount` | ✓ `simulator-aws/organizations_extra.go:36::handleOrgCreateGovCloudAccount` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.ListAccountsWithInvalidEffectivePolicy` | ✓ `simulator-aws/organizations_extra.go:37::handleOrgListAccountsWithInvalidEffectivePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.ListEffectivePolicyValidationErrors` | ✓ `simulator-aws/organizations_extra.go:38::handleOrgListEffectivePolicyValidationErrors` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.InviteOrganizationToTransferResponsibility` | ✓ `simulator-aws/organizations_extra.go:39::handleOrgInviteResponsibilityTransfer` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.DescribeResponsibilityTransfer` | ✓ `simulator-aws/organizations_extra.go:40::handleOrgDescribeResponsibilityTransfer` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.UpdateResponsibilityTransfer` | ✓ `simulator-aws/organizations_extra.go:41::handleOrgUpdateResponsibilityTransfer` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.TerminateResponsibilityTransfer` | ✓ `simulator-aws/organizations_extra.go:42::handleOrgTerminateResponsibilityTransfer` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.ListInboundResponsibilityTransfers` | ✓ `simulator-aws/organizations_extra.go:43::handleOrgListInboundResponsibilityTransfers` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AWSOrganizationsV20161128.ListOutboundResponsibilityTransfers` | ✓ `simulator-aws/organizations_extra.go:44::handleOrgListOutboundResponsibilityTransfers` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

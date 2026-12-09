@@ -585,3 +585,23 @@ func glueDeleteWithChildren[P, C any](w http.ResponseWriter, key, kind, respFiel
 	}
 	glueWriteJSON(w, http.StatusOK, map[string]any{respField: key})
 }
+
+func glueDeleteEntity[T any](w http.ResponseWriter, store sim.Store[T], key, kind, respField string) {
+	glueDeleteKey(w, store, key, kind+" not found: "+key, respField)
+}
+
+// glueDeleteKey deletes the entity key names, answering {respField: key}, or an empty object when respField is empty.
+func glueDeleteKey[T any](w http.ResponseWriter, store sim.Store[T], key, missingMsg, respField string) {
+	glueMu.Lock()
+	defer glueMu.Unlock()
+	if _, ok := store.Get(key); !ok {
+		glueWriteError(w, "EntityNotFoundException", missingMsg)
+		return
+	}
+	store.Delete(key)
+	resp := map[string]any{}
+	if respField != "" {
+		resp[respField] = key
+	}
+	glueWriteJSON(w, http.StatusOK, resp)
+}

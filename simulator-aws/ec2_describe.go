@@ -70,6 +70,36 @@ func ec2DescribePaged[T any](w http.ResponseWriter, r *http.Request, store sim.S
 	ec2WriteResponse(w, action, "<"+set+">"+ec2ItemsXML(results, fieldsXML)+"</"+set+">"+ec2NextTokenXML(nextToken))
 }
 
+// ec2DescribeUnder writes the resources the list parameter names, or all of them, narrowed to the parent the
+// parent parameter names when the request names one.
+func ec2DescribeUnder[T any](w http.ResponseWriter, r *http.Request, list []T, idsParam, parentParam string, keys func(T) (id, parent string), fieldsXML func(T) string, action, set string) {
+	ids := ec2ParamList(r, idsParam)
+	parentID := r.FormValue(parentParam)
+	var kept []T
+	for _, it := range list {
+		id, parent := keys(it)
+		if (len(ids) == 0 || ec2StrInValues(id, ids)) && (parentID == "" || parent == parentID) {
+			kept = append(kept, it)
+		}
+	}
+	ec2WriteResponse(w, action, "<"+set+">"+ec2ItemsXML(kept, fieldsXML)+"</"+set+">")
+}
+
+// ec2DescribeChildren writes the children of the parent the parent parameter names, refusing a parent that does not exist.
+func ec2DescribeChildren[P, C any](w http.ResponseWriter, r *http.Request, parents sim.Store[P], parentParam, notFoundCode, notFoundFormat string, children []C, parentOf, fieldsXML func(C) string, action, set string) {
+	parentID := r.FormValue(parentParam)
+	if _, ok := ec2Find(w, parents, parentID, notFoundCode, notFoundFormat); !ok {
+		return
+	}
+	var kept []C
+	for _, c := range children {
+		if parentOf(c) == parentID {
+			kept = append(kept, c)
+		}
+	}
+	ec2WriteResponse(w, action, "<"+set+">"+ec2ItemsXML(kept, fieldsXML)+"</"+set+">")
+}
+
 func ec2ItemsXML[T any](items []T, fieldsXML func(T) string) string {
 	var b strings.Builder
 	for _, item := range items {
@@ -133,12 +163,12 @@ next:
 	ec2WriteResponse(w, action, "<"+set+">"+items.String()+"</"+set+">")
 }
 
-// ec2MatchFieldFilters reports whether a resource passes every filter: a filter fields names matches that field
-// against its values, and any other filter is a tag filter or ignored.
-func ec2MatchFieldFilters[T any](it T, filters map[string][]string, fields map[string]func(T) string, tags []EC2Tag) bool {
+// ec2MatchFieldFilters reports whether a resource passes every filter: a filter fields names matches that field's
+// value against its values, and any other filter is a tag filter or ignored.
+func ec2MatchFieldFilters(filters map[string][]string, fields map[string]string, tags []EC2Tag) bool {
 	for name, vals := range filters {
 		if field, ok := fields[name]; ok {
-			if !ec2StrInValues(field(it), vals) {
+			if !ec2StrInValues(field, vals) {
 				return false
 			}
 			continue
@@ -157,6 +187,28 @@ func ec2Find[T any](w http.ResponseWriter, store sim.Store[T], id, notFoundCode,
 		ec2ErrorXML(w, notFoundCode, fmt.Sprintf(notFoundFormat, id), http.StatusBadRequest)
 	}
 	return item, ok
+}
+
+// ec2FoundIfGiven refuses a request whose param names a resource that does not exist; an absent param passes.
+func ec2FoundIfGiven[T any](w http.ResponseWriter, r *http.Request, param string, store sim.Store[T], notFoundCode, notFoundFormat string) bool {
+	id := r.FormValue(param)
+	if id == "" {
+		return true
+	}
+	_, ok := ec2Find(w, store, id, notFoundCode, notFoundFormat)
+	return ok
+}
+
+// ec2Modify stores the resource param names after edit changes it, and answers it inside elem. An edit that refuses
+// the request writes the error and returns false.
+func ec2Modify[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], param, notFoundCode, notFoundFormat string, edit func(*T) bool, fieldsXML func(T) string, action, elem string) {
+	id := r.FormValue(param)
+	it, ok := ec2Find(w, store, id, notFoundCode, notFoundFormat)
+	if !ok || !edit(&it) {
+		return
+	}
+	store.Put(id, it)
+	ec2WriteResponse(w, action, "<"+elem+">"+fieldsXML(it)+"</"+elem+">")
 }
 
 // ec2SetIfGiven replaces *field with the request parameter when the request carries it.

@@ -185,7 +185,7 @@ func handleAssociateTransitGatewayMulticastDomain(w http.ResponseWriter, r *http
 		State:                           "associated",
 	}
 	ec2TGWMulticastAssociations.Put(domainID+"/"+attID, assoc)
-	tgwResponse(w, "AssociateTransitGatewayMulticastDomain",
+	ec2WriteResponse(w, "AssociateTransitGatewayMulticastDomain",
 		"<associations>"+tgwMulticastAssociationsBodyXML(assoc)+"</associations>")
 }
 
@@ -205,7 +205,7 @@ func handleDisassociateTransitGatewayMulticastDomain(w http.ResponseWriter, r *h
 	}
 	assoc.State = "disassociated"
 	ec2TGWMulticastAssociations.Delete(key)
-	tgwResponse(w, "DisassociateTransitGatewayMulticastDomain",
+	ec2WriteResponse(w, "DisassociateTransitGatewayMulticastDomain",
 		"<associations>"+tgwMulticastAssociationsBodyXML(assoc)+"</associations>")
 }
 
@@ -220,7 +220,7 @@ func handleAcceptTransitGatewayMulticastDomainAssociations(w http.ResponseWriter
 	}
 	assoc.State = "associated"
 	ec2TGWMulticastAssociations.Put(domainID+"/"+attID, assoc)
-	tgwResponse(w, "AcceptTransitGatewayMulticastDomainAssociations",
+	ec2WriteResponse(w, "AcceptTransitGatewayMulticastDomainAssociations",
 		"<associations>"+tgwMulticastAssociationsBodyXML(assoc)+"</associations>")
 }
 
@@ -236,7 +236,7 @@ func handleRejectTransitGatewayMulticastDomainAssociations(w http.ResponseWriter
 	}
 	assoc.State = "disassociated"
 	ec2TGWMulticastAssociations.Delete(key)
-	tgwResponse(w, "RejectTransitGatewayMulticastDomainAssociations",
+	ec2WriteResponse(w, "RejectTransitGatewayMulticastDomainAssociations",
 		"<associations>"+tgwMulticastAssociationsBodyXML(assoc)+"</associations>")
 }
 
@@ -257,7 +257,7 @@ func handleGetTransitGatewayMulticastDomainAssociations(w http.ResponseWriter, r
 		}
 	}
 	b.WriteString("</multicastDomainAssociations>")
-	tgwResponse(w, "GetTransitGatewayMulticastDomainAssociations", b.String())
+	ec2WriteResponse(w, "GetTransitGatewayMulticastDomainAssociations", b.String())
 }
 
 func handleRegisterTransitGatewayMulticastGroupMembers(w http.ResponseWriter, r *http.Request) {
@@ -292,7 +292,7 @@ func registerMulticastGroup(w http.ResponseWriter, r *http.Request, member bool,
 		}
 		ec2TGWMulticastGroups.Put(multicastGroupKey(domainID, groupIP, eni, member), g)
 	}
-	tgwResponse(w, action, fmt.Sprintf("<%s>%s</%s>", wrapper,
+	ec2WriteResponse(w, action, fmt.Sprintf("<%s>%s</%s>", wrapper,
 		tgwRegisteredGroupBodyXML(domainID, groupIP, enis, idsTag), wrapper))
 }
 
@@ -317,26 +317,14 @@ func deregisterMulticastGroup(w http.ResponseWriter, r *http.Request, member boo
 	for _, eni := range enis {
 		ec2TGWMulticastGroups.Delete(multicastGroupKey(domainID, groupIP, eni, member))
 	}
-	tgwResponse(w, action, fmt.Sprintf("<%s>%s</%s>", wrapper,
+	ec2WriteResponse(w, action, fmt.Sprintf("<%s>%s</%s>", wrapper,
 		tgwRegisteredGroupBodyXML(domainID, groupIP, enis, idsTag), wrapper))
 }
 
 func handleSearchTransitGatewayMulticastGroups(w http.ResponseWriter, r *http.Request) {
-	domainID := r.FormValue("TransitGatewayMulticastDomainId")
-	if _, ok := ec2TGWMulticastDomains.Get(domainID); !ok {
-		ec2ErrorXML(w, "InvalidTransitGatewayMulticastDomainId.NotFound", "multicast domain not found: "+domainID, http.StatusBadRequest)
-		return
-	}
-	var b strings.Builder
-	b.WriteString("<multicastGroups>")
-	for _, g := range ec2TGWMulticastGroups.List() {
-		if g.TransitGatewayMulticastDomainId != domainID {
-			continue
-		}
-		fmt.Fprintf(&b, "<item>%s</item>", tgwMulticastGroupItemXML(g))
-	}
-	b.WriteString("</multicastGroups>")
-	tgwResponse(w, "SearchTransitGatewayMulticastGroups", b.String())
+	ec2DescribeChildren(w, r, ec2TGWMulticastDomains, "TransitGatewayMulticastDomainId", "InvalidTransitGatewayMulticastDomainId.NotFound", "multicast domain not found: %s",
+		ec2TGWMulticastGroups.List(), func(g EC2TGWMulticastGroup) string { return g.TransitGatewayMulticastDomainId },
+		tgwMulticastGroupItemXML, "SearchTransitGatewayMulticastGroups", "multicastGroups")
 }
 
 func multicastGroupKey(domainID, groupIP, eni string, member bool) string {
@@ -362,7 +350,7 @@ func handleCreateTransitGatewayPolicyTable(w http.ResponseWriter, r *http.Reques
 		Tags:                        parseTagsTGW(r),
 	}
 	ec2TGWPolicyTables.Put(id, pt)
-	tgwResponse(w, "CreateTransitGatewayPolicyTable",
+	ec2WriteResponse(w, "CreateTransitGatewayPolicyTable",
 		"<transitGatewayPolicyTable>"+tgwPolicyTableBodyXML(pt)+"</transitGatewayPolicyTable>")
 }
 
@@ -377,7 +365,7 @@ func handleDescribeTransitGatewayPolicyTables(w http.ResponseWriter, r *http.Req
 		fmt.Fprintf(&b, "<item>%s</item>", tgwPolicyTableBodyXML(pt))
 	}
 	b.WriteString("</transitGatewayPolicyTables>")
-	tgwResponse(w, "DescribeTransitGatewayPolicyTables", b.String())
+	ec2WriteResponse(w, "DescribeTransitGatewayPolicyTables", b.String())
 }
 
 func handleDeleteTransitGatewayPolicyTable(w http.ResponseWriter, r *http.Request) {
@@ -389,7 +377,7 @@ func handleDeleteTransitGatewayPolicyTable(w http.ResponseWriter, r *http.Reques
 	}
 	pt.State = "deleted"
 	ec2TGWPolicyTables.Delete(id)
-	tgwResponse(w, "DeleteTransitGatewayPolicyTable",
+	ec2WriteResponse(w, "DeleteTransitGatewayPolicyTable",
 		"<transitGatewayPolicyTable>"+tgwPolicyTableBodyXML(pt)+"</transitGatewayPolicyTable>")
 }
 
@@ -413,7 +401,7 @@ func handleAssociateTransitGatewayPolicyTable(w http.ResponseWriter, r *http.Req
 		State:                       "associated",
 	}
 	ec2TGWPolicyTableAssocs.Put(ptID+"/"+attID, assoc)
-	tgwResponse(w, "AssociateTransitGatewayPolicyTable",
+	ec2WriteResponse(w, "AssociateTransitGatewayPolicyTable",
 		"<association>"+tgwPolicyTableAssociationBodyXML(assoc)+"</association>")
 }
 
@@ -429,7 +417,7 @@ func handleDisassociateTransitGatewayPolicyTable(w http.ResponseWriter, r *http.
 	}
 	assoc.State = "disassociated"
 	ec2TGWPolicyTableAssocs.Delete(key)
-	tgwResponse(w, "DisassociateTransitGatewayPolicyTable",
+	ec2WriteResponse(w, "DisassociateTransitGatewayPolicyTable",
 		"<association>"+tgwPolicyTableAssociationBodyXML(assoc)+"</association>")
 }
 
@@ -444,7 +432,7 @@ func handleGetTransitGatewayPolicyTableAssociations(w http.ResponseWriter, r *ht
 		fmt.Fprintf(&b, "<item>%s</item>", tgwPolicyTableAssociationBodyXML(a))
 	}
 	b.WriteString("</associations>")
-	tgwResponse(w, "GetTransitGatewayPolicyTableAssociations", b.String())
+	ec2WriteResponse(w, "GetTransitGatewayPolicyTableAssociations", b.String())
 }
 
 func handleGetTransitGatewayPolicyTableEntries(w http.ResponseWriter, r *http.Request) {
@@ -465,7 +453,7 @@ func handleGetTransitGatewayPolicyTableEntries(w http.ResponseWriter, r *http.Re
 		fmt.Fprintf(&b, "<item>%s</item>", tgwPolicyTableEntryBodyXML(e))
 	}
 	b.WriteString("</transitGatewayPolicyTableEntries>")
-	tgwResponse(w, "GetTransitGatewayPolicyTableEntries", b.String())
+	ec2WriteResponse(w, "GetTransitGatewayPolicyTableEntries", b.String())
 }
 
 // Rule numbers are decimal strings compared numerically; a non-number sorts
@@ -521,7 +509,7 @@ func handleCreateTransitGatewayPolicyTableEntry(w http.ResponseWriter, r *http.R
 	}
 	policyTableEntryRule(r, &e)
 	ec2TGWPolicyTableEntries.Put(key, e)
-	tgwResponse(w, "CreateTransitGatewayPolicyTableEntry",
+	ec2WriteResponse(w, "CreateTransitGatewayPolicyTableEntry",
 		"<transitGatewayPolicyTableEntry>"+tgwPolicyTableEntryBodyXML(e)+"</transitGatewayPolicyTableEntry>")
 }
 
@@ -545,7 +533,7 @@ func handleModifyTransitGatewayPolicyTableEntry(w http.ResponseWriter, r *http.R
 	}
 	policyTableEntryRule(r, &e)
 	ec2TGWPolicyTableEntries.Put(key, e)
-	tgwResponse(w, "ModifyTransitGatewayPolicyTableEntry",
+	ec2WriteResponse(w, "ModifyTransitGatewayPolicyTableEntry",
 		"<transitGatewayPolicyTableEntry>"+tgwPolicyTableEntryBodyXML(e)+"</transitGatewayPolicyTableEntry>")
 }
 
@@ -561,7 +549,7 @@ func handleDeleteTransitGatewayPolicyTableEntry(w http.ResponseWriter, r *http.R
 	}
 	ec2TGWPolicyTableEntries.Delete(key)
 	e.State = "deleted"
-	tgwResponse(w, "DeleteTransitGatewayPolicyTableEntry",
+	ec2WriteResponse(w, "DeleteTransitGatewayPolicyTableEntry",
 		"<transitGatewayPolicyTableEntry>"+tgwPolicyTableEntryBodyXML(e)+"</transitGatewayPolicyTableEntry>")
 }
 
@@ -583,7 +571,7 @@ func handleCreateTransitGatewayMeteringPolicy(w http.ResponseWriter, r *http.Req
 		Tags:                           parseTagsTGW(r),
 	}
 	ec2TGWMeteringPolicies.Put(id, mp)
-	tgwResponse(w, "CreateTransitGatewayMeteringPolicy",
+	ec2WriteResponse(w, "CreateTransitGatewayMeteringPolicy",
 		"<transitGatewayMeteringPolicy>"+tgwMeteringPolicyBodyXML(mp)+"</transitGatewayMeteringPolicy>")
 }
 
@@ -612,7 +600,7 @@ func handleModifyTransitGatewayMeteringPolicy(w http.ResponseWriter, r *http.Req
 	}
 	mp.UpdateEffectiveAt = ec2NowRFC3339Milli()
 	ec2TGWMeteringPolicies.Put(id, mp)
-	tgwResponse(w, "ModifyTransitGatewayMeteringPolicy",
+	ec2WriteResponse(w, "ModifyTransitGatewayMeteringPolicy",
 		"<transitGatewayMeteringPolicy>"+tgwMeteringPolicyBodyXML(mp)+"</transitGatewayMeteringPolicy>")
 }
 
@@ -630,7 +618,7 @@ func handleDeleteTransitGatewayMeteringPolicy(w http.ResponseWriter, r *http.Req
 			ec2TGWMeteringPolicyEntries.Delete(meteringEntryKey(id, e.PolicyRuleNumber))
 		}
 	}
-	tgwResponse(w, "DeleteTransitGatewayMeteringPolicy",
+	ec2WriteResponse(w, "DeleteTransitGatewayMeteringPolicy",
 		"<transitGatewayMeteringPolicy>"+tgwMeteringPolicyBodyXML(mp)+"</transitGatewayMeteringPolicy>")
 }
 
@@ -657,7 +645,7 @@ func handleCreateTransitGatewayMeteringPolicyEntry(w http.ResponseWriter, r *htt
 		DestinationPortRange:                  r.FormValue("DestinationPortRange"),
 	}
 	ec2TGWMeteringPolicyEntries.Put(meteringEntryKey(mpID, e.PolicyRuleNumber), e)
-	tgwResponse(w, "CreateTransitGatewayMeteringPolicyEntry",
+	ec2WriteResponse(w, "CreateTransitGatewayMeteringPolicyEntry",
 		"<transitGatewayMeteringPolicyEntry>"+tgwMeteringPolicyEntryBodyXML(e)+"</transitGatewayMeteringPolicyEntry>")
 }
 
@@ -673,26 +661,14 @@ func handleDeleteTransitGatewayMeteringPolicyEntry(w http.ResponseWriter, r *htt
 	}
 	e.State = "deleted"
 	ec2TGWMeteringPolicyEntries.Delete(key)
-	tgwResponse(w, "DeleteTransitGatewayMeteringPolicyEntry",
+	ec2WriteResponse(w, "DeleteTransitGatewayMeteringPolicyEntry",
 		"<transitGatewayMeteringPolicyEntry>"+tgwMeteringPolicyEntryBodyXML(e)+"</transitGatewayMeteringPolicyEntry>")
 }
 
 func handleGetTransitGatewayMeteringPolicyEntries(w http.ResponseWriter, r *http.Request) {
-	mpID := r.FormValue("TransitGatewayMeteringPolicyId")
-	if _, ok := ec2TGWMeteringPolicies.Get(mpID); !ok {
-		ec2ErrorXML(w, "InvalidTransitGatewayMeteringPolicyId.NotFound", "metering policy not found: "+mpID, http.StatusBadRequest)
-		return
-	}
-	var b strings.Builder
-	b.WriteString("<transitGatewayMeteringPolicyEntries>")
-	for _, e := range ec2TGWMeteringPolicyEntries.List() {
-		if e.TransitGatewayMeteringPolicyId != mpID {
-			continue
-		}
-		fmt.Fprintf(&b, "<item>%s</item>", tgwMeteringPolicyEntryBodyXML(e))
-	}
-	b.WriteString("</transitGatewayMeteringPolicyEntries>")
-	tgwResponse(w, "GetTransitGatewayMeteringPolicyEntries", b.String())
+	ec2DescribeChildren(w, r, ec2TGWMeteringPolicies, "TransitGatewayMeteringPolicyId", "InvalidTransitGatewayMeteringPolicyId.NotFound", "metering policy not found: %s",
+		ec2TGWMeteringPolicyEntries.List(), func(e EC2TGWMeteringPolicyEntry) string { return e.TransitGatewayMeteringPolicyId },
+		tgwMeteringPolicyEntryBodyXML, "GetTransitGatewayMeteringPolicyEntries", "transitGatewayMeteringPolicyEntries")
 }
 
 func meteringEntryKey(mpID, ruleNum string) string { return mpID + "/" + ruleNum }
@@ -740,7 +716,7 @@ func handleCreateTransitGatewayRouteTableAnnouncement(w http.ResponseWriter, r *
 		Tags:                                   parseTagsTGW(r),
 	}
 	ec2TGWRouteTableAnnouncement.Put(id, ann)
-	tgwResponse(w, "CreateTransitGatewayRouteTableAnnouncement",
+	ec2WriteResponse(w, "CreateTransitGatewayRouteTableAnnouncement",
 		"<transitGatewayRouteTableAnnouncement>"+tgwRouteTableAnnouncementBodyXML(ann)+"</transitGatewayRouteTableAnnouncement>")
 }
 
@@ -755,7 +731,7 @@ func handleDescribeTransitGatewayRouteTableAnnouncements(w http.ResponseWriter, 
 		fmt.Fprintf(&b, "<item>%s</item>", tgwRouteTableAnnouncementBodyXML(ann))
 	}
 	b.WriteString("</transitGatewayRouteTableAnnouncements>")
-	tgwResponse(w, "DescribeTransitGatewayRouteTableAnnouncements", b.String())
+	ec2WriteResponse(w, "DescribeTransitGatewayRouteTableAnnouncements", b.String())
 }
 
 func handleDeleteTransitGatewayRouteTableAnnouncement(w http.ResponseWriter, r *http.Request) {
@@ -767,7 +743,7 @@ func handleDeleteTransitGatewayRouteTableAnnouncement(w http.ResponseWriter, r *
 	}
 	ann.State = "deleted"
 	ec2TGWRouteTableAnnouncement.Delete(id)
-	tgwResponse(w, "DeleteTransitGatewayRouteTableAnnouncement",
+	ec2WriteResponse(w, "DeleteTransitGatewayRouteTableAnnouncement",
 		"<transitGatewayRouteTableAnnouncement>"+tgwRouteTableAnnouncementBodyXML(ann)+"</transitGatewayRouteTableAnnouncement>")
 }
 

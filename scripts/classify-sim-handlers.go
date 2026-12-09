@@ -254,6 +254,10 @@ func (p *pkg) classify() []string {
 			})
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
+			if loop, isRange := n.(*ast.RangeStmt); isRange {
+				rows = append(rows, p.tableRows(loop, scope)...)
+				return true
+			}
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
@@ -273,6 +277,64 @@ func (p *pkg) classify() []string {
 			return true
 		})
 	}
+	return rows
+}
+
+// tableRows reports the registrations a loop makes from a map literal of
+// literal routes to handlers — `for op, h := range map[string]http.HandlerFunc{
+// "CreateX": handleCreateX, …} { r.Register(op, h) }` — one row per entry, at
+// the entry's line.
+func (p *pkg) tableRows(loop *ast.RangeStmt, scope map[*ast.CallExpr]map[string]*ast.FuncLit) []string {
+	table, ok := loop.X.(*ast.CompositeLit)
+	if !ok {
+		return nil
+	}
+	if _, isMap := table.Type.(*ast.MapType); !isMap {
+		return nil
+	}
+	key, keyOK := loop.Key.(*ast.Ident)
+	value, valueOK := loop.Value.(*ast.Ident)
+	if !keyOK || !valueOK {
+		return nil
+	}
+	var rows []string
+	ast.Inspect(loop.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || !registrars[sel.Sel.Name] || len(call.Args) < 2 {
+			return true
+		}
+		at := 0
+		if sel.Sel.Name == "RegisterVersioned" {
+			at = 1
+		}
+		route, routeOK := call.Args[at].(*ast.Ident)
+		handler, handlerOK := call.Args[len(call.Args)-1].(*ast.Ident)
+		if !routeOK || !handlerOK || route.Name != key.Name || handler.Name != value.Name {
+			return true
+		}
+		for _, elt := range table.Elts {
+			entry, ok := elt.(*ast.KeyValueExpr)
+			if !ok {
+				continue
+			}
+			lit, ok := entry.Key.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				continue
+			}
+			name, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				continue
+			}
+			position := p.fset.Position(entry.Pos())
+			rows = append(rows, fmt.Sprintf("%s:%d\t%s\t%s\t%s",
+				filepath.ToSlash(position.Filename), position.Line, p.classifyHandler(entry.Value, scope[call]), name, handlerName(entry.Value)))
+		}
+		return true
+	})
 	return rows
 }
 

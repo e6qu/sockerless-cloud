@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"cloud.google.com/go/run/apiv2/runpb"
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
 	"github.com/e6qu/sockerless-cloud/sim/placement"
@@ -87,28 +88,11 @@ func (e ingressString) MarshalJSON() ([]byte, error) {
 type vpcEgressString string
 
 func (e *vpcEgressString) UnmarshalJSON(data []byte) error {
-	if len(data) == 0 || string(data) == "null" {
-		*e = ""
-		return nil
+	name, err := protoEnumFieldOf(data, runpb.VpcAccess_VpcEgress_name, "VpcAccess egress", "unknown VpcAccess egress enum")
+	if err != nil {
+		return err
 	}
-	if data[0] == '"' {
-		var s string
-		if err := json.Unmarshal(data, &s); err != nil {
-			return err
-		}
-		*e = vpcEgressString(s)
-		return nil
-	}
-	switch strings.TrimSpace(string(data)) {
-	case "1":
-		*e = "ALL_TRAFFIC"
-	case "2":
-		*e = "PRIVATE_RANGES_ONLY"
-	case "0":
-		*e = ""
-	default:
-		return fmt.Errorf("unknown VpcAccess egress enum %s", data)
-	}
+	*e = vpcEgressString(name)
 	return nil
 }
 

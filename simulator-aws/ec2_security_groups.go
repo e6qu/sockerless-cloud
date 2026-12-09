@@ -156,31 +156,12 @@ func handleDescribeSecurityGroups(w http.ResponseWriter, r *http.Request) {
 }
 
 func ec2SecurityGroupMatchesFilters(sg EC2SecurityGroup, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "vpc-id":
-			if !ec2StrInValues(sg.VpcId, vals) {
-				return false
-			}
-		case "group-id":
-			if !ec2StrInValues(sg.GroupId, vals) {
-				return false
-			}
-		case "group-name":
-			if !ec2StrInValues(sg.GroupName, vals) {
-				return false
-			}
-		case "description":
-			if !ec2StrInValues(sg.Description, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, sg.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"vpc-id":      sg.VpcId,
+		"group-id":    sg.GroupId,
+		"group-name":  sg.GroupName,
+		"description": sg.Description,
+	}, sg.Tags)
 }
 
 func handleDeleteSecurityGroup(w http.ResponseWriter, r *http.Request) {

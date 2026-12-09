@@ -118,9 +118,20 @@ type DNSPolicy struct {
 	Kind                        string            `json:"kind,omitempty"`
 }
 
-type storedDNSPolicy struct {
-	Project string    `json:"project"`
-	Policy  DNSPolicy `json:"policy"`
+// dnsStoredPolicy is a server or response policy with the project that owns
+// it.
+type dnsStoredPolicy[P any] struct {
+	Project string `json:"project"`
+	Policy  P      `json:"policy"`
+}
+
+type storedDNSPolicy = dnsStoredPolicy[DNSPolicy]
+
+func (p *DNSPolicy) stampNew() {
+	if p.ID == "" {
+		p.ID = randomUint64String()
+	}
+	p.Kind = "dns#policy"
 }
 
 // DNSResponsePolicy mirrors the Cloud DNS ResponsePolicy resource.
@@ -134,9 +145,13 @@ type DNSResponsePolicy struct {
 	Kind               string            `json:"kind,omitempty"`
 }
 
-type storedDNSResponsePolicy struct {
-	Project string            `json:"project"`
-	Policy  DNSResponsePolicy `json:"policy"`
+type storedDNSResponsePolicy = dnsStoredPolicy[DNSResponsePolicy]
+
+func (p *DNSResponsePolicy) stampNew() {
+	if p.ID == "" {
+		p.ID = randomUint64String()
+	}
+	p.Kind = "dns#responsePolicy"
 }
 
 // DNSResponsePolicyRule mirrors the Cloud DNS ResponsePolicyRule resource.
@@ -360,28 +375,8 @@ func registerCloudDNS(srv *sim.Server) {
 			}
 			filtered = append(filtered, stored.Record)
 		}
-		if filtered == nil {
-			filtered = []ResourceRecordSet{}
-		}
-		sort.Slice(filtered, func(i, j int) bool {
-			if filtered[i].Name != filtered[j].Name {
-				return filtered[i].Name < filtered[j].Name
-			}
-			return filtered[i].Type < filtered[j].Type
-		})
-
-		page, next, ok := paginateListCompute(w, r, filtered, gcpAsc(func(s ResourceRecordSet) string { return s.Name }), gcpAsc(func(s ResourceRecordSet) string { return s.Type }))
-		if !ok {
-			return
-		}
-		resp := map[string]any{
-			"kind":   "dns#resourceRecordSetsListResponse",
-			"rrsets": page,
-		}
-		if next != "" {
-			resp["nextPageToken"] = next
-		}
-		sim.WriteJSON(w, http.StatusOK, resp)
+		dnsWriteList(w, r, filtered, "dns#resourceRecordSetsListResponse", "rrsets",
+			gcpAsc(func(s ResourceRecordSet) string { return s.Name }), gcpAsc(func(s ResourceRecordSet) string { return s.Type }))
 	})
 
 	srv.HandleFunc("POST /dns/v1/projects/{project}/managedZones/{zone}/rrsets", func(w http.ResponseWriter, r *http.Request) {
@@ -548,19 +543,9 @@ func registerCloudDNS(srv *sim.Server) {
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}/managedZones/{zone}/changes/{change}", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		zoneName := sim.PathParam(r, "zone")
-		id := sim.PathParam(r, "change")
-		if _, ok := zones.Get(project + "/" + zoneName); !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "managed zone %q not found", zoneName)
-			return
+		if stored, ok := dnsZoneChild(w, r, zones, changes, "change", "change", dnsChangeKey); ok {
+			sim.WriteJSON(w, http.StatusOK, stored.Change)
 		}
-		stored, ok := changes.Get(dnsChangeKey(project, zoneName, id))
-		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "change %q not found", id)
-			return
-		}
-		sim.WriteJSON(w, http.StatusOK, stored.Change)
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}/managedZones/{zone}/changes", func(w http.ResponseWriter, r *http.Request) {
@@ -582,21 +567,7 @@ func registerCloudDNS(srv *sim.Server) {
 		if r.URL.Query().Get("sortOrder") == "descending" {
 			byID = gcpDescNumber(func(c DNSChange) string { return c.ID })
 		}
-		page, next, ok := paginateListCompute(w, r, out, byID)
-		if !ok {
-			return
-		}
-		if page == nil {
-			page = []DNSChange{}
-		}
-		resp := map[string]any{
-			"kind":    "dns#changesListResponse",
-			"changes": page,
-		}
-		if next != "" {
-			resp["nextPageToken"] = next
-		}
-		sim.WriteJSON(w, http.StatusOK, resp)
+		dnsWriteList(w, r, out, "dns#changesListResponse", "changes", byID)
 	})
 
 	// Patch merges the mutable fields of a managed zone.
@@ -641,22 +612,7 @@ func registerCloudDNS(srv *sim.Server) {
 			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "managed zone %q not found", zoneName)
 			return
 		}
-		keys := deriveDNSKeys(zone.ManagedZone)
-		page, next, ok := paginateListCompute(w, r, keys, gcpAsc(func(k DNSKey) string { return k.Type }))
-		if !ok {
-			return
-		}
-		if page == nil {
-			page = []DNSKey{}
-		}
-		resp := map[string]any{
-			"kind":    "dns#dnsKeysListResponse",
-			"dnsKeys": page,
-		}
-		if next != "" {
-			resp["nextPageToken"] = next
-		}
-		sim.WriteJSON(w, http.StatusOK, resp)
+		dnsWriteList(w, r, deriveDNSKeys(zone.ManagedZone), "dns#dnsKeysListResponse", "dnsKeys", gcpAsc(func(k DNSKey) string { return k.Type }))
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}/managedZones/{zone}/dnsKeys/{dnsKeyId}", func(w http.ResponseWriter, r *http.Request) {
@@ -696,37 +652,13 @@ func registerCloudDNS(srv *sim.Server) {
 		for _, op := range stored {
 			out = append(out, op.Operation)
 		}
-		page, next, ok := paginateListCompute(w, r, out, gcpAscNumber(func(op DNSOperation) string { return op.ID }))
-		if !ok {
-			return
-		}
-		if page == nil {
-			page = []DNSOperation{}
-		}
-		resp := map[string]any{
-			"kind":       "dns#managedZoneOperationsListResponse",
-			"operations": page,
-		}
-		if next != "" {
-			resp["nextPageToken"] = next
-		}
-		sim.WriteJSON(w, http.StatusOK, resp)
+		dnsWriteList(w, r, out, "dns#managedZoneOperationsListResponse", "operations", gcpAscNumber(func(op DNSOperation) string { return op.ID }))
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}/managedZones/{zone}/operations/{operation}", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		zoneName := sim.PathParam(r, "zone")
-		opID := sim.PathParam(r, "operation")
-		if _, ok := zones.Get(project + "/" + zoneName); !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "managed zone %q not found", zoneName)
-			return
+		if stored, ok := dnsZoneChild(w, r, zones, operations, "operation", "operation", dnsZoneOperationKey); ok {
+			sim.WriteJSON(w, http.StatusOK, stored.Operation)
 		}
-		stored, ok := operations.Get(dnsZoneOperationKey(project, zoneName, opID))
-		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "operation %q not found", opID)
-			return
-		}
-		sim.WriteJSON(w, http.StatusOK, stored.Operation)
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}", func(w http.ResponseWriter, r *http.Request) {
@@ -744,44 +676,11 @@ func registerCloudDNS(srv *sim.Server) {
 
 func registerCloudDNSPolicies(srv *sim.Server, policies sim.Store[storedDNSPolicy]) {
 	srv.HandleFunc("POST /dns/v1/projects/{project}/policies", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		var p DNSPolicy
-		key, ok := dnsReadNew(w, r, policies, project, &p, "name", "policy", func(p *DNSPolicy) string { return p.Name })
-		if !ok {
-			return
-		}
-		if p.ID == "" {
-			p.ID = randomUint64String()
-		}
-		p.Kind = "dns#policy"
-		policies.Put(key, storedDNSPolicy{Project: project, Policy: p})
-		sim.WriteJSON(w, http.StatusOK, p)
+		dnsCreatePolicy(w, r, policies, "name", "policy", func(p *DNSPolicy) string { return p.Name }, (*DNSPolicy).stampNew)
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}/policies", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		var items []DNSPolicy
-		for _, sp := range policies.List() {
-			if sp.Project == project {
-				items = append(items, sp.Policy)
-			}
-		}
-		sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
-		page, next, ok := paginateListCompute(w, r, items, gcpAsc(func(v DNSPolicy) string { return v.Name }))
-		if !ok {
-			return
-		}
-		if page == nil {
-			page = []DNSPolicy{}
-		}
-		resp := map[string]any{
-			"kind":     "dns#policiesListResponse",
-			"policies": page,
-		}
-		if next != "" {
-			resp["nextPageToken"] = next
-		}
-		sim.WriteJSON(w, http.StatusOK, resp)
+		dnsListPolicies(w, r, policies, "dns#policiesListResponse", "policies", gcpAsc(func(v DNSPolicy) string { return v.Name }))
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}/policies/{policy}", func(w http.ResponseWriter, r *http.Request) {
@@ -822,41 +721,12 @@ func registerCloudDNSPolicies(srv *sim.Server, policies sim.Store[storedDNSPolic
 // and its nested ResponsePolicyRule subresource.
 func registerCloudDNSResponsePolicies(srv *sim.Server, responsePolicies sim.Store[storedDNSResponsePolicy], rules sim.Store[storedDNSResponsePolicyRule]) {
 	srv.HandleFunc("POST /dns/v1/projects/{project}/responsePolicies", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		var p DNSResponsePolicy
-		key, ok := dnsReadNew(w, r, responsePolicies, project, &p, "responsePolicyName", "response policy", func(p *DNSResponsePolicy) string { return p.ResponsePolicyName })
-		if !ok {
-			return
-		}
-		if p.ID == "" {
-			p.ID = randomUint64String()
-		}
-		p.Kind = "dns#responsePolicy"
-		responsePolicies.Put(key, storedDNSResponsePolicy{Project: project, Policy: p})
-		sim.WriteJSON(w, http.StatusOK, p)
+		dnsCreatePolicy(w, r, responsePolicies, "responsePolicyName", "response policy",
+			func(p *DNSResponsePolicy) string { return p.ResponsePolicyName }, (*DNSResponsePolicy).stampNew)
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}/responsePolicies", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		var items []DNSResponsePolicy
-		for _, sp := range responsePolicies.List() {
-			if sp.Project == project {
-				items = append(items, sp.Policy)
-			}
-		}
-		sort.Slice(items, func(i, j int) bool { return items[i].ResponsePolicyName < items[j].ResponsePolicyName })
-		page, next, ok := paginateListCompute(w, r, items, gcpAsc(func(v DNSResponsePolicy) string { return v.ResponsePolicyName }))
-		if !ok {
-			return
-		}
-		if page == nil {
-			page = []DNSResponsePolicy{}
-		}
-		resp := map[string]any{"responsePolicies": page}
-		if next != "" {
-			resp["nextPageToken"] = next
-		}
-		sim.WriteJSON(w, http.StatusOK, resp)
+		dnsListPolicies(w, r, responsePolicies, "", "responsePolicies", gcpAsc(func(v DNSResponsePolicy) string { return v.ResponsePolicyName }))
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}/responsePolicies/{responsePolicy}", func(w http.ResponseWriter, r *http.Request) {
@@ -939,19 +809,7 @@ func registerCloudDNSResponsePolicies(srv *sim.Server, responsePolicies sim.Stor
 				items = append(items, sr.Rule)
 			}
 		}
-		sort.Slice(items, func(i, j int) bool { return items[i].RuleName < items[j].RuleName })
-		page, next, ok := paginateListCompute(w, r, items, gcpAsc(func(v DNSResponsePolicyRule) string { return v.RuleName }))
-		if !ok {
-			return
-		}
-		if page == nil {
-			page = []DNSResponsePolicyRule{}
-		}
-		resp := map[string]any{"responsePolicyRules": page}
-		if next != "" {
-			resp["nextPageToken"] = next
-		}
-		sim.WriteJSON(w, http.StatusOK, resp)
+		dnsWriteList(w, r, items, "", "responsePolicyRules", gcpAsc(func(v DNSResponsePolicyRule) string { return v.RuleName }))
 	})
 
 	srv.HandleFunc("GET /dns/v1/projects/{project}/responsePolicies/{responsePolicy}/rules/{rule}", func(w http.ResponseWriter, r *http.Request) {
@@ -1461,6 +1319,70 @@ func dnssecOwnerWire(dnsName string) []byte {
 // dnsReadNew reads a create request's body into p and answers the refusals
 // every create of a project's named resource shares: an unreadable body, a
 // missing name, and a name already in use. key is the resource's key in store.
+// dnsWriteList answers a page of items under member, with the list's kind when
+// the response schema declares one.
+func dnsWriteList[T any](w http.ResponseWriter, r *http.Request, items []T, kind, member string, first gcpSortKey[T], rest ...gcpSortKey[T]) {
+	page, next, ok := paginateListCompute(w, r, items, first, rest...)
+	if !ok {
+		return
+	}
+	if page == nil {
+		page = []T{}
+	}
+	resp := map[string]any{member: page}
+	if kind != "" {
+		resp["kind"] = kind
+	}
+	if next != "" {
+		resp["nextPageToken"] = next
+	}
+	sim.WriteJSON(w, http.StatusOK, resp)
+}
+
+// dnsCreatePolicy answers the create of a policy in the request's project, which
+// the body names in field; stamp sets the fields the server assigns.
+func dnsCreatePolicy[P any](w http.ResponseWriter, r *http.Request, store sim.Store[dnsStoredPolicy[P]], field, noun string, name func(*P) string, stamp func(*P)) {
+	project := sim.PathParam(r, "project")
+	var p P
+	key, ok := dnsReadNew(w, r, store, project, &p, field, noun, name)
+	if !ok {
+		return
+	}
+	stamp(&p)
+	store.Put(key, dnsStoredPolicy[P]{Project: project, Policy: p})
+	sim.WriteJSON(w, http.StatusOK, p)
+}
+
+// dnsListPolicies answers a page of the request's project's policies.
+func dnsListPolicies[P any](w http.ResponseWriter, r *http.Request, store sim.Store[dnsStoredPolicy[P]], kind, member string, key gcpSortKey[P]) {
+	project := sim.PathParam(r, "project")
+	var items []P
+	for _, sp := range store.List() {
+		if sp.Project == project {
+			items = append(items, sp.Policy)
+		}
+	}
+	dnsWriteList(w, r, items, kind, member, key)
+}
+
+// dnsZoneChild reads the record of a managed zone's child the path segment
+// param names, answering NOT_FOUND for a zone or child that does not exist.
+func dnsZoneChild[S any](w http.ResponseWriter, r *http.Request, zones sim.Store[storedManagedZone], store sim.Store[S],
+	param, noun string, key func(project, zone, id string) string) (S, bool) {
+	project, zoneName, id := sim.PathParam(r, "project"), sim.PathParam(r, "zone"), sim.PathParam(r, param)
+	var zero S
+	if _, ok := zones.Get(project + "/" + zoneName); !ok {
+		GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "managed zone %q not found", zoneName)
+		return zero, false
+	}
+	stored, ok := store.Get(key(project, zoneName, id))
+	if !ok {
+		GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "%s %q not found", noun, id)
+		return zero, false
+	}
+	return stored, true
+}
+
 func dnsReadNew[P, S any](w http.ResponseWriter, r *http.Request, store sim.Store[S], project string, p *P, field, noun string, name func(*P) string) (string, bool) {
 	if err := sim.ReadJSON(r, p); err != nil {
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)

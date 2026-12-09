@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -245,35 +246,13 @@ func handleDescribeCustomerGateways(w http.ResponseWriter, r *http.Request) {
 }
 
 func ec2CustomerGatewayMatchesFilters(cgw EC2CustomerGateway, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "customer-gateway-id":
-			if !ec2StrInValues(cgw.CustomerGatewayId, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(cgw.State, vals) {
-				return false
-			}
-		case "type":
-			if !ec2StrInValues(cgw.Type, vals) {
-				return false
-			}
-		case "ip-address":
-			if !ec2StrInValues(cgw.IpAddress, vals) {
-				return false
-			}
-		case "bgp-asn":
-			if !ec2StrInValues(cgw.BgpAsn, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, cgw.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"customer-gateway-id": cgw.CustomerGatewayId,
+		"state":               cgw.State,
+		"type":                cgw.Type,
+		"ip-address":          cgw.IpAddress,
+		"bgp-asn":             cgw.BgpAsn,
+	}, cgw.Tags)
 }
 
 func handleDeleteCustomerGateway(w http.ResponseWriter, r *http.Request) {
@@ -416,21 +395,13 @@ func handleAttachVpnGateway(w http.ResponseWriter, r *http.Request) {
 func handleDetachVpnGateway(w http.ResponseWriter, r *http.Request) {
 	vgwID := r.FormValue("VpnGatewayId")
 	vpcID := r.FormValue("VpcId")
-	vgw, ok := ec2VpnGateways.Get(vgwID)
+	vgw, ok := ec2Find(w, ec2VpnGateways, vgwID, "InvalidVpnGatewayID.NotFound", "The VPN gateway ID '%s' does not exist")
 	if !ok {
-		ec2ErrorXML(w, "InvalidVpnGatewayID.NotFound", fmt.Sprintf("The VPN gateway ID '%s' does not exist", vgwID), http.StatusBadRequest)
 		return
 	}
-	var remaining []EC2VpcAttachment
-	for _, a := range vgw.VpcAttachments {
-		if a.VpcId != vpcID {
-			remaining = append(remaining, a)
-		}
-	}
-	vgw.VpcAttachments = remaining
+	vgw.VpcAttachments = slices.DeleteFunc(vgw.VpcAttachments, func(a EC2VpcAttachment) bool { return a.VpcId == vpcID })
 	ec2VpnGateways.Put(vgwID, vgw)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DetachVpnGatewayResponse %s><requestId>%s</requestId><return>true</return></DetachVpnGatewayResponse>`, ec2Xmlns(), sim.NewUUID())
+	ec2WriteReturnTrue(w, "DetachVpnGateway")
 }
 
 func handleDeleteVpnGateway(w http.ResponseWriter, r *http.Request) {
@@ -573,17 +544,15 @@ func handleDescribeVpnConnections(w http.ResponseWriter, r *http.Request) {
 		func(it EC2VpnConnection) string { return it.VpnConnectionId }, ec2VpnConnectionMatchesFilters, ec2VpnConnectionFieldsXML, "DescribeVpnConnections", "vpnConnectionSet")
 }
 
-var ec2VpnConnectionFilterFields = map[string]func(EC2VpnConnection) string{
-	"vpn-connection-id":   func(conn EC2VpnConnection) string { return conn.VpnConnectionId },
-	"state":               func(conn EC2VpnConnection) string { return conn.State },
-	"type":                func(conn EC2VpnConnection) string { return conn.Type },
-	"customer-gateway-id": func(conn EC2VpnConnection) string { return conn.CustomerGatewayId },
-	"vpn-gateway-id":      func(conn EC2VpnConnection) string { return conn.VpnGatewayId },
-	"transit-gateway-id":  func(conn EC2VpnConnection) string { return conn.TransitGatewayId },
-}
-
 func ec2VpnConnectionMatchesFilters(conn EC2VpnConnection, filters map[string][]string) bool {
-	return ec2MatchFieldFilters(conn, filters, ec2VpnConnectionFilterFields, conn.Tags)
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"vpn-connection-id":   conn.VpnConnectionId,
+		"state":               conn.State,
+		"type":                conn.Type,
+		"customer-gateway-id": conn.CustomerGatewayId,
+		"vpn-gateway-id":      conn.VpnGatewayId,
+		"transit-gateway-id":  conn.TransitGatewayId,
+	}, conn.Tags)
 }
 
 func handleModifyVpnConnection(w http.ResponseWriter, r *http.Request) {
@@ -713,21 +682,13 @@ func handleCreateVpnConnectionRoute(w http.ResponseWriter, r *http.Request) {
 func handleDeleteVpnConnectionRoute(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("VpnConnectionId")
 	cidr := r.FormValue("DestinationCidrBlock")
-	conn, ok := ec2VpnConnections.Get(id)
+	conn, ok := ec2Find(w, ec2VpnConnections, id, "InvalidVpnConnectionID.NotFound", "The vpnConnection ID '%s' does not exist")
 	if !ok {
-		ec2ErrorXML(w, "InvalidVpnConnectionID.NotFound", fmt.Sprintf("The vpnConnection ID '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
-	var remaining []EC2VpnStaticRoute
-	for _, rt := range conn.Routes {
-		if rt.DestinationCidrBlock != cidr {
-			remaining = append(remaining, rt)
-		}
-	}
-	conn.Routes = remaining
+	conn.Routes = slices.DeleteFunc(conn.Routes, func(rt EC2VpnStaticRoute) bool { return rt.DestinationCidrBlock == cidr })
 	ec2VpnConnections.Put(id, conn)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DeleteVpnConnectionRouteResponse %s><requestId>%s</requestId><return>true</return></DeleteVpnConnectionRouteResponse>`, ec2Xmlns(), sim.NewUUID())
+	ec2WriteReturnTrue(w, "DeleteVpnConnectionRoute")
 }
 
 // Vendor, platform and software triples, each with a stable id.
@@ -899,23 +860,10 @@ func handleDescribeClientVpnEndpoints(w http.ResponseWriter, r *http.Request) {
 }
 
 func ec2ClientVpnEndpointMatchesFilters(ep EC2ClientVpnEndpoint, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "endpoint-id":
-			if !ec2StrInValues(ep.ClientVpnEndpointId, vals) {
-				return false
-			}
-		case "transport-protocol":
-			if !ec2StrInValues(ep.TransportProtocol, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, ep.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"endpoint-id":        ep.ClientVpnEndpointId,
+		"transport-protocol": ep.TransportProtocol,
+	}, ep.Tags)
 }
 
 func handleModifyClientVpnEndpoint(w http.ResponseWriter, r *http.Request) {

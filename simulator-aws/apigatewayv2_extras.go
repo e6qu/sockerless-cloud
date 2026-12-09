@@ -180,20 +180,7 @@ func handleAPIGWv2CreateIntegrationResponse(w http.ResponseWriter, r *http.Reque
 }
 
 func handleAPIGWv2ListIntegrationResponses(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	integrationId := sim.PathParam(r, "integrationId")
-	if _, ok := apigwv2Integrations.Get(apigwv2StoreKey(apiId, integrationId)); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Integration identifier specified %s", integrationId)
-		return
-	}
-	out := []APIGWv2IntegrationResponse{}
-	for _, ir := range apigwv2IntegrationResponses.List() {
-		if ir.ApiId == apiId && ir.IntegrationId == integrationId {
-			out = append(out, ir)
-		}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
+	apigwv2ListChildren(w, r, apigwv2Integrations, "integrationId", "Integration", apigwv2IntegrationResponses, func(c APIGWv2IntegrationResponse) (string, string) { return c.ApiId, c.IntegrationId })
 }
 
 func handleAPIGWv2GetIntegrationResponse(w http.ResponseWriter, r *http.Request) {
@@ -299,20 +286,7 @@ func handleAPIGWv2CreateRouteResponse(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWv2ListRouteResponses(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	routeId := sim.PathParam(r, "routeId")
-	if _, ok := apigwv2Routes.Get(apigwv2StoreKey(apiId, routeId)); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Route identifier specified %s", routeId)
-		return
-	}
-	out := []APIGWv2RouteResponse{}
-	for _, rr := range apigwv2RouteResponses.List() {
-		if rr.ApiId == apiId && rr.RouteId == routeId {
-			out = append(out, rr)
-		}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
+	apigwv2ListChildren(w, r, apigwv2Routes, "routeId", "Route", apigwv2RouteResponses, func(c APIGWv2RouteResponse) (string, string) { return c.ApiId, c.RouteId })
 }
 
 func handleAPIGWv2GetRouteResponse(w http.ResponseWriter, r *http.Request) {
@@ -501,4 +475,22 @@ func handleAPIGWv2DeleteRouteSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// apigwv2ListChildren lists an API's children of the parent the path names, refusing a parent the API lacks.
+func apigwv2ListChildren[P, C any](w http.ResponseWriter, r *http.Request, parents sim.Store[P], parentParam, parentKind string, children sim.Store[C], parentOf func(C) (apiID, parentID string)) {
+	apiId := sim.PathParam(r, "apiId")
+	parentID := sim.PathParam(r, parentParam)
+	if _, ok := parents.Get(apigwv2StoreKey(apiId, parentID)); !ok {
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
+			"Invalid %s identifier specified %s", parentKind, parentID)
+		return
+	}
+	out := []C{}
+	for _, c := range children.List() {
+		if a, p := parentOf(c); a == apiId && p == parentID {
+			out = append(out, c)
+		}
+	}
+	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 }

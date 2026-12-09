@@ -746,23 +746,7 @@ func handleWAFUpdateIPSet(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleWAFDeleteIPSet(w http.ResponseWriter, r *http.Request) {
-	var req wafDeleteReq
-	if err := sim.ReadJSON(r, &req); err != nil {
-		wafWriteError(w, "WAFInvalidParameterException", "could not decode: "+err.Error())
-		return
-	}
-	key := wafKey(req.Scope, req.Id)
-	stored, ok := wafIPSets.Get(key)
-	if !ok {
-		wafWriteError(w, "WAFNonexistentItemException", "IPSet not found")
-		return
-	}
-	if req.LockToken != stored.LockToken {
-		wafWriteError(w, "WAFOptimisticLockException", "LockToken does not match")
-		return
-	}
-	wafIPSets.Delete(key)
-	wafWriteJSON(w, struct{}{})
+	wafDeleteLocked(w, r, wafIPSets, "IPSet", func(s wafStoredIPSet) string { return s.LockToken })
 }
 
 func handleWAFListIPSets(w http.ResponseWriter, r *http.Request) {
@@ -891,23 +875,7 @@ func readBodyJSON(r interface{ Read([]byte) (int, error) }) ([]byte, error) {
 }
 
 func handleWAFDeleteRuleGroup(w http.ResponseWriter, r *http.Request) {
-	var req wafDeleteReq
-	if err := sim.ReadJSON(r, &req); err != nil {
-		wafWriteError(w, "WAFInvalidParameterException", "could not decode: "+err.Error())
-		return
-	}
-	key := wafKey(req.Scope, req.Id)
-	stored, ok := wafRuleGroups.Get(key)
-	if !ok {
-		wafWriteError(w, "WAFNonexistentItemException", "RuleGroup not found")
-		return
-	}
-	if req.LockToken != stored.LockToken {
-		wafWriteError(w, "WAFOptimisticLockException", "LockToken does not match")
-		return
-	}
-	wafRuleGroups.Delete(key)
-	wafWriteJSON(w, struct{}{})
+	wafDeleteLocked(w, r, wafRuleGroups, "RuleGroup", func(s wafStoredRuleGroup) string { return s.LockToken })
 }
 
 func handleWAFListRuleGroups(w http.ResponseWriter, r *http.Request) {
@@ -1004,23 +972,7 @@ func handleWAFUpdateRegexSet(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleWAFDeleteRegexSet(w http.ResponseWriter, r *http.Request) {
-	var req wafDeleteReq
-	if err := sim.ReadJSON(r, &req); err != nil {
-		wafWriteError(w, "WAFInvalidParameterException", "could not decode: "+err.Error())
-		return
-	}
-	key := wafKey(req.Scope, req.Id)
-	stored, ok := wafRegexSets.Get(key)
-	if !ok {
-		wafWriteError(w, "WAFNonexistentItemException", "RegexPatternSet not found")
-		return
-	}
-	if req.LockToken != stored.LockToken {
-		wafWriteError(w, "WAFOptimisticLockException", "LockToken does not match")
-		return
-	}
-	wafRegexSets.Delete(key)
-	wafWriteJSON(w, struct{}{})
+	wafDeleteLocked(w, r, wafRegexSets, "RegexPatternSet", func(s wafStoredRegex) string { return s.LockToken })
 }
 
 func handleWAFListRegexSets(w http.ResponseWriter, r *http.Request) {
@@ -2630,4 +2582,25 @@ func wafListSummaries[T any](w http.ResponseWriter, r *http.Request, store sim.S
 		resp["NextMarker"] = next
 	}
 	wafWriteJSON(w, resp)
+}
+
+// wafDeleteLocked deletes the entity the request names when the request carries its current lock token.
+func wafDeleteLocked[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], kind string, lockToken func(T) string) {
+	var req wafDeleteReq
+	if err := sim.ReadJSON(r, &req); err != nil {
+		wafWriteError(w, "WAFInvalidParameterException", "could not decode: "+err.Error())
+		return
+	}
+	key := wafKey(req.Scope, req.Id)
+	stored, ok := store.Get(key)
+	if !ok {
+		wafWriteError(w, "WAFNonexistentItemException", kind+" not found")
+		return
+	}
+	if req.LockToken != lockToken(stored) {
+		wafWriteError(w, "WAFOptimisticLockException", "LockToken does not match")
+		return
+	}
+	store.Delete(key)
+	wafWriteJSON(w, struct{}{})
 }

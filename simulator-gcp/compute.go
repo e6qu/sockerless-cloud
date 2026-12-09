@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -46,6 +48,24 @@ func (g *gcpInt64) UnmarshalJSON(b []byte) error {
 	}
 	*g = gcpInt64(string(b))
 	return nil
+}
+
+// computePublishedID is the id of a published catalogue entry, which every
+// read of the entry answers alike.
+func computePublishedID(path string) string {
+	h := fnv.New64a()
+	h.Write([]byte(path))
+	return fmt.Sprintf("%d", h.Sum64()>>1)
+}
+
+// computeCatalogMissing writes the 404 Compute Engine answers a get of an
+// entry its published catalogue does not hold; on true the handler returns.
+func computeCatalogMissing(w http.ResponseWriter, names []string, name, path string) bool {
+	if slices.Contains(names, name) {
+		return false
+	}
+	GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "The resource '%s' was not found", path)
+	return true
 }
 
 func computeNumericID() string {
@@ -1254,7 +1274,7 @@ func registerComputeZones(srv *sim.Server) {
 	zoneJSON := func(project, zone string) map[string]any {
 		return map[string]any{
 			"kind":                  "compute#zone",
-			"id":                    computeNumericID(),
+			"id":                    computePublishedID("projects/" + project + "/zones/" + zone),
 			"name":                  zone,
 			"description":           zone,
 			"status":                "UP",
@@ -1312,18 +1332,6 @@ func registerComputeCatalog(srv *sim.Server) {
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#machineTypeList", "items": listed})
-	})
-	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/diskTypes/{diskType}", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		zone := sim.PathParam(r, "zone")
-		name := sim.PathParam(r, "diskType")
-		sim.WriteJSON(w, http.StatusOK, map[string]any{
-			"kind":     "compute#diskType",
-			"id":       computeNumericID(),
-			"name":     name,
-			"zone":     fmt.Sprintf("projects/%s/zones/%s", project, zone),
-			"selfLink": fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", project, zone, name),
-		})
 	})
 	// imageViews read the global images "with a regional context", adding no state
 	// of their own, so the image collection serves them.

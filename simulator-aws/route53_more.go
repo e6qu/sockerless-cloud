@@ -146,10 +146,7 @@ type R53ListReusableDelegationSetsResponse struct {
 	XMLName        xml.Name                   `xml:"ListReusableDelegationSetsResponse"`
 	Xmlns          string                     `xml:"xmlns,attr,omitempty"`
 	DelegationSets []R53ReusableDelegationSet `xml:"DelegationSets>DelegationSet"`
-	Marker         string                     `xml:"Marker"`
-	IsTruncated    bool                       `xml:"IsTruncated"`
-	NextMarker     string                     `xml:"NextMarker,omitempty"`
-	MaxItems       string                     `xml:"MaxItems"`
+	r53MarkerPageFields
 }
 
 type R53ReusableDelegationSetLimit struct {
@@ -240,18 +237,11 @@ func handleR53ListReusableDelegationSets(w http.ResponseWriter, r *http.Request)
 	for _, sd := range r53DelegationSets.List() {
 		items = append(items, sd.Set)
 	}
-	page, next, maxItems, pageOK := r53MarkerPage(w, r, items, func(it R53ReusableDelegationSet) string { return it.Id }, 100)
+	page, fields, pageOK := r53MarkerPage(w, r, items, func(it R53ReusableDelegationSet) string { return it.Id }, 100)
 	if !pageOK {
 		return
 	}
-	r53WriteXML(w, http.StatusOK, R53ListReusableDelegationSetsResponse{
-		Xmlns:          r53Namespace,
-		DelegationSets: page,
-		Marker:         r.URL.Query().Get("marker"),
-		IsTruncated:    next != "",
-		NextMarker:     next,
-		MaxItems:       strconv.Itoa(maxItems),
-	})
+	r53WriteXML(w, http.StatusOK, R53ListReusableDelegationSetsResponse{Xmlns: r53Namespace, DelegationSets: page, r53MarkerPageFields: fields})
 }
 
 func handleR53GetReusableDelegationSetLimit(w http.ResponseWriter, r *http.Request) {

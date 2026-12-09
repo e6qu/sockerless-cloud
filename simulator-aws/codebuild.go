@@ -1364,6 +1364,8 @@ func handleCBBatchGetBuilds(w http.ResponseWriter, r *http.Request) {
 	cbWriteBatchGet(w, req.IDs, cbBuilds.Get, "builds", "buildsNotFound")
 }
 
+// A caller that resolves keys through its own function passes a closure that calls it:
+// scripts/classify-sim-handlers.go follows calls, not function values, to the store a handler reads.
 func cbWriteBatchGet[T any](w http.ResponseWriter, keys []string, get func(string) (T, bool), foundField, missingField string) {
 	found := []T{}
 	missing := []string{}

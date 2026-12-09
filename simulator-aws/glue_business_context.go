@@ -801,14 +801,7 @@ func handleGlueDeleteAsset(w http.ResponseWriter, r *http.Request) {
 	if !glueDecodeBusinessRequest(w, r, &req) {
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	if _, ok := glueBusinessAssets.Get(req.Identifier); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Asset not found: "+req.Identifier)
-		return
-	}
-	glueBusinessAssets.Delete(req.Identifier)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueBusinessAssets, req.Identifier, "Asset", "")
 }
 
 func handleGlueAssociateGlossaryTerms(w http.ResponseWriter, r *http.Request) {

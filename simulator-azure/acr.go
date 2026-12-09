@@ -235,14 +235,7 @@ func registerACR(srv *sim.Server) {
 
 		resourceID := armResourceID(sub, rg, "Microsoft.ContainerRegistry", "registries", name)
 
-		reg, ok := registries.Get(resourceID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The Resource 'Microsoft.ContainerRegistry/registries/%s' under resource group '%s' was not found.", name, rg)
-			return
-		}
-
-		sim.WriteJSON(w, http.StatusOK, reg)
+		armWriteFound(w, registries, resourceID, "The Resource 'Microsoft.ContainerRegistry/registries/%s' under resource group '%s' was not found.", name, rg)
 	})
 
 	srv.HandleFunc("GET "+armBase+"/registries", func(w http.ResponseWriter, r *http.Request) {
@@ -367,13 +360,7 @@ func registerACR(srv *sim.Server) {
 			ruleName := sim.PathParam(r, "cacheRuleName")
 
 			ruleID := armResourceID(sub, rg, "Microsoft.ContainerRegistry", "registries", regName, "cacheRules", ruleName)
-			rule, ok := cacheRules.Get(ruleID)
-			if !ok {
-				AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-					"Cache rule '%s' under registry '%s' was not found.", ruleName, regName)
-				return
-			}
-			sim.WriteJSON(w, http.StatusOK, rule)
+			armWriteFound(w, cacheRules, ruleID, "Cache rule '%s' under registry '%s' was not found.", ruleName, regName)
 		})
 
 	srv.HandleFunc("GET "+armBase+"/registries/{registryName}/cacheRules",

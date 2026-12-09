@@ -317,14 +317,7 @@ func registerContainerApps(srv *sim.Server) {
 
 		resourceID := armResourceID(sub, rg, "Microsoft.App", "jobs", name)
 
-		job, ok := jobs.Get(resourceID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The Resource 'Microsoft.App/jobs/%s' under resource group '%s' was not found.", name, rg)
-			return
-		}
-
-		sim.WriteJSON(w, http.StatusOK, job)
+		armWriteFound(w, jobs, resourceID, "The Resource 'Microsoft.App/jobs/%s' under resource group '%s' was not found.", name, rg)
 	})
 
 	srv.HandleFunc("GET "+basePath+"/jobs", func(w http.ResponseWriter, r *http.Request) {
@@ -563,14 +556,7 @@ func registerContainerApps(srv *sim.Server) {
 
 		execID := armResourceID(sub, rg, "Microsoft.App", "jobs", jobName, "executions", execName)
 
-		exec, ok := executions.Get(execID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The execution '%s' for job '%s' was not found.", execName, jobName)
-			return
-		}
-
-		sim.WriteJSON(w, http.StatusOK, exec)
+		armWriteFound(w, executions, execID, "The execution '%s' for job '%s' was not found.", execName, jobName)
 	})
 
 	srv.HandleFunc("POST "+basePath+"/jobs/{jobName}/executions/{execName}/stop", func(w http.ResponseWriter, r *http.Request) {

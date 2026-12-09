@@ -17,16 +17,16 @@ The extractor reads the route out of a single string literal, so a registration 
 
 | Op (verb + path) | sim handler | sdk-test | tf-test | paged-shape verified | notes |
 |---|---|---|---|---|---|
-| `POST /beta/servicePrincipals/{spId}/addPassword` | ✓ `simulator-azure/entra.go:1110::handleGraphServicePrincipalAddPassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v1.0/servicePrincipals/{spId}/addPassword` | ✓ `simulator-azure/entra.go:1110::handleGraphServicePrincipalAddPassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /beta/servicePrincipals/{spId}/removePassword` | ✓ `simulator-azure/entra.go:1111::handleGraphServicePrincipalRemovePassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v1.0/servicePrincipals/{spId}/removePassword` | ✓ `simulator-azure/entra.go:1111::handleGraphServicePrincipalRemovePassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /beta/servicePrincipals/{spId}/owners` | ✓ `simulator-azure/entra.go:1112::handleGraphListServicePrincipalOwners` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1.0/servicePrincipals/{spId}/owners` | ✓ `simulator-azure/entra.go:1112::handleGraphListServicePrincipalOwners` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /beta/servicePrincipals/{spId}/owners/$ref` | ✓ `simulator-azure/entra.go:1113::handleGraphAddServicePrincipalOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v1.0/servicePrincipals/{spId}/owners/$ref` | ✓ `simulator-azure/entra.go:1113::handleGraphAddServicePrincipalOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /beta/servicePrincipals/{spId}/owners/{ownerId}/$ref` | ✓ `simulator-azure/entra.go:1114::handleGraphRemoveServicePrincipalOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /v1.0/servicePrincipals/{spId}/owners/{ownerId}/$ref` | ✓ `simulator-azure/entra.go:1114::handleGraphRemoveServicePrincipalOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /beta/servicePrincipals/{spId}/addPassword` | ✓ `simulator-azure/entra.go:1084::handleGraphServicePrincipalAddPassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1.0/servicePrincipals/{spId}/addPassword` | ✓ `simulator-azure/entra.go:1084::handleGraphServicePrincipalAddPassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /beta/servicePrincipals/{spId}/removePassword` | ✓ `simulator-azure/entra.go:1085::handleGraphServicePrincipalRemovePassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1.0/servicePrincipals/{spId}/removePassword` | ✓ `simulator-azure/entra.go:1085::handleGraphServicePrincipalRemovePassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /beta/servicePrincipals/{spId}/owners` | ✓ `simulator-azure/entra.go:1086::handleGraphListServicePrincipalOwners` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1.0/servicePrincipals/{spId}/owners` | ✓ `simulator-azure/entra.go:1086::handleGraphListServicePrincipalOwners` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /beta/servicePrincipals/{spId}/owners/$ref` | ✓ `simulator-azure/entra.go:1087::handleGraphAddServicePrincipalOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1.0/servicePrincipals/{spId}/owners/$ref` | ✓ `simulator-azure/entra.go:1087::handleGraphAddServicePrincipalOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /beta/servicePrincipals/{spId}/owners/{ownerId}/$ref` | ✓ `simulator-azure/entra.go:1088::handleGraphRemoveServicePrincipalOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /v1.0/servicePrincipals/{spId}/owners/{ownerId}/$ref` | ✓ `simulator-azure/entra.go:1088::handleGraphRemoveServicePrincipalOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /v1.0/me` | ✓ `simulator-azure/entra.go:335::handleGraphMe` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /v1.0/me/memberOf` | ✓ `simulator-azure/entra.go:336::handleGraphMemberOf` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /v1.0/me/transitiveMemberOf` | ✓ `simulator-azure/entra.go:337::handleGraphMemberOf` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
@@ -88,16 +88,16 @@ The extractor reads the route out of a single string literal, so a registration 
 | `POST /v1.0/applications/{appObjectId}/owners/$ref` | ✓ `simulator-azure/entra.go:917::handleGraphAddApplicationOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `DELETE /beta/applications/{appObjectId}/owners/{ownerId}/$ref` | ✓ `simulator-azure/entra.go:918::handleGraphRemoveApplicationOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `DELETE /v1.0/applications/{appObjectId}/owners/{ownerId}/$ref` | ✓ `simulator-azure/entra.go:918::handleGraphRemoveApplicationOwnerRef` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /beta/servicePrincipals` | ✓ `simulator-azure/entra.go:984::handleGraphCreateServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v1.0/servicePrincipals` | ✓ `simulator-azure/entra.go:984::handleGraphCreateServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /beta/servicePrincipals` | ✓ `simulator-azure/entra.go:985::handleGraphListServicePrincipals` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1.0/servicePrincipals` | ✓ `simulator-azure/entra.go:985::handleGraphListServicePrincipals` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /beta/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:986::handleGraphGetServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v1.0/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:986::handleGraphGetServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `PATCH /beta/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:987::handleGraphUpdateServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `PATCH /v1.0/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:987::handleGraphUpdateServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /beta/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:988::handleGraphDeleteServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /v1.0/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:988::handleGraphDeleteServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /beta/servicePrincipals` | ✓ `simulator-azure/entra.go:958::handleGraphCreateServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v1.0/servicePrincipals` | ✓ `simulator-azure/entra.go:958::handleGraphCreateServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /beta/servicePrincipals` | ✓ `simulator-azure/entra.go:959::handleGraphListServicePrincipals` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1.0/servicePrincipals` | ✓ `simulator-azure/entra.go:959::handleGraphListServicePrincipals` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /beta/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:960::handleGraphGetServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v1.0/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:960::handleGraphGetServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `PATCH /beta/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:961::handleGraphUpdateServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `PATCH /v1.0/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:961::handleGraphUpdateServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /beta/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:962::handleGraphDeleteServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /v1.0/servicePrincipals/{spId}` | ✓ `simulator-azure/entra.go:962::handleGraphDeleteServicePrincipal` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /v1.0/directoryObjects/{objectId}` | ✓ `simulator-azure/entra_directory.go:456::handleGraphGetDirectoryObject` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /beta/directoryObjects/{objectId}` | ✓ `simulator-azure/entra_directory.go:457::handleGraphGetDirectoryObject` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /v1.0/users/{userId}/manager` | ✓ `simulator-azure/entra_directory.go:459::handleGraphGetManager` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |

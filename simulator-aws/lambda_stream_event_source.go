@@ -435,7 +435,12 @@ func (rd lambdaStreamRead) readIterator(function LambdaFunction) (records []lamb
 // lambdaKinesisCall calls a Kinesis Data Streams action as actor, recording
 // a refusal on the mapping.
 func lambdaKinesisCall(ctx context.Context, actor awsActor, uuid, action string, body map[string]any, out any) bool {
-	status, header, response, err := awsCallJSON(ctx, actor, "kinesis", "Kinesis_20131202."+action, "application/x-amz-json-1.1", body)
+	return lambdaSourceCall(ctx, actor, uuid, "kinesis", "Kinesis_20131202.", "application/x-amz-json-1.1", "Amazon Kinesis", action, body, out)
+}
+
+// lambdaSourceCall calls an event source's JSON action as actor, recording a refusal on the mapping.
+func lambdaSourceCall(ctx context.Context, actor awsActor, uuid, service, targetPrefix, contentType, serviceName, action string, body map[string]any, out any) bool {
+	status, header, response, err := awsCallJSON(ctx, actor, service, targetPrefix+action, contentType, body)
 	if outcome := ebCallResult(status, header, response, err, false); !outcome.OK() {
 		if ctx.Err() == nil {
 			lambdaSetESMProcessingResult(uuid, "PROBLEM: "+outcome.Err.Error())
@@ -443,7 +448,7 @@ func lambdaKinesisCall(ctx context.Context, actor awsActor, uuid, action string,
 		return false
 	}
 	if err := json.Unmarshal(response, out); err != nil {
-		lambdaSetESMProcessingResult(uuid, "PROBLEM: Amazon Kinesis answered "+action+" with "+err.Error())
+		lambdaSetESMProcessingResult(uuid, "PROBLEM: "+serviceName+" answered "+action+" with "+err.Error())
 		return false
 	}
 	return true

@@ -203,31 +203,12 @@ func ec2InstanceConnectEndpointFieldsXML(eice EC2InstanceConnectEndpoint) string
 }
 
 func ec2InstanceConnectEndpointMatchesFilters(eice EC2InstanceConnectEndpoint, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "instance-connect-endpoint-id":
-			if !ec2StrInValues(eice.InstanceConnectEndpointId, vals) {
-				return false
-			}
-		case "subnet-id":
-			if !ec2StrInValues(eice.SubnetId, vals) {
-				return false
-			}
-		case "vpc-id":
-			if !ec2StrInValues(eice.VpcId, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(eice.State, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, eice.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"instance-connect-endpoint-id": eice.InstanceConnectEndpointId,
+		"subnet-id":                    eice.SubnetId,
+		"vpc-id":                       eice.VpcId,
+		"state":                        eice.State,
+	}, eice.Tags)
 }
 
 func handleDescribeInstanceConnectEndpoints(w http.ResponseWriter, r *http.Request) {

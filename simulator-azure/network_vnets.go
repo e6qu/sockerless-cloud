@@ -156,13 +156,7 @@ func registerVirtualNetworks(srv *sim.Server, armBase string, vnets sim.Store[Vi
 		subnetName := sim.PathParam(r, "subnetName")
 		resourceID := armResourceID(sub, rg, "Microsoft.Network", "virtualNetworks", vnetName, "subnets", subnetName)
 
-		sn, ok := subnets.Get(resourceID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The Resource 'subnets/%s' under virtualNetworks '%s' was not found.", subnetName, vnetName)
-			return
-		}
-		sim.WriteJSON(w, http.StatusOK, sn)
+		armWriteFound(w, subnets, resourceID, "The Resource 'subnets/%s' under virtualNetworks '%s' was not found.", subnetName, vnetName)
 	})
 
 	srv.HandleFunc("DELETE "+armBase+"/virtualNetworks/{vnetName}/subnets/{subnetName}", func(w http.ResponseWriter, r *http.Request) {

@@ -345,13 +345,7 @@ func registerNetworkListsAndTags(srv *sim.Server) {
 	})
 	srv.HandleFunc("PATCH "+armBase+"/networkSecurityGroups/{nsgName}", func(w http.ResponseWriter, r *http.Request) {
 		id := armResourceID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), "Microsoft.Network", "networkSecurityGroups", sim.PathParam(r, "nsgName"))
-		if !azureApplyTagsPatch(w, r, func(set map[string]string) bool {
-			return azureNSGs.Update(id, func(n *NetworkSecurityGroup) { n.Tags = set })
-		}) {
-			return
-		}
-		nsg, _ := azureNSGs.Get(id)
-		sim.WriteJSON(w, http.StatusOK, nsg)
+		azurePatchTags(w, r, azureNSGs, id, func(n *NetworkSecurityGroup, set map[string]string) { n.Tags = set })
 	})
 
 	srv.HandleFunc("GET "+armBase+"/routeTables", func(w http.ResponseWriter, r *http.Request) {
@@ -364,13 +358,7 @@ func registerNetworkListsAndTags(srv *sim.Server) {
 	})
 	srv.HandleFunc("PATCH "+armBase+"/routeTables/{name}", func(w http.ResponseWriter, r *http.Request) {
 		id := armResourceID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), "Microsoft.Network", "routeTables", sim.PathParam(r, "name"))
-		if !azureApplyTagsPatch(w, r, func(set map[string]string) bool {
-			return azureRouteTables.Update(id, func(rt *RouteTable) { rt.Tags = set })
-		}) {
-			return
-		}
-		rt, _ := azureRouteTables.Get(id)
-		sim.WriteJSON(w, http.StatusOK, rt)
+		azurePatchTags(w, r, azureRouteTables, id, func(rt *RouteTable, set map[string]string) { rt.Tags = set })
 	})
 
 	srv.HandleFunc("GET "+subBase+"/natGateways", func(w http.ResponseWriter, r *http.Request) {
@@ -399,13 +387,7 @@ func registerNetworkListsAndTags(srv *sim.Server) {
 	})
 	srv.HandleFunc("PATCH "+armBase+"/loadBalancers/{loadBalancerName}", func(w http.ResponseWriter, r *http.Request) {
 		id := azureLoadBalancerID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "loadBalancerName"))
-		if !azureApplyTagsPatch(w, r, func(set map[string]string) bool {
-			return azureLBs.Update(id, func(lb *LoadBalancer) { lb.Tags = set })
-		}) {
-			return
-		}
-		lb, _ := azureLBs.Get(id)
-		sim.WriteJSON(w, http.StatusOK, lb)
+		azurePatchTags(w, r, azureLBs, id, func(lb *LoadBalancer, set map[string]string) { lb.Tags = set })
 	})
 
 	srv.HandleFunc("GET "+subBase+"/networkInterfaces", func(w http.ResponseWriter, r *http.Request) {
@@ -414,13 +396,7 @@ func registerNetworkListsAndTags(srv *sim.Server) {
 	})
 	srv.HandleFunc("PATCH "+armBase+"/networkInterfaces/{networkInterfaceName}", func(w http.ResponseWriter, r *http.Request) {
 		id := armResourceID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), "Microsoft.Network", "networkInterfaces", sim.PathParam(r, "networkInterfaceName"))
-		if !azureApplyTagsPatch(w, r, func(set map[string]string) bool {
-			return azureNICs.Update(id, func(n *NetworkInterface) { n.Tags = set })
-		}) {
-			return
-		}
-		nic, _ := azureNICs.Get(id)
-		sim.WriteJSON(w, http.StatusOK, nic)
+		azurePatchTags(w, r, azureNICs, id, func(n *NetworkInterface, set map[string]string) { n.Tags = set })
 	})
 
 	srv.HandleFunc("GET "+subBase+"/publicIPAddresses", func(w http.ResponseWriter, r *http.Request) {
@@ -429,13 +405,7 @@ func registerNetworkListsAndTags(srv *sim.Server) {
 	})
 	srv.HandleFunc("PATCH "+armBase+"/publicIPAddresses/{publicIPName}", func(w http.ResponseWriter, r *http.Request) {
 		id := armResourceID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), "Microsoft.Network", "publicIPAddresses", sim.PathParam(r, "publicIPName"))
-		if !azureApplyTagsPatch(w, r, func(set map[string]string) bool {
-			return azurePublicIPs.Update(id, func(p *PublicIPAddress) { p.Tags = set })
-		}) {
-			return
-		}
-		pip, _ := azurePublicIPs.Get(id)
-		sim.WriteJSON(w, http.StatusOK, pip)
+		azurePatchTags(w, r, azurePublicIPs, id, func(p *PublicIPAddress, set map[string]string) { p.Tags = set })
 	})
 
 	srv.HandleFunc("GET "+subBase+"/publicIPPrefixes", func(w http.ResponseWriter, r *http.Request) {
@@ -444,14 +414,32 @@ func registerNetworkListsAndTags(srv *sim.Server) {
 	})
 	srv.HandleFunc("PATCH "+armBase+"/publicIPPrefixes/{publicIPPrefixName}", func(w http.ResponseWriter, r *http.Request) {
 		id := azurePublicIPPrefixID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "publicIPPrefixName"))
-		if !azureApplyTagsPatch(w, r, func(set map[string]string) bool {
-			return azurePublicIPPrefixes.Update(id, func(p *PublicIPPrefix) { p.Tags = set })
-		}) {
+		azurePatchTags(w, r, azurePublicIPPrefixes, id, func(p *PublicIPPrefix, set map[string]string) { p.Tags = set })
+	})
+}
+
+// azureWriteEmbedded answers the child its parent embeds under the name the
+// request's param carries, which ARM matches case-insensitively.
+func azureWriteEmbedded[C any](w http.ResponseWriter, r *http.Request, children []C, name func(C) string, kind, param string) {
+	want := sim.PathParam(r, param)
+	for _, child := range children {
+		if strings.EqualFold(name(child), want) {
+			sim.WriteJSON(w, http.StatusOK, child)
 			return
 		}
-		prefix, _ := azurePublicIPPrefixes.Get(id)
-		sim.WriteJSON(w, http.StatusOK, prefix)
-	})
+	}
+	AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "%s %q not found.", kind, want)
+}
+
+// azurePatchTags answers an UpdateTags PATCH with the resource it retagged.
+func azurePatchTags[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], id string, setTags func(*T, map[string]string)) {
+	if !azureApplyTagsPatch(w, r, func(set map[string]string) bool {
+		return store.Update(id, func(item *T) { setTags(item, set) })
+	}) {
+		return
+	}
+	item, _ := store.Get(id)
+	sim.WriteJSON(w, http.StatusOK, item)
 }
 
 // It writes the error and returns false for a malformed body or an absent
@@ -520,9 +508,8 @@ func registerVirtualNetworkSubResources(srv *sim.Server) {
 		sim.WriteJSON(w, http.StatusOK, peering)
 	})
 	srv.HandleFunc("GET "+armBase+"/virtualNetworks/{vnetName}/virtualNetworkPeerings/{peeringName}", func(w http.ResponseWriter, r *http.Request) {
-		peering, ok := azureVNetPeerings.Get(peeringID(r))
+		peering, ok := azureGetNamed(w, r, azureVNetPeerings, peeringID(r), "Virtual network peering", "peeringName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Virtual network peering %q not found.", sim.PathParam(r, "peeringName"))
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, peering)
@@ -588,22 +575,17 @@ func registerNSGDefaultRules(srv *sim.Server) {
 	armBase := azureNetworkArmBase()
 	srv.HandleFunc("GET "+armBase+"/networkSecurityGroups/{nsgName}/defaultSecurityRules", func(w http.ResponseWriter, r *http.Request) {
 		nsgID := armResourceID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), "Microsoft.Network", "networkSecurityGroups", sim.PathParam(r, "nsgName"))
-		if _, ok := azureNSGs.Get(nsgID); !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "NSG %q not found.", sim.PathParam(r, "nsgName"))
+		if _, ok := azureGetNamed(w, r, azureNSGs, nsgID, "NSG", "nsgName"); !ok {
 			return
 		}
 		azureWriteList(w, azureDefaultSecurityRules(nsgID))
 	})
 	srv.HandleFunc("GET "+armBase+"/networkSecurityGroups/{nsgName}/defaultSecurityRules/{defaultSecurityRuleName}", func(w http.ResponseWriter, r *http.Request) {
 		nsgID := armResourceID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), "Microsoft.Network", "networkSecurityGroups", sim.PathParam(r, "nsgName"))
-		want := sim.PathParam(r, "defaultSecurityRuleName")
-		for _, rule := range azureDefaultSecurityRules(nsgID) {
-			if strings.EqualFold(rule.Name, want) {
-				sim.WriteJSON(w, http.StatusOK, rule)
-				return
-			}
+		if _, ok := azureGetNamed(w, r, azureNSGs, nsgID, "NSG", "nsgName"); !ok {
+			return
 		}
-		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Default security rule %q not found.", want)
+		azureWriteEmbedded(w, r, azureDefaultSecurityRules(nsgID), func(c SecurityRule) string { return c.Name }, "Default security rule", "defaultSecurityRuleName")
 	})
 }
 
@@ -651,9 +633,8 @@ func registerLoadBalancerSubResources(srv *sim.Server) {
 	}
 	childList := func(collection string, pick func(LoadBalancer) []LoadBalancerChild) {
 		srv.HandleFunc("GET "+armBase+"/loadBalancers/{loadBalancerName}/"+collection, func(w http.ResponseWriter, r *http.Request) {
-			lb, ok := azureLBs.Get(lbID(r))
+			lb, ok := azureGetNamed(w, r, azureLBs, lbID(r), "Load balancer", "loadBalancerName")
 			if !ok {
-				AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Load balancer %q not found.", sim.PathParam(r, "loadBalancerName"))
 				return
 			}
 			azureWriteList(w, pick(lb))
@@ -665,27 +646,18 @@ func registerLoadBalancerSubResources(srv *sim.Server) {
 	childList("probes", func(lb LoadBalancer) []LoadBalancerChild { return lb.Properties.Probes })
 
 	srv.HandleFunc("GET "+armBase+"/loadBalancers/{loadBalancerName}/frontendIPConfigurations/{frontendIPConfigurationName}", func(w http.ResponseWriter, r *http.Request) {
-		lb, ok := azureLBs.Get(lbID(r))
+		lb, ok := azureGetNamed(w, r, azureLBs, lbID(r), "Load balancer", "loadBalancerName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Load balancer %q not found.", sim.PathParam(r, "loadBalancerName"))
 			return
 		}
-		want := sim.PathParam(r, "frontendIPConfigurationName")
-		for _, child := range lb.Properties.FrontendIPConfigurations {
-			if strings.EqualFold(child.Name, want) {
-				sim.WriteJSON(w, http.StatusOK, child)
-				return
-			}
-		}
-		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Frontend IP configuration %q not found.", want)
+		azureWriteEmbedded(w, r, lb.Properties.FrontendIPConfigurations, func(c LoadBalancerChild) string { return c.Name }, "Frontend IP configuration", "frontendIPConfigurationName")
 	})
 
 	inboundID := func(r *http.Request) string {
 		return lbID(r) + "/inboundNatRules/" + sim.PathParam(r, "inboundNatRuleName")
 	}
 	srv.HandleFunc("PUT "+armBase+"/loadBalancers/{loadBalancerName}/inboundNatRules/{inboundNatRuleName}", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := azureLBs.Get(lbID(r)); !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Load balancer %q not found.", sim.PathParam(r, "loadBalancerName"))
+		if _, ok := azureGetNamed(w, r, azureLBs, lbID(r), "Load balancer", "loadBalancerName"); !ok {
 			return
 		}
 		var req LoadBalancerChild
@@ -700,9 +672,8 @@ func registerLoadBalancerSubResources(srv *sim.Server) {
 		sim.WriteJSON(w, http.StatusOK, rule)
 	})
 	srv.HandleFunc("GET "+armBase+"/loadBalancers/{loadBalancerName}/inboundNatRules/{inboundNatRuleName}", func(w http.ResponseWriter, r *http.Request) {
-		rule, ok := azureLBInboundNatRules.Get(inboundID(r))
+		rule, ok := azureGetNamed(w, r, azureLBInboundNatRules, inboundID(r), "Inbound NAT rule", "inboundNatRuleName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Inbound NAT rule %q not found.", sim.PathParam(r, "inboundNatRuleName"))
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, rule)
@@ -726,35 +697,25 @@ func registerNetworkInterfaceSubResources(srv *sim.Server) {
 	}
 
 	srv.HandleFunc("GET "+armBase+"/networkInterfaces/{networkInterfaceName}/ipConfigurations", func(w http.ResponseWriter, r *http.Request) {
-		nic, ok := azureNICs.Get(nicID(r))
+		nic, ok := azureGetNamed(w, r, azureNICs, nicID(r), "Network interface", "networkInterfaceName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Network interface %q not found.", sim.PathParam(r, "networkInterfaceName"))
 			return
 		}
 		azureWriteList(w, nic.Properties.IPConfigurations)
 	})
 	srv.HandleFunc("GET "+armBase+"/networkInterfaces/{networkInterfaceName}/ipConfigurations/{ipConfigurationName}", func(w http.ResponseWriter, r *http.Request) {
-		nic, ok := azureNICs.Get(nicID(r))
+		nic, ok := azureGetNamed(w, r, azureNICs, nicID(r), "Network interface", "networkInterfaceName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Network interface %q not found.", sim.PathParam(r, "networkInterfaceName"))
 			return
 		}
-		want := sim.PathParam(r, "ipConfigurationName")
-		for _, cfg := range nic.Properties.IPConfigurations {
-			if strings.EqualFold(cfg.Name, want) {
-				sim.WriteJSON(w, http.StatusOK, cfg)
-				return
-			}
-		}
-		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "IP configuration %q not found.", want)
+		azureWriteEmbedded(w, r, nic.Properties.IPConfigurations, func(c NetworkInterfaceIPConfiguration) string { return c.Name }, "IP configuration", "ipConfigurationName")
 	})
 
 	tapID := func(r *http.Request) string {
 		return nicID(r) + "/tapConfigurations/" + sim.PathParam(r, "tapConfigurationName")
 	}
 	srv.HandleFunc("PUT "+armBase+"/networkInterfaces/{networkInterfaceName}/tapConfigurations/{tapConfigurationName}", func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := azureNICs.Get(nicID(r)); !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Network interface %q not found.", sim.PathParam(r, "networkInterfaceName"))
+		if _, ok := azureGetNamed(w, r, azureNICs, nicID(r), "Network interface", "networkInterfaceName"); !ok {
 			return
 		}
 		var req InterfaceTapConfiguration
@@ -777,9 +738,8 @@ func registerNetworkInterfaceSubResources(srv *sim.Server) {
 		sim.WriteJSON(w, http.StatusOK, cfg)
 	})
 	srv.HandleFunc("GET "+armBase+"/networkInterfaces/{networkInterfaceName}/tapConfigurations/{tapConfigurationName}", func(w http.ResponseWriter, r *http.Request) {
-		cfg, ok := azureNICTapConfigs.Get(tapID(r))
+		cfg, ok := azureGetNamed(w, r, azureNICTapConfigs, tapID(r), "Tap configuration", "tapConfigurationName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Tap configuration %q not found.", sim.PathParam(r, "tapConfigurationName"))
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, cfg)
@@ -794,9 +754,8 @@ func registerNetworkInterfaceSubResources(srv *sim.Server) {
 	})
 
 	srv.HandleFunc("POST "+armBase+"/networkInterfaces/{networkInterfaceName}/effectiveRouteTable", func(w http.ResponseWriter, r *http.Request) {
-		nic, ok := azureNICs.Get(nicID(r))
+		nic, ok := azureGetNamed(w, r, azureNICs, nicID(r), "Network interface", "networkInterfaceName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Network interface %q not found.", sim.PathParam(r, "networkInterfaceName"))
 			return
 		}
 		disableBGP := false
@@ -812,9 +771,8 @@ func registerNetworkInterfaceSubResources(srv *sim.Server) {
 		azureWriteList(w, routes)
 	})
 	srv.HandleFunc("POST "+armBase+"/networkInterfaces/{networkInterfaceName}/effectiveNetworkSecurityGroups", func(w http.ResponseWriter, r *http.Request) {
-		nic, ok := azureNICs.Get(nicID(r))
+		nic, ok := azureGetNamed(w, r, azureNICs, nicID(r), "Network interface", "networkInterfaceName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Network interface %q not found.", sim.PathParam(r, "networkInterfaceName"))
 			return
 		}
 		azureWriteList(w, azureEffectiveSecurityGroupsForNIC(nic))
@@ -856,19 +814,11 @@ func registerRouteTableRoutes(srv *sim.Server) {
 		sim.WriteJSON(w, http.StatusOK, route)
 	})
 	srv.HandleFunc("GET "+armBase+"/routeTables/{routeTableName}/routes/{routeName}", func(w http.ResponseWriter, r *http.Request) {
-		rt, ok := azureRouteTables.Get(tableID(r))
+		rt, ok := azureGetNamed(w, r, azureRouteTables, tableID(r), "Route table", "routeTableName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Route table %q not found.", sim.PathParam(r, "routeTableName"))
 			return
 		}
-		want := sim.PathParam(r, "routeName")
-		for _, route := range rt.Properties.Routes {
-			if strings.EqualFold(route.Name, want) {
-				sim.WriteJSON(w, http.StatusOK, route)
-				return
-			}
-		}
-		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Route %q not found.", want)
+		azureWriteEmbedded(w, r, rt.Properties.Routes, func(c RouteEntry) string { return c.Name }, "Route", "routeName")
 	})
 	srv.HandleFunc("DELETE "+armBase+"/routeTables/{routeTableName}/routes/{routeName}", func(w http.ResponseWriter, r *http.Request) {
 		routeName := sim.PathParam(r, "routeName")
@@ -884,9 +834,8 @@ func registerRouteTableRoutes(srv *sim.Server) {
 		w.WriteHeader(http.StatusOK)
 	})
 	srv.HandleFunc("GET "+armBase+"/routeTables/{routeTableName}/routes", func(w http.ResponseWriter, r *http.Request) {
-		rt, ok := azureRouteTables.Get(tableID(r))
+		rt, ok := azureGetNamed(w, r, azureRouteTables, tableID(r), "Route table", "routeTableName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Route table %q not found.", sim.PathParam(r, "routeTableName"))
 			return
 		}
 		azureWriteList(w, rt.Properties.Routes)

@@ -984,16 +984,22 @@ func handleOrgUpdateOU(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidInputException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	ou, ok := orgOUs.Get(req.OrganizationalUnitId)
+	orgRename(w, orgOUs, req.OrganizationalUnitId, req.Name, "OrganizationalUnitNotFoundException",
+		"We can't find an OU with the OrganizationalUnitId that you specified.", func(ou *OrgOU) *string { return &ou.Name }, "OrganizationalUnit", orgOUToMap)
+}
+
+// orgRename renames the resource id names when the request gives a name, and answers it under field.
+func orgRename[T any](w http.ResponseWriter, store sim.Store[T], id, name, missingCode, missingMsg string, nameOf func(*T) *string, field string, toMap func(T) map[string]any) {
+	it, ok := store.Get(id)
 	if !ok {
-		AWSError(w, "OrganizationalUnitNotFoundException", "We can't find an OU with the OrganizationalUnitId that you specified.", http.StatusBadRequest)
+		AWSError(w, missingCode, missingMsg, http.StatusBadRequest)
 		return
 	}
-	if req.Name != "" {
-		ou.Name = req.Name
+	if name != "" {
+		*nameOf(&it) = name
 	}
-	orgOUs.Put(ou.Id, ou)
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"OrganizationalUnit": orgOUToMap(ou)})
+	store.Put(id, it)
+	sim.WriteJSON(w, http.StatusOK, map[string]any{field: toMap(it)})
 }
 
 func handleOrgListOUsForParent(w http.ResponseWriter, r *http.Request) {

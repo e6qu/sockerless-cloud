@@ -884,19 +884,7 @@ func handleCBBatchGetBuildBatches(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	found := []CBBuildBatch{}
-	notFound := []string{}
-	for _, id := range req.IDs {
-		if b, ok := cbResolveBuildBatch(id); ok {
-			found = append(found, b)
-		} else {
-			notFound = append(notFound, id)
-		}
-	}
-	cbWriteJSON(w, http.StatusOK, map[string]any{
-		"buildBatches":         found,
-		"buildBatchesNotFound": notFound,
-	})
+	cbWriteBatchGet(w, req.IDs, func(id string) (CBBuildBatch, bool) { return cbResolveBuildBatch(id) }, "buildBatches", "buildBatchesNotFound")
 }
 
 func handleCBListBuildBatches(w http.ResponseWriter, r *http.Request) {

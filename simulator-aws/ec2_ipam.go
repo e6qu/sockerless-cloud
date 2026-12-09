@@ -316,51 +316,17 @@ func ipamBodyXML(ipam EC2Ipam) string {
 }
 
 func ipamMatchesFilters(ipam EC2Ipam, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "ipam-id":
-			if !ec2StrInValues(ipam.IpamId, vals) {
-				return false
-			}
-		case "ipam-region":
-			if !ec2StrInValues(ipam.IpamRegion, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(ipam.State, vals) {
-				return false
-			}
-		case "tier":
-			if !ec2StrInValues(ipam.Tier, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, ipam.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"ipam-id":     ipam.IpamId,
+		"ipam-region": ipam.IpamRegion,
+		"state":       ipam.State,
+		"tier":        ipam.Tier,
+	}, ipam.Tags)
 }
 
 func handleDescribeIpams(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, ipam := range ec2Ipams.List() {
-		if len(ids) > 0 && !ec2StrInValues(ipam.IpamId, ids) {
-			continue
-		}
-		if !ipamMatchesFilters(ipam, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamBodyXML(ipam) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamsResponse %s>
-  <requestId>%s</requestId>
-  <ipamSet>%s</ipamSet>
-</DescribeIpamsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2Ipams.List(), []ec2ParamKey[EC2Ipam]{{"IpamId", func(it EC2Ipam) string { return it.IpamId }}},
+		ipamMatchesFilters, func(it EC2Ipam) string { return "<item>" + ipamBodyXML(it) + "</item>" }, "DescribeIpams", "ipamSet")
 }
 
 func handleModifyIpam(w http.ResponseWriter, r *http.Request) {
@@ -515,23 +481,8 @@ func ipamScopeMatchesFilters(s EC2IpamScope, filters map[string][]string) bool {
 }
 
 func handleDescribeIpamScopes(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamScopeId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, s := range ec2IpamScopes.List() {
-		if len(ids) > 0 && !ec2StrInValues(s.IpamScopeId, ids) {
-			continue
-		}
-		if !ipamScopeMatchesFilters(s, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamScopeBodyXML(s) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamScopesResponse %s>
-  <requestId>%s</requestId>
-  <ipamScopeSet>%s</ipamScopeSet>
-</DescribeIpamScopesResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2IpamScopes.List(), []ec2ParamKey[EC2IpamScope]{{"IpamScopeId", func(it EC2IpamScope) string { return it.IpamScopeId }}},
+		ipamScopeMatchesFilters, func(it EC2IpamScope) string { return "<item>" + ipamScopeBodyXML(it) + "</item>" }, "DescribeIpamScopes", "ipamScopeSet")
 }
 
 func handleModifyIpamScope(w http.ResponseWriter, r *http.Request) {
@@ -707,55 +658,18 @@ func ipamPoolBodyXML(p EC2IpamPool) string {
 }
 
 func ipamPoolMatchesFilters(p EC2IpamPool, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "ipam-pool-id":
-			if !ec2StrInValues(p.IpamPoolId, vals) {
-				return false
-			}
-		case "ipam-scope-id":
-			if !ec2StrInValues(p.IpamScopeId, vals) {
-				return false
-			}
-		case "ipam-scope-type":
-			if !ec2StrInValues(p.IpamScopeType, vals) {
-				return false
-			}
-		case "address-family":
-			if !ec2StrInValues(p.AddressFamily, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(p.State, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, p.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"ipam-pool-id":    p.IpamPoolId,
+		"ipam-scope-id":   p.IpamScopeId,
+		"ipam-scope-type": p.IpamScopeType,
+		"address-family":  p.AddressFamily,
+		"state":           p.State,
+	}, p.Tags)
 }
 
 func handleDescribeIpamPools(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamPoolId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, p := range ec2IpamPools.List() {
-		if len(ids) > 0 && !ec2StrInValues(p.IpamPoolId, ids) {
-			continue
-		}
-		if !ipamPoolMatchesFilters(p, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamPoolBodyXML(p) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamPoolsResponse %s>
-  <requestId>%s</requestId>
-  <ipamPoolSet>%s</ipamPoolSet>
-</DescribeIpamPoolsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2IpamPools.List(), []ec2ParamKey[EC2IpamPool]{{"IpamPoolId", func(it EC2IpamPool) string { return it.IpamPoolId }}},
+		ipamPoolMatchesFilters, func(it EC2IpamPool) string { return "<item>" + ipamPoolBodyXML(it) + "</item>" }, "DescribeIpamPools", "ipamPoolSet")
 }
 
 func handleModifyIpamPool(w http.ResponseWriter, r *http.Request) {
@@ -1258,23 +1172,10 @@ func ipamResourceDiscoveryMatchesFilters(rd EC2IpamResourceDiscovery, filters ma
 }
 
 func handleDescribeIpamResourceDiscoveries(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamResourceDiscoveryId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, rd := range ec2IpamResourceDiscos.List() {
-		if len(ids) > 0 && !ec2StrInValues(rd.IpamResourceDiscoveryId, ids) {
-			continue
-		}
-		if !ipamResourceDiscoveryMatchesFilters(rd, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamResourceDiscoveryBodyXML(rd) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamResourceDiscoveriesResponse %s>
-  <requestId>%s</requestId>
-  <ipamResourceDiscoverySet>%s</ipamResourceDiscoverySet>
-</DescribeIpamResourceDiscoveriesResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2IpamResourceDiscos.List(), []ec2ParamKey[EC2IpamResourceDiscovery]{{"IpamResourceDiscoveryId", func(it EC2IpamResourceDiscovery) string { return it.IpamResourceDiscoveryId }}},
+		ipamResourceDiscoveryMatchesFilters, func(it EC2IpamResourceDiscovery) string {
+			return "<item>" + ipamResourceDiscoveryBodyXML(it) + "</item>"
+		}, "DescribeIpamResourceDiscoveries", "ipamResourceDiscoverySet")
 }
 
 func handleModifyIpamResourceDiscovery(w http.ResponseWriter, r *http.Request) {
@@ -1407,23 +1308,10 @@ func handleDisassociateIpamResourceDiscovery(w http.ResponseWriter, r *http.Requ
 }
 
 func handleDescribeIpamResourceDiscoveryAssociations(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamResourceDiscoveryAssociationId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, a := range ec2IpamResourceDiscoAsns.List() {
-		if len(ids) > 0 && !ec2StrInValues(a.IpamResourceDiscoveryAssociationId, ids) {
-			continue
-		}
-		if !ipamResourceDiscoveryAssociationMatchesFilters(a, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamResourceDiscoveryAssociationBodyXML(a) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamResourceDiscoveryAssociationsResponse %s>
-  <requestId>%s</requestId>
-  <ipamResourceDiscoveryAssociationSet>%s</ipamResourceDiscoveryAssociationSet>
-</DescribeIpamResourceDiscoveryAssociationsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2IpamResourceDiscoAsns.List(), []ec2ParamKey[EC2IpamResourceDiscoveryAssociation]{{"IpamResourceDiscoveryAssociationId", func(it EC2IpamResourceDiscoveryAssociation) string { return it.IpamResourceDiscoveryAssociationId }}},
+		ipamResourceDiscoveryAssociationMatchesFilters, func(it EC2IpamResourceDiscoveryAssociation) string {
+			return "<item>" + ipamResourceDiscoveryAssociationBodyXML(it) + "</item>"
+		}, "DescribeIpamResourceDiscoveryAssociations", "ipamResourceDiscoveryAssociationSet")
 }
 
 func ipamResourceDiscoveryAssociationMatchesFilters(a EC2IpamResourceDiscoveryAssociation, filters map[string][]string) bool {

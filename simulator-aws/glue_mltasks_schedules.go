@@ -1089,15 +1089,7 @@ func handleGlueDeleteConnectionType(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueConnectionTypes.Get(req.ConnectionType); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Connection type not found: "+req.ConnectionType)
-		return
-	}
-	glueConnectionTypes.Delete(req.ConnectionType)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueConnectionTypes, req.ConnectionType, "Connection type", "")
 }
 
 func handleGlueTestConnection(w http.ResponseWriter, r *http.Request) {

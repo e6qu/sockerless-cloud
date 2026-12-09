@@ -26,15 +26,7 @@ func registerGCSFolders(srv *sim.Server, buckets sim.Store[Bucket], bucketExists
 	}
 
 	srv.HandleFunc("GET /storage/v1/b/{bucket}/folders", func(w http.ResponseWriter, r *http.Request) {
-		bucket := sim.PathParam(r, "bucket")
-		if !bucketExists(w, bucket) {
-			return
-		}
-		prefix := r.URL.Query().Get("prefix")
-		items := gcsFolders.Filter(func(f GCSFolder) bool {
-			return f.Bucket == bucket && (prefix == "" || strings.HasPrefix(f.Name, prefix))
-		})
-		gcsWriteMapList(w, r, items, "storage#folders", func(v GCSFolder) string { return v.Name })
+		gcsListFolders(w, r, gcsFolders, bucketExists, "storage#folders", func(f GCSFolder) (string, string) { return f.Bucket, f.Name })
 	})
 
 	srv.HandleFunc("GET /storage/v1/b/{bucket}/folders/{folder}", func(w http.ResponseWriter, r *http.Request) {
@@ -112,15 +104,7 @@ func registerGCSManagedFolders(srv *sim.Server, buckets sim.Store[Bucket], bucke
 	}
 
 	srv.HandleFunc("GET /storage/v1/b/{bucket}/managedFolders", func(w http.ResponseWriter, r *http.Request) {
-		bucket := sim.PathParam(r, "bucket")
-		if !bucketExists(w, bucket) {
-			return
-		}
-		prefix := r.URL.Query().Get("prefix")
-		items := gcsManagedFolders.Filter(func(f GCSManagedFolder) bool {
-			return f.Bucket == bucket && (prefix == "" || strings.HasPrefix(f.Name, prefix))
-		})
-		gcsWriteMapList(w, r, items, "storage#managedFolders", func(v GCSManagedFolder) string { return v.Name })
+		gcsListFolders(w, r, gcsManagedFolders, bucketExists, "storage#managedFolders", func(f GCSManagedFolder) (string, string) { return f.Bucket, f.Name })
 	})
 
 	srv.HandleFunc("GET /storage/v1/b/{bucket}/managedFolders/{managedFolder}", func(w http.ResponseWriter, r *http.Request) {
@@ -251,6 +235,26 @@ func registerGCSManagedFolders(srv *sim.Server, buckets sim.Store[Bucket], bucke
 
 // gcsCreateFolder answers the insert of a folder or managed folder of store
 // in the bucket the path names, built by build and kept under key.
+// gcsListFolders answers a page of a bucket's folders of one kind, those whose
+// names start with the prefix the request names; coords reads a folder's
+// bucket and name.
+func gcsListFolders[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], bucketExists func(http.ResponseWriter, string) bool,
+	kind string, coords func(T) (bucket, name string)) {
+	bucket := sim.PathParam(r, "bucket")
+	if !bucketExists(w, bucket) {
+		return
+	}
+	prefix := r.URL.Query().Get("prefix")
+	items := store.Filter(func(f T) bool {
+		b, name := coords(f)
+		return b == bucket && strings.HasPrefix(name, prefix)
+	})
+	gcsWriteMapList(w, r, items, kind, func(f T) string {
+		_, name := coords(f)
+		return name
+	})
+}
+
 func gcsCreateFolder[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], bucketExists func(http.ResponseWriter, string) bool,
 	noun string, name func(*T) string, key func(bucket, name string) string, build func(r *http.Request, bucket, name string) T) {
 	bucket := sim.PathParam(r, "bucket")

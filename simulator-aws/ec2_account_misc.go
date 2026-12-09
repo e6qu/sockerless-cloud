@@ -179,6 +179,10 @@ func handleDescribeIdFormat(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleModifyIdFormat(w http.ResponseWriter, r *http.Request) {
+	ec2SetIdFormat(w, r, "ModifyIdFormat")
+}
+
+func ec2SetIdFormat(w http.ResponseWriter, r *http.Request, action string) {
 	resource := r.FormValue("Resource")
 	useLong := r.FormValue("UseLongIds") == "true"
 	if resource == "" {
@@ -192,9 +196,7 @@ func handleModifyIdFormat(w http.ResponseWriter, r *http.Request) {
 	} else {
 		ec2IdFormatSettings.Put(resource, EC2IdFormatSetting{Resource: resource, UseLongIds: useLong})
 	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyIdFormatResponse %s><requestId>%s</requestId><return>true</return></ModifyIdFormatResponse>`,
-		ec2Xmlns(), sim.NewUUID())
+	ec2WriteReturnTrue(w, action)
 }
 
 func handleDescribeIdentityIdFormat(w http.ResponseWriter, r *http.Request) {
@@ -208,22 +210,7 @@ func handleDescribeIdentityIdFormat(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleModifyIdentityIdFormat(w http.ResponseWriter, r *http.Request) {
-	resource := r.FormValue("Resource")
-	useLong := r.FormValue("UseLongIds") == "true"
-	if resource == "" {
-		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter resource", http.StatusBadRequest)
-		return
-	}
-	if resource == "all-current" {
-		for _, res := range ec2IdFormatResources {
-			ec2IdFormatSettings.Put(res, EC2IdFormatSetting{Resource: res, UseLongIds: useLong})
-		}
-	} else {
-		ec2IdFormatSettings.Put(resource, EC2IdFormatSetting{Resource: resource, UseLongIds: useLong})
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyIdentityIdFormatResponse %s><requestId>%s</requestId><return>true</return></ModifyIdentityIdFormatResponse>`,
-		ec2Xmlns(), sim.NewUUID())
+	ec2SetIdFormat(w, r, "ModifyIdentityIdFormat")
 }
 
 func handleDescribeAggregateIdFormat(w http.ResponseWriter, r *http.Request) {
@@ -694,27 +681,11 @@ func handleDescribeTransitGatewayConnectPeers(w http.ResponseWriter, r *http.Req
 }
 
 func tgwConnectPeerMatchesFilters(p EC2TransitGatewayConnectPeer, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "transit-gateway-attachment-id":
-			if !ec2StrInValues(p.TransitGatewayAttachmentId, vals) {
-				return false
-			}
-		case "transit-gateway-connect-peer-id":
-			if !ec2StrInValues(p.TransitGatewayConnectPeerId, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(p.State, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, p.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"transit-gateway-attachment-id":   p.TransitGatewayAttachmentId,
+		"transit-gateway-connect-peer-id": p.TransitGatewayConnectPeerId,
+		"state":                           p.State,
+	}, p.Tags)
 }
 
 // The simulator has no separate transit gateway Client VPN attachment store;

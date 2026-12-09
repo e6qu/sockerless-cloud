@@ -121,3 +121,13 @@ func protoEnumNameOf(data []byte, names map[int32]string, what, unknown string) 
 	}
 	return name, nil
 }
+
+// protoEnumFieldOf reads a proto3 enum field's JSON value as protoEnumNameOf
+// does, except that the number 0, which proto3 cannot tell from an absent
+// field, is the unset field.
+func protoEnumFieldOf(data []byte, names map[int32]string, what, unknown string) (string, error) {
+	if strings.TrimSpace(string(data)) == "0" {
+		return "", nil
+	}
+	return protoEnumNameOf(data, names, what, unknown)
+}

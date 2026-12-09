@@ -203,21 +203,30 @@ func handleDataflowAggregatedJobs(w http.ResponseWriter, r *http.Request) {
 // findDataflowJob locates a job by id within a project, optionally constrained
 // to a location (regional path forms).
 func findDataflowJob(project, location, id string) (dataflowJob, string, bool) {
+	return dataflowFind(dataflowJobs, dataflowJobKey, project, location, id,
+		func(job dataflowJob) (string, string, string) { return job.ProjectID, job.Location, job.ID })
+}
+
+// dataflowFind locates a record by id within a project. Without a location it
+// searches every location; coords reads a record's project, location and id.
+func dataflowFind[T any](store sim.Store[T], key func(project, location, id string) string, project, location, id string,
+	coords func(T) (project, location, id string)) (T, string, bool) {
 	if location != "" {
-		key := dataflowJobKey(project, location, id)
-		job, ok := dataflowJobs.Get(key)
-		return job, key, ok
+		k := key(project, location, id)
+		v, ok := store.Get(k)
+		return v, k, ok
 	}
-	var found dataflowJob
-	var key string
+	var found T
+	var foundKey string
 	ok := false
-	dataflowJobs.Filter(func(job dataflowJob) bool {
-		if !ok && job.ProjectID == project && job.ID == id {
-			found, key, ok = job, dataflowJobKey(project, job.Location, job.ID), true
+	store.Filter(func(v T) bool {
+		p, l, i := coords(v)
+		if !ok && p == project && i == id {
+			found, foundKey, ok = v, key(project, l, i), true
 		}
 		return false
 	})
-	return found, key, ok
+	return found, foundKey, ok
 }
 
 func handleDataflowGetJob(w http.ResponseWriter, r *http.Request) {
@@ -599,21 +608,8 @@ func handleDataflowListJobSnapshots(w http.ResponseWriter, r *http.Request) {
 }
 
 func findDataflowSnapshot(project, location, id string) (dataflowSnapshot, string, bool) {
-	if location != "" {
-		key := dataflowSnapshotKey(project, location, id)
-		s, ok := dataflowSnapshots.Get(key)
-		return s, key, ok
-	}
-	var found dataflowSnapshot
-	var key string
-	ok := false
-	dataflowSnapshots.Filter(func(s dataflowSnapshot) bool {
-		if !ok && s.ProjectID == project && s.ID == id {
-			found, key, ok = s, dataflowSnapshotKey(project, s.Region, s.ID), true
-		}
-		return false
-	})
-	return found, key, ok
+	return dataflowFind(dataflowSnapshots, dataflowSnapshotKey, project, location, id,
+		func(s dataflowSnapshot) (string, string, string) { return s.ProjectID, s.Region, s.ID })
 }
 
 func handleDataflowGetSnapshot(w http.ResponseWriter, r *http.Request) {

@@ -130,16 +130,8 @@ func ddbImportDescription(im DDBImport) map[string]any {
 }
 
 func handleDDBImportTable(w http.ResponseWriter, r *http.Request) {
-	var req ddbImportRequest
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	token := req.ClientToken
-	request := req
-	request.ClientToken = ""
-	arn, ok := ddbIdempotent(w, ddbImportTokens, token, request, "ImportConflictException",
-		func() (string, error) { return ddbStartImport(w, r, req) })
+	arn, ok := ddbIdempotent(w, r, ddbImportTokens, "ImportConflictException",
+		func(req *ddbImportRequest) *string { return &req.ClientToken }, ddbStartImport)
 	if !ok {
 		return
 	}

@@ -67,7 +67,7 @@ protocols, DescribeAlarmsForMetric and the anomaly detection band all share
 the window, and DescribeAlarms returns `DatapointsToAlarm` when an alarm set
 it. BUG-4101 keeps the evaluation members still dropped.
 
-## The copy-paste gate holds at 120 tokens
+## The copy-paste gate holds at 100 tokens
 
 `scripts/simulators-dupl.sh` passed at 150 tokens while `dupl` found 39 clone
 groups at 120: handlers that differed only in the store they read, the error
@@ -97,6 +97,39 @@ read every ID in their lists instead of the first, and
 ModifyVerifiedAccessGroup and ModifyVerifiedAccessEndpoint refuse an instance
 or group that does not exist, as the creates do. The gaps the reading turned
 up are BUG-4096 to BUG-4101.
+
+At 100 tokens `dupl` found 72 more groups (38 in AWS, 16 in Google Cloud,
+18 in Azure), and each became a helper in the same way: `glueDeleteEntity`
+for twenty AWS Glue deletes, `ec2MatchFieldFilters` over a map of field values
+for eighteen Amazon EC2 filter matchers, `ec2Modify`, `ec2DescribeUnder` and
+`ec2DescribeChildren`, `rdsMoveCluster` and `rdsChangeRole`, `awsFind` for
+JSON-protocol lookups; `computeWriteCatalogList`, `dnsWriteList`,
+`bigtableListResources` with each kind's parent check, and one Cloud Storage
+ACL registrar called with `"acl"` or `"defaultObjectAcl"`; `armWriteFound`,
+`armWriteChildren`, `azurePatchTags` and `armParseResourceID`. The generated
+Elastic Load Balancing hosted zone table moved to `elbv2_hosted_zones_gen.go`,
+the suffix the gate leaves out, and the gate runs at 100 tokens.
+
+The copies again disagreed. RemoveRoleFromDBCluster and the DB instance role
+calls now require `RoleArn` and `FeatureName` as the model marks them; API
+Gateway method and integration responses answer `NotFoundException` and
+`BadRequestException` instead of a bare message, and refuse a missing method
+or integration; Compute Engine network profiles and region disk types list as
+`compute#networkProfileList` and `compute#regionDiskTypeList`, every published
+catalogue carries `id` and `selfLink` and keeps an entry's `id` across reads,
+and a get of a name the catalogue lacks answers 404 instead of inventing the
+entry; Cloud DNS lists set `kind` only where the Discovery schema has one;
+Cloud Storage ACL get and delete on a missing bucket answer bucket-not-found
+as the other verbs do; a default security rule get checks its network
+security group; Azure Private DNS lists sort by ID; and Service Bus
+disaster-recovery role changes update the alias atomically.
+
+`scripts/classify-sim-handlers.go` now reads a registration loop over a map
+literal of literal operation names, `for op, h := range
+map[string]http.HandlerFunc{…} { r.Register(op, h) }`, one row per entry,
+and the seeder no longer skips a file whose only registrations sit in such a
+loop: about twenty AWS files, 440 operations, had been missing from the
+surface tables. The gaps this reading turned up are BUG-4105 to BUG-4108.
 
 ## Amazon EC2 tags reach every resource that carries them
 

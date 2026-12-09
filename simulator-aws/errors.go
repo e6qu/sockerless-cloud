@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+
+	"github.com/e6qu/sockerless-cloud/sim"
 )
 
 // AWSError writes {"__type": "SomeException", "message": "details"}, with the
@@ -124,6 +126,16 @@ func awsModelForSigningName(signingName, path string) string {
 
 func AWSErrorf(w http.ResponseWriter, code string, statusCode int, format string, args ...any) {
 	AWSError(w, code, fmt.Sprintf(format, args...), statusCode)
+}
+
+// awsFind reads one resource of a JSON-protocol service, refusing an ID no resource has with a 400 carrying
+// notFoundCode and the formatted message.
+func awsFind[T any](w http.ResponseWriter, store sim.Store[T], id, notFoundCode, notFoundFormat string) (T, bool) {
+	item, ok := store.Get(id)
+	if !ok {
+		AWSErrorf(w, notFoundCode, http.StatusBadRequest, notFoundFormat, id)
+	}
+	return item, ok
 }
 
 // Amazon S3 errors are XML.

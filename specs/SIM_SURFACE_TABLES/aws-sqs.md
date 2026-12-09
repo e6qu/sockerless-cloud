@@ -36,6 +36,10 @@ The extractor reads the route out of a single string literal, so a registration 
 | `Action AmazonSQS.UntagQueue` | ✓ `simulator-aws/sqs.go:325::handleSQSUntagQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action AmazonSQS.ListQueueTags` | ✓ `simulator-aws/sqs.go:326::handleSQSListQueueTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action AmazonSQS.PurgeQueue` | ✓ `simulator-aws/sqs.go:327::handleSQSPurgeQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.ListDeadLetterSourceQueues` | ✓ `simulator-aws/sqs_message_move.go:42::handleSQSListDeadLetterSourceQueues` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.StartMessageMoveTask` | ✓ `simulator-aws/sqs_message_move.go:43::handleSQSStartMessageMoveTask` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.ListMessageMoveTasks` | ✓ `simulator-aws/sqs_message_move.go:44::handleSQSListMessageMoveTasks` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.CancelMessageMoveTask` | ✓ `simulator-aws/sqs_message_move.go:45::handleSQSCancelMessageMoveTask` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

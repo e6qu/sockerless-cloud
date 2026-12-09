@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -166,7 +167,9 @@ func TestRDSCLI_PerformanceInsights(t *testing.T) {
 		"--output", "json")), &math)
 	require.Len(t, math.MetricDataResults, 1)
 	require.NotEmpty(t, math.MetricDataResults[0].Values)
-	assert.GreaterOrEqual(t, math.MetricDataResults[0].Values[0], 1.0)
+	// Minute buckets align to the clock, so the window can straddle two and
+	// one hold only the idle second before the statement began.
+	assert.GreaterOrEqual(t, slices.Max(math.MetricDataResults[0].Values), 1.0)
 
 	var modified struct {
 		DBInstance struct{ PerformanceInsightsEnabled bool }

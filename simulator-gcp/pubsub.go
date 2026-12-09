@@ -383,23 +383,28 @@ func handlePSCreateTopic(w http.ResponseWriter, r *http.Request) {
 }
 
 func handlePSGetTopic(w http.ResponseWriter, r *http.Request) {
-	// getIamPolicy is a GET colon-verb on the `{topic}` segment.
-	if id, verb, ok := strings.Cut(sim.PathParam(r, "topic"), ":"); ok {
+	psGetResource(w, r, "topic", psTopics, psTopicName, "Topic")
+}
+
+// psGetResource answers a GET on the path segment param, which names a
+// resource or, with the getIamPolicy colon-verb, the resource's policy.
+func psGetResource[T any](w http.ResponseWriter, r *http.Request, param string, store sim.Store[T], fullName func(project, id string) string, noun string) {
+	project := sim.PathParam(r, "project")
+	if id, verb, ok := strings.Cut(sim.PathParam(r, param), ":"); ok {
 		if verb == "getIamPolicy" {
-			handleResourceIAM(w, r, gcpResourceIAMStore(),
-				psTopicName(sim.PathParam(r, "project"), id), verb)
+			handleResourceIAM(w, r, gcpResourceIAMStore(), fullName(project, id), verb)
 			return
 		}
 		gcpError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Unknown verb: "+verb)
 		return
 	}
-	name := psTopicName(sim.PathParam(r, "project"), sim.PathParam(r, "topic"))
-	t, ok := psTopics.Get(name)
+	name := fullName(project, sim.PathParam(r, param))
+	v, ok := store.Get(name)
 	if !ok {
-		gcpError(w, http.StatusNotFound, "NOT_FOUND", "Topic not found: "+name)
+		gcpError(w, http.StatusNotFound, "NOT_FOUND", noun+" not found: "+name)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, t)
+	sim.WriteJSON(w, http.StatusOK, v)
 }
 
 func handlePSListTopics(w http.ResponseWriter, r *http.Request) {
@@ -517,22 +522,7 @@ func handlePSCreateSubscription(w http.ResponseWriter, r *http.Request) {
 }
 
 func handlePSGetSubscription(w http.ResponseWriter, r *http.Request) {
-	if id, verb, ok := strings.Cut(sim.PathParam(r, "sub"), ":"); ok {
-		if verb == "getIamPolicy" {
-			handleResourceIAM(w, r, gcpResourceIAMStore(),
-				psSubName(sim.PathParam(r, "project"), id), verb)
-			return
-		}
-		gcpError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Unknown verb: "+verb)
-		return
-	}
-	name := psSubName(sim.PathParam(r, "project"), sim.PathParam(r, "sub"))
-	s, ok := psSubscriptions.Get(name)
-	if !ok {
-		gcpError(w, http.StatusNotFound, "NOT_FOUND", "Subscription not found: "+name)
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, s)
+	psGetResource(w, r, "sub", psSubscriptions, psSubName, "Subscription")
 }
 
 // handlePSPatchSubscription serves projects.subscriptions.patch, whose body is

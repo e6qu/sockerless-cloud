@@ -689,21 +689,8 @@ func handleECDescribeServerlessSnapshots(w http.ResponseWriter, r *http.Request)
 }
 
 func handleECDeleteServerlessSnapshot(w http.ResponseWriter, r *http.Request) {
-	name := r.FormValue("ServerlessCacheSnapshotName")
-	s, ok := ecServerlessSnapshots.Get(name)
-	if !ok {
-		ecErrorXML(w, "ServerlessCacheSnapshotNotFoundFault", "Serverless cache snapshot not found", http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	if s.Status != "available" {
-		ecErrorXML(w, "InvalidServerlessCacheSnapshotStateFault",
-			fmt.Sprintf("Serverless cache snapshot %s is %s, not available.", name, s.Status), http.StatusBadRequest, sim.RequestID(r.Context()))
-		return
-	}
-	s.Status = "deleting"
-	ecServerlessSnapshots.Delete(name)
-	ecReleaseSnapshotContent(ecServerlessSnapshotKey(name))
-	ecXMLResponse(w, "DeleteServerlessCacheSnapshot", renderECServerlessSnapshot(s), sim.RequestID(r.Context()))
+	ecDeleteSnapshotOf(w, r, ecServerlessSnapshots, "ServerlessCacheSnapshotName", "Serverless cache snapshot", "ServerlessCacheSnapshotNotFoundFault",
+		"InvalidServerlessCacheSnapshotStateFault", func(s *ECServerlessCacheSnapshot) *string { return &s.Status }, ecServerlessSnapshotKey, renderECServerlessSnapshot, "DeleteServerlessCacheSnapshot")
 }
 
 func handleECCopyServerlessSnapshot(w http.ResponseWriter, r *http.Request) {

@@ -210,21 +210,11 @@ func logAnalyticsWorkspaceByID(id string) (Workspace, bool) {
 	if azureMonitorWorkspaces == nil {
 		return Workspace{}, false
 	}
-	sub, rg, name, ok := parseWorkspaceResourceID(id)
+	sub, rg, name, ok := armParseResourceID(id, "Microsoft.OperationalInsights", "workspaces")
 	if !ok {
 		return Workspace{}, false
 	}
 	return azureMonitorWorkspaces.Get(armResourceID(sub, rg, "Microsoft.OperationalInsights", "workspaces", name))
-}
-
-func parseWorkspaceResourceID(id string) (sub, rg, name string, ok bool) {
-	parts := strings.Split(strings.Trim(id, "/"), "/")
-	if len(parts) != 8 || !strings.EqualFold(parts[0], "subscriptions") || !strings.EqualFold(parts[2], "resourceGroups") ||
-		!strings.EqualFold(parts[4], "providers") || !strings.EqualFold(parts[5], "Microsoft.OperationalInsights") ||
-		!strings.EqualFold(parts[6], "workspaces") {
-		return "", "", "", false
-	}
-	return parts[1], parts[3], parts[7], true
 }
 
 func registerLogAnalyticsTables(srv *sim.Server, armBase string) {

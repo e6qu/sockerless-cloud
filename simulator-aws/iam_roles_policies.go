@@ -38,12 +38,16 @@ func registerIAMRolesPolicies(r *AWSQueryRouter, srv *sim.Server) {
 	iamInstanceProfileTag = sim.MakeStore[IAMInstanceProfileTagSet](srv.DB(), "iam_instance_profile_tags")
 
 	for action, h := range map[string]http.HandlerFunc{
-		"PutRolePermissionsBoundary":        handleIAMPutRolePermissionsBoundary,
-		"DeleteRolePermissionsBoundary":     handleIAMDeleteRolePermissionsBoundary,
-		"UpdateRoleDescription":             handleIAMUpdateRoleDescription,
-		"TagInstanceProfile":                handleIAMTagInstanceProfile,
-		"UntagInstanceProfile":              handleIAMUntagInstanceProfile,
-		"ListInstanceProfileTags":           handleIAMListInstanceProfileTags,
+		"PutRolePermissionsBoundary":    handleIAMPutRolePermissionsBoundary,
+		"DeleteRolePermissionsBoundary": handleIAMDeleteRolePermissionsBoundary,
+		"UpdateRoleDescription":         handleIAMUpdateRoleDescription,
+		"TagInstanceProfile":            handleIAMTagInstanceProfile,
+		"UntagInstanceProfile":          handleIAMUntagInstanceProfile,
+		"ListInstanceProfileTags":       handleIAMListInstanceProfileTags,
+	} {
+		r.Register(action, h)
+	}
+	for action, h := range map[string]http.HandlerFunc{
 		"CreatePolicyVersion":               handleIAMCreatePolicyVersion,
 		"DeletePolicyVersion":               handleIAMDeletePolicyVersion,
 		"SetDefaultPolicyVersion":           handleIAMSetDefaultPolicyVersion,

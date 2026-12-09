@@ -8,7 +8,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 
@@ -218,12 +217,7 @@ func registerWebCertificates(srv *sim.Server) {
 		return armResourceID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), "Microsoft.Web", "certificates", sim.PathParam(r, "name"))
 	}
 	writeList := func(w http.ResponseWriter, prefix string) {
-		out := webCertificates.Filter(func(c WebCertificate) bool { return strings.HasPrefix(c.ID, prefix) })
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		if out == nil {
-			out = []WebCertificate{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+		armWriteChildren(w, webCertificates, prefix, func(c WebCertificate) string { return c.ID })
 	}
 
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.Web/certificates", func(w http.ResponseWriter, r *http.Request) {
@@ -333,22 +327,14 @@ func registerWebSiteCertificates(both func(string, string, http.HandlerFunc)) {
 		if webMissing(w, r) {
 			return
 		}
-		prefix := webResourceID(r) + "/certificates/"
-		out := webSiteCertificates.Filter(func(c WebCertificate) bool { return strings.HasPrefix(c.ID, prefix) })
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		if out == nil {
-			out = []WebCertificate{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+		armWriteChildren(w, webSiteCertificates, webResourceID(r)+"/certificates/", func(c WebCertificate) string { return c.ID })
 	})
 	both("GET", "/certificates/{certificateName}", func(w http.ResponseWriter, r *http.Request) {
 		if webMissing(w, r) {
 			return
 		}
-		c, ok := webSiteCertificates.Get(certID(r))
+		c, ok := azureGetNamed(w, r, webSiteCertificates, certID(r), "Certificate", "certificateName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Certificate %q not found.", sim.PathParam(r, "certificateName"))
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, c)
@@ -391,10 +377,8 @@ func registerWebSiteCertificates(both func(string, string, http.HandlerFunc)) {
 		if webMissing(w, r) {
 			return
 		}
-		cert, ok := webSiteCertificates.Get(certID(r))
+		cert, ok := azureGetNamed(w, r, webSiteCertificates, certID(r), "Certificate", "certificateName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Certificate %q not found.", sim.PathParam(r, "certificateName"))
 			return
 		}
 		updated, msg := patchWebCertificate(r, cert)

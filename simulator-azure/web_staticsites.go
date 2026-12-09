@@ -1513,7 +1513,7 @@ func registerStaticSiteLinkedBackends(srv *sim.Server, pattern, scope string) {
 		if !ok {
 			return
 		}
-		staticSiteWriteChildren(w, webStaticSiteBackends, scopeID+"/linkedBackends/", func(b StaticSiteLinkedBackendARMResource) string { return b.ID })
+		armWriteChildren(w, webStaticSiteBackends, scopeID+"/linkedBackends/", func(b StaticSiteLinkedBackendARMResource) string { return b.ID })
 	})
 	srv.HandleFunc("GET "+pattern+"/linkedBackends/{linkedBackendName}", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
@@ -1607,7 +1607,7 @@ func registerStaticSiteUserProvidedFunctionApps(srv *sim.Server, pattern, scope 
 		if !ok {
 			return
 		}
-		staticSiteWriteChildren(w, webStaticSiteFnApps, scopeID+"/userProvidedFunctionApps/", func(f StaticSiteUserProvidedFunctionAppARMResource) string { return f.ID })
+		armWriteChildren(w, webStaticSiteFnApps, scopeID+"/userProvidedFunctionApps/", func(f StaticSiteUserProvidedFunctionAppARMResource) string { return f.ID })
 	})
 	srv.HandleFunc("GET "+pattern+"/userProvidedFunctionApps/{functionAppName}", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
@@ -1679,13 +1679,7 @@ func handleStaticSitePECList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	prefix := ss.ID + "/privateEndpointConnections/"
-	out := webStaticSitePECs.Filter(func(c StaticSiteRemotePrivateEndpointConnection) bool { return strings.HasPrefix(c.ID, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	if out == nil {
-		out = []StaticSiteRemotePrivateEndpointConnection{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+	armWriteChildren(w, webStaticSitePECs, ss.ID+"/privateEndpointConnections/", func(c StaticSiteRemotePrivateEndpointConnection) string { return c.ID })
 }
 
 func handleStaticSitePECGet(w http.ResponseWriter, r *http.Request) {
@@ -1860,10 +1854,4 @@ func staticSiteScopeOr404(buildScoped bool) func(http.ResponseWriter, *http.Requ
 		ss, ok := staticSiteOr404(w, r)
 		return ss.ID, ok
 	}
-}
-
-func staticSiteWriteChildren[T any](w http.ResponseWriter, store sim.Store[T], prefix string, id func(T) string) {
-	out := store.Filter(func(c T) bool { return strings.HasPrefix(id(c), prefix) })
-	sort.Slice(out, func(i, j int) bool { return id(out[i]) < id(out[j]) })
-	azureWriteList(w, out)
 }

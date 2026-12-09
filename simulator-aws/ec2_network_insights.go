@@ -190,12 +190,6 @@ func ec2ResourceArn(resourceType, id string) string {
 	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("%s/%s", resourceType, id))
 }
 
-func ec2Response(w http.ResponseWriter, action, body string) {
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, "<%sResponse %s><requestId>%s</requestId>%s</%sResponse>",
-		action, ec2Xmlns(), sim.NewUUID(), body, action)
-}
-
 func handleCreateNetworkInsightsPath(w http.ResponseWriter, r *http.Request) {
 	id := ec2ID("nip")
 	path := EC2NetworkInsightsPath{
@@ -223,7 +217,7 @@ func handleCreateNetworkInsightsPath(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ec2NetworkInsightsPaths.Put(id, path)
-	ec2Response(w, "CreateNetworkInsightsPath",
+	ec2WriteResponse(w, "CreateNetworkInsightsPath",
 		"<networkInsightsPath>"+nipBodyXML(path)+"</networkInsightsPath>")
 }
 
@@ -238,7 +232,7 @@ func handleDescribeNetworkInsightsPaths(w http.ResponseWriter, r *http.Request) 
 		fmt.Fprintf(&b, "<item>%s</item>", nipBodyXML(p))
 	}
 	b.WriteString("</networkInsightsPathSet>")
-	ec2Response(w, "DescribeNetworkInsightsPaths", b.String())
+	ec2WriteResponse(w, "DescribeNetworkInsightsPaths", b.String())
 }
 
 func handleDeleteNetworkInsightsPath(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +242,7 @@ func handleDeleteNetworkInsightsPath(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ec2NetworkInsightsPaths.Delete(id)
-	ec2Response(w, "DeleteNetworkInsightsPath",
+	ec2WriteResponse(w, "DeleteNetworkInsightsPath",
 		fmt.Sprintf("<networkInsightsPathId>%s</networkInsightsPathId>", id))
 }
 
@@ -308,26 +302,16 @@ func handleStartNetworkInsightsAnalysis(w http.ResponseWriter, r *http.Request) 
 		Tags:             parseTags(r),
 	}
 	ec2NetworkInsightsAnalyses.Put(id, a)
-	ec2Response(w, "StartNetworkInsightsAnalysis",
+	ec2WriteResponse(w, "StartNetworkInsightsAnalysis",
 		"<networkInsightsAnalysis>"+niaBodyXML(a)+"</networkInsightsAnalysis>")
 }
 
 func handleDescribeNetworkInsightsAnalyses(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "NetworkInsightsAnalysisIds")
-	pathID := r.FormValue("NetworkInsightsPathId")
-	var b strings.Builder
-	b.WriteString("<networkInsightsAnalysisSet>")
-	for _, a := range ec2NetworkInsightsAnalyses.List() {
-		if len(ids) > 0 && !ec2StrInValues(a.NetworkInsightsAnalysisId, ids) {
-			continue
-		}
-		if pathID != "" && a.NetworkInsightsPathId != pathID {
-			continue
-		}
-		fmt.Fprintf(&b, "<item>%s</item>", niaBodyXML(a))
-	}
-	b.WriteString("</networkInsightsAnalysisSet>")
-	ec2Response(w, "DescribeNetworkInsightsAnalyses", b.String())
+	ec2DescribeUnder(w, r, ec2NetworkInsightsAnalyses.List(), "NetworkInsightsAnalysisIds", "NetworkInsightsPathId",
+		func(a EC2NetworkInsightsAnalysis) (string, string) {
+			return a.NetworkInsightsAnalysisId, a.NetworkInsightsPathId
+		},
+		niaBodyXML, "DescribeNetworkInsightsAnalyses", "networkInsightsAnalysisSet")
 }
 
 func handleDeleteNetworkInsightsAnalysis(w http.ResponseWriter, r *http.Request) {
@@ -337,7 +321,7 @@ func handleDeleteNetworkInsightsAnalysis(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ec2NetworkInsightsAnalyses.Delete(id)
-	ec2Response(w, "DeleteNetworkInsightsAnalysis",
+	ec2WriteResponse(w, "DeleteNetworkInsightsAnalysis",
 		fmt.Sprintf("<networkInsightsAnalysisId>%s</networkInsightsAnalysisId>", id))
 }
 
@@ -367,7 +351,7 @@ func handleCreateNetworkInsightsAccessScope(w http.ResponseWriter, r *http.Reque
 	// Create returns the scope and its content, echoed from the request.
 	body := "<networkInsightsAccessScope>" + nisBodyXML(s) + "</networkInsightsAccessScope>" +
 		"<networkInsightsAccessScopeContent>" + nisContentBodyXML(id) + "</networkInsightsAccessScopeContent>"
-	ec2Response(w, "CreateNetworkInsightsAccessScope", body)
+	ec2WriteResponse(w, "CreateNetworkInsightsAccessScope", body)
 }
 
 func handleDescribeNetworkInsightsAccessScopes(w http.ResponseWriter, r *http.Request) {
@@ -381,7 +365,7 @@ func handleDescribeNetworkInsightsAccessScopes(w http.ResponseWriter, r *http.Re
 		fmt.Fprintf(&b, "<item>%s</item>", nisBodyXML(s))
 	}
 	b.WriteString("</networkInsightsAccessScopeSet>")
-	ec2Response(w, "DescribeNetworkInsightsAccessScopes", b.String())
+	ec2WriteResponse(w, "DescribeNetworkInsightsAccessScopes", b.String())
 }
 
 func handleDeleteNetworkInsightsAccessScope(w http.ResponseWriter, r *http.Request) {
@@ -391,7 +375,7 @@ func handleDeleteNetworkInsightsAccessScope(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	ec2NetworkInsightsAccessScopes.Delete(id)
-	ec2Response(w, "DeleteNetworkInsightsAccessScope",
+	ec2WriteResponse(w, "DeleteNetworkInsightsAccessScope",
 		fmt.Sprintf("<networkInsightsAccessScopeId>%s</networkInsightsAccessScopeId>", id))
 }
 
@@ -401,7 +385,7 @@ func handleGetNetworkInsightsAccessScopeContent(w http.ResponseWriter, r *http.R
 		ec2ErrorXML(w, "InvalidNetworkInsightsAccessScopeId.NotFound", "network insights access scope not found: "+id, http.StatusBadRequest)
 		return
 	}
-	ec2Response(w, "GetNetworkInsightsAccessScopeContent",
+	ec2WriteResponse(w, "GetNetworkInsightsAccessScopeContent",
 		"<networkInsightsAccessScopeContent>"+nisContentBodyXML(id)+"</networkInsightsAccessScopeContent>")
 }
 
@@ -441,26 +425,15 @@ func handleStartNetworkInsightsAccessScopeAnalysis(w http.ResponseWriter, r *htt
 		Tags:                                  parseTags(r),
 	}
 	ec2NetworkInsightsScopeAnalyses.Put(id, a)
-	ec2Response(w, "StartNetworkInsightsAccessScopeAnalysis",
+	ec2WriteResponse(w, "StartNetworkInsightsAccessScopeAnalysis",
 		"<networkInsightsAccessScopeAnalysis>"+nisaBodyXML(a)+"</networkInsightsAccessScopeAnalysis>")
 }
 
 func handleDescribeNetworkInsightsAccessScopeAnalyses(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "NetworkInsightsAccessScopeAnalysisIds")
-	scopeID := r.FormValue("NetworkInsightsAccessScopeId")
-	var b strings.Builder
-	b.WriteString("<networkInsightsAccessScopeAnalysisSet>")
-	for _, a := range ec2NetworkInsightsScopeAnalyses.List() {
-		if len(ids) > 0 && !ec2StrInValues(a.NetworkInsightsAccessScopeAnalysisId, ids) {
-			continue
-		}
-		if scopeID != "" && a.NetworkInsightsAccessScopeId != scopeID {
-			continue
-		}
-		fmt.Fprintf(&b, "<item>%s</item>", nisaBodyXML(a))
-	}
-	b.WriteString("</networkInsightsAccessScopeAnalysisSet>")
-	ec2Response(w, "DescribeNetworkInsightsAccessScopeAnalyses", b.String())
+	ec2DescribeUnder(w, r, ec2NetworkInsightsScopeAnalyses.List(), "NetworkInsightsAccessScopeAnalysisIds", "NetworkInsightsAccessScopeId",
+		func(a EC2NetworkInsightsAccessScopeAnalysis) (string, string) {
+			return a.NetworkInsightsAccessScopeAnalysisId, a.NetworkInsightsAccessScopeId
+		}, nisaBodyXML, "DescribeNetworkInsightsAccessScopeAnalyses", "networkInsightsAccessScopeAnalysisSet")
 }
 
 func handleDeleteNetworkInsightsAccessScopeAnalysis(w http.ResponseWriter, r *http.Request) {
@@ -470,7 +443,7 @@ func handleDeleteNetworkInsightsAccessScopeAnalysis(w http.ResponseWriter, r *ht
 		return
 	}
 	ec2NetworkInsightsScopeAnalyses.Delete(id)
-	ec2Response(w, "DeleteNetworkInsightsAccessScopeAnalysis",
+	ec2WriteResponse(w, "DeleteNetworkInsightsAccessScopeAnalysis",
 		fmt.Sprintf("<networkInsightsAccessScopeAnalysisId>%s</networkInsightsAccessScopeAnalysisId>", id))
 }
 
@@ -486,7 +459,7 @@ func handleGetNetworkInsightsAccessScopeAnalysisFindings(w http.ResponseWriter, 
 	fmt.Fprintf(&b, "<networkInsightsAccessScopeAnalysisId>%s</networkInsightsAccessScopeAnalysisId>", a.NetworkInsightsAccessScopeAnalysisId)
 	fmt.Fprintf(&b, "<analysisStatus>%s</analysisStatus>", a.Status)
 	b.WriteString("<analysisFindingSet/>")
-	ec2Response(w, "GetNetworkInsightsAccessScopeAnalysisFindings", b.String())
+	ec2WriteResponse(w, "GetNetworkInsightsAccessScopeAnalysisFindings", b.String())
 }
 
 func nisaBodyXML(a EC2NetworkInsightsAccessScopeAnalysis) string {
@@ -527,7 +500,7 @@ func handleCreateRouteServer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ec2RouteServers.Put(id, rs)
-	ec2Response(w, "CreateRouteServer", "<routeServer>"+routeServerBodyXML(rs)+"</routeServer>")
+	ec2WriteResponse(w, "CreateRouteServer", "<routeServer>"+routeServerBodyXML(rs)+"</routeServer>")
 }
 
 func handleDescribeRouteServers(w http.ResponseWriter, r *http.Request) {
@@ -541,7 +514,7 @@ func handleDescribeRouteServers(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "<item>%s</item>", routeServerBodyXML(rs))
 	}
 	b.WriteString("</routeServerSet>")
-	ec2Response(w, "DescribeRouteServers", b.String())
+	ec2WriteResponse(w, "DescribeRouteServers", b.String())
 }
 
 func handleModifyRouteServer(w http.ResponseWriter, r *http.Request) {
@@ -569,7 +542,7 @@ func handleModifyRouteServer(w http.ResponseWriter, r *http.Request) {
 		rs.SnsNotificationsEnabled = v == "true"
 	}
 	ec2RouteServers.Put(id, rs)
-	ec2Response(w, "ModifyRouteServer", "<routeServer>"+routeServerBodyXML(rs)+"</routeServer>")
+	ec2WriteResponse(w, "ModifyRouteServer", "<routeServer>"+routeServerBodyXML(rs)+"</routeServer>")
 }
 
 func handleDeleteRouteServer(w http.ResponseWriter, r *http.Request) {
@@ -581,7 +554,7 @@ func handleDeleteRouteServer(w http.ResponseWriter, r *http.Request) {
 	}
 	rs.State = "deleted"
 	ec2RouteServers.Delete(id)
-	ec2Response(w, "DeleteRouteServer", "<routeServer>"+routeServerBodyXML(rs)+"</routeServer>")
+	ec2WriteResponse(w, "DeleteRouteServer", "<routeServer>"+routeServerBodyXML(rs)+"</routeServer>")
 }
 
 func handleAssociateRouteServer(w http.ResponseWriter, r *http.Request) {
@@ -595,7 +568,7 @@ func handleAssociateRouteServer(w http.ResponseWriter, r *http.Request) {
 	rs.VpcId = vpcID
 	ec2RouteServers.Put(id, rs)
 	body := fmt.Sprintf("<routeServerAssociation><routeServerId>%s</routeServerId><vpcId>%s</vpcId><state>associated</state></routeServerAssociation>", id, vpcID)
-	ec2Response(w, "AssociateRouteServer", body)
+	ec2WriteResponse(w, "AssociateRouteServer", body)
 }
 
 func handleDisassociateRouteServer(w http.ResponseWriter, r *http.Request) {
@@ -612,7 +585,7 @@ func handleDisassociateRouteServer(w http.ResponseWriter, r *http.Request) {
 	rs.VpcId = ""
 	ec2RouteServers.Put(id, rs)
 	body := fmt.Sprintf("<routeServerAssociation><routeServerId>%s</routeServerId><vpcId>%s</vpcId><state>disassociated</state></routeServerAssociation>", id, vpcID)
-	ec2Response(w, "DisassociateRouteServer", body)
+	ec2WriteResponse(w, "DisassociateRouteServer", body)
 }
 
 func handleGetRouteServerAssociations(w http.ResponseWriter, r *http.Request) {
@@ -628,7 +601,7 @@ func handleGetRouteServerAssociations(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "<item><routeServerId>%s</routeServerId><vpcId>%s</vpcId><state>associated</state></item>", id, rs.VpcId)
 	}
 	b.WriteString("</routeServerAssociationSet>")
-	ec2Response(w, "GetRouteServerAssociations", b.String())
+	ec2WriteResponse(w, "GetRouteServerAssociations", b.String())
 }
 
 func routeServerBodyXML(rs EC2RouteServer) string {
@@ -673,7 +646,7 @@ func handleCreateRouteServerEndpoint(w http.ResponseWriter, r *http.Request) {
 		ep.VpcId = subnet.VpcId
 	}
 	ec2RouteServerEndpoints.Put(id, ep)
-	ec2Response(w, "CreateRouteServerEndpoint", "<routeServerEndpoint>"+routeServerEndpointBodyXML(ep)+"</routeServerEndpoint>")
+	ec2WriteResponse(w, "CreateRouteServerEndpoint", "<routeServerEndpoint>"+routeServerEndpointBodyXML(ep)+"</routeServerEndpoint>")
 }
 
 func handleDescribeRouteServerEndpoints(w http.ResponseWriter, r *http.Request) {
@@ -687,7 +660,7 @@ func handleDescribeRouteServerEndpoints(w http.ResponseWriter, r *http.Request) 
 		fmt.Fprintf(&b, "<item>%s</item>", routeServerEndpointBodyXML(ep))
 	}
 	b.WriteString("</routeServerEndpointSet>")
-	ec2Response(w, "DescribeRouteServerEndpoints", b.String())
+	ec2WriteResponse(w, "DescribeRouteServerEndpoints", b.String())
 }
 
 func handleDeleteRouteServerEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -699,7 +672,7 @@ func handleDeleteRouteServerEndpoint(w http.ResponseWriter, r *http.Request) {
 	}
 	ep.State = "deleted"
 	ec2RouteServerEndpoints.Delete(id)
-	ec2Response(w, "DeleteRouteServerEndpoint", "<routeServerEndpoint>"+routeServerEndpointBodyXML(ep)+"</routeServerEndpoint>")
+	ec2WriteResponse(w, "DeleteRouteServerEndpoint", "<routeServerEndpoint>"+routeServerEndpointBodyXML(ep)+"</routeServerEndpoint>")
 }
 
 func routeServerEndpointBodyXML(ep EC2RouteServerEndpoint) string {
@@ -752,7 +725,7 @@ func handleCreateRouteServerPeer(w http.ResponseWriter, r *http.Request) {
 	}
 	peer.BgpPeerLiveness = r.FormValue("BgpOptions.PeerLivenessDetection")
 	ec2RouteServerPeers.Put(id, peer)
-	ec2Response(w, "CreateRouteServerPeer", "<routeServerPeer>"+routeServerPeerBodyXML(peer)+"</routeServerPeer>")
+	ec2WriteResponse(w, "CreateRouteServerPeer", "<routeServerPeer>"+routeServerPeerBodyXML(peer)+"</routeServerPeer>")
 }
 
 func handleDescribeRouteServerPeers(w http.ResponseWriter, r *http.Request) {
@@ -766,7 +739,7 @@ func handleDescribeRouteServerPeers(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "<item>%s</item>", routeServerPeerBodyXML(p))
 	}
 	b.WriteString("</routeServerPeerSet>")
-	ec2Response(w, "DescribeRouteServerPeers", b.String())
+	ec2WriteResponse(w, "DescribeRouteServerPeers", b.String())
 }
 
 func handleDeleteRouteServerPeer(w http.ResponseWriter, r *http.Request) {
@@ -778,7 +751,7 @@ func handleDeleteRouteServerPeer(w http.ResponseWriter, r *http.Request) {
 	}
 	p.State = "deleted"
 	ec2RouteServerPeers.Delete(id)
-	ec2Response(w, "DeleteRouteServerPeer", "<routeServerPeer>"+routeServerPeerBodyXML(p)+"</routeServerPeer>")
+	ec2WriteResponse(w, "DeleteRouteServerPeer", "<routeServerPeer>"+routeServerPeerBodyXML(p)+"</routeServerPeer>")
 }
 
 func routeServerPeerBodyXML(p EC2RouteServerPeer) string {
@@ -831,7 +804,7 @@ func handleEnableRouteServerPropagation(w http.ResponseWriter, r *http.Request) 
 	}
 	prop := EC2RouteServerPropagation{RouteServerId: rsID, RouteTableId: rtID, State: "available"}
 	ec2RouteServerPropagations.Put(rsID+"/"+rtID, prop)
-	ec2Response(w, "EnableRouteServerPropagation", "<routeServerPropagation>"+routeServerPropagationBodyXML(prop)+"</routeServerPropagation>")
+	ec2WriteResponse(w, "EnableRouteServerPropagation", "<routeServerPropagation>"+routeServerPropagationBodyXML(prop)+"</routeServerPropagation>")
 }
 
 func handleDisableRouteServerPropagation(w http.ResponseWriter, r *http.Request) {
@@ -844,25 +817,13 @@ func handleDisableRouteServerPropagation(w http.ResponseWriter, r *http.Request)
 	}
 	prop.State = "deleted"
 	ec2RouteServerPropagations.Delete(key)
-	ec2Response(w, "DisableRouteServerPropagation", "<routeServerPropagation>"+routeServerPropagationBodyXML(prop)+"</routeServerPropagation>")
+	ec2WriteResponse(w, "DisableRouteServerPropagation", "<routeServerPropagation>"+routeServerPropagationBodyXML(prop)+"</routeServerPropagation>")
 }
 
 func handleGetRouteServerPropagations(w http.ResponseWriter, r *http.Request) {
-	rsID := r.FormValue("RouteServerId")
-	if _, ok := ec2RouteServers.Get(rsID); !ok {
-		ec2ErrorXML(w, "InvalidRouteServerId.NotFound", "route server not found: "+rsID, http.StatusBadRequest)
-		return
-	}
-	var b strings.Builder
-	b.WriteString("<routeServerPropagationSet>")
-	for _, p := range ec2RouteServerPropagations.List() {
-		if p.RouteServerId != rsID {
-			continue
-		}
-		fmt.Fprintf(&b, "<item>%s</item>", routeServerPropagationBodyXML(p))
-	}
-	b.WriteString("</routeServerPropagationSet>")
-	ec2Response(w, "GetRouteServerPropagations", b.String())
+	ec2DescribeChildren(w, r, ec2RouteServers, "RouteServerId", "InvalidRouteServerId.NotFound", "route server not found: %s",
+		ec2RouteServerPropagations.List(), func(p EC2RouteServerPropagation) string { return p.RouteServerId },
+		routeServerPropagationBodyXML, "GetRouteServerPropagations", "routeServerPropagationSet")
 }
 
 func handleGetRouteServerRoutingDatabase(w http.ResponseWriter, r *http.Request) {
@@ -876,7 +837,7 @@ func handleGetRouteServerRoutingDatabase(w http.ResponseWriter, r *http.Request)
 	var b strings.Builder
 	fmt.Fprintf(&b, "<areRoutesPersisted>%t</areRoutesPersisted>", rs.PersistRoutesState == "enabled")
 	b.WriteString("<routeSet/>")
-	ec2Response(w, "GetRouteServerRoutingDatabase", b.String())
+	ec2WriteResponse(w, "GetRouteServerRoutingDatabase", b.String())
 }
 
 func routeServerPropagationBodyXML(p EC2RouteServerPropagation) string {
@@ -914,7 +875,7 @@ func handleCreateLocalGatewayRoute(w http.ResponseWriter, r *http.Request) {
 		OwnerId:                             ec2Owner(),
 	}
 	ec2LocalGatewayRoutes.Put(lgwRouteKey(rtID, route.DestinationCidrBlock, route.DestinationPrefixListId), route)
-	ec2Response(w, "CreateLocalGatewayRoute", "<route>"+localGatewayRouteBodyXML(route)+"</route>")
+	ec2WriteResponse(w, "CreateLocalGatewayRoute", "<route>"+localGatewayRouteBodyXML(route)+"</route>")
 }
 
 func handleSearchLocalGatewayRoutes(w http.ResponseWriter, r *http.Request) {
@@ -928,7 +889,7 @@ func handleSearchLocalGatewayRoutes(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "<item>%s</item>", localGatewayRouteBodyXML(route))
 	}
 	b.WriteString("</routeSet>")
-	ec2Response(w, "SearchLocalGatewayRoutes", b.String())
+	ec2WriteResponse(w, "SearchLocalGatewayRoutes", b.String())
 }
 
 func handleModifyLocalGatewayRoute(w http.ResponseWriter, r *http.Request) {
@@ -950,7 +911,7 @@ func handleModifyLocalGatewayRoute(w http.ResponseWriter, r *http.Request) {
 		route.LocalGatewayVirtualInterfaceGroupId = ""
 	}
 	ec2LocalGatewayRoutes.Put(key, route)
-	ec2Response(w, "ModifyLocalGatewayRoute", "<route>"+localGatewayRouteBodyXML(route)+"</route>")
+	ec2WriteResponse(w, "ModifyLocalGatewayRoute", "<route>"+localGatewayRouteBodyXML(route)+"</route>")
 }
 
 func handleDeleteLocalGatewayRoute(w http.ResponseWriter, r *http.Request) {
@@ -965,7 +926,7 @@ func handleDeleteLocalGatewayRoute(w http.ResponseWriter, r *http.Request) {
 	}
 	route.State = "deleted"
 	ec2LocalGatewayRoutes.Delete(key)
-	ec2Response(w, "DeleteLocalGatewayRoute", "<route>"+localGatewayRouteBodyXML(route)+"</route>")
+	ec2WriteResponse(w, "DeleteLocalGatewayRoute", "<route>"+localGatewayRouteBodyXML(route)+"</route>")
 }
 
 func localGatewayRouteBodyXML(route EC2LocalGatewayRoute) string {

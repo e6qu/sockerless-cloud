@@ -519,22 +519,25 @@ var handleCFUpdateFLE = cfFLEResource.update
 var handleCFDeleteFLE = cfFLEResource.delete
 
 func handleCFListFLE(w http.ResponseWriter, _ *http.Request) {
-	items := []CFFieldLevelEncryptionSummary{}
-	for _, stored := range cfFLEConfigs.List() {
-		items = append(items, CFFieldLevelEncryptionSummary{
+	items := cfSummaries(cfFLEConfigs, func(stored cfStoredFLE) CFFieldLevelEncryptionSummary {
+		cfg := stored.FLE.FieldLevelEncryptionConfig
+		return CFFieldLevelEncryptionSummary{
 			Id:                       stored.FLE.Id,
 			LastModifiedTime:         stored.FLE.LastModifiedTime,
-			Comment:                  stored.FLE.FieldLevelEncryptionConfig.Comment,
-			QueryArgProfileConfig:    stored.FLE.FieldLevelEncryptionConfig.QueryArgProfileConfig,
-			ContentTypeProfileConfig: stored.FLE.FieldLevelEncryptionConfig.ContentTypeProfileConfig,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFFieldLevelEncryptionList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+			Comment:                  cfg.Comment,
+			QueryArgProfileConfig:    cfg.QueryArgProfileConfig,
+			ContentTypeProfileConfig: cfg.ContentTypeProfileConfig,
+		}
 	})
+	cfWriteXML(w, http.StatusOK, CFFieldLevelEncryptionList{Xmlns: cfNamespace, MaxItems: 100, Quantity: len(items), Items: items})
+}
+
+func cfSummaries[S, T any](store sim.Store[S], summary func(S) T) []T {
+	items := []T{}
+	for _, stored := range store.List() {
+		items = append(items, summary(stored))
+	}
+	return items
 }
 
 var handleCFCreateFLEProfile = cfFLEProfileResource.create
@@ -548,22 +551,17 @@ var handleCFUpdateFLEProfile = cfFLEProfileResource.update
 var handleCFDeleteFLEProfile = cfFLEProfileResource.delete
 
 func handleCFListFLEProfiles(w http.ResponseWriter, _ *http.Request) {
-	items := []CFFieldLevelEncryptionProfileSummary{}
-	for _, stored := range cfFLEProfiles.List() {
-		items = append(items, CFFieldLevelEncryptionProfileSummary{
+	items := cfSummaries(cfFLEProfiles, func(stored cfStoredFLEProfile) CFFieldLevelEncryptionProfileSummary {
+		cfg := stored.Profile.FieldLevelEncryptionProfileConfig
+		return CFFieldLevelEncryptionProfileSummary{
 			Id:                 stored.Profile.Id,
 			LastModifiedTime:   stored.Profile.LastModifiedTime,
-			Name:               stored.Profile.FieldLevelEncryptionProfileConfig.Name,
-			EncryptionEntities: stored.Profile.FieldLevelEncryptionProfileConfig.EncryptionEntities,
-			Comment:            stored.Profile.FieldLevelEncryptionProfileConfig.Comment,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFFieldLevelEncryptionProfileList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+			Name:               cfg.Name,
+			EncryptionEntities: cfg.EncryptionEntities,
+			Comment:            cfg.Comment,
+		}
 	})
+	cfWriteXML(w, http.StatusOK, CFFieldLevelEncryptionProfileList{Xmlns: cfNamespace, MaxItems: 100, Quantity: len(items), Items: items})
 }
 
 func cfKVSARN(name string) string {

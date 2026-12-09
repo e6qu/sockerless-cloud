@@ -195,31 +195,12 @@ func handleDeleteKeyPair(w http.ResponseWriter, r *http.Request) {
 }
 
 func ec2KeyPairMatchesFilters(kp EC2KeyPair, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "key-name":
-			if !ec2StrInValues(kp.KeyName, vals) {
-				return false
-			}
-		case "key-pair-id":
-			if !ec2StrInValues(kp.KeyPairId, vals) {
-				return false
-			}
-		case "key-type":
-			if !ec2StrInValues(kp.KeyType, vals) {
-				return false
-			}
-		case "fingerprint":
-			if !ec2StrInValues(kp.KeyFingerprint, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, kp.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"key-name":    kp.KeyName,
+		"key-pair-id": kp.KeyPairId,
+		"key-type":    kp.KeyType,
+		"fingerprint": kp.KeyFingerprint,
+	}, kp.Tags)
 }
 
 func keyPairItemXML(kp EC2KeyPair, includePublicKey bool) string {

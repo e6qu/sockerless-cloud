@@ -295,22 +295,11 @@ func handleDescribeVerifiedAccessInstances(w http.ResponseWriter, r *http.Reques
 }
 
 func handleModifyVerifiedAccessInstance(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("VerifiedAccessInstanceId")
-	inst, ok := ec2VaInstances.Get(id)
-	if !ok {
-		ec2ErrorXML(w, "InvalidVerifiedAccessInstanceId.NotFound", fmt.Sprintf("The Verified Access instance ID '%s' does not exist", id), http.StatusBadRequest)
-		return
-	}
-	if v := r.FormValue("Description"); v != "" {
-		inst.Description = v
-	}
-	inst.LastUpdatedTime = ec2NowRFC3339Milli()
-	ec2VaInstances.Put(id, inst)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyVerifiedAccessInstanceResponse %s>
-  <requestId>%s</requestId>
-  <verifiedAccessInstance>%s</verifiedAccessInstance>
-</ModifyVerifiedAccessInstanceResponse>`, ec2Xmlns(), sim.NewUUID(), vaInstanceBodyXML(inst))
+	ec2Modify(w, r, ec2VaInstances, "VerifiedAccessInstanceId", "InvalidVerifiedAccessInstanceId.NotFound", "The Verified Access instance ID '%s' does not exist", func(inst *EC2VerifiedAccessInstance) bool {
+		ec2SetIfGiven(r, "Description", &inst.Description)
+		inst.LastUpdatedTime = ec2NowRFC3339Milli()
+		return true
+	}, vaInstanceBodyXML, "ModifyVerifiedAccessInstance", "verifiedAccessInstance")
 }
 
 func handleDeleteVerifiedAccessInstance(w http.ResponseWriter, r *http.Request) {
@@ -377,22 +366,11 @@ func handleDescribeVerifiedAccessTrustProviders(w http.ResponseWriter, r *http.R
 }
 
 func handleModifyVerifiedAccessTrustProvider(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("VerifiedAccessTrustProviderId")
-	tp, ok := ec2VaTrustProviders.Get(id)
-	if !ok {
-		ec2ErrorXML(w, "InvalidVerifiedAccessTrustProviderId.NotFound", fmt.Sprintf("The Verified Access trust provider ID '%s' does not exist", id), http.StatusBadRequest)
-		return
-	}
-	if v := r.FormValue("Description"); v != "" {
-		tp.Description = v
-	}
-	tp.LastUpdatedTime = ec2NowRFC3339Milli()
-	ec2VaTrustProviders.Put(id, tp)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyVerifiedAccessTrustProviderResponse %s>
-  <requestId>%s</requestId>
-  <verifiedAccessTrustProvider>%s</verifiedAccessTrustProvider>
-</ModifyVerifiedAccessTrustProviderResponse>`, ec2Xmlns(), sim.NewUUID(), vaTrustProviderBodyXML(tp))
+	ec2Modify(w, r, ec2VaTrustProviders, "VerifiedAccessTrustProviderId", "InvalidVerifiedAccessTrustProviderId.NotFound", "The Verified Access trust provider ID '%s' does not exist", func(tp *EC2VerifiedAccessTrustProvider) bool {
+		ec2SetIfGiven(r, "Description", &tp.Description)
+		tp.LastUpdatedTime = ec2NowRFC3339Milli()
+		return true
+	}, vaTrustProviderBodyXML, "ModifyVerifiedAccessTrustProvider", "verifiedAccessTrustProvider")
 }
 
 func handleDeleteVerifiedAccessTrustProvider(w http.ResponseWriter, r *http.Request) {
@@ -541,21 +519,15 @@ func handleDescribeVerifiedAccessGroups(w http.ResponseWriter, r *http.Request) 
 }
 
 func handleModifyVerifiedAccessGroup(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("VerifiedAccessGroupId")
-	g, ok := ec2Find(w, ec2VaGroups, id, "InvalidVerifiedAccessGroupId.NotFound", "The Verified Access group ID '%s' does not exist")
-	if !ok {
-		return
-	}
-	if inst := r.FormValue("VerifiedAccessInstanceId"); inst != "" {
-		if _, ok := ec2Find(w, ec2VaInstances, inst, "InvalidVerifiedAccessInstanceId.NotFound", "The Verified Access instance ID '%s' does not exist"); !ok {
-			return
+	ec2Modify(w, r, ec2VaGroups, "VerifiedAccessGroupId", "InvalidVerifiedAccessGroupId.NotFound", "The Verified Access group ID '%s' does not exist", func(g *EC2VerifiedAccessGroup) bool {
+		if !ec2FoundIfGiven(w, r, "VerifiedAccessInstanceId", ec2VaInstances, "InvalidVerifiedAccessInstanceId.NotFound", "The Verified Access instance ID '%s' does not exist") {
+			return false
 		}
-	}
-	ec2SetIfGiven(r, "Description", &g.Description)
-	ec2SetIfGiven(r, "VerifiedAccessInstanceId", &g.VerifiedAccessInstanceId)
-	g.LastUpdatedTime = ec2NowRFC3339Milli()
-	ec2VaGroups.Put(id, g)
-	ec2WriteResponse(w, "ModifyVerifiedAccessGroup", "<verifiedAccessGroup>"+vaGroupBodyXML(g)+"</verifiedAccessGroup>")
+		ec2SetIfGiven(r, "Description", &g.Description)
+		ec2SetIfGiven(r, "VerifiedAccessInstanceId", &g.VerifiedAccessInstanceId)
+		g.LastUpdatedTime = ec2NowRFC3339Milli()
+		return true
+	}, vaGroupBodyXML, "ModifyVerifiedAccessGroup", "verifiedAccessGroup")
 }
 
 func handleDeleteVerifiedAccessGroup(w http.ResponseWriter, r *http.Request) {
@@ -714,21 +686,15 @@ func handleDescribeVerifiedAccessEndpoints(w http.ResponseWriter, r *http.Reques
 }
 
 func handleModifyVerifiedAccessEndpoint(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("VerifiedAccessEndpointId")
-	e, ok := ec2Find(w, ec2VaEndpoints, id, "InvalidVerifiedAccessEndpointId.NotFound", "The Verified Access endpoint ID '%s' does not exist")
-	if !ok {
-		return
-	}
-	if group := r.FormValue("VerifiedAccessGroupId"); group != "" {
-		if _, ok := ec2Find(w, ec2VaGroups, group, "InvalidVerifiedAccessGroupId.NotFound", "The Verified Access group ID '%s' does not exist"); !ok {
-			return
+	ec2Modify(w, r, ec2VaEndpoints, "VerifiedAccessEndpointId", "InvalidVerifiedAccessEndpointId.NotFound", "The Verified Access endpoint ID '%s' does not exist", func(e *EC2VerifiedAccessEndpoint) bool {
+		if !ec2FoundIfGiven(w, r, "VerifiedAccessGroupId", ec2VaGroups, "InvalidVerifiedAccessGroupId.NotFound", "The Verified Access group ID '%s' does not exist") {
+			return false
 		}
-	}
-	ec2SetIfGiven(r, "Description", &e.Description)
-	ec2SetIfGiven(r, "VerifiedAccessGroupId", &e.VerifiedAccessGroupId)
-	e.LastUpdatedTime = ec2NowRFC3339Milli()
-	ec2VaEndpoints.Put(id, e)
-	ec2WriteResponse(w, "ModifyVerifiedAccessEndpoint", "<verifiedAccessEndpoint>"+vaEndpointBodyXML(e)+"</verifiedAccessEndpoint>")
+		ec2SetIfGiven(r, "Description", &e.Description)
+		ec2SetIfGiven(r, "VerifiedAccessGroupId", &e.VerifiedAccessGroupId)
+		e.LastUpdatedTime = ec2NowRFC3339Milli()
+		return true
+	}, vaEndpointBodyXML, "ModifyVerifiedAccessEndpoint", "verifiedAccessEndpoint")
 }
 
 func handleDeleteVerifiedAccessEndpoint(w http.ResponseWriter, r *http.Request) {

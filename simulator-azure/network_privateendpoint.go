@@ -321,16 +321,20 @@ type azurePrivateLinkTarget struct {
 	del func(id string)
 }
 
+// fixedDNSSuffixes serves a target whose every group shares one public suffix
+// and one private-link zone.
+func fixedDNSSuffixes(public, zone string) func(string) (string, string) {
+	return func(string) (string, string) { return public, zone }
+}
+
 // Accessors run at request time, so they read whatever store the owning
 // service registered.
 var azurePrivateLinkTargets = []azurePrivateLinkTarget{
 	{
-		armType:   "Microsoft.KeyVault/vaults",
-		childType: "Microsoft.KeyVault/vaults/privateEndpointConnections",
-		groupIDs:  []string{"vault"},
-		dnsSuffixes: func(string) (string, string) {
-			return "vault.azure.net", "privatelink.vaultcore.azure.net"
-		},
+		armType:     "Microsoft.KeyVault/vaults",
+		childType:   "Microsoft.KeyVault/vaults/privateEndpointConnections",
+		groupIDs:    []string{"vault"},
+		dnsSuffixes: fixedDNSSuffixes("vault.azure.net", "privatelink.vaultcore.azure.net"),
 		put: func(id, name string, props map[string]any) {
 			keyVaultPrivConn.Put(id, KeyVaultPrivateEndpointConnection{
 				ID: id, Name: name, Etag: azureNetworkEtag(),
@@ -366,12 +370,10 @@ var azurePrivateLinkTargets = []azurePrivateLinkTarget{
 		del: func(id string) { azureStoragePECs.Delete(id) },
 	},
 	{
-		armType:   "Microsoft.DocumentDB/databaseAccounts",
-		childType: cosmosPECType,
-		groupIDs:  []string{"Sql", "MongoDB", "Cassandra", "Gremlin", "Table"},
-		dnsSuffixes: func(string) (string, string) {
-			return "documents.azure.com", "privatelink.documents.azure.com"
-		},
+		armType:     "Microsoft.DocumentDB/databaseAccounts",
+		childType:   cosmosPECType,
+		groupIDs:    []string{"Sql", "MongoDB", "Cassandra", "Gremlin", "Table"},
+		dnsSuffixes: fixedDNSSuffixes("documents.azure.com", "privatelink.documents.azure.com"),
 		put: func(id, name string, props map[string]any) {
 			cosmosPECs.Put(id, CosmosPrivateEndpointConnection{
 				ID: id, Name: name, Type: cosmosPECType, Properties: props,
@@ -384,12 +386,10 @@ var azurePrivateLinkTargets = []azurePrivateLinkTarget{
 		del: func(id string) { cosmosPECs.Delete(id) },
 	},
 	{
-		armType:   "Microsoft.DBforPostgreSQL/flexibleServers",
-		childType: "Microsoft.DBforPostgreSQL/flexibleServers/privateEndpointConnections",
-		groupIDs:  []string{"postgresqlServer"},
-		dnsSuffixes: func(string) (string, string) {
-			return "postgres.database.azure.com", "privatelink.postgres.database.azure.com"
-		},
+		armType:     "Microsoft.DBforPostgreSQL/flexibleServers",
+		childType:   "Microsoft.DBforPostgreSQL/flexibleServers/privateEndpointConnections",
+		groupIDs:    []string{"postgresqlServer"},
+		dnsSuffixes: fixedDNSSuffixes("postgres.database.azure.com", "privatelink.postgres.database.azure.com"),
 		put: func(id, name string, props map[string]any) {
 			pgPrivateEndpointCxn.Put(id, PGPrivateEndpointConnection{
 				ID: id, Name: name,
@@ -403,12 +403,10 @@ var azurePrivateLinkTargets = []azurePrivateLinkTarget{
 		del: func(id string) { pgPrivateEndpointCxn.Delete(id) },
 	},
 	{
-		armType:   "Microsoft.EventHub/namespaces",
-		childType: "Microsoft.EventHub/namespaces/privateEndpointConnections",
-		groupIDs:  []string{"namespace"},
-		dnsSuffixes: func(string) (string, string) {
-			return "servicebus.windows.net", "privatelink.servicebus.windows.net"
-		},
+		armType:     "Microsoft.EventHub/namespaces",
+		childType:   "Microsoft.EventHub/namespaces/privateEndpointConnections",
+		groupIDs:    []string{"namespace"},
+		dnsSuffixes: fixedDNSSuffixes("servicebus.windows.net", "privatelink.servicebus.windows.net"),
 		put: func(id, name string, props map[string]any) {
 			ehPrivateConns.Put(id, EHPrivateEndpointConnection{
 				ID: id, Name: name,
@@ -422,12 +420,10 @@ var azurePrivateLinkTargets = []azurePrivateLinkTarget{
 		del: func(id string) { ehPrivateConns.Delete(id) },
 	},
 	{
-		armType:   "Microsoft.Web/sites",
-		childType: "Microsoft.Web/sites/privateEndpointConnections",
-		groupIDs:  []string{"sites"},
-		dnsSuffixes: func(string) (string, string) {
-			return "azurewebsites.net", "privatelink.azurewebsites.net"
-		},
+		armType:     "Microsoft.Web/sites",
+		childType:   "Microsoft.Web/sites/privateEndpointConnections",
+		groupIDs:    []string{"sites"},
+		dnsSuffixes: fixedDNSSuffixes("azurewebsites.net", "privatelink.azurewebsites.net"),
 		put: func(id, name string, props map[string]any) {
 			webSitePECs.Put(id, WebSitePrivateEndpointConnection{
 				ID: id, Name: name, Type: webSitePECType(id), Properties: props,
@@ -444,9 +440,7 @@ var azurePrivateLinkTargets = []azurePrivateLinkTarget{
 		childType: aseResourceType + "/privateEndpointConnections",
 		// An App Service Environment publishes no named group: an endpoint reaches the
 		// environment itself, as the specification's example shows.
-		dnsSuffixes: func(string) (string, string) {
-			return "appserviceenvironment.net", "privatelink.appserviceenvironment.net"
-		},
+		dnsSuffixes: fixedDNSSuffixes("appserviceenvironment.net", "privatelink.appserviceenvironment.net"),
 		put: func(id, name string, props map[string]any) {
 			webEnvironmentPECs.Put(id, WebSitePrivateEndpointConnection{
 				ID: id, Name: name, Type: webSitePECType(id), Properties: props,

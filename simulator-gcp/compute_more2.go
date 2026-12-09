@@ -528,7 +528,7 @@ func registerComputeNodeTypesCatalog(srv *sim.Server) {
 		s := specs[name]
 		return map[string]any{
 			"kind":      "compute#nodeType",
-			"id":        computeNumericID(),
+			"id":        computePublishedID(fmt.Sprintf("projects/%s/zones/%s/%s/%s", project, zone, collection, name)),
 			"name":      name,
 			"guestCpus": s.guestCpus,
 			"memoryMb":  s.memoryMb,
@@ -537,27 +537,19 @@ func registerComputeNodeTypesCatalog(srv *sim.Server) {
 		}
 	}
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/"+collection+"/{name}", func(w http.ResponseWriter, r *http.Request) {
-		sim.WriteJSON(w, http.StatusOK, entry(sim.PathParam(r, "project"), sim.PathParam(r, "zone"), sim.PathParam(r, "name")))
+		project, zone, name := sim.PathParam(r, "project"), sim.PathParam(r, "zone"), sim.PathParam(r, "name")
+		if computeCatalogMissing(w, names, name, fmt.Sprintf("projects/%s/zones/%s/%s/%s", project, zone, collection, name)) {
+			return
+		}
+		sim.WriteJSON(w, http.StatusOK, entry(project, zone, name))
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/"+collection, func(w http.ResponseWriter, r *http.Request) {
 		project, zone := sim.PathParam(r, "project"), sim.PathParam(r, "zone")
-		items := make([]map[string]any, 0, len(names))
-		for _, n := range names {
-			items = append(items, entry(project, zone, n))
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#nodeTypeList", "id": computeNumericID(), "items": items, "selfLink": computeSelfLink(fmt.Sprintf("projects/%s/zones/%s/%s", project, zone, collection))})
+		computeWriteCatalogList(w, "compute#nodeTypeList", fmt.Sprintf("projects/%s/zones/%s/%s", project, zone, collection), names,
+			func(name string) map[string]any { return entry(project, zone, name) })
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/"+collection, func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		grouped := map[string]map[string]any{}
-		for _, zone := range zones {
-			list := make([]map[string]any, 0, len(names))
-			for _, n := range names {
-				list = append(list, entry(project, zone, n))
-			}
-			grouped["zones/"+zone] = map[string]any{collection: list}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#nodeTypeAggregatedList", "id": computeNumericID(), "items": grouped})
+		computeWriteCatalogAggregate(w, sim.PathParam(r, "project"), collection, "compute#nodeTypeAggregatedList", zones, names, entry)
 	})
 }
 
@@ -568,34 +560,26 @@ func registerComputeStoragePoolTypesCatalog(srv *sim.Server) {
 	entry := func(project, zone, name string) map[string]any {
 		return map[string]any{
 			"kind":     "compute#storagePoolType",
-			"id":       computeNumericID(),
+			"id":       computePublishedID(fmt.Sprintf("projects/%s/zones/%s/%s/%s", project, zone, collection, name)),
 			"name":     name,
 			"zone":     computeSelfLink(fmt.Sprintf("projects/%s/zones/%s", project, zone)),
 			"selfLink": computeSelfLink(fmt.Sprintf("projects/%s/zones/%s/%s/%s", project, zone, collection, name)),
 		}
 	}
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/"+collection+"/{name}", func(w http.ResponseWriter, r *http.Request) {
-		sim.WriteJSON(w, http.StatusOK, entry(sim.PathParam(r, "project"), sim.PathParam(r, "zone"), sim.PathParam(r, "name")))
+		project, zone, name := sim.PathParam(r, "project"), sim.PathParam(r, "zone"), sim.PathParam(r, "name")
+		if computeCatalogMissing(w, names, name, fmt.Sprintf("projects/%s/zones/%s/%s/%s", project, zone, collection, name)) {
+			return
+		}
+		sim.WriteJSON(w, http.StatusOK, entry(project, zone, name))
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/"+collection, func(w http.ResponseWriter, r *http.Request) {
 		project, zone := sim.PathParam(r, "project"), sim.PathParam(r, "zone")
-		items := make([]map[string]any, 0, len(names))
-		for _, n := range names {
-			items = append(items, entry(project, zone, n))
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#storagePoolTypeList", "id": computeNumericID(), "items": items, "selfLink": computeSelfLink(fmt.Sprintf("projects/%s/zones/%s/%s", project, zone, collection))})
+		computeWriteCatalogList(w, "compute#storagePoolTypeList", fmt.Sprintf("projects/%s/zones/%s/%s", project, zone, collection), names,
+			func(name string) map[string]any { return entry(project, zone, name) })
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/"+collection, func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		grouped := map[string]map[string]any{}
-		for _, zone := range zones {
-			list := make([]map[string]any, 0, len(names))
-			for _, n := range names {
-				list = append(list, entry(project, zone, n))
-			}
-			grouped["zones/"+zone] = map[string]any{collection: list}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#storagePoolTypeAggregatedList", "id": computeNumericID(), "items": grouped})
+		computeWriteCatalogAggregate(w, sim.PathParam(r, "project"), collection, "compute#storagePoolTypeAggregatedList", zones, names, entry)
 	})
 }
 
@@ -605,31 +589,32 @@ func registerComputeNetworkProfilesCatalog(srv *sim.Server) {
 	entry := func(project, name string) map[string]any {
 		return map[string]any{
 			"kind":     "compute#networkProfile",
-			"id":       computeNumericID(),
+			"id":       computePublishedID(fmt.Sprintf("projects/%s/global/%s/%s", project, collection, name)),
 			"name":     name,
 			"selfLink": computeSelfLink(fmt.Sprintf("projects/%s/global/%s/%s", project, collection, name)),
 		}
 	}
 	srv.HandleFunc("GET /compute/v1/projects/{project}/global/"+collection+"/{name}", func(w http.ResponseWriter, r *http.Request) {
-		sim.WriteJSON(w, http.StatusOK, entry(sim.PathParam(r, "project"), sim.PathParam(r, "name")))
+		project, name := sim.PathParam(r, "project"), sim.PathParam(r, "name")
+		if computeCatalogMissing(w, names, name, fmt.Sprintf("projects/%s/global/%s/%s", project, collection, name)) {
+			return
+		}
+		sim.WriteJSON(w, http.StatusOK, entry(project, name))
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/global/"+collection, func(w http.ResponseWriter, r *http.Request) {
 		project := sim.PathParam(r, "project")
-		items := make([]map[string]any, 0, len(names))
-		for _, n := range names {
-			items = append(items, entry(project, n))
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#networkProfilesListResponse", "id": computeNumericID(), "items": items, "selfLink": computeSelfLink(fmt.Sprintf("projects/%s/global/%s", project, collection))})
+		computeWriteCatalogList(w, "compute#networkProfileList", fmt.Sprintf("projects/%s/global/%s", project, collection), names,
+			func(name string) map[string]any { return entry(project, name) })
 	})
 }
 
 func registerComputeRegionDiskTypesCatalog(srv *sim.Server) {
 	const collection = "diskTypes"
-	names := []string{"pd-standard", "pd-balanced", "pd-ssd"}
+	names := computeDiskTypeNames
 	entry := func(project, region, name string) map[string]any {
 		return map[string]any{
 			"kind":              "compute#diskType",
-			"id":                computeNumericID(),
+			"id":                computePublishedID(fmt.Sprintf("projects/%s/regions/%s/%s/%s", project, region, collection, name)),
 			"name":              name,
 			"region":            computeSelfLink(fmt.Sprintf("projects/%s/regions/%s", project, region)),
 			"selfLink":          computeSelfLink(fmt.Sprintf("projects/%s/regions/%s/%s/%s", project, region, collection, name)),
@@ -637,14 +622,15 @@ func registerComputeRegionDiskTypesCatalog(srv *sim.Server) {
 		}
 	}
 	srv.HandleFunc("GET /compute/v1/projects/{project}/regions/{region}/"+collection+"/{name}", func(w http.ResponseWriter, r *http.Request) {
-		sim.WriteJSON(w, http.StatusOK, entry(sim.PathParam(r, "project"), sim.PathParam(r, "region"), sim.PathParam(r, "name")))
+		project, region, name := sim.PathParam(r, "project"), sim.PathParam(r, "region"), sim.PathParam(r, "name")
+		if computeCatalogMissing(w, names, name, fmt.Sprintf("projects/%s/regions/%s/%s/%s", project, region, collection, name)) {
+			return
+		}
+		sim.WriteJSON(w, http.StatusOK, entry(project, region, name))
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/regions/{region}/"+collection, func(w http.ResponseWriter, r *http.Request) {
 		project, region := sim.PathParam(r, "project"), sim.PathParam(r, "region")
-		items := make([]map[string]any, 0, len(names))
-		for _, n := range names {
-			items = append(items, entry(project, region, n))
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#diskTypeList", "id": computeNumericID(), "items": items, "selfLink": computeSelfLink(fmt.Sprintf("projects/%s/regions/%s/%s", project, region, collection))})
+		computeWriteCatalogList(w, "compute#regionDiskTypeList", fmt.Sprintf("projects/%s/regions/%s/%s", project, region, collection), names,
+			func(name string) map[string]any { return entry(project, region, name) })
 	})
 }

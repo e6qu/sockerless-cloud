@@ -161,7 +161,7 @@ func registerEC2NetworkingMisc(r *AWSQueryRouter, srv *sim.Server) {
 
 // For operations whose modelled output is a single Return member.
 func ec2ReturnResponse(w http.ResponseWriter, action string) {
-	ec2Response(w, action, "<return>true</return>")
+	ec2WriteResponse(w, action, "<return>true</return>")
 }
 
 func handleEnableAddressTransfer(w http.ResponseWriter, r *http.Request) {
@@ -185,7 +185,7 @@ func handleEnableAddressTransfer(w http.ResponseWriter, r *http.Request) {
 		TransferOfferExpirationTimestamp: now,
 	}
 	ec2AddressTransfers.Put(allocID, at)
-	ec2Response(w, "EnableAddressTransfer", "<addressTransfer>"+addressTransferBodyXML(at)+"</addressTransfer>")
+	ec2WriteResponse(w, "EnableAddressTransfer", "<addressTransfer>"+addressTransferBodyXML(at)+"</addressTransfer>")
 }
 
 func handleDisableAddressTransfer(w http.ResponseWriter, r *http.Request) {
@@ -197,7 +197,7 @@ func handleDisableAddressTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	at.AddressTransferStatus = "disabled"
 	ec2AddressTransfers.Delete(allocID)
-	ec2Response(w, "DisableAddressTransfer", "<addressTransfer>"+addressTransferBodyXML(at)+"</addressTransfer>")
+	ec2WriteResponse(w, "DisableAddressTransfer", "<addressTransfer>"+addressTransferBodyXML(at)+"</addressTransfer>")
 }
 
 func handleAcceptAddressTransfer(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +225,7 @@ func handleAcceptAddressTransfer(w http.ResponseWriter, r *http.Request) {
 	})
 	found.AddressTransferStatus = "accepted"
 	found.TransferOfferAcceptedTimestamp = now
-	ec2Response(w, "AcceptAddressTransfer", "<addressTransfer>"+addressTransferBodyXML(*found)+"</addressTransfer>")
+	ec2WriteResponse(w, "AcceptAddressTransfer", "<addressTransfer>"+addressTransferBodyXML(*found)+"</addressTransfer>")
 }
 
 func handleDescribeAddressTransfers(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +237,7 @@ func handleDescribeAddressTransfers(w http.ResponseWriter, r *http.Request) {
 		}
 		items.WriteString("<item>" + addressTransferBodyXML(at) + "</item>")
 	}
-	ec2Response(w, "DescribeAddressTransfers", "<addressTransferSet>"+items.String()+"</addressTransferSet>")
+	ec2WriteResponse(w, "DescribeAddressTransfers", "<addressTransferSet>"+items.String()+"</addressTransferSet>")
 }
 
 func addressTransferBodyXML(at EC2AddressTransfer) string {
@@ -268,7 +268,7 @@ func handleProvisionByoipCidr(w http.ResponseWriter, r *http.Request) {
 		AdvertisementType:  "bgp",
 	}
 	ec2ByoipCidrs.Put(cidr, byoip)
-	ec2Response(w, "ProvisionByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
+	ec2WriteResponse(w, "ProvisionByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
 }
 
 func handleDeprovisionByoipCidr(w http.ResponseWriter, r *http.Request) {
@@ -280,7 +280,7 @@ func handleDeprovisionByoipCidr(w http.ResponseWriter, r *http.Request) {
 	}
 	byoip.State = "pending-deprovision"
 	ec2ByoipCidrs.Delete(cidr)
-	ec2Response(w, "DeprovisionByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
+	ec2WriteResponse(w, "DeprovisionByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
 }
 
 func handleAdvertiseByoipCidr(w http.ResponseWriter, r *http.Request) {
@@ -292,7 +292,7 @@ func handleAdvertiseByoipCidr(w http.ResponseWriter, r *http.Request) {
 	}
 	ec2ByoipCidrs.Update(cidr, func(b *EC2ByoipCidr) { b.State = "advertised" })
 	byoip.State = "advertised"
-	ec2Response(w, "AdvertiseByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
+	ec2WriteResponse(w, "AdvertiseByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
 }
 
 func handleWithdrawByoipCidr(w http.ResponseWriter, r *http.Request) {
@@ -304,7 +304,7 @@ func handleWithdrawByoipCidr(w http.ResponseWriter, r *http.Request) {
 	}
 	ec2ByoipCidrs.Update(cidr, func(b *EC2ByoipCidr) { b.State = "provisioned" })
 	byoip.State = "provisioned"
-	ec2Response(w, "WithdrawByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
+	ec2WriteResponse(w, "WithdrawByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
 }
 
 func handleDescribeByoipCidrs(w http.ResponseWriter, r *http.Request) {
@@ -312,7 +312,7 @@ func handleDescribeByoipCidrs(w http.ResponseWriter, r *http.Request) {
 	for _, byoip := range ec2ByoipCidrs.List() {
 		items.WriteString("<item>" + byoipCidrBodyXML(byoip) + "</item>")
 	}
-	ec2Response(w, "DescribeByoipCidrs", "<byoipCidrSet>"+items.String()+"</byoipCidrSet>")
+	ec2WriteResponse(w, "DescribeByoipCidrs", "<byoipCidrSet>"+items.String()+"</byoipCidrSet>")
 }
 
 func byoipCidrBodyXML(b EC2ByoipCidr) string {
@@ -342,7 +342,7 @@ func handleCreatePublicIpv4Pool(w http.ResponseWriter, r *http.Request) {
 		Tags:               parseTags(r),
 	}
 	ec2PublicIpv4Pools.Put(id, pool)
-	ec2Response(w, "CreatePublicIpv4Pool", fmt.Sprintf("<poolId>%s</poolId>", id))
+	ec2WriteResponse(w, "CreatePublicIpv4Pool", fmt.Sprintf("<poolId>%s</poolId>", id))
 }
 
 func handleDeletePublicIpv4Pool(w http.ResponseWriter, r *http.Request) {
@@ -351,7 +351,7 @@ func handleDeletePublicIpv4Pool(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidPublicIpv4PoolID.NotFound", fmt.Sprintf("The pool ID '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
-	ec2Response(w, "DeletePublicIpv4Pool", "<returnValue>true</returnValue>")
+	ec2WriteResponse(w, "DeletePublicIpv4Pool", "<returnValue>true</returnValue>")
 }
 
 func handleDescribePublicIpv4Pools(w http.ResponseWriter, r *http.Request) {
@@ -363,7 +363,7 @@ func handleDescribePublicIpv4Pools(w http.ResponseWriter, r *http.Request) {
 		}
 		items.WriteString("<item>" + publicIpv4PoolBodyXML(pool) + "</item>")
 	}
-	ec2Response(w, "DescribePublicIpv4Pools", "<publicIpv4PoolSet>"+items.String()+"</publicIpv4PoolSet>")
+	ec2WriteResponse(w, "DescribePublicIpv4Pools", "<publicIpv4PoolSet>"+items.String()+"</publicIpv4PoolSet>")
 }
 
 func handleProvisionPublicIpv4PoolCidr(w http.ResponseWriter, r *http.Request) {
@@ -392,7 +392,7 @@ func handleProvisionPublicIpv4PoolCidr(w http.ResponseWriter, r *http.Request) {
 		next = append(next, rng)
 		p.Ranges = next
 	})
-	ec2Response(w, "ProvisionPublicIpv4PoolCidr",
+	ec2WriteResponse(w, "ProvisionPublicIpv4PoolCidr",
 		fmt.Sprintf("<poolId>%s</poolId><poolAddressRange>%s</poolAddressRange>", pool.PoolId, publicIpv4PoolRangeXML(rng)))
 }
 
@@ -411,7 +411,7 @@ func handleDeprovisionPublicIpv4PoolCidr(w http.ResponseWriter, r *http.Request)
 		fmt.Fprintf(&deprov, "<item>%s</item>", cidr)
 	}
 	deprov.WriteString("</deprovisionedAddressSet>")
-	ec2Response(w, "DeprovisionPublicIpv4PoolCidr",
+	ec2WriteResponse(w, "DeprovisionPublicIpv4PoolCidr",
 		fmt.Sprintf("<poolId>%s</poolId>%s", pool.PoolId, deprov.String()))
 }
 
@@ -591,7 +591,7 @@ func natGatewayAddressMutation(w http.ResponseWriter, r *http.Request, action st
 }
 
 func writeNatGatewayAddressResponse(w http.ResponseWriter, action string, natgw EC2NatGateway) {
-	ec2Response(w, action, fmt.Sprintf("<natGatewayId>%s</natGatewayId>%s", natgw.NatGatewayId, natgwAddrSetXML(natgw)))
+	ec2WriteResponse(w, action, fmt.Sprintf("<natGatewayId>%s</natGatewayId>%s", natgw.NatGatewayId, natgwAddrSetXML(natgw)))
 }
 
 func handleAssociateTrunkInterface(w http.ResponseWriter, r *http.Request) {
@@ -628,7 +628,7 @@ func handleAssociateTrunkInterface(w http.ResponseWriter, r *http.Request) {
 	}
 	ec2TrunkAssociations.Put(id, assoc)
 	clientToken := r.FormValue("ClientToken")
-	ec2Response(w, "AssociateTrunkInterface",
+	ec2WriteResponse(w, "AssociateTrunkInterface",
 		fmt.Sprintf("<interfaceAssociation>%s</interfaceAssociation><clientToken>%s</clientToken>", trunkAssociationBodyXML(assoc), clientToken))
 }
 
@@ -638,7 +638,7 @@ func handleDisassociateTrunkInterface(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidTrunkInterfaceAssociationID.NotFound", fmt.Sprintf("The trunk interface association ID '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
-	ec2Response(w, "DisassociateTrunkInterface",
+	ec2WriteResponse(w, "DisassociateTrunkInterface",
 		fmt.Sprintf("<return>true</return><clientToken>%s</clientToken>", r.FormValue("ClientToken")))
 }
 
@@ -651,7 +651,7 @@ func handleDescribeTrunkInterfaceAssociations(w http.ResponseWriter, r *http.Req
 		}
 		items.WriteString("<item>" + trunkAssociationBodyXML(assoc) + "</item>")
 	}
-	ec2Response(w, "DescribeTrunkInterfaceAssociations", "<interfaceAssociationSet>"+items.String()+"</interfaceAssociationSet>")
+	ec2WriteResponse(w, "DescribeTrunkInterfaceAssociations", "<interfaceAssociationSet>"+items.String()+"</interfaceAssociationSet>")
 }
 
 func trunkAssociationBodyXML(a EC2TrunkInterfaceAssociation) string {
@@ -687,7 +687,7 @@ func handleCreateCarrierGateway(w http.ResponseWriter, r *http.Request) {
 		Tags:             parseTags(r),
 	}
 	ec2CarrierGateways.Put(id, cagw)
-	ec2Response(w, "CreateCarrierGateway", "<carrierGateway>"+carrierGatewayBodyXML(cagw)+"</carrierGateway>")
+	ec2WriteResponse(w, "CreateCarrierGateway", "<carrierGateway>"+carrierGatewayBodyXML(cagw)+"</carrierGateway>")
 }
 
 func handleDeleteCarrierGateway(w http.ResponseWriter, r *http.Request) {
@@ -699,7 +699,7 @@ func handleDeleteCarrierGateway(w http.ResponseWriter, r *http.Request) {
 	}
 	cagw.State = "deleted"
 	ec2CarrierGateways.Delete(id)
-	ec2Response(w, "DeleteCarrierGateway", "<carrierGateway>"+carrierGatewayBodyXML(cagw)+"</carrierGateway>")
+	ec2WriteResponse(w, "DeleteCarrierGateway", "<carrierGateway>"+carrierGatewayBodyXML(cagw)+"</carrierGateway>")
 }
 
 func handleDescribeCarrierGateways(w http.ResponseWriter, r *http.Request) {
@@ -715,31 +715,15 @@ func handleDescribeCarrierGateways(w http.ResponseWriter, r *http.Request) {
 		}
 		items.WriteString("<item>" + carrierGatewayBodyXML(cagw) + "</item>")
 	}
-	ec2Response(w, "DescribeCarrierGateways", "<carrierGatewaySet>"+items.String()+"</carrierGatewaySet>")
+	ec2WriteResponse(w, "DescribeCarrierGateways", "<carrierGatewaySet>"+items.String()+"</carrierGatewaySet>")
 }
 
 func carrierGatewayMatchesFilters(cagw EC2CarrierGateway, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "carrier-gateway-id":
-			if !ec2StrInValues(cagw.CarrierGatewayId, vals) {
-				return false
-			}
-		case "vpc-id":
-			if !ec2StrInValues(cagw.VpcId, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(cagw.State, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, cagw.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"carrier-gateway-id": cagw.CarrierGatewayId,
+		"vpc-id":             cagw.VpcId,
+		"state":              cagw.State,
+	}, cagw.Tags)
 }
 
 func carrierGatewayBodyXML(c EC2CarrierGateway) string {
@@ -761,7 +745,7 @@ func handleCreateCoipPool(w http.ResponseWriter, r *http.Request) {
 		Tags:                     parseTags(r),
 	}
 	ec2CoipPools.Put(id, pool)
-	ec2Response(w, "CreateCoipPool", "<coipPool>"+coipPoolBodyXML(pool)+"</coipPool>")
+	ec2WriteResponse(w, "CreateCoipPool", "<coipPool>"+coipPoolBodyXML(pool)+"</coipPool>")
 }
 
 func handleDeleteCoipPool(w http.ResponseWriter, r *http.Request) {
@@ -772,7 +756,7 @@ func handleDeleteCoipPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ec2CoipPools.Delete(id)
-	ec2Response(w, "DeleteCoipPool", "<coipPool>"+coipPoolBodyXML(pool)+"</coipPool>")
+	ec2WriteResponse(w, "DeleteCoipPool", "<coipPool>"+coipPoolBodyXML(pool)+"</coipPool>")
 }
 
 func handleDescribeCoipPools(w http.ResponseWriter, r *http.Request) {
@@ -784,7 +768,7 @@ func handleDescribeCoipPools(w http.ResponseWriter, r *http.Request) {
 		}
 		items.WriteString("<item>" + coipPoolBodyXML(pool) + "</item>")
 	}
-	ec2Response(w, "DescribeCoipPools", "<coipPoolSet>"+items.String()+"</coipPoolSet>")
+	ec2WriteResponse(w, "DescribeCoipPools", "<coipPoolSet>"+items.String()+"</coipPoolSet>")
 }
 
 func handleGetCoipPoolUsage(w http.ResponseWriter, r *http.Request) {
@@ -794,7 +778,7 @@ func handleGetCoipPoolUsage(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidCoipPoolID.NotFound", fmt.Sprintf("The COIP pool ID '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
-	ec2Response(w, "GetCoipPoolUsage",
+	ec2WriteResponse(w, "GetCoipPoolUsage",
 		fmt.Sprintf("<coipPoolId>%s</coipPoolId><coipAddressUsageSet/><localGatewayRouteTableId>%s</localGatewayRouteTableId>",
 			pool.PoolId, pool.LocalGatewayRouteTableId))
 }
@@ -833,7 +817,7 @@ func handleCreateNetworkInterfacePermission(w http.ResponseWriter, r *http.Reque
 		State:                        "granted",
 	}
 	ec2EniPermissions.Put(id, perm)
-	ec2Response(w, "CreateNetworkInterfacePermission", "<interfacePermission>"+eniPermissionBodyXML(perm)+"</interfacePermission>")
+	ec2WriteResponse(w, "CreateNetworkInterfacePermission", "<interfacePermission>"+eniPermissionBodyXML(perm)+"</interfacePermission>")
 }
 
 func handleDeleteNetworkInterfacePermission(w http.ResponseWriter, r *http.Request) {
@@ -854,7 +838,7 @@ func handleDescribeNetworkInterfacePermissions(w http.ResponseWriter, r *http.Re
 		}
 		items.WriteString("<item>" + eniPermissionBodyXML(perm) + "</item>")
 	}
-	ec2Response(w, "DescribeNetworkInterfacePermissions", "<networkInterfacePermissions>"+items.String()+"</networkInterfacePermissions>")
+	ec2WriteResponse(w, "DescribeNetworkInterfacePermissions", "<networkInterfacePermissions>"+items.String()+"</networkInterfacePermissions>")
 }
 
 func eniPermissionBodyXML(p EC2NetworkInterfacePermission) string {
@@ -935,7 +919,7 @@ func handleCreateVpnConcentrator(w http.ResponseWriter, r *http.Request) {
 		conc.TransitGatewayAttachmentId = ec2ID("tgw-attach")
 	}
 	ec2VpnConcentrators.Put(id, conc)
-	ec2Response(w, "CreateVpnConcentrator", "<vpnConcentrator>"+vpnConcentratorBodyXML(conc)+"</vpnConcentrator>")
+	ec2WriteResponse(w, "CreateVpnConcentrator", "<vpnConcentrator>"+vpnConcentratorBodyXML(conc)+"</vpnConcentrator>")
 }
 
 func handleDeleteVpnConcentrator(w http.ResponseWriter, r *http.Request) {
@@ -956,7 +940,7 @@ func handleDescribeVpnConcentrators(w http.ResponseWriter, r *http.Request) {
 		}
 		items.WriteString("<item>" + vpnConcentratorBodyXML(conc) + "</item>")
 	}
-	ec2Response(w, "DescribeVpnConcentrators", "<vpnConcentratorSet>"+items.String()+"</vpnConcentratorSet>")
+	ec2WriteResponse(w, "DescribeVpnConcentrators", "<vpnConcentratorSet>"+items.String()+"</vpnConcentratorSet>")
 }
 
 func vpnConcentratorBodyXML(c EC2VpnConcentrator) string {
@@ -1028,5 +1012,5 @@ func handleModifyManagedPrefixList(w http.ResponseWriter, r *http.Request) {
 		p.State = "modify-complete"
 	})
 	pl, _ := ec2ManagedPrefixLists.Get(id)
-	ec2Response(w, "ModifyManagedPrefixList", "<prefixList>"+managedPrefixListBodyXML(pl)+"</prefixList>")
+	ec2WriteResponse(w, "ModifyManagedPrefixList", "<prefixList>"+managedPrefixListBodyXML(pl)+"</prefixList>")
 }

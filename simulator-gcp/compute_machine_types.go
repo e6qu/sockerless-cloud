@@ -73,7 +73,7 @@ func gcpLookupMachineType(ref string) (gcpMachineType, bool) {
 func gcpMachineTypeJSON(project, zone string, mt gcpMachineType) map[string]any {
 	out := map[string]any{
 		"kind":                         "compute#machineType",
-		"id":                           computeNumericID(),
+		"id":                           computePublishedID(fmt.Sprintf("projects/%s/zones/%s/machineTypes/%s", project, zone, mt.Name)),
 		"creationTimestamp":            "1969-12-31T16:00:00.000-08:00",
 		"name":                         mt.Name,
 		"description":                  mt.Description,

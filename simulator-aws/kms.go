@@ -717,25 +717,14 @@ func kmsResolveOr404(w http.ResponseWriter, r *http.Request, keyIdRef string) (s
 }
 
 func handleKMSEnableKey(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		KeyId string `json:"KeyId"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	keyId, ok := kmsResolveOr404(w, r, req.KeyId)
-	if !ok {
-		return
-	}
-	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
-		return
-	}
-	kmsKeys.Update(keyId, func(k *KMSKey) { k.KeyState = "Enabled" })
-	sim.WriteJSON(w, http.StatusOK, map[string]any{})
+	kmsSetKeyState(w, r, "Enabled")
 }
 
 func handleKMSDisableKey(w http.ResponseWriter, r *http.Request) {
+	kmsSetKeyState(w, r, "Disabled")
+}
+
+func kmsSetKeyState(w http.ResponseWriter, r *http.Request, state string) {
 	var req struct {
 		KeyId string `json:"KeyId"`
 	}
@@ -750,7 +739,7 @@ func handleKMSDisableKey(w http.ResponseWriter, r *http.Request) {
 	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
-	kmsKeys.Update(keyId, func(k *KMSKey) { k.KeyState = "Disabled" })
+	kmsKeys.Update(keyId, func(k *KMSKey) { k.KeyState = state })
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
 }
 

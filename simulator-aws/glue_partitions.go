@@ -273,16 +273,7 @@ func handleGlueDeletePartition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	key := gluePartitionKey(req.DatabaseName, req.TableName, req.PartitionValues)
-	if _, ok := gluePartitions.Get(key); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Partition not found")
-		return
-	}
-	gluePartitions.Delete(key)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteKey(w, gluePartitions, gluePartitionKey(req.DatabaseName, req.TableName, req.PartitionValues), "Partition not found", "")
 }
 
 func handleGlueBatchDeletePartition(w http.ResponseWriter, r *http.Request) {
@@ -427,14 +418,5 @@ func handleGlueDeletePartitionIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	idxKey := gluePartitionIndexKey(req.DatabaseName, req.TableName, req.IndexName)
-	if _, ok := gluePartIndexes.Get(idxKey); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Partition index not found: "+req.IndexName)
-		return
-	}
-	gluePartIndexes.Delete(idxKey)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteKey(w, gluePartIndexes, gluePartitionIndexKey(req.DatabaseName, req.TableName, req.IndexName), "Partition index not found: "+req.IndexName, "")
 }

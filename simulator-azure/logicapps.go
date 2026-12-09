@@ -315,13 +315,7 @@ func logicWorkflowHasTrigger(wf LogicWorkflow, triggerName string) bool {
 }
 
 func handleLogicWorkflowRunList(w http.ResponseWriter, r *http.Request) {
-	prefix := logicWorkflowID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "workflowName")) + "/runs/"
-	out := logicRuns.Filter(func(run LogicWorkflowRun) bool { return strings.HasPrefix(run.ID, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	if out == nil {
-		out = []LogicWorkflowRun{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+	armWriteChildren(w, logicRuns, logicWorkflowID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "workflowName"))+"/runs/", func(run LogicWorkflowRun) string { return run.ID })
 }
 
 func handleLogicWorkflowRunGet(w http.ResponseWriter, r *http.Request) {

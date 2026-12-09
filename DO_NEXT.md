@@ -42,13 +42,14 @@
 - **Core-service gaps.** Azure Managed Disks as block devices (BUG-3931),
   Cloud Monitoring (BUG-3522) and Filestore; the managed caches' remaining
   gaps (BUG-3835, BUG-3840 and BUG-3845).
-- **M4: the remaining cleanups.** Placement for the sites BUG-3609 names;
-  measuring the clone groups `dupl` finds at 100 tokens.
+- **M4: the remaining cleanups.** Placement for the sites BUG-3609 names.
 - **Gaps the copy-paste cleanup surfaced.** AWS Glue crawlers that crawl
   (BUG-4096), CloudWatch alarm evaluation settings past `DatapointsToAlarm` (BUG-4101), CloudFront in-use
   refusals and paging (BUG-4097), API Gateway REST API members (BUG-4098),
-  EC2 unknown-ID refusals (BUG-4099) and RDS and ElastiCache describe paging
-  (BUG-4100).
+  EC2 unknown-ID refusals (BUG-4099), RDS and ElastiCache describe paging
+  (BUG-4100), Compute Engine zones and regions (BUG-4105), Reachability
+  Analyzer paths (BUG-4106), EC2 BYOIP and ID-format state (BUG-4107) and AWS
+  Glue Data Quality runs and on-demand triggers (BUG-4108).
 - **After M3's libraries** — every PLAN M3 item has landed; the
   CloudWatch metric details BUG-4053 lists; the AWS Secrets Manager rotation details still open
   (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key

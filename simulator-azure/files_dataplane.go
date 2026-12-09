@@ -800,16 +800,8 @@ func handleFilesGetServiceProperties(w http.ResponseWriter, r *http.Request, acc
 // the request carries becomes the account's File service configuration, and Get
 // Service Properties reads back exactly what was written.
 func handleFilesSetServiceProperties(w http.ResponseWriter, r *http.Request, account string) {
-	defer r.Body.Close()
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
-	}
 	var props filesServiceProperties
-	if err := xml.Unmarshal(body, &props); err != nil {
-		writeStorageError(w, "InvalidXmlDocument",
-			"The XML specified is not syntactically valid.", http.StatusBadRequest)
+	if !readStorageXML(w, r, &props) {
 		return
 	}
 	filesServiceConfigs.Put(account, FilesServiceConfig{
@@ -838,20 +830,12 @@ type filesUserDelegationKey struct {
 // which is what a client that signs a shared access signature with it depends
 // on.
 func handleFilesGetUserDelegationKey(w http.ResponseWriter, r *http.Request, account string) {
-	defer r.Body.Close()
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
-	}
 	var keyInfo struct {
 		XMLName xml.Name `xml:"KeyInfo"`
 		Start   string   `xml:"Start"`
 		Expiry  string   `xml:"Expiry"`
 	}
-	if err := xml.Unmarshal(body, &keyInfo); err != nil {
-		writeStorageError(w, "InvalidXmlDocument",
-			"The XML specified is not syntactically valid.", http.StatusBadRequest)
+	if !readStorageXML(w, r, &keyInfo) {
 		return
 	}
 	if keyInfo.Expiry == "" {

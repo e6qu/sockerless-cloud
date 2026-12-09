@@ -254,17 +254,15 @@ func eipItemXML(e EC2ElasticIP) string {
 	return b.String()
 }
 
-var ec2ElasticIPFilterFields = map[string]func(EC2ElasticIP) string{
-	"allocation-id":        func(e EC2ElasticIP) string { return e.AllocationId },
-	"public-ip":            func(e EC2ElasticIP) string { return e.PublicIp },
-	"instance-id":          func(e EC2ElasticIP) string { return e.InstanceId },
-	"network-interface-id": func(e EC2ElasticIP) string { return e.NetworkInterfaceId },
-	"association-id":       func(e EC2ElasticIP) string { return e.AssociationId },
-	"domain":               func(e EC2ElasticIP) string { return e.Domain },
-}
-
 func ec2ElasticIPMatchesFilters(e EC2ElasticIP, filters map[string][]string) bool {
-	return ec2MatchFieldFilters(e, filters, ec2ElasticIPFilterFields, e.Tags)
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"allocation-id":        e.AllocationId,
+		"public-ip":            e.PublicIp,
+		"instance-id":          e.InstanceId,
+		"network-interface-id": e.NetworkInterfaceId,
+		"association-id":       e.AssociationId,
+		"domain":               e.Domain,
+	}, e.Tags)
 }
 
 func handleDescribeAddresses(w http.ResponseWriter, r *http.Request) {
@@ -516,29 +514,10 @@ func handleDeleteNatGateway(w http.ResponseWriter, r *http.Request) {
 }
 
 func ec2NatGatewayMatchesFilters(n EC2NatGateway, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "nat-gateway-id":
-			if !ec2StrInValues(n.NatGatewayId, vals) {
-				return false
-			}
-		case "vpc-id":
-			if !ec2StrInValues(n.VpcId, vals) {
-				return false
-			}
-		case "subnet-id":
-			if !ec2StrInValues(n.SubnetId, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(n.State, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, n.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"nat-gateway-id": n.NatGatewayId,
+		"vpc-id":         n.VpcId,
+		"subnet-id":      n.SubnetId,
+		"state":          n.State,
+	}, n.Tags)
 }

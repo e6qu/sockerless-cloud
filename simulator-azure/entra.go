@@ -919,41 +919,15 @@ func registerEntraApplicationCredentialRoutes(srv *sim.Server, version string) {
 }
 
 func handleGraphApplicationAddPassword(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "appObjectId")
-	cred, ok := entraParseAddPassword(w, r)
-	if !ok {
-		return
-	}
-	updated := entraApplicationStore.Update(id, func(a *EntraApplication) {
-		a.PasswordCredentials = append(a.PasswordCredentials, entraStoredCredential(cred))
-	})
-	if !updated {
-		entraGraphNotFound(w, id)
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, entraPasswordCredentialJSON(cred, true))
+	entraAddPassword(w, r, entraApplicationStore, sim.PathParam(r, "appObjectId"), entraApplicationPasswords)
 }
 
 func handleGraphApplicationRemovePassword(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "appObjectId")
-	keyID, ok := entraParseRemovePassword(w, r)
-	if !ok {
-		return
-	}
-	removed := false
-	updated := entraApplicationStore.Update(id, func(a *EntraApplication) {
-		a.PasswordCredentials, removed = entraDropCredential(a.PasswordCredentials, keyID)
-	})
-	if !updated {
-		entraGraphNotFound(w, id)
-		return
-	}
-	if !removed {
-		AzureError(w, "Request_ResourceNotFound",
-			fmt.Sprintf("No password credential found with keyId %s", keyID), http.StatusNotFound)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	entraRemovePassword(w, r, entraApplicationStore, sim.PathParam(r, "appObjectId"), entraApplicationPasswords)
+}
+
+func entraApplicationPasswords(a *EntraApplication) *[]EntraPasswordCredential {
+	return &a.PasswordCredentials
 }
 
 func handleGraphListApplicationOwners(w http.ResponseWriter, r *http.Request) {
@@ -1115,43 +1089,15 @@ func registerEntraServicePrincipalCredentialRoutes(srv *sim.Server, version stri
 }
 
 func handleGraphServicePrincipalAddPassword(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "spId")
-	cred, ok := entraParseAddPassword(w, r)
-	if !ok {
-		return
-	}
-	// Persist the credential without its secretText — Graph only returns
-	// secretText on the addPassword response, never on later reads.
-	updated := entraServicePrincipalStore.Update(id, func(sp *EntraServicePrincipal) {
-		sp.PasswordCredentials = append(sp.PasswordCredentials, entraStoredCredential(cred))
-	})
-	if !updated {
-		entraGraphNotFound(w, id)
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, entraPasswordCredentialJSON(cred, true))
+	entraAddPassword(w, r, entraServicePrincipalStore, sim.PathParam(r, "spId"), entraServicePrincipalPasswords)
 }
 
 func handleGraphServicePrincipalRemovePassword(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "spId")
-	keyID, ok := entraParseRemovePassword(w, r)
-	if !ok {
-		return
-	}
-	removed := false
-	updated := entraServicePrincipalStore.Update(id, func(sp *EntraServicePrincipal) {
-		sp.PasswordCredentials, removed = entraDropCredential(sp.PasswordCredentials, keyID)
-	})
-	if !updated {
-		entraGraphNotFound(w, id)
-		return
-	}
-	if !removed {
-		AzureError(w, "Request_ResourceNotFound",
-			fmt.Sprintf("No password credential found with keyId %s", keyID), http.StatusNotFound)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
+	entraRemovePassword(w, r, entraServicePrincipalStore, sim.PathParam(r, "spId"), entraServicePrincipalPasswords)
+}
+
+func entraServicePrincipalPasswords(sp *EntraServicePrincipal) *[]EntraPasswordCredential {
+	return &sp.PasswordCredentials
 }
 
 func handleGraphListServicePrincipalOwners(w http.ResponseWriter, r *http.Request) {
@@ -1242,6 +1188,44 @@ func entraParseAddPassword(w http.ResponseWriter, r *http.Request) (EntraPasswor
 		EndDateTime:   end,
 		SecretHash:    base64.RawStdEncoding.EncodeToString(hash[:]),
 	}, true
+}
+
+func entraAddPassword[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], id string, passwords func(*T) *[]EntraPasswordCredential) {
+	cred, ok := entraParseAddPassword(w, r)
+	if !ok {
+		return
+	}
+	updated := store.Update(id, func(obj *T) {
+		creds := passwords(obj)
+		*creds = append(*creds, entraStoredCredential(cred))
+	})
+	if !updated {
+		entraGraphNotFound(w, id)
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, entraPasswordCredentialJSON(cred, true))
+}
+
+func entraRemovePassword[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], id string, passwords func(*T) *[]EntraPasswordCredential) {
+	keyID, ok := entraParseRemovePassword(w, r)
+	if !ok {
+		return
+	}
+	removed := false
+	updated := store.Update(id, func(obj *T) {
+		creds := passwords(obj)
+		*creds, removed = entraDropCredential(*creds, keyID)
+	})
+	if !updated {
+		entraGraphNotFound(w, id)
+		return
+	}
+	if !removed {
+		AzureError(w, "Request_ResourceNotFound",
+			fmt.Sprintf("No password credential found with keyId %s", keyID), http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // entraParseRemovePassword reads a removePassword request body ({"keyId": …}).

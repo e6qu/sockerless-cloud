@@ -48,16 +48,6 @@ type EC2IpamAsnAssociation struct {
 	State         string
 }
 
-type EC2IpamByoipCidr struct {
-	Cidr               string
-	Description        string
-	StatusMessage      string
-	State              string
-	NetworkBorderGroup string
-	AdvertisementType  string
-	Asn                string
-}
-
 type EC2IpamPrefixListResolverRuleCondition struct {
 	Operation      string
 	IpamPoolId     string
@@ -124,7 +114,7 @@ type EC2IpamExternalResourceVerificationToken struct {
 var (
 	ec2IpamPolicies       sim.Store[EC2IpamPolicy]
 	ec2IpamByoasns        sim.Store[EC2IpamByoasn]
-	ec2IpamByoipCidrs     sim.Store[EC2IpamByoipCidr]
+	ec2IpamByoipCidrs     sim.Store[EC2ByoipCidr]
 	ec2IpamPLResolvers    sim.Store[EC2IpamPrefixListResolver]
 	ec2IpamPLResolverTgts sim.Store[EC2IpamPrefixListResolverTarget]
 	ec2IpamExtResTokens   sim.Store[EC2IpamExternalResourceVerificationToken]
@@ -135,7 +125,7 @@ func registerEC2IPAMExtras(r *AWSQueryRouter, srv *sim.Server) {
 	registerEC2ApplicationStatus(r, srv)
 	ec2IpamPolicies = sim.MakeStore[EC2IpamPolicy](srv.DB(), "ec2_ipam_policies")
 	ec2IpamByoasns = sim.MakeStore[EC2IpamByoasn](srv.DB(), "ec2_ipam_byoasns")
-	ec2IpamByoipCidrs = sim.MakeStore[EC2IpamByoipCidr](srv.DB(), "ec2_ipam_byoip_cidrs")
+	ec2IpamByoipCidrs = sim.MakeStore[EC2ByoipCidr](srv.DB(), "ec2_ipam_byoip_cidrs")
 	ec2IpamPLResolvers = sim.MakeStore[EC2IpamPrefixListResolver](srv.DB(), "ec2_ipam_pl_resolvers")
 	ec2IpamPLResolverTgts = sim.MakeStore[EC2IpamPrefixListResolverTarget](srv.DB(), "ec2_ipam_pl_resolver_targets")
 	ec2IpamExtResTokens = sim.MakeStore[EC2IpamExternalResourceVerificationToken](srv.DB(), "ec2_ipam_ext_res_tokens")
@@ -512,7 +502,7 @@ func handleMoveByoipCidrToIpam(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidIpamPoolId.NotFound", fmt.Sprintf("The ipam pool ID '%s' does not exist", r.FormValue("IpamPoolId")), http.StatusBadRequest)
 		return
 	}
-	byo := EC2IpamByoipCidr{
+	byo := EC2ByoipCidr{
 		Cidr:              cidr,
 		State:             "provisioned",
 		AdvertisementType: "manual",
@@ -522,26 +512,7 @@ func handleMoveByoipCidrToIpam(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `<MoveByoipCidrToIpamResponse %s>
   <requestId>%s</requestId>
   <byoipCidr>%s</byoipCidr>
-</MoveByoipCidrToIpamResponse>`, ec2Xmlns(), sim.NewUUID(), ipamByoipCidrXML(byo))
-}
-
-func ipamByoipCidrXML(b EC2IpamByoipCidr) string {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "<cidr>%s</cidr>", b.Cidr)
-	if b.Description != "" {
-		fmt.Fprintf(&sb, "<description>%s</description>", b.Description)
-	}
-	if b.StatusMessage != "" {
-		fmt.Fprintf(&sb, "<statusMessage>%s</statusMessage>", b.StatusMessage)
-	}
-	fmt.Fprintf(&sb, "<state>%s</state>", b.State)
-	if b.NetworkBorderGroup != "" {
-		fmt.Fprintf(&sb, "<networkBorderGroup>%s</networkBorderGroup>", b.NetworkBorderGroup)
-	}
-	if b.AdvertisementType != "" {
-		fmt.Fprintf(&sb, "<advertisementType>%s</advertisementType>", b.AdvertisementType)
-	}
-	return sb.String()
+</MoveByoipCidrToIpamResponse>`, ec2Xmlns(), sim.NewUUID(), byoipCidrBodyXML(byo))
 }
 
 func ec2ParseIpamPLResolverRules(r *http.Request, prefix string) []EC2IpamPrefixListResolverRule {

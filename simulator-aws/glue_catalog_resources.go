@@ -185,14 +185,7 @@ func handleGlueDeleteSecurityConfiguration(w http.ResponseWriter, r *http.Reques
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	if _, ok := glueSecConfigs.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Security configuration not found: "+req.Name)
-		return
-	}
-	glueSecConfigs.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueSecConfigs, req.Name, "Security configuration", "")
 }
 
 func handleGlueCreateWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -260,14 +253,7 @@ func handleGlueDeleteWorkflow(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	if _, ok := glueWorkflows.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Workflow not found: "+req.Name)
-		return
-	}
-	glueWorkflows.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
+	glueDeleteEntity(w, glueWorkflows, req.Name, "Workflow", "Name")
 }
 
 func handleGlueStartWorkflowRun(w http.ResponseWriter, r *http.Request) {
@@ -511,14 +497,7 @@ func handleGlueDeleteClassifier(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	if _, ok := glueClassifiers.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Classifier not found: "+req.Name)
-		return
-	}
-	glueClassifiers.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueClassifiers, req.Name, "Classifier", "")
 }
 
 func glueUDFKey(db, fn string) string { return db + "\x00" + fn }
@@ -631,13 +610,5 @@ func handleGlueDeleteUserDefinedFunction(w http.ResponseWriter, r *http.Request)
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	key := glueUDFKey(req.DatabaseName, req.FunctionName)
-	if _, ok := glueUDFs.Get(key); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Function not found: "+req.FunctionName)
-		return
-	}
-	glueUDFs.Delete(key)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteKey(w, glueUDFs, glueUDFKey(req.DatabaseName, req.FunctionName), "Function not found: "+req.FunctionName, "")
 }

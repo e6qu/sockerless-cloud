@@ -352,28 +352,14 @@ func handleGlueDeleteTrigger(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGlueStartTrigger(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name string `json:"Name"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	trigger, ok := glueTriggers.Get(req.Name)
-	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "Trigger not found: "+req.Name)
-		return
-	}
-	trigger.State = "ACTIVATED"
-	glueTriggers.Put(req.Name, trigger)
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
+	glueSetTriggerState(w, r, "ACTIVATED")
 }
 
 func handleGlueStopTrigger(w http.ResponseWriter, r *http.Request) {
+	glueSetTriggerState(w, r, "DEACTIVATED")
+}
+
+func glueSetTriggerState(w http.ResponseWriter, r *http.Request, state string) {
 	var req struct {
 		Name string `json:"Name"`
 	}
@@ -390,7 +376,7 @@ func handleGlueStopTrigger(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Trigger not found: "+req.Name)
 		return
 	}
-	trigger.State = "DEACTIVATED"
+	trigger.State = state
 	glueTriggers.Put(req.Name, trigger)
 	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
 }

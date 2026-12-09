@@ -337,13 +337,7 @@ func webWorkflowRunsList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	prefix := wf.ID + "/runs/"
-	out := logicRuns.Filter(func(run LogicWorkflowRun) bool { return strings.HasPrefix(run.ID, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	if out == nil {
-		out = []LogicWorkflowRun{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+	armWriteChildren(w, logicRuns, wf.ID+"/runs/", func(run LogicWorkflowRun) string { return run.ID })
 }
 
 func webWorkflowRunID(r *http.Request) string {

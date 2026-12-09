@@ -315,10 +315,8 @@ func handleBigtableCreateInstance(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleBigtableListInstances(w http.ResponseWriter, r *http.Request) {
-	prefix := fmt.Sprintf("projects/%s/instances/", sim.PathParam(r, "project"))
-	out := bigtableInstances.Filter(func(inst bigtableInstance) bool { return strings.HasPrefix(inst.Name, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"instances": out})
+	bigtableWriteUnder(w, bigtableInstances, fmt.Sprintf("projects/%s/instances/", sim.PathParam(r, "project")),
+		"instances", func(inst bigtableInstance) string { return inst.Name })
 }
 
 func handleBigtableInstanceAction(w http.ResponseWriter, r *http.Request) {
@@ -451,10 +449,8 @@ func handleBigtableCreateCluster(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleBigtableListClusters(w http.ResponseWriter, r *http.Request) {
-	prefix := bigtableInstanceName(sim.PathParam(r, "project"), sim.PathParam(r, "instance")) + "/clusters/"
-	out := bigtableClusters.Filter(func(cluster bigtableCluster) bool { return strings.HasPrefix(cluster.Name, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"clusters": out})
+	bigtableWriteUnder(w, bigtableClusters, bigtableInstanceName(sim.PathParam(r, "project"), sim.PathParam(r, "instance"))+"/clusters/",
+		"clusters", func(cluster bigtableCluster) string { return cluster.Name })
 }
 
 func handleBigtableGetCluster(w http.ResponseWriter, r *http.Request) {
@@ -811,10 +807,8 @@ func handleBigtableCreateTable(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleBigtableListTables(w http.ResponseWriter, r *http.Request) {
-	prefix := bigtableInstanceName(sim.PathParam(r, "project"), sim.PathParam(r, "instance")) + "/tables/"
-	out := bigtableTables.Filter(func(table bigtableTable) bool { return strings.HasPrefix(table.Name, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"tables": out})
+	bigtableWriteUnder(w, bigtableTables, bigtableInstanceName(sim.PathParam(r, "project"), sim.PathParam(r, "instance"))+"/tables/",
+		"tables", func(table bigtableTable) string { return table.Name })
 }
 
 // handleBigtableTableCollectionAction serves "tables:restore".
@@ -1282,6 +1276,14 @@ func bigtableReadResourceBody(w http.ResponseWriter, r *http.Request) bigtableRe
 		body = bigtableResource{}
 	}
 	return body
+}
+
+// bigtableWriteUnder answers the resources whose names start with prefix, in
+// name order, under member.
+func bigtableWriteUnder[T any](w http.ResponseWriter, store sim.Store[T], prefix, member string, name func(T) string) {
+	out := store.Filter(func(v T) bool { return strings.HasPrefix(name(v), prefix) })
+	sort.Slice(out, func(i, j int) bool { return name(out[i]) < name(out[j]) })
+	sim.WriteJSON(w, http.StatusOK, map[string]any{member: out})
 }
 
 func bigtableFilterResources(store sim.Store[bigtableResource], prefix string) []bigtableResource {

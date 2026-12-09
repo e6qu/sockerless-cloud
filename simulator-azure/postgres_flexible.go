@@ -344,7 +344,7 @@ func handlePGCreateServer(w http.ResponseWriter, r *http.Request) {
 // unparseable ID or a missing source.
 func pgCreateSourceServer(w http.ResponseWriter, props map[string]any, rg, name string) (sourceSub, sourceRG, sourceName string, ok bool) {
 	sourceID, _ := props["sourceServerResourceId"].(string)
-	sourceSub, sourceRG, sourceName, parsed := pgParseServerResourceID(sourceID)
+	sourceSub, sourceRG, sourceName, parsed := armParseResourceID(sourceID, "Microsoft.DBforPostgreSQL", "flexibleServers")
 	if !parsed {
 		AzureErrorf(w, "InvalidParameterValue", http.StatusBadRequest,
 			"sourceServerResourceId %q is not a flexible-server resource ID", sourceID)

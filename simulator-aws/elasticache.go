@@ -827,20 +827,27 @@ func handleECDescribeSnapshots(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleECDeleteSnapshot(w http.ResponseWriter, r *http.Request) {
-	name := r.FormValue("SnapshotName")
-	s, ok := ecSnapshots.Get(name)
+	ecDeleteSnapshotOf(w, r, ecSnapshots, "SnapshotName", "Snapshot", "SnapshotNotFoundFault", "InvalidSnapshotState",
+		func(s *ECSnapshot) *string { return &s.SnapshotStatus }, ecNodeSnapshotKey, renderECSnapshot, "DeleteSnapshot")
+}
+
+// ecDeleteSnapshotOf deletes an available snapshot and releases its stored content.
+func ecDeleteSnapshotOf[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], param, kind, missingCode, stateCode string,
+	status func(*T) *string, contentKey func(string) string, render func(T) string, action string) {
+	name := r.FormValue(param)
+	s, ok := store.Get(name)
 	if !ok {
-		ecErrorXML(w, "SnapshotNotFoundFault", "Snapshot not found", http.StatusNotFound, sim.RequestID(r.Context()))
+		ecErrorXML(w, missingCode, kind+" not found", http.StatusNotFound, sim.RequestID(r.Context()))
 		return
 	}
-	if s.SnapshotStatus != "available" {
-		ecErrorXML(w, "InvalidSnapshotState", fmt.Sprintf("Snapshot %s is %s, not available.", name, s.SnapshotStatus), http.StatusBadRequest, sim.RequestID(r.Context()))
+	if st := status(&s); *st != "available" {
+		ecErrorXML(w, stateCode, fmt.Sprintf("%s %s is %s, not available.", kind, name, *st), http.StatusBadRequest, sim.RequestID(r.Context()))
 		return
 	}
-	s.SnapshotStatus = "deleting"
-	ecSnapshots.Delete(name)
-	ecReleaseSnapshotContent(ecNodeSnapshotKey(name))
-	ecXMLResponse(w, "DeleteSnapshot", renderECSnapshot(s), sim.RequestID(r.Context()))
+	*status(&s) = "deleting"
+	store.Delete(name)
+	ecReleaseSnapshotContent(contentKey(name))
+	ecXMLResponse(w, action, render(s), sim.RequestID(r.Context()))
 }
 
 // With TargetBucket, the copy is the snapshot's RDB files exported to that

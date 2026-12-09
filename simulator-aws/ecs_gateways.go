@@ -901,10 +901,8 @@ func handleECSDescribeGatewayRoute(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidParameterException", "gatewayRouteArn is required", http.StatusBadRequest)
 		return
 	}
-	route, ok := ecsGatewayRoutes.Get(req.GatewayRouteArn)
+	route, ok := awsFind(w, ecsGatewayRoutes, req.GatewayRouteArn, "ResourceNotFoundException", "The gateway route %s was not found.")
 	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"The gateway route %s was not found.", req.GatewayRouteArn)
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"gatewayRoute": ecsGatewayRouteJSON(route)})

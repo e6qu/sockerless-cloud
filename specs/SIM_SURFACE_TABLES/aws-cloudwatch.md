@@ -211,6 +211,14 @@ The extractor reads the route out of a single string literal, so a registration 
 | `Action GraniteServiceVersion20100801.TagResource` | ✓ `simulator-aws/cloudwatch_misc_ops.go:77::handleCWJSONTagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action GraniteServiceVersion20100801.UntagResource` | ✓ `simulator-aws/cloudwatch_misc_ops.go:78::handleCWJSONUntagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action GraniteServiceVersion20100801.ListTagsForResource` | ✓ `simulator-aws/cloudwatch_misc_ops.go:79::handleCWJSONListTagsForResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action GraniteServiceVersion20100801.GetDataset` | ✓ `simulator-aws/cloudwatch_monitoring_extra.go:46::handleCWJSONGetDataset` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action GraniteServiceVersion20100801.AssociateDatasetKmsKey` | ✓ `simulator-aws/cloudwatch_monitoring_extra.go:47::handleCWJSONAssociateDatasetKmsKey` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action GraniteServiceVersion20100801.DisassociateDatasetKmsKey` | ✓ `simulator-aws/cloudwatch_monitoring_extra.go:48::handleCWJSONDisassociateDatasetKmsKey` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action GraniteServiceVersion20100801.ListManagedInsightRules` | ✓ `simulator-aws/cloudwatch_monitoring_extra.go:49::handleCWJSONListManagedInsightRules` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action GraniteServiceVersion20100801.PutManagedInsightRules` | ✓ `simulator-aws/cloudwatch_monitoring_extra.go:50::handleCWJSONPutManagedInsightRules` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action GraniteServiceVersion20100801.GetInsightRuleReport` | ✓ `simulator-aws/cloudwatch_monitoring_extra.go:51::handleCWJSONGetInsightRuleReport` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action GraniteServiceVersion20100801.DescribeAlarmContributors` | ✓ `simulator-aws/cloudwatch_monitoring_extra.go:52::handleCWJSONDescribeAlarmContributors` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action GraniteServiceVersion20100801.GetMetricWidgetImage` | ○ `simulator-aws/cloudwatch_monitoring_extra.go:53::handleCWJSONGetMetricWidgetImage` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

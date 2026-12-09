@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/idem"
 )
 
@@ -21,9 +22,19 @@ var errDDBAnswered = errors.New("answered")
 // ddbIdempotent starts a job once per ClientToken and answers its ARN, or the
 // ARN of the job a retry repeats; false when it answered the request itself.
 // A retry with other parameters is refused with conflict, the exception the
-// operation's error list names.
-func ddbIdempotent(w http.ResponseWriter, ledger *idem.Ledger[string], token string, request any, conflict string, start func() (string, error)) (string, bool) {
-	arn, _, err := ledger.Do("", token, request, start)
+// operation's error list names. The ledger compares the request without its
+// ClientToken, which clientToken locates.
+func ddbIdempotent[R any](w http.ResponseWriter, r *http.Request, ledger *idem.Ledger[string], conflict string, clientToken func(*R) *string,
+	start func(http.ResponseWriter, *http.Request, R) (string, error)) (string, bool) {
+	var req R
+	if err := sim.ReadJSON(r, &req); err != nil {
+		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
+		return "", false
+	}
+	request := req
+	token := *clientToken(&request)
+	*clientToken(&request) = ""
+	arn, _, err := ledger.Do("", token, request, func() (string, error) { return start(w, r, req) })
 	switch {
 	case errors.Is(err, idem.ErrMismatch):
 		AWSError(w, conflict, fmt.Sprintf("ClientToken %s was used with different parameters", token), http.StatusBadRequest)

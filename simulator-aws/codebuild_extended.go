@@ -359,19 +359,7 @@ func handleCBBatchGetFleets(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	found := []CBFleet{}
-	notFound := []string{}
-	for _, nameOrARN := range req.Names {
-		if f, ok := cbResolveFleet(nameOrARN); ok {
-			found = append(found, f)
-		} else {
-			notFound = append(notFound, nameOrARN)
-		}
-	}
-	cbWriteJSON(w, http.StatusOK, map[string]any{
-		"fleets":         found,
-		"fleetsNotFound": notFound,
-	})
+	cbWriteBatchGet(w, req.Names, func(id string) (CBFleet, bool) { return cbResolveFleet(id) }, "fleets", "fleetsNotFound")
 }
 
 func handleCBListFleets(w http.ResponseWriter, r *http.Request) {
@@ -508,19 +496,7 @@ func handleCBBatchGetSandboxes(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	found := []CBSandbox{}
-	notFound := []string{}
-	for _, id := range req.IDs {
-		if sb, ok := cbResolveSandbox(id); ok {
-			found = append(found, sb)
-		} else {
-			notFound = append(notFound, id)
-		}
-	}
-	cbWriteJSON(w, http.StatusOK, map[string]any{
-		"sandboxes":         found,
-		"sandboxesNotFound": notFound,
-	})
+	cbWriteBatchGet(w, req.IDs, func(id string) (CBSandbox, bool) { return cbResolveSandbox(id) }, "sandboxes", "sandboxesNotFound")
 }
 
 func handleCBListSandboxes(w http.ResponseWriter, r *http.Request) {

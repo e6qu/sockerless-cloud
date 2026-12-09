@@ -382,17 +382,15 @@ func handleDescribeHosts(w http.ResponseWriter, r *http.Request) {
 // DescribeHosts uses ec2Filters' wire shape.
 func ec2HostFilters(r *http.Request) map[string][]string { return ec2Filters(r) }
 
-var ec2HostFilterFields = map[string]func(EC2Host) string{
-	"availability-zone":    func(h EC2Host) string { return h.AvailabilityZone },
-	"availability-zone-id": func(h EC2Host) string { return h.AvailabilityZoneId },
-	"instance-type":        func(h EC2Host) string { return h.InstanceType },
-	"state":                func(h EC2Host) string { return h.State },
-	"auto-placement":       func(h EC2Host) string { return h.AutoPlacement },
-	"client-token":         func(h EC2Host) string { return h.ClientToken },
-}
-
 func ec2HostMatchesFilters(h EC2Host, filters map[string][]string) bool {
-	return ec2MatchFieldFilters(h, filters, ec2HostFilterFields, h.Tags)
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"availability-zone":    h.AvailabilityZone,
+		"availability-zone-id": h.AvailabilityZoneId,
+		"instance-type":        h.InstanceType,
+		"state":                h.State,
+		"auto-placement":       h.AutoPlacement,
+		"client-token":         h.ClientToken,
+	}, h.Tags)
 }
 
 func handleModifyHosts(w http.ResponseWriter, r *http.Request) {

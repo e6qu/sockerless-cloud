@@ -59,38 +59,31 @@ func rdsSetClusterStatus(clusterID, status string) {
 	}
 }
 
+// Amazon Aurora answers stopping and lands the cluster stopped once every
+// member instance's engine has stopped; starting mirrors it.
 func handleRDSStopCluster(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("DBClusterIdentifier")
-	cluster, ok := rdsClusterIn(r, id)
-	if !ok {
-		rdsErrorXML(w, "DBClusterNotFoundFault", "DB cluster not found", http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	if !rdsRequireClusterState(w, r, cluster, "available", "stopped") {
-		return
-	}
-	// Amazon Aurora answers stopping and lands the cluster stopped once every
-	// member instance's engine has stopped.
-	rdsSetClusterStatus(id, "stopping")
-	updated, _ := rdsClusters.Get(id)
-	bg.Go(func() { rdsFinishClusterStop(id) })
-	rdsXMLResponse(w, "StopDBCluster", renderRDSCluster(updated), sim.RequestID(r.Context()))
+	rdsMoveCluster(w, r, "available", "stopped", "stopping", rdsFinishClusterStop, "StopDBCluster")
 }
 
 func handleRDSStartCluster(w http.ResponseWriter, r *http.Request) {
+	rdsMoveCluster(w, r, "stopped", "started", "starting", rdsFinishClusterStart, "StartDBCluster")
+}
+
+// rdsMoveCluster moves a cluster in state from to the transient state and lets finish land it in the background.
+func rdsMoveCluster(w http.ResponseWriter, r *http.Request, from, verb, transient string, finish func(clusterID string), action string) {
 	id := r.FormValue("DBClusterIdentifier")
 	cluster, ok := rdsClusterIn(r, id)
 	if !ok {
 		rdsErrorXML(w, "DBClusterNotFoundFault", "DB cluster not found", http.StatusNotFound, sim.RequestID(r.Context()))
 		return
 	}
-	if !rdsRequireClusterState(w, r, cluster, "stopped", "started") {
+	if !rdsRequireClusterState(w, r, cluster, from, verb) {
 		return
 	}
-	rdsSetClusterStatus(id, "starting")
+	rdsSetClusterStatus(id, transient)
 	updated, _ := rdsClusters.Get(id)
-	bg.Go(func() { rdsFinishClusterStart(id) })
-	rdsXMLResponse(w, "StartDBCluster", renderRDSCluster(updated), sim.RequestID(r.Context()))
+	bg.Go(func() { finish(id) })
+	rdsXMLResponse(w, action, renderRDSCluster(updated), sim.RequestID(r.Context()))
 }
 
 // rdsFinishClusterStop stops each member's engine and lands the member

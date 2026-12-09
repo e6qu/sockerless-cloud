@@ -671,15 +671,7 @@ func handleGlueDeleteDevEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueDevEndpoints.Get(req.EndpointName); !ok {
-		glueWriteError(w, "EntityNotFoundException", "DevEndpoint not found: "+req.EndpointName)
-		return
-	}
-	glueDevEndpoints.Delete(req.EndpointName)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueDevEndpoints, req.EndpointName, "DevEndpoint", "")
 }
 
 func handleGlueCreateBlueprint(w http.ResponseWriter, r *http.Request) {
