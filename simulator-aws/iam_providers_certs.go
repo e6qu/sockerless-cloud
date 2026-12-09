@@ -73,7 +73,7 @@ func registerIAMProvidersCerts(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func iamSAMLArn(acct string, name string) string {
-	return fmt.Sprintf("arn:aws:iam::%s:saml-provider/%s", acct, name)
+	return awsARNOf("iam", "", acct, fmt.Sprintf("saml-provider/%s", name))
 }
 
 func handleIAMCreateSAMLProvider(w http.ResponseWriter, r *http.Request) {
@@ -231,7 +231,7 @@ func handleIAMListOIDCProviderTags(w http.ResponseWriter, r *http.Request) {
 }
 
 func iamServerCertArn(acct string, path, name string) string {
-	return fmt.Sprintf("arn:aws:iam::%s:server-certificate%s%s", acct, path, name)
+	return awsARNOf("iam", "", acct, fmt.Sprintf("server-certificate%s%s", path, name))
 }
 
 func iamServerCertMetadataXML(c IAMServerCertificate) string {

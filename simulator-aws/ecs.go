@@ -659,7 +659,7 @@ func cleanupECSTaskProcesses(ctx context.Context, taskID string, p *ecsTaskProce
 func ecsTaskVolumePrefix(taskID string) string { return "sockerless-ecs-task-" + taskID + "-" }
 
 func ecsArn(resourceType, id string) string {
-	return fmt.Sprintf("arn:aws:ecs:"+awsRegion()+":"+awsAccountID()+":%s/%s", resourceType, id)
+	return awsRegionalARN("ecs", resourceType+"/"+id)
 }
 
 func registerECS(r *AWSRouter, srv *sim.Server) {

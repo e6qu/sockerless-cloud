@@ -86,7 +86,7 @@ func cwResolveAlarmTags(reqTags []cwTagKV, alarmName string) map[string]string {
 var cwAlarms sim.Store[CWAlarm]
 
 func cwAlarmArn(name string) string {
-	return fmt.Sprintf("arn:aws:cloudwatch:%s:%s:alarm:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("cloudwatch", fmt.Sprintf("alarm:%s", name))
 }
 
 func cwAlarmBreaches(v, threshold float64, op string) bool {

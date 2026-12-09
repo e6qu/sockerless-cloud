@@ -494,11 +494,11 @@ func ecsGatewayRouteJSON(route ECSGatewayRoute) map[string]any {
 }
 
 func ecsGatewaySecurityGroupArn(groupID string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:security-group/%s", awsRegion(), awsAccountID(), groupID)
+	return awsRegionalARN("ec2", fmt.Sprintf("security-group/%s", groupID))
 }
 
 func ecsGatewaySecurityGroupRuleArn(ruleID string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:security-group-rule/%s", awsRegion(), awsAccountID(), ruleID)
+	return awsRegionalARN("ec2", fmt.Sprintf("security-group-rule/%s", ruleID))
 }
 
 func ecsGatewayRouteLoadBalancer(route ECSGatewayRoute) (ECSGatewayLoadBalancer, bool) {

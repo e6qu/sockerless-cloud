@@ -21,7 +21,7 @@ type ebsEncryptionState struct {
 }
 
 func awsManagedEBSKeyARN() string {
-	return fmt.Sprintf("arn:aws:kms:%s:%s:key/aws/ebs", awsRegion(), awsAccountID())
+	return awsRegionalARN("kms", "key/aws/ebs")
 }
 
 func (s *ebsEncryptionState) defaultKeyID() string {

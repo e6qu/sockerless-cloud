@@ -1745,7 +1745,7 @@ func handleCreateVpcBlockPublicAccessExclusion(w http.ResponseWriter, r *http.Re
 	e := EC2VpcBpaExclusion{
 		ExclusionId:                  ec2ID("vpcbpa-exclude"),
 		InternetGatewayExclusionMode: mode,
-		ResourceArn:                  fmt.Sprintf("arn:aws:ec2:%s:%s:%s/%s", awsRegion(), ec2Owner(), resType, resource),
+		ResourceArn:                  awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("%s/%s", resType, resource)),
 		State:                        "create-in-progress",
 		CreationTimestamp:            now,
 		LastUpdateTimestamp:          now,

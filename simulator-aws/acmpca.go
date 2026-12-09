@@ -157,7 +157,7 @@ var privateCABadToken awsBadToken = func(w http.ResponseWriter, token string) {
 }
 
 func privateCAARN(id string) string {
-	return "arn:aws:acm-pca:" + awsRegion() + ":" + awsAccountID() + ":certificate-authority/" + id
+	return awsRegionalARN("acm-pca", "certificate-authority/"+id)
 }
 
 func privateCAID(arn string) string {

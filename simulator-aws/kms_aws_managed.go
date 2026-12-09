@@ -97,7 +97,7 @@ func kmsAWSManagedKeyPolicyJSON(service string) (string, error) {
 			{
 				"Sid":       "Allow direct access to key metadata to the account",
 				"Effect":    "Allow",
-				"Principal": map[string]any{"AWS": "arn:aws:iam::" + account + ":root"},
+				"Principal": map[string]any{"AWS": awsARNOf("iam", "", account, "root")},
 				"Action":    []string{"kms:Describe*", "kms:Get*", "kms:List*"},
 				"Resource":  "*",
 			},

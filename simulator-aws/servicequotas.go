@@ -245,7 +245,7 @@ func sqRegionQuotaLimit(region, serviceCode, quotaCode string) int {
 }
 
 func sqQuotaARN(region, account string, q sqCatalogQuota) string {
-	return "arn:aws:servicequotas:" + region + ":" + account + ":" + q.ServiceCode + "/" + q.QuotaCode
+	return awsARNOf("servicequotas", region, account, q.ServiceCode+"/"+q.QuotaCode)
 }
 
 func sqServiceExists(service string) bool {

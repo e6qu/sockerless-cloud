@@ -290,7 +290,7 @@ func handleELBv2CreateLoadBalancer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := sim.RandomHex(16)
-	arn := fmt.Sprintf("arn:aws:elasticloadbalancing:%s:%s:loadbalancer/%s/%s/%s", awsRegion(), awsAccountID(), elbv2LoadBalancerKind(ELBv2LoadBalancer{Type: lbType}), name, id)
+	arn := awsRegionalARN("elasticloadbalancing", fmt.Sprintf("loadbalancer/%s/%s/%s", elbv2LoadBalancerKind(ELBv2LoadBalancer{Type: lbType}), name, id))
 	lb := ELBv2LoadBalancer{
 		Arn:            arn,
 		Name:           name,
@@ -735,7 +735,7 @@ func handleELBv2CreateTargetGroup(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	id := sim.RandomHex(16)
-	arn := fmt.Sprintf("arn:aws:elasticloadbalancing:%s:%s:targetgroup/%s/%s", awsRegion(), awsAccountID(), name, id)
+	arn := awsRegionalARN("elasticloadbalancing", fmt.Sprintf("targetgroup/%s/%s", name, id))
 	tg := ELBv2TargetGroup{
 		Arn:                     arn,
 		Name:                    name,
@@ -1014,7 +1014,7 @@ func handleELBv2CreateListener(w http.ResponseWriter, r *http.Request) {
 		protocol, port = "", 0
 	}
 	id := sim.RandomHex(16)
-	arn := fmt.Sprintf("arn:aws:elasticloadbalancing:%s:%s:listener/%s/%s/%s/%s", awsRegion(), awsAccountID(), elbv2LoadBalancerKind(lb), lb.Name, elbv2LoadBalancerID(lb.Arn), id)
+	arn := awsRegionalARN("elasticloadbalancing", fmt.Sprintf("listener/%s/%s/%s/%s", elbv2LoadBalancerKind(lb), lb.Name, elbv2LoadBalancerID(lb.Arn), id))
 	listener := ELBv2Listener{
 		Arn:             arn,
 		LoadBalancerArn: lbArn,

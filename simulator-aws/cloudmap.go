@@ -119,7 +119,7 @@ var (
 const cmMaxTagsPerResource = 50
 
 func cmArn(resourceType, id string) string {
-	return fmt.Sprintf("arn:aws:servicediscovery:%s:%s:%s/%s", awsRegion(), awsAccountID(), resourceType, id)
+	return awsRegionalARN("servicediscovery", fmt.Sprintf("%s/%s", resourceType, id))
 }
 
 func cmInstanceKey(serviceId, instanceId string) string {

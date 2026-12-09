@@ -488,28 +488,37 @@ type cloudTrailLookupAttribute struct {
 }
 
 // Order by descending (EventTime, Seq), a unique total order pagination
-// cursors resume against.
+// cursors resume against. Match before sorting and parse each EventTime once:
+// every page re-reads the whole history.
 func cloudTrailMatchedOrdered(events []CloudTrailEvent, attrs []cloudTrailLookupAttribute) []CloudTrailEvent {
-	ordered := append([]CloudTrailEvent(nil), events...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		left, leftErr := time.Parse(time.RFC3339, ordered[i].EventTime)
-		right, rightErr := time.Parse(time.RFC3339, ordered[j].EventTime)
-		if leftErr == nil && rightErr == nil && !left.Equal(right) {
-			return left.After(right)
-		}
-		if ordered[i].EventTime != ordered[j].EventTime {
-			return ordered[i].EventTime > ordered[j].EventTime
-		}
-		// Same second: newest record first.
-		return ordered[i].Seq > ordered[j].Seq
-	})
-	matched := make([]CloudTrailEvent, 0, len(ordered))
-	for _, ev := range ordered {
+	type timed struct {
+		event  CloudTrailEvent
+		at     time.Time
+		parsed bool
+	}
+	matched := make([]timed, 0, len(events))
+	for _, ev := range events {
 		if cloudTrailEventMatches(ev, attrs) {
-			matched = append(matched, ev)
+			at, err := time.Parse(time.RFC3339, ev.EventTime)
+			matched = append(matched, timed{event: ev, at: at, parsed: err == nil})
 		}
 	}
-	return matched
+	sort.SliceStable(matched, func(i, j int) bool {
+		left, right := matched[i], matched[j]
+		if left.parsed && right.parsed && !left.at.Equal(right.at) {
+			return left.at.After(right.at)
+		}
+		if left.event.EventTime != right.event.EventTime {
+			return left.event.EventTime > right.event.EventTime
+		}
+		// Same second: newest record first.
+		return left.event.Seq > right.event.Seq
+	})
+	ordered := make([]CloudTrailEvent, len(matched))
+	for i, m := range matched {
+		ordered[i] = m.event
+	}
+	return ordered
 }
 
 // Either bound may be nil; bounds arrive as epoch seconds.
@@ -747,7 +756,7 @@ func findCloudTrailChannel(nameOrARN string) (CloudTrailChannel, bool) {
 }
 
 func cloudTrailChannelARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudtrail:%s:%s:channel/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("cloudtrail", fmt.Sprintf("channel/%s", id))
 }
 
 func handleCloudTrailAddTags(w http.ResponseWriter, r *http.Request) {
@@ -1011,7 +1020,7 @@ func cloudTrailSummary(trail CloudTrailTrail) map[string]any {
 }
 
 func cloudTrailARN(account, name string) string {
-	return fmt.Sprintf("arn:aws:cloudtrail:%s:%s:trail/%s", awsRegion(), account, name)
+	return awsARNOf("cloudtrail", awsRegion(), account, fmt.Sprintf("trail/%s", name))
 }
 
 type cloudTrailAfterRecordKey struct{}

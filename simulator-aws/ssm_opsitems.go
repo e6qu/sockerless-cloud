@@ -153,7 +153,7 @@ func newSSMOpsItemID() string {
 }
 
 func ssmOpsItemArn(id string) string {
-	return fmt.Sprintf("arn:aws:ssm:%s:%s:opsitem/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("ssm", fmt.Sprintf("opsitem/%s", id))
 }
 
 func ssmOpsDataWire(d map[string]SSMOpsItemDataVal) map[string]any {

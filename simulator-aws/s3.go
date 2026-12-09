@@ -319,7 +319,7 @@ func s3PutObjectIf(q *s3Requester, bucket, key string, body io.Reader, contentTy
 
 // s3BucketARN returns the bucket's ARN; S3 bucket ARNs are global (arn:aws:s3:::bucket-name).
 func s3BucketARN(bucket string) string {
-	return "arn:aws:s3:::" + bucket
+	return awsARNOf("s3", "", "", bucket)
 }
 
 func registerS3(srv *sim.Server) {
@@ -458,9 +458,9 @@ func s3RequestResourceARN(r *http.Request) string {
 		return "*"
 	}
 	if key := sim.PathParam(r, "key"); key != "" {
-		return "arn:aws:s3:::" + bucket + "/" + key
+		return awsARNOf("s3", "", "", bucket+"/"+key)
 	}
-	return "arn:aws:s3:::" + bucket
+	return awsARNOf("s3", "", "", bucket)
 }
 
 func s3WriteIAMDeny(w http.ResponseWriter, r *http.Request, d iamDenial) {

@@ -207,7 +207,7 @@ func registerFirehose(r *AWSRouter, srv *sim.Server) {
 }
 
 func firehoseARN(name string) string {
-	return "arn:aws:firehose:" + awsRegion() + ":" + awsAccountID() + ":deliverystream/" + name
+	return awsRegionalARN("firehose", "deliverystream/"+name)
 }
 
 func firehoseStreamByARN(arn string) (FirehoseDeliveryStream, bool) {

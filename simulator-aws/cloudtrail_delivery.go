@@ -180,7 +180,7 @@ func cloudTrailDeliveryProblem(trail CloudTrailTrail) (code, message string, sta
 	ctx["s3:x-amz-acl"] = []string{"bucket-owner-full-control"}
 	readsACL, _ := iamEvalDecisionForPrincipal(docs, "s3:GetBucketAcl", s3BucketARN(trail.S3BucketName), "service:"+src.Service, ctx)
 	writes, _ := iamEvalDecisionForPrincipal(docs, "s3:PutObject",
-		"arn:aws:s3:::"+trail.S3BucketName+"/"+cloudTrailLogPrefix(trail, trail.account())+"x", "service:"+src.Service, ctx)
+		awsARNOf("s3", "", "", trail.S3BucketName+"/"+cloudTrailLogPrefix(trail, trail.account())+"x"), "service:"+src.Service, ctx)
 	if readsACL != "allowed" || writes != "allowed" {
 		return "InsufficientS3BucketPolicyException", "Incorrect S3 bucket policy is detected for bucket: " + trail.S3BucketName, http.StatusForbidden
 	}

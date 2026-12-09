@@ -129,14 +129,12 @@ func appScalingPolicyKey(ns, resourceID, dim, name string) string {
 }
 
 func appScalableTargetARN(id string) string {
-	return fmt.Sprintf("arn:aws:application-autoscaling:%s:%s:scalable-target/%s",
-		awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("application-autoscaling", fmt.Sprintf("scalable-target/%s", id))
 }
 
 // The PolicyARN embeds the resource path and policy name.
 func appScalingPolicyARN(ns, resourceID, name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:scalingPolicy:%s:resource/%s/%s:policyName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), ns, resourceID, name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("scalingPolicy:%s:resource/%s/%s:policyName/%s", sim.NewUUID(), ns, resourceID, name))
 }
 
 func handleAppASRegisterScalableTarget(w http.ResponseWriter, r *http.Request) {
@@ -533,8 +531,7 @@ func appScheduledActionKey(ns, resourceID, name string) string {
 }
 
 func appScheduledActionARN(ns, resourceID, name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:scheduledAction:%s:resource/%s/%s:scheduledActionName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), ns, resourceID, name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("scheduledAction:%s:resource/%s/%s:scheduledActionName/%s", sim.NewUUID(), ns, resourceID, name))
 }
 
 func handleAppASPutScheduledAction(w http.ResponseWriter, r *http.Request) {

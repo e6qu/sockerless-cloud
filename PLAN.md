@@ -281,8 +281,7 @@ unifies; this pull request carries those it lands, and the rest stay planned.
 
 Intra-module work that makes the code smaller and the gates tighter; no wire
 behaviour changes. This pull request landed every item marked *landed*; the
-ARN builder, the rest of placement everywhere and the 100-token measurement
-stay planned.
+rest of placement everywhere and the 100-token measurement stay planned.
 
 - **AWS request decoding and errors** — *landed*. Every JSON body goes
   through `sim.ReadJSON`, and `awsWriteError` writes each protocol's envelope
@@ -294,7 +293,11 @@ stay planned.
 - **AWS tag-set helpers** — *landed*. `awsMergeTags` and `awsRemoveTags` in
   `aws_tags.go` take any service's tag shape through its `tagKey`, and the
   services' merge and removal copies call them; a merge keeps the set's order.
-- **ARN builder** for AWS (about 200 hand-built ARNs).
+- **ARN builder** — *landed*. `awsARNOf`, `awsRegionalARN` and
+  `awsGlobalARN` in `aws_partition.go` build the ARNs the services wrote by
+  hand, in the partition the SDKs resolve the Region to from the partitions
+  model the AWS SDK tests' SDK carries; the prefix checks and fixed ARNs that
+  still name `aws` are BUG-4104.
 - **Azure resource IDs and ARM CRUD** — *landed*. One ARM resource ID builder
   and one generic ARM CRUD shape for the network and Event Grid resources.
 - **Split giant registration closures and files** — *landed*. `registerIAM`,

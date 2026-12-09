@@ -163,7 +163,7 @@ func handleAPIGWv2CreatePortal(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC().Format(time.RFC3339)
 	p := APIGWv2Portal{
 		PortalId:                  portalID,
-		PortalArn:                 fmt.Sprintf("arn:aws:apigateway:%s:%s:/portals/%s", awsRegion(), awsAccountID(), portalID),
+		PortalArn:                 awsRegionalARN("apigateway", fmt.Sprintf("/portals/%s", portalID)),
 		PublishStatus:             "DISABLED",
 		Authorization:             req.Authorization,
 		PortalContent:             req.PortalContent,
@@ -287,7 +287,7 @@ func handleAPIGWv2CreatePortalProduct(w http.ResponseWriter, r *http.Request) {
 	productID := apigwRandomLower(10)
 	p := APIGWv2PortalProduct{
 		PortalProductId:  productID,
-		PortalProductArn: fmt.Sprintf("arn:aws:apigateway:%s:%s:/portalproducts/%s", awsRegion(), awsAccountID(), productID),
+		PortalProductArn: awsRegionalARN("apigateway", fmt.Sprintf("/portalproducts/%s", productID)),
 		DisplayName:      req.DisplayName,
 		Description:      req.Description,
 		LastModified:     time.Now().UTC().Format(time.RFC3339),
@@ -420,7 +420,7 @@ func handleAPIGWv2CreateProductPage(w http.ResponseWriter, r *http.Request) {
 	pageID := apigwRandomLower(10)
 	pg := APIGWv2ProductPage{
 		ProductPageId:   pageID,
-		ProductPageArn:  fmt.Sprintf("arn:aws:apigateway:%s:%s:/portalproducts/%s/productpages/%s", awsRegion(), awsAccountID(), productID, pageID),
+		ProductPageArn:  awsRegionalARN("apigateway", fmt.Sprintf("/portalproducts/%s/productpages/%s", productID, pageID)),
 		PortalProductId: productID,
 		DisplayContent:  req.DisplayContent,
 		LastModified:    time.Now().UTC().Format(time.RFC3339),
@@ -531,7 +531,7 @@ func handleAPIGWv2CreateProductRestEndpointPage(w http.ResponseWriter, r *http.R
 	pageID := apigwRandomLower(10)
 	pg := APIGWv2ProductRestEndpointPage{
 		ProductRestEndpointPageId:  pageID,
-		ProductRestEndpointPageArn: fmt.Sprintf("arn:aws:apigateway:%s:%s:/portalproducts/%s/productrestendpointpages/%s", awsRegion(), awsAccountID(), productID, pageID),
+		ProductRestEndpointPageArn: awsRegionalARN("apigateway", fmt.Sprintf("/portalproducts/%s/productrestendpointpages/%s", productID, pageID)),
 		PortalProductId:            productID,
 		RestEndpointIdentifier:     req.RestEndpointIdentifier,
 		DisplayContent:             apigwv2RestEndpointDisplayResponse(req.DisplayContent, req.RestEndpointIdentifier),
@@ -699,7 +699,7 @@ func handleAPIGWv2CreateRoutingRule(w http.ResponseWriter, r *http.Request) {
 	ruleID := apigwRandomLower(10)
 	rr := APIGWv2RoutingRule{
 		RoutingRuleId:  ruleID,
-		RoutingRuleArn: fmt.Sprintf("arn:aws:apigateway:%s:%s:/domainnames/%s/routingrules/%s", awsRegion(), awsAccountID(), domainName, ruleID),
+		RoutingRuleArn: awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s/routingrules/%s", domainName, ruleID)),
 		DomainName:     domainName,
 		Priority:       req.Priority,
 		Actions:        req.Actions,
@@ -753,7 +753,7 @@ func handleAPIGWv2PutRoutingRule(w http.ResponseWriter, r *http.Request) {
 	}
 	rr := APIGWv2RoutingRule{
 		RoutingRuleId:  ruleID,
-		RoutingRuleArn: fmt.Sprintf("arn:aws:apigateway:%s:%s:/domainnames/%s/routingrules/%s", awsRegion(), awsAccountID(), domainName, ruleID),
+		RoutingRuleArn: awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s/routingrules/%s", domainName, ruleID)),
 		DomainName:     domainName,
 		Priority:       req.Priority,
 		Actions:        req.Actions,

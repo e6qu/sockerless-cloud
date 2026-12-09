@@ -282,7 +282,7 @@ func iamMFAArn(acct string, name, path string) string {
 	if path == "" {
 		path = "/"
 	}
-	return fmt.Sprintf("arn:aws:iam::%s:mfa%s%s", acct, path, name)
+	return awsARNOf("iam", "", acct, fmt.Sprintf("mfa%s%s", path, name))
 }
 
 // iamMFASeed returns a real RFC 3548 base32 secret (20 random bytes → 32 chars

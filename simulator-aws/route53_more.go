@@ -348,7 +348,7 @@ type R53ListCidrLocationsResponse struct {
 }
 
 func r53CidrCollectionARN(id string) string {
-	return "arn:aws:route53::" + awsAccountID() + ":cidrcollection/" + id
+	return awsGlobalARN("route53", "cidrcollection/"+id)
 }
 
 func handleR53CreateCidrCollection(w http.ResponseWriter, r *http.Request) {

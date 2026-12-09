@@ -684,7 +684,7 @@ func iamResourceARNsForRequest(r *http.Request, action string) []string {
 	}
 	acct := iamRequestAccount(r)
 	arn := func(svc, resource string) string {
-		return "arn:aws:" + svc + ":" + region + ":" + acct + ":" + resource
+		return awsARNOf(svc, region, acct, resource)
 	}
 	one := func(s string) []string { return []string{s} }
 	switch service {

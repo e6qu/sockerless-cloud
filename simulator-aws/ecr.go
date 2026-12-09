@@ -91,7 +91,7 @@ var (
 func ecrRegistryId() string { return awsAccountID() }
 
 func ecrArn(resourceType, name string) string {
-	return "arn:aws:ecr:" + awsRegion() + ":" + ecrRegistryId() + ":" + resourceType + "/" + name
+	return awsARNOf("ecr", awsRegion(), ecrRegistryId(), resourceType+"/"+name)
 }
 
 func registerECR(r *AWSRouter, srv *sim.Server) {

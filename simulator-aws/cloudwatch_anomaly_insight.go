@@ -22,7 +22,7 @@ type CWInsightRule struct {
 var cwInsightRules sim.Store[CWInsightRule]
 
 func cwInsightRuleArn(name string) string {
-	return "arn:aws:cloudwatch:" + awsRegion() + ":" + awsAccountID() + ":insight-rule/" + name
+	return awsRegionalARN("cloudwatch", "insight-rule/"+name)
 }
 
 func cwInsightRuleByArn(arn string) (CWInsightRule, bool) {

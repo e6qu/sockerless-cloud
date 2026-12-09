@@ -112,7 +112,7 @@ func handleS3GetBucketMetadataConfiguration(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	tableBucketArn := fmt.Sprintf("arn:aws:s3tables:%s:%s:bucket/aws-s3", awsRegion(), awsAccountID())
+	tableBucketArn := awsRegionalARN("s3tables", "bucket/aws-s3")
 	var sb strings.Builder
 	sb.WriteString(`<?xml version="1.0" encoding="UTF-8"?>`)
 	sb.WriteString(`<GetBucketMetadataConfigurationResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">`)

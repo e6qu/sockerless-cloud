@@ -52,7 +52,7 @@ func s3ExpressAccessPointResource(r *http.Request) string {
 	if name == "" {
 		return ""
 	}
-	return fmt.Sprintf("arn:aws:s3express:%s:%s:accesspoint/%s", awsRegion(), s3ControlAccountID(r), name)
+	return awsARNOf("s3express", awsRegion(), s3ControlAccountID(r), fmt.Sprintf("accesspoint/%s", name))
 }
 
 func handleS3PutAccessPointScope(w http.ResponseWriter, r *http.Request) {

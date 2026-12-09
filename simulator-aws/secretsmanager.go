@@ -246,8 +246,7 @@ func smPurgeSecret(name string) {
 func smArnForRegion(name, region string) string {
 	// Secrets Manager appends a random 6-character suffix to the secret name in its
 	// ARN; the simulator derives the suffix deterministically.
-	return fmt.Sprintf("arn:aws:secretsmanager:%s:%s:secret:%s-%s",
-		region, awsAccountID(), name, sim.NewUUID()[:6])
+	return awsARNOf("secretsmanager", region, awsAccountID(), fmt.Sprintf("secret:%s-%s", name, sim.NewUUID()[:6]))
 }
 
 func registerSecretsManager(r *AWSRouter, srv *sim.Server) {

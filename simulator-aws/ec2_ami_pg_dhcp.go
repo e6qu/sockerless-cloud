@@ -493,7 +493,7 @@ func ec2PlacementGroupFieldsXML(pg EC2PlacementGroup) string {
 	if pg.SpreadLevel != "" {
 		spread = fmt.Sprintf("<spreadLevel>%s</spreadLevel>", pg.SpreadLevel)
 	}
-	arn := fmt.Sprintf("arn:aws:ec2:%s:%s:placement-group/%s", awsRegion(), pg.GroupId, pg.GroupName)
+	arn := awsARNOf("ec2", awsRegion(), pg.GroupId, fmt.Sprintf("placement-group/%s", pg.GroupName))
 	return fmt.Sprintf("<groupName>%s</groupName><state>%s</state><strategy>%s</strategy>%s<groupId>%s</groupId><groupArn>%s</groupArn>%s%s",
 		pg.GroupName, pg.State, pg.Strategy, partition, pg.GroupId, arn, spread, writeTagSetXML(pg.Tags))
 }
@@ -530,7 +530,7 @@ func ec2PlacementGroupMatchesFilters(pg EC2PlacementGroup, filters map[string][]
 				return false
 			}
 		case "group-arn":
-			arn := fmt.Sprintf("arn:aws:ec2:%s:%s:placement-group/%s", awsRegion(), pg.GroupId, pg.GroupName)
+			arn := awsARNOf("ec2", awsRegion(), pg.GroupId, fmt.Sprintf("placement-group/%s", pg.GroupName))
 			if !ec2StrInValues(arn, vals) {
 				return false
 			}

@@ -50,7 +50,7 @@ func registerKinesisChannels(r *AWSRouter, srv *sim.Server) {
 }
 
 func kinesisChannelARN(name string) string {
-	return fmt.Sprintf("arn:aws:kinesis:%s:%s:channel/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("kinesis", fmt.Sprintf("channel/%s", name))
 }
 
 // kinesisChannelStreamName reads the stream an ARN names, so a channel's

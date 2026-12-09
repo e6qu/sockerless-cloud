@@ -29,7 +29,7 @@ func awsOrgID() string {
 }
 
 func awsOrgArn() string {
-	return "arn:aws:organizations::" + awsAccountID() + ":organization/" + awsOrgID()
+	return awsGlobalARN("organizations", "organization/"+awsOrgID())
 }
 
 // The AWS managed FullAWSAccess SCP exists in every organization, attached to the root by default.
@@ -242,13 +242,13 @@ func registerOrganizations(r *AWSRouter, srv *sim.Server) {
 func orgRootID() string { return "r-sim0" }
 func orgEpoch() int64   { return time.Now().Unix() }
 func orgAccountArn(id string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":account/" + awsOrgID() + "/" + id
+	return awsGlobalARN("organizations", "account/"+awsOrgID()+"/"+id)
 }
 func orgOUArn(id string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":ou/" + awsOrgID() + "/" + id
+	return awsGlobalARN("organizations", "ou/"+awsOrgID()+"/"+id)
 }
 func orgRootArn(id string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":root/" + awsOrgID() + "/" + id
+	return awsGlobalARN("organizations", "root/"+awsOrgID()+"/"+id)
 }
 
 // orgPolicyArn builds a policy's ARN. The model's PolicyArn pattern is an
@@ -259,9 +259,9 @@ func orgRootArn(id string) string {
 // uppercase letter in the identifier, which is what "p-FullAWSAccess" needs.
 func orgPolicyArn(id, typ string, awsManaged bool) string {
 	if awsManaged {
-		return "arn:aws:organizations::aws:policy/" + orgPolicyTypeSlug(typ) + "/" + id
+		return awsARNOf("organizations", "", "aws", "policy/"+orgPolicyTypeSlug(typ)+"/"+id)
 	}
-	return "arn:aws:organizations::" + awsAccountID() + ":policy/" + awsOrgID() + "/" + orgPolicyTypeSlug(typ) + "/" + id
+	return awsGlobalARN("organizations", "policy/"+awsOrgID()+"/"+orgPolicyTypeSlug(typ)+"/"+id)
 }
 func orgPolicyTypeSlug(typ string) string {
 	return strings.ToLower(typ)
@@ -279,11 +279,10 @@ func orgHandshakeArn(id, action string) string {
 	if len(segment) > 32 {
 		segment = segment[:32]
 	}
-	return "arn:aws:organizations::" + awsAccountID() + ":handshake/" + awsOrgID() +
-		"/" + segment + "/" + id
+	return awsGlobalARN("organizations", "handshake/"+awsOrgID()+"/"+segment+"/"+id)
 }
 func orgResourcePolicyArn(id string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":resourcepolicy/" + awsOrgID() + "/" + id
+	return awsGlobalARN("organizations", "resourcepolicy/"+awsOrgID()+"/"+id)
 }
 
 func orgRandHex(n int) string {

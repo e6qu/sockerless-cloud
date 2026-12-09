@@ -110,7 +110,7 @@ var lambdaESMs sim.Store[LambdaEventSourceMapping] // keyed by UUID
 var lambdaESMTags sim.Store[map[string]string]
 
 func lambdaESMArn(uuid string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:event-source-mapping:%s", awsRegion(), awsAccountID(), uuid)
+	return awsRegionalARN("lambda", fmt.Sprintf("event-source-mapping:%s", uuid))
 }
 
 // lambdaResolveFunctionArn turns a FunctionName into the canonical function ARN;
@@ -438,7 +438,7 @@ type lambdaLayerContentInput struct {
 var lambdaLayers sim.Store[[]LambdaLayerVersion] // keyed by layer name
 
 func lambdaLayerArn(name string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:layer:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("lambda", fmt.Sprintf("layer:%s", name))
 }
 
 func lambdaLayerVersionArn(name string, version int64) string {

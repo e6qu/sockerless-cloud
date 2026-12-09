@@ -9,7 +9,7 @@ import (
 )
 
 func rdsSubnetGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:subgrp:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("subgrp:%s", name))
 }
 
 func findRDSSubnetGroupByARN(arn string) (RDSSubnetGroup, bool) {
@@ -160,7 +160,7 @@ func handleRDSDeleteSubnetGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func rdsParamGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:pg:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("pg:%s", name))
 }
 
 func findRDSParamGroupByARN(arn string) (RDSParamGroup, bool) {
@@ -231,7 +231,7 @@ func handleRDSDeleteParamGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func rdsClusterParamGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:cluster-pg:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("cluster-pg:%s", name))
 }
 
 func findRDSClusterParamGroupByARN(arn string) (RDSClusterParamGroup, bool) {
@@ -282,7 +282,7 @@ func handleRDSDeleteClusterParamGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func rdsOptionGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:og:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("og:%s", name))
 }
 
 func findRDSOptionGroupByARN(arn string) (RDSOptionGroup, bool) {

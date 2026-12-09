@@ -134,7 +134,7 @@ func cbLogsLocation(p CBProject, buildID string) map[string]any {
 		logs["streamName"] = stream
 		logs["deepLink"] = "https://console.aws.amazon.com/cloudwatch/home?region=" + awsRegion() +
 			"#logEvent:group=" + group + ";stream=" + stream
-		logs["cloudWatchLogsArn"] = "arn:aws:logs:" + awsRegion() + ":" + awsAccountID() + ":log-group:" + group + ":log-stream:" + stream
+		logs["cloudWatchLogsArn"] = awsRegionalARN("logs", "log-group:"+group+":log-stream:"+stream)
 	}
 	return logs
 }
@@ -279,7 +279,7 @@ func registerCodeBuild(r *AWSRouter, srv *sim.Server) {
 }
 
 func cbARN(resource string) string {
-	return fmt.Sprintf("arn:aws:codebuild:%s:%s:%s", awsRegion(), awsAccountID(), resource)
+	return awsRegionalARN("codebuild", resource)
 }
 
 func cbEpochNow() float64 {

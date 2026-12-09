@@ -291,7 +291,7 @@ func amplifyJobID() string {
 }
 
 func amplifyAppARN(id string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:apps/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("amplify", fmt.Sprintf("apps/%s", id))
 }
 
 func amplifyAppIDFromARN(arn string) string {
@@ -326,13 +326,13 @@ func amplifyClearWAFConfiguration(appARN string) bool {
 	return true
 }
 func amplifyBranchARN(appID, branch string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:apps/%s/branches/%s", awsRegion(), awsAccountID(), appID, branch)
+	return awsRegionalARN("amplify", fmt.Sprintf("apps/%s/branches/%s", appID, branch))
 }
 func amplifyWebhookARN(id string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:webhooks/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("amplify", fmt.Sprintf("webhooks/%s", id))
 }
 func amplifyJobARN(appID, branch, jobID string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:apps/%s/branches/%s/jobs/%s", awsRegion(), awsAccountID(), appID, branch, jobID)
+	return awsRegionalARN("amplify", fmt.Sprintf("apps/%s/branches/%s/jobs/%s", appID, branch, jobID))
 }
 
 func amplifyArtifactID(jobID string) string {

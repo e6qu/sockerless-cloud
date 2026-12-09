@@ -165,7 +165,7 @@ func iamSLRPath(servicePrincipal string) string {
 }
 
 func iamSLRARN(acct string, name, servicePrincipal string) string {
-	return fmt.Sprintf("arn:aws:iam::%s:role%s%s", acct, iamSLRPath(servicePrincipal), name)
+	return awsARNOf("iam", "", acct, fmt.Sprintf("role%s%s", iamSLRPath(servicePrincipal), name))
 }
 
 func iamSLRAssumeDoc(servicePrincipal string) string {
@@ -262,7 +262,7 @@ func handleIAMGetSLRDeletionStatus(w http.ResponseWriter, r *http.Request) {
 func iamOIDCArn(acct string, providerURL string) string {
 	// Real format: arn:aws:iam::<account>:oidc-provider/<url-without-scheme>
 	u := strings.TrimPrefix(strings.TrimPrefix(providerURL, "https://"), "http://")
-	return fmt.Sprintf("arn:aws:iam::%s:oidc-provider/%s", acct, u)
+	return awsARNOf("iam", "", acct, fmt.Sprintf("oidc-provider/%s", u))
 }
 
 func iamReadList(r *http.Request, key string) []string {

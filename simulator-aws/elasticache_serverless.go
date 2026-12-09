@@ -169,20 +169,20 @@ func registerElastiCacheServerless(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func ecServerlessCacheARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:serverlesscache:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("serverlesscache:%s", name))
 }
 
 func ecServerlessSnapshotARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:serverlesscachesnapshot:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("serverlesscachesnapshot:%s", name))
 }
 
 // A global datastore spans Regions, so the ARN carries none.
 func ecGlobalReplGroupARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache::%s:globalreplicationgroup:%s", awsAccountID(), id)
+	return awsGlobalARN("elasticache", fmt.Sprintf("globalreplicationgroup:%s", id))
 }
 
 func ecCacheSecGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:securitygroup:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("securitygroup:%s", name))
 }
 
 // Tries the member's xmlName entry name, then ".member.N".

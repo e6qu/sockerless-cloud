@@ -154,11 +154,11 @@ var (
 )
 
 func cwLogGroupArn(name string) string {
-	return fmt.Sprintf("arn:aws:logs:"+awsRegion()+":"+awsAccountID()+":log-group:%s", name)
+	return awsRegionalARN("logs", "log-group:"+name)
 }
 
 func cwLogStreamArn(group, stream string) string {
-	return fmt.Sprintf("arn:aws:logs:"+awsRegion()+":"+awsAccountID()+":log-group:%s:log-stream:%s", group, stream)
+	return awsRegionalARN("logs", "log-group:"+group+":log-stream:"+stream)
 }
 
 func cwEventsKey(group, stream string) string {

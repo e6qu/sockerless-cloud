@@ -133,7 +133,7 @@ const (
 
 // ec2VMImportRoleARN is the service role a request names, else vmimport.
 func ec2VMImportRoleARN(roleName string) string {
-	return fmt.Sprintf("arn:aws:iam::%s:role/%s", awsAccountID(), ec2Default(roleName, "vmimport"))
+	return awsGlobalARN("iam", fmt.Sprintf("role/%s", ec2Default(roleName, "vmimport")))
 }
 
 func ec2VMImportRoleCanRead(w http.ResponseWriter, r *http.Request, bucket, key string) bool {
@@ -143,7 +143,7 @@ func ec2VMImportRoleCanRead(w http.ResponseWriter, r *http.Request, bucket, key 
 	}
 	roleName := ec2Default(r.FormValue("RoleName"), "vmimport")
 	if iamValidateServiceRoleAs(ec2VMImportRoleARN(roleName), ec2VMImportService, ec2VMImportExternalID, nil, map[string]string{
-		"s3:GetObject": fmt.Sprintf("arn:aws:s3:::%s/%s", bucket, key),
+		"s3:GetObject": awsARNOf("s3", "", "", fmt.Sprintf("%s/%s", bucket, key)),
 	}) != nil {
 		ec2ErrorXML(w, "InvalidParameter", fmt.Sprintf("The service role %s provided does not exist or does not have sufficient permissions", roleName), http.StatusBadRequest)
 		return false

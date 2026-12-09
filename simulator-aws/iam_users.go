@@ -149,7 +149,7 @@ func iamUserArn(acct string, name, path string) string {
 	if path == "" {
 		path = "/"
 	}
-	return fmt.Sprintf("arn:aws:iam::%s:user%s%s", acct, path, name)
+	return awsARNOf("iam", "", acct, fmt.Sprintf("user%s%s", path, name))
 }
 
 func handleIAMCreateUser(w http.ResponseWriter, r *http.Request) {

@@ -417,7 +417,7 @@ func lambdaCSCID() string {
 }
 
 func lambdaCSCArn(id string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:code-signing-config:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("lambda", fmt.Sprintf("code-signing-config:%s", id))
 }
 
 func handleLambdaCreateCodeSigningConfig(w http.ResponseWriter, r *http.Request) {

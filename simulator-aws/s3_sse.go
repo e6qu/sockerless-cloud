@@ -285,7 +285,7 @@ func s3SealKMS(r *http.Request, bucket, key string, sse s3SSE) (s3SSE, *s3SSERef
 	}
 	// The object's ARN, or the bucket's under an S3 Bucket Key, is the default
 	// encryption context S3 appends.
-	sse.Context["aws:s3:arn"] = "arn:aws:s3:::" + bucket
+	sse.Context["aws:s3:arn"] = awsARNOf("s3", "", "", bucket)
 	if !sse.BucketKeyEnabled {
 		sse.Context["aws:s3:arn"] += "/" + key
 	}

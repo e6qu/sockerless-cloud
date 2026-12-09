@@ -311,7 +311,7 @@ func handleCWDeleteResourcePolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func cwDestinationArn(name string) string {
-	return fmt.Sprintf("arn:aws:logs:%s:%s:destination:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("logs", fmt.Sprintf("destination:%s", name))
 }
 
 func handleCWPutDestination(w http.ResponseWriter, r *http.Request) {
@@ -421,15 +421,15 @@ func handleCWPutDestinationPolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func cwDeliveryArn(id string) string {
-	return fmt.Sprintf("arn:aws:logs:%s:%s:delivery:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("logs", fmt.Sprintf("delivery:%s", id))
 }
 
 func cwDeliverySourceArn(name string) string {
-	return fmt.Sprintf("arn:aws:logs:%s:%s:delivery-source:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("logs", fmt.Sprintf("delivery-source:%s", name))
 }
 
 func cwDeliveryDestArn(name string) string {
-	return fmt.Sprintf("arn:aws:logs:%s:%s:delivery-destination:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("logs", fmt.Sprintf("delivery-destination:%s", name))
 }
 
 func handleCWCreateDelivery(w http.ResponseWriter, r *http.Request) {
@@ -721,7 +721,7 @@ func handleCWDeleteDeliveryDestinationPolicy(w http.ResponseWriter, r *http.Requ
 }
 
 func cwAnomalyDetectorArn(id string) string {
-	return fmt.Sprintf("arn:aws:logs:%s:%s:anomaly-detector:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("logs", fmt.Sprintf("anomaly-detector:%s", id))
 }
 
 func handleCWCreateLogAnomalyDetector(w http.ResponseWriter, r *http.Request) {

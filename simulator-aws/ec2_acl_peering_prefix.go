@@ -641,7 +641,7 @@ func handleCreateManagedPrefixList(w http.ResponseWriter, r *http.Request) {
 	pl := EC2ManagedPrefixList{
 		PrefixListId:   id,
 		PrefixListName: name,
-		PrefixListArn:  fmt.Sprintf("arn:aws:ec2:%s:%s:prefix-list/%s", awsRegion(), ec2Owner(), id),
+		PrefixListArn:  awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("prefix-list/%s", id)),
 		AddressFamily:  af,
 		State:          "create-complete",
 		MaxEntries:     maxEntries,

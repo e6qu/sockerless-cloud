@@ -411,15 +411,15 @@ var (
 )
 
 func cfTenantARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:distribution-tenant/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("distribution-tenant/%s", id))
 }
 
 func cfConnectionGroupARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:connection-group/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("connection-group/%s", id))
 }
 
 func cfTrustStoreARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:trust-store/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("trust-store/%s", id))
 }
 
 // The simulator models no domain verification, so a domain starts "active".
@@ -1533,7 +1533,7 @@ func handleCFGetManagedCertificateDetails(w http.ResponseWriter, r *http.Request
 	}
 	cfWriteXML(w, http.StatusOK, CFManagedCertificateDetails{
 		Xmlns:               cfNamespace,
-		CertificateArn:      fmt.Sprintf("arn:aws:acm:us-east-1:%s:certificate/%s", awsAccountID(), strings.ToLower(ident)),
+		CertificateArn:      awsARNOf("acm", "us-east-1", awsAccountID(), "certificate/"+strings.ToLower(ident)),
 		CertificateStatus:   "valid",
 		ValidationTokenHost: host,
 	})

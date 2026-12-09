@@ -89,7 +89,7 @@ var (
 )
 
 func kmsKeyArn(keyId string) string {
-	return fmt.Sprintf("arn:aws:kms:%s:%s:key/%s", awsRegion(), awsAccountID(), keyId)
+	return awsRegionalARN("kms", fmt.Sprintf("key/%s", keyId))
 }
 
 func registerKMS(r *AWSRouter, srv *sim.Server) {
@@ -672,7 +672,7 @@ func handleKMSListAliases(w http.ResponseWriter, r *http.Request) {
 		for _, alias := range listAliasesForKey(key.KeyId) {
 			out = append(out, map[string]any{
 				"AliasName":   alias,
-				"AliasArn":    fmt.Sprintf("arn:aws:kms:%s:%s:%s", awsRegion(), awsAccountID(), alias),
+				"AliasArn":    awsRegionalARN("kms", alias),
 				"TargetKeyId": key.KeyId,
 			})
 		}

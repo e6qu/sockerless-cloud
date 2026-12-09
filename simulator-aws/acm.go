@@ -190,7 +190,7 @@ func acmCertMaterial(arn string) (certPEM, keyPEM string, ok bool) {
 // The us-east-1 requirement for Amazon CloudFront viewer certificates lives
 // on the CloudFront side, which checks the region embedded in this ARN.
 func acmCertARN(id string) string {
-	return fmt.Sprintf("arn:aws:acm:%s:%s:certificate/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("acm", fmt.Sprintf("certificate/%s", id))
 }
 
 func acmRandomID() string {

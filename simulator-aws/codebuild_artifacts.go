@@ -263,7 +263,7 @@ func cbUploadArtifact(actor awsActor, build CBBuild, settings map[string]any, na
 		}
 		return nil
 	}
-	location := "arn:aws:s3:::" + bucket
+	location := awsARNOf("s3", "", "", bucket)
 	if key != "" {
 		location += "/" + key
 	}

@@ -138,15 +138,15 @@ func registerCloudWatchLogsExtra3(r *AWSRouter, srv *sim.Server) {
 }
 
 func cwLookupTableArn(name string) string {
-	return "arn:aws:logs:" + awsRegion() + ":" + awsAccountID() + ":lookup-table:" + name
+	return awsRegionalARN("logs", "lookup-table:"+name)
 }
 
 func cwScheduledQueryArn(name string) string {
-	return "arn:aws:logs:" + awsRegion() + ":" + awsAccountID() + ":scheduled-query:" + name
+	return awsRegionalARN("logs", "scheduled-query:"+name)
 }
 
 func cwIntegrationArn(name string) string {
-	return "arn:aws:logs:" + awsRegion() + ":" + awsAccountID() + ":integration:" + name
+	return awsRegionalARN("logs", "integration:"+name)
 }
 
 func handleCWPutIntegration(w http.ResponseWriter, r *http.Request) {

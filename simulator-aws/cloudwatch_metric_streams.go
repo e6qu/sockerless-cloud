@@ -42,7 +42,7 @@ var (
 )
 
 func cwMetricStreamArn(name string) string {
-	return "arn:aws:cloudwatch:" + awsRegion() + ":" + awsAccountID() + ":metric-stream/" + name
+	return awsRegionalARN("cloudwatch", "metric-stream/"+name)
 }
 
 func cwMetricStreamByArn(arn string) (CWMetricStream, bool) {

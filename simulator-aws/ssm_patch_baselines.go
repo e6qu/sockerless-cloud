@@ -312,7 +312,7 @@ func ssmDefaultBaselineID(os string) string {
 	// Systems Manager always has an AWS-managed default per operating system. The
 	// simulator names it by a made-up "pb-aws-default-<os>" ID rather than AWS's
 	// published baseline IDs.
-	return "arn:aws:ssm:" + awsRegion() + ":" + awsAccountID() + ":patchbaseline/pb-aws-default-" + os
+	return awsRegionalARN("ssm", "patchbaseline/pb-aws-default-"+os)
 }
 
 func handleSSMRegisterDefaultPatchBaseline(w http.ResponseWriter, r *http.Request) {

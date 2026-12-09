@@ -152,7 +152,7 @@ func ec2IamProfileArnAndID(r *http.Request) (arn, id string) {
 	arn = r.FormValue("IamInstanceProfile.Arn")
 	name := r.FormValue("IamInstanceProfile.Name")
 	if arn == "" && name != "" {
-		arn = fmt.Sprintf("arn:aws:iam::%s:instance-profile/%s", awsAccountID(), name)
+		arn = awsGlobalARN("iam", fmt.Sprintf("instance-profile/%s", name))
 	}
 	return arn, ec2ID("AIPA")
 }
@@ -186,7 +186,7 @@ func handleAssociateIamInstanceProfile(w http.ResponseWriter, r *http.Request) {
 	ec2IamInstanceProfileAssocs.Put(assoc.AssociationId, assoc)
 	ec2Instances.Update(instanceID, func(i *EC2Instance) {
 		i.IamInstanceProfileArn = arn
-		i.IamInstanceProfileName = strings.TrimPrefix(arn, fmt.Sprintf("arn:aws:iam::%s:instance-profile/", awsAccountID()))
+		i.IamInstanceProfileName = strings.TrimPrefix(arn, awsGlobalARN("iam", "instance-profile/"))
 	})
 	ssmRegisterManagedNode(instanceID)
 	_ = inst
@@ -234,7 +234,7 @@ func handleReplaceIamInstanceProfileAssociation(w http.ResponseWriter, r *http.R
 	ec2IamInstanceProfileAssocs.Put(id, old)
 	ec2Instances.Update(old.InstanceId, func(i *EC2Instance) {
 		i.IamInstanceProfileArn = arn
-		i.IamInstanceProfileName = strings.TrimPrefix(arn, fmt.Sprintf("arn:aws:iam::%s:instance-profile/", awsAccountID()))
+		i.IamInstanceProfileName = strings.TrimPrefix(arn, awsGlobalARN("iam", "instance-profile/"))
 	})
 	ssmRegisterManagedNode(old.InstanceId)
 	w.Header().Set("Content-Type", "text/xml")

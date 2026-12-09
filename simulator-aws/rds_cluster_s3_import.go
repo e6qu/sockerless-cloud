@@ -174,7 +174,7 @@ func rdsS3IngestionReadable(bucket, prefix, role string) error {
 	if _, ok := s3Buckets_.Get(bucket); !ok {
 		return fmt.Errorf("bucket %s does not exist", bucket)
 	}
-	actions := map[string]string{"s3:ListBucket": "arn:aws:s3:::" + bucket}
+	actions := map[string]string{"s3:ListBucket": awsARNOf("s3", "", "", bucket)}
 	if err := iamValidateServiceRole(role, "rds.amazonaws.com", actions); err != nil {
 		return err
 	}
@@ -183,7 +183,7 @@ func rdsS3IngestionReadable(bucket, prefix, role string) error {
 		return fmt.Errorf("bucket %s holds no object under prefix %q", bucket, prefix)
 	}
 	for _, key := range keys {
-		if err := iamValidateServiceRole(role, "rds.amazonaws.com", map[string]string{"s3:GetObject": "arn:aws:s3:::" + bucket + "/" + key}); err != nil {
+		if err := iamValidateServiceRole(role, "rds.amazonaws.com", map[string]string{"s3:GetObject": awsARNOf("s3", "", "", bucket+"/"+key)}); err != nil {
 			return err
 		}
 	}

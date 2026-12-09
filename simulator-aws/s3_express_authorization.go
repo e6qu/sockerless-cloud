@@ -45,7 +45,7 @@ var s3ExpressZonalOperations = map[string]bool{
 // s3ExpressBucketARN is a directory bucket's ARN, the s3express bucket format
 // the Service Reference publishes.
 func s3ExpressBucketARN(r *http.Request, bucket string) string {
-	return "arn:aws:s3express:" + iamRESTRegion(r) + ":" + awsAccountID() + ":bucket/" + bucket
+	return awsARNOf("s3express", iamRESTRegion(r), awsAccountID(), "bucket/"+bucket)
 }
 
 // s3BucketPolicyARN is the ARN a bucket's policy is attached at: the

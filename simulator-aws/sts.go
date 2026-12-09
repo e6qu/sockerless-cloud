@@ -547,7 +547,7 @@ func handleSTSAssumeRole(w http.ResponseWriter, r *http.Request) {
 
 // stsAssumedRoleArn is the ARN of a session of role, in the role's account.
 func stsAssumedRoleArn(role IAMRole, sessionName string) string {
-	return fmt.Sprintf("arn:aws:sts::%s:assumed-role/%s/%s", iamArnAccount(role.Arn), role.RoleName, sessionName)
+	return awsARNOf("sts", "", iamArnAccount(role.Arn), fmt.Sprintf("assumed-role/%s/%s", role.RoleName, sessionName))
 }
 
 func handleSTSAssumeRoleWithWebIdentity(w http.ResponseWriter, r *http.Request) {
@@ -716,7 +716,7 @@ func handleSTSGetFederationToken(w http.ResponseWriter, r *http.Request) {
 	exp := time.Now().UTC().Add(time.Duration(duration) * time.Second)
 	akid, secret, token := stsMintTempCred(exp)
 	fedAccount := iamRequestAccount(r)
-	fedArn := fmt.Sprintf("arn:aws:sts::%s:federated-user/%s", fedAccount, name)
+	fedArn := awsARNOf("sts", "", fedAccount, fmt.Sprintf("federated-user/%s", name))
 	fedUserID := fedAccount + ":" + name
 	iamTempCreds.Put(akid, IAMTempCred{
 		AccessKeyID: akid, SecretAccessKey: secret, SessionToken: token, PrincipalArn: fedArn,
@@ -914,7 +914,7 @@ func handleSTSAssumeRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	exp := time.Now().UTC().Add(time.Duration(duration) * time.Second)
 	akid, secret, token := stsMintTempCred(exp)
-	rootArn := fmt.Sprintf("arn:aws:iam::%s:root", target)
+	rootArn := awsARNOf("iam", "", target, "root")
 	iamTempCreds.Put(akid, IAMTempCred{
 		AccessKeyID: akid, SecretAccessKey: secret, SessionToken: token, PrincipalArn: rootArn,
 		Expiration: exp.Format(time.RFC3339), CreatedAt: time.Now().UTC().Format(time.RFC3339),

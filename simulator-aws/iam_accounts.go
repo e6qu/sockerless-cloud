@@ -212,7 +212,7 @@ func iamRoleByArn(arn string) (IAMRole, bool) {
 	return iamRolesIn(acct).Get(iamRoleNameFromArn(arn))
 }
 
-func iamRootArn(account string) string { return "arn:aws:iam::" + account + ":root" }
+func iamRootArn(account string) string { return awsARNOf("iam", "", account, "root") }
 
 func iamIsRootArn(arn string) bool {
 	return strings.HasPrefix(arn, "arn:aws:iam::") && strings.HasSuffix(arn, ":root")

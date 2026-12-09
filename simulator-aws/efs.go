@@ -247,7 +247,7 @@ var (
 )
 
 func efsArn(resourceType, id string) string {
-	return fmt.Sprintf("arn:aws:elasticfilesystem:"+awsRegion()+":"+awsAccountID()+":%s/%s", resourceType, id)
+	return awsRegionalARN("elasticfilesystem", resourceType+"/"+id)
 }
 
 func registerEFS(srv *sim.Server) {

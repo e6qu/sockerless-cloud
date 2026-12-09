@@ -203,18 +203,18 @@ func registerRDSProxiesRoles(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func rdsProxyARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:db-proxy:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("db-proxy:%s", name))
 }
 
 func rdsProxyEndpointARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:db-proxy-endpoint:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("db-proxy-endpoint:%s", name))
 }
 
 // rdsTargetGroupARN builds the ARN AWS publishes for a proxy target group:
 // "target-group:<id>", one identifier rather than the proxy and group names
 // that address it in a request.
 func rdsTargetGroupARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:target-group:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("rds", fmt.Sprintf("target-group:%s", id))
 }
 
 // rdsTargetGroupID mints the identifier AWS assigns a proxy target group,
@@ -224,19 +224,19 @@ func rdsTargetGroupID() string {
 }
 
 func rdsSecurityGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:secgrp:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("secgrp:%s", name))
 }
 
 func rdsCertificateARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s::cert:%s", awsRegion(), id)
+	return awsARNOf("rds", awsRegion(), "", fmt.Sprintf("cert:%s", id))
 }
 
 func rdsInstanceAutoBackupARN(resID string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:auto-backup:%s", awsRegion(), awsAccountID(), resID)
+	return awsRegionalARN("rds", fmt.Sprintf("auto-backup:%s", resID))
 }
 
 func rdsClusterAutoBackupARN(resID string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:cluster-auto-backup:%s", awsRegion(), awsAccountID(), resID)
+	return awsRegionalARN("rds", fmt.Sprintf("cluster-auto-backup:%s", resID))
 }
 
 func renderRDSProxyInner(p RDSProxy) string {

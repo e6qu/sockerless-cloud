@@ -589,7 +589,7 @@ func handleDescribeImageReferences(w http.ResponseWriter, r *http.Request) {
 		refs = append(refs, ref{
 			ImageId:      inst.ImageId,
 			ResourceType: "ec2:Instance",
-			Arn:          fmt.Sprintf("arn:aws:ec2:%s:%s:instance/%s", awsRegion(), ec2Owner(), inst.InstanceId),
+			Arn:          awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("instance/%s", inst.InstanceId)),
 		})
 	}
 	refs, nextToken, pageOK := awsKeyPage(w, ec2BadToken, refs, func(it ref) string { return it.Arn }, r.FormValue("NextToken"), ec2AtoiOr(r.FormValue("MaxResults"), 0), 0)

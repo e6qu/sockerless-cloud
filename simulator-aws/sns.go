@@ -59,13 +59,11 @@ var (
 )
 
 func snsTopicARN(name string) string {
-	return fmt.Sprintf("arn:aws:sns:%s:%s:%s",
-		awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("sns", name)
 }
 
 func snsSubscriptionARN(topicName string) string {
-	return fmt.Sprintf("arn:aws:sns:%s:%s:%s:%s",
-		awsRegion(), awsAccountID(), topicName, sim.NewUUID())
+	return awsRegionalARN("sns", fmt.Sprintf("%s:%s", topicName, sim.NewUUID()))
 }
 
 // The SNS Query API version, which tells its Action names apart in AWSQueryRouter.
@@ -922,7 +920,7 @@ func handleSNSAddPermission(w http.ResponseWriter, r *http.Request) {
 	}
 	principals := make([]string, 0, len(accounts))
 	for _, acct := range accounts {
-		principals = append(principals, fmt.Sprintf("arn:aws:iam::%s:root", acct))
+		principals = append(principals, awsARNOf("iam", "", acct, "root"))
 	}
 	snsActions := make([]string, 0, len(actions))
 	for _, a := range actions {

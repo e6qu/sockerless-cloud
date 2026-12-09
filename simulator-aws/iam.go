@@ -172,7 +172,7 @@ func handleIAMCreateRole(w http.ResponseWriter, r *http.Request) {
 	role := IAMRole{
 		RoleName:                 name,
 		RoleId:                   "AROA" + strings.ToUpper(sim.NewUUID()[:16]),
-		Arn:                      fmt.Sprintf("arn:aws:iam::%s:role%s%s", acct, path, name),
+		Arn:                      awsARNOf("iam", "", acct, fmt.Sprintf("role%s%s", path, name)),
 		Path:                     path,
 		AssumeRolePolicyDocument: assumeDoc,
 		CreateDate:               time.Now().UTC().Format(time.RFC3339),
@@ -575,7 +575,7 @@ func handleIAMCreatePolicy(w http.ResponseWriter, r *http.Request) {
 		iamErrorXML(w, "MalformedPolicyDocument", "The policy document could not be parsed: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	arn := fmt.Sprintf("arn:aws:iam::%s:policy%s%s", acct, path, name)
+	arn := awsARNOf("iam", "", acct, fmt.Sprintf("policy%s%s", path, name))
 	if _, ok := iamPolicies.Get(arn); ok {
 		iamErrorXML(w, "EntityAlreadyExists", fmt.Sprintf("A policy called %s already exists. Duplicate names are not allowed.", name), http.StatusConflict)
 		return
@@ -684,7 +684,7 @@ func handleIAMCreateInstanceProfile(w http.ResponseWriter, r *http.Request) {
 	ip := IAMInstanceProfile{
 		InstanceProfileName: name,
 		InstanceProfileId:   "AIPA" + strings.ToUpper(sim.NewUUID()[:16]),
-		Arn:                 fmt.Sprintf("arn:aws:iam::%s:instance-profile%s%s", acct, path, name),
+		Arn:                 awsARNOf("iam", "", acct, fmt.Sprintf("instance-profile%s%s", path, name)),
 		Path:                path,
 		CreateDate:          time.Now().UTC().Format(time.RFC3339),
 	}

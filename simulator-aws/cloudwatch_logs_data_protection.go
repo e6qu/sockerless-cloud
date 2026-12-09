@@ -267,7 +267,7 @@ func cwPrepareFindingsDestinations(w http.ResponseWriter, r *http.Request, p *cw
 }
 
 func cwLogDeliverySource() iamServiceSource {
-	return iamServiceSource{Service: cwLogDeliveryService, SourceArn: "arn:aws:logs:" + awsRegion() + ":" + awsAccountID() + ":*", SourceAccount: awsAccountID()}
+	return iamServiceSource{Service: cwLogDeliveryService, SourceArn: awsRegionalARN("logs", "*"), SourceAccount: awsAccountID()}
 }
 
 func cwLogDeliveryStreamArn(group string) string { return cwLogGroupArn(group) + ":log-stream:*" }
@@ -320,7 +320,7 @@ func cwGrantLogDelivery(group string) {
 			Resource:  []string{resource},
 			Condition: map[string]map[string][]string{
 				"StringEquals": {"aws:SourceAccount": {awsAccountID()}},
-				"ArnLike":      {"aws:SourceArn": {"arn:aws:logs:" + awsRegion() + ":" + awsAccountID() + ":*"}},
+				"ArnLike":      {"aws:SourceArn": {awsRegionalARN("logs", "*")}},
 			},
 		})
 	}
@@ -369,11 +369,11 @@ func cwGrantS3LogDelivery(bucket string) error {
 	}
 	condition := map[string]any{
 		"StringEquals": map[string]any{"aws:SourceAccount": []string{awsAccountID()}},
-		"ArnLike":      map[string]any{"aws:SourceArn": []string{"arn:aws:logs:" + awsRegion() + ":" + awsAccountID() + ":*"}},
+		"ArnLike":      map[string]any{"aws:SourceArn": []string{awsRegionalARN("logs", "*")}},
 	}
 	writeCondition := map[string]any{
 		"StringEquals": map[string]any{"s3:x-amz-acl": "bucket-owner-full-control", "aws:SourceAccount": []string{awsAccountID()}},
-		"ArnLike":      map[string]any{"aws:SourceArn": []string{"arn:aws:logs:" + awsRegion() + ":" + awsAccountID() + ":*"}},
+		"ArnLike":      map[string]any{"aws:SourceArn": []string{awsRegionalARN("logs", "*")}},
 	}
 	statements = append(statements,
 		map[string]any{"Sid": "AWSLogDeliveryAclCheck", "Effect": "Allow", "Principal": map[string]any{"Service": cwLogDeliveryService},

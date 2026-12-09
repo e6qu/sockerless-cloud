@@ -133,7 +133,7 @@ func sigv4SigningService(r *http.Request) string {
 }
 
 func rbinRuleARN(id string) string {
-	return fmt.Sprintf("arn:aws:rbin:%s:%s:rule/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("rbin", fmt.Sprintf("rule/%s", id))
 }
 
 const rbinIdentifierAlphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"

@@ -11,7 +11,7 @@ import (
 )
 
 func rdsClusterSnapshotARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:cluster-snapshot:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("rds", fmt.Sprintf("cluster-snapshot:%s", id))
 }
 
 func findRDSClusterSnapshotByARN(arn string) (RDSClusterSnapshot, bool) {

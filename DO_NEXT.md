@@ -42,8 +42,9 @@
 - **Core-service gaps.** Azure Managed Disks as block devices (BUG-3931),
   Cloud Monitoring (BUG-3522) and Filestore; the managed caches' remaining
   gaps (BUG-3835, BUG-3840 and BUG-3845).
-- **M4: the remaining cleanups.** The AWS ARN builder; placement for the
-  sites BUG-3609 names; measuring the clone groups `dupl` finds at 100 tokens.
+- **M4: the remaining cleanups.** Placement for the sites BUG-3609 names;
+  measuring the clone groups `dupl` finds at 100 tokens; the ARNs that still
+  name the `aws` partition (BUG-4104).
 - **Gaps the copy-paste cleanup surfaced.** AWS Glue crawlers that crawl
   (BUG-4096), CloudWatch alarm evaluation settings past `DatapointsToAlarm` (BUG-4101), CloudFront in-use
   refusals and paging (BUG-4097), API Gateway REST API members (BUG-4098),

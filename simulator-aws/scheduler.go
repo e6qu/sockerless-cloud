@@ -134,11 +134,11 @@ func schedulerRecorded(eventName string, h http.HandlerFunc) http.HandlerFunc {
 }
 
 func schedulerScheduleARN(group, name string) string {
-	return fmt.Sprintf("arn:aws:scheduler:%s:%s:schedule/%s/%s", awsRegion(), awsAccountID(), group, name)
+	return awsRegionalARN("scheduler", fmt.Sprintf("schedule/%s/%s", group, name))
 }
 
 func schedulerGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:scheduler:%s:%s:schedule-group/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("scheduler", fmt.Sprintf("schedule-group/%s", name))
 }
 
 func scheduleKey(group, name string) string { return group + "/" + name }

@@ -95,6 +95,13 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: aws-partitions-vendored
+        name: AWS partitions match the SDK the AWS SDK tests require
+        entry: go run scripts/gen-aws-partitions.go -check
+        language: system
+        pass_filenames: false
+        files: ^(simulator-aws/aws_partitions_vendored\.json|simulator-aws/sdk-tests/go\.mod|scripts/gen-aws-partitions\.go)$
+
       - id: cli-shard-coverage
         name: AWS CLI shard coverage (every CLI test runs in exactly one CI shard)
         entry: bash scripts/check-cli-shard-coverage.sh

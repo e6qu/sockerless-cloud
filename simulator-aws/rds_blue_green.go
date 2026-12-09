@@ -67,7 +67,7 @@ type RDSBlueGreenDeployment struct {
 }
 
 func rdsBlueGreenDeploymentARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:deployment:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("rds", fmt.Sprintf("deployment:%s", id))
 }
 
 func rdsBlueGreenEngine(engine string) bool {

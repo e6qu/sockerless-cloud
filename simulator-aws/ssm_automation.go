@@ -107,7 +107,7 @@ type ssmChangeRunbook struct {
 }
 
 func ssmAutomationARN(id string) string {
-	return "arn:aws:ssm:" + awsRegion() + ":" + awsAccountID() + ":automation-execution/" + id
+	return awsRegionalARN("ssm", "automation-execution/"+id)
 }
 
 func ssmAutomationTerminal(status string) bool {

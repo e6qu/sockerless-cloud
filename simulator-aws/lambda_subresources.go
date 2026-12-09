@@ -722,7 +722,7 @@ func lambdaPermissionPrincipal(principal string) any {
 	case strings.HasSuffix(principal, ".amazonaws.com"):
 		return map[string]any{"Service": principal}
 	case len(principal) == 12 && strings.Trim(principal, "0123456789") == "":
-		return map[string]any{"AWS": "arn:aws:iam::" + principal + ":root"}
+		return map[string]any{"AWS": awsARNOf("iam", "", principal, "root")}
 	}
 	return map[string]any{"Service": principal}
 }

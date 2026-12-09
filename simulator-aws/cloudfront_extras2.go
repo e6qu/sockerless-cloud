@@ -439,7 +439,7 @@ var (
 )
 
 func cfRealtimeLogARN(name string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:realtime-log-config/%s", awsAccountID(), name)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("realtime-log-config/%s", name))
 }
 
 func registerCloudFrontExtras2(srv *sim.Server) {
@@ -567,7 +567,7 @@ func handleCFListFLEProfiles(w http.ResponseWriter, _ *http.Request) {
 }
 
 func cfKVSARN(name string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:key-value-store/%s", awsAccountID(), name)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("key-value-store/%s", name))
 }
 
 func handleCFCreateKVS(w http.ResponseWriter, r *http.Request) {
@@ -789,7 +789,7 @@ func handleCFListRealtimeLog(w http.ResponseWriter, _ *http.Request) {
 }
 
 func cfStreamingARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:streaming-distribution/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("streaming-distribution/%s", id))
 }
 
 // One Signer entry per configured account number.
@@ -945,7 +945,7 @@ func handleCFListStreamingDist(w http.ResponseWriter, _ *http.Request) {
 }
 
 func cfVpcOriginARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront:us-east-1:%s:vpcorigin/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", "vpcorigin/"+id)
 }
 
 func handleCFCreateVpcOrigin(w http.ResponseWriter, r *http.Request) {
@@ -1059,7 +1059,7 @@ func handleCFListVpcOrigins(w http.ResponseWriter, _ *http.Request) {
 }
 
 func cfAnycastARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:anycast-ip-list/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("anycast-ip-list/%s", id))
 }
 
 func handleCFCreateAnycastIpList(w http.ResponseWriter, r *http.Request) {

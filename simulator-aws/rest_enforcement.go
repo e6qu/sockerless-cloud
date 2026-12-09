@@ -232,7 +232,7 @@ var iamAPIGatewayAdditionalActions = map[string][]string{
 func iamAPIGatewayAuthorizationTargets(r *http.Request, operation string, labels map[string][]string) []iamAuthorizationTarget {
 	method := iamAuthorizationTarget{
 		action:   "apigateway:" + r.Method,
-		resource: "arn:aws:apigateway:" + iamRESTRegion(r) + "::" + r.URL.Path,
+		resource: awsARNOf("apigateway", iamRESTRegion(r), "", r.URL.Path),
 	}
 	action := iamRESTAction("apigateway", operation)
 	if _, declared := iamActionResourceTypes["apigateway:"+action]; !declared || iamAPIGatewayMethodActions[action] {

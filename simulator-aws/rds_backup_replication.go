@@ -105,7 +105,7 @@ func rdsSourceReplicationIn(source RDSInstance, region string) (RDSInstanceAutom
 }
 
 func rdsReplicatedBackupARN(region, replicaID string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:auto-backup:%s", region, awsAccountID(), replicaID)
+	return awsARNOf("rds", region, awsAccountID(), fmt.Sprintf("auto-backup:%s", replicaID))
 }
 
 func handleRDSStartAutomatedBackupsReplication(w http.ResponseWriter, r *http.Request) {

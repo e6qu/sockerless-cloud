@@ -246,7 +246,7 @@ func registerBatch(srv *sim.Server) {
 }
 
 func batchARN(resource string) string {
-	return "arn:aws:batch:" + awsRegion() + ":" + awsAccountID() + ":" + resource
+	return awsRegionalARN("batch", resource)
 }
 
 // AWS Batch accepts any service role, then leaves the environment INVALID when
@@ -257,7 +257,7 @@ func batchServiceRoleStatus(ce BatchComputeEnvironment) (status, reason string) 
 		return "VALID", ""
 	}
 	if !strings.HasPrefix(role, "arn:") {
-		role = "arn:aws:iam::" + awsAccountID() + ":role/" + role
+		role = awsGlobalARN("iam", "role/"+role)
 	}
 	if _, err := iamServiceTrustedRole(role, "batch.amazonaws.com", ce.ComputeEnvironmentArn); err != nil {
 		return "INVALID", "CLIENT_ERROR - Not authorized to perform sts:AssumeRole (Service: AWSSecurityTokenService; " +

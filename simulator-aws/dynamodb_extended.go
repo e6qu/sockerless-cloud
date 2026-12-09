@@ -134,11 +134,11 @@ func registerDynamoDBExtended(r *AWSRouter, srv *sim.Server) {
 }
 
 func ddbBackupArn(table, id string) string {
-	return fmt.Sprintf("arn:aws:dynamodb:%s:%s:table/%s/backup/%s", awsRegion(), awsAccountID(), table, id)
+	return awsRegionalARN("dynamodb", fmt.Sprintf("table/%s/backup/%s", table, id))
 }
 
 func ddbGlobalTableArn(name string) string {
-	return fmt.Sprintf("arn:aws:dynamodb:%s:%s:global-table/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("dynamodb", fmt.Sprintf("global-table/%s", name))
 }
 
 func ddbExportArn(tableArn, id string) string {

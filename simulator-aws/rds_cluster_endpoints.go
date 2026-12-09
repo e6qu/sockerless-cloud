@@ -9,7 +9,7 @@ import (
 )
 
 func rdsClusterEndpointARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:cluster-endpoint:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("rds", fmt.Sprintf("cluster-endpoint:%s", id))
 }
 
 func findRDSClusterEndpointByARN(arn string) (RDSClusterEndpoint, bool) {

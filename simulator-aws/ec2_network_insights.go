@@ -187,7 +187,7 @@ func registerEC2NetworkInsights(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func ec2ResourceArn(resourceType, id string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:%s/%s", awsRegion(), ec2Owner(), resourceType, id)
+	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("%s/%s", resourceType, id))
 }
 
 func ec2Response(w http.ResponseWriter, action, body string) {

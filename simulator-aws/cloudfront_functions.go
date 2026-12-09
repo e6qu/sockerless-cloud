@@ -131,7 +131,7 @@ var (
 )
 
 func cfFunctionARN(name, stage string) string {
-	return "arn:aws:cloudfront::" + awsAccountID() + ":function/" + name + "/" + stage
+	return awsGlobalARN("cloudfront", "function/"+name+"/"+stage)
 }
 
 func registerCloudFrontFunctions(srv *sim.Server) {

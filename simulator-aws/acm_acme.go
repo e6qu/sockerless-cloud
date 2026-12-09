@@ -201,7 +201,7 @@ func registerACMAcme(r *AWSRouter, srv *sim.Server) {
 }
 
 func acmAcmeARN(kind, endpointID, resourceID string) string {
-	base := fmt.Sprintf("arn:aws:acm:%s:%s:acme-endpoint/%s", awsRegion(), awsAccountID(), endpointID)
+	base := awsRegionalARN("acm", fmt.Sprintf("acme-endpoint/%s", endpointID))
 	if kind == "endpoint" {
 		return base
 	}

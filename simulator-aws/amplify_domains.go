@@ -89,10 +89,10 @@ var (
 )
 
 func amplifyDomainARN(appID, domain string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:apps/%s/domains/%s", awsRegion(), awsAccountID(), appID, domain)
+	return awsRegionalARN("amplify", fmt.Sprintf("apps/%s/domains/%s", appID, domain))
 }
 func amplifyBackendARN(appID, name string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:apps/%s/backendenvironments/%s", awsRegion(), awsAccountID(), appID, name)
+	return awsRegionalARN("amplify", fmt.Sprintf("apps/%s/backendenvironments/%s", appID, name))
 }
 func amplifyDomainKey(appID, name string) string { return appID + "/" + name }
 

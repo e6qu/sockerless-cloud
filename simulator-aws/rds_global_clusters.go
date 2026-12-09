@@ -9,7 +9,7 @@ import (
 )
 
 func rdsGlobalClusterARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds::%s:global-cluster:%s", awsAccountID(), id)
+	return awsGlobalARN("rds", fmt.Sprintf("global-cluster:%s", id))
 }
 
 func rdsGlobalClusterResourceID() string {

@@ -188,7 +188,7 @@ func registerEC2IPAM(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func ipamArn(resource string) string {
-	return fmt.Sprintf("arn:aws:ec2::%s:%s", awsAccountID(), resource)
+	return awsGlobalARN("ec2", resource)
 }
 
 func ec2ParseOperatingRegions(r *http.Request, prefix string) []EC2IpamOperatingRegion {

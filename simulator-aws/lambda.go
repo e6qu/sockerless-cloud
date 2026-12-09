@@ -276,7 +276,7 @@ var (
 )
 
 func lambdaArn(name string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:function:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("lambda", fmt.Sprintf("function:%s", name))
 }
 
 func lambdaResolveInvocationTarget(identifier, queryQualifier string) (LambdaFunction, string, bool) {

@@ -220,7 +220,7 @@ func handleRDSDescribeAccountAttributes(w http.ResponseWriter, r *http.Request) 
 // rdsCustomEngineVersionARN builds "cev:<engine>/<version>/<id>"; an ARN without
 // the id names nothing.
 func rdsCustomEngineVersionARN(engine, version, id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:cev:%s/%s/%s", awsRegion(), awsAccountID(), engine, version, id)
+	return awsRegionalARN("rds", fmt.Sprintf("cev:%s/%s/%s", engine, version, id))
 }
 
 func rdsCEVKey(engine, version string) string { return engine + "/" + version }
@@ -469,8 +469,7 @@ func renderRDSDBSnapshotTenantDatabase(s RDSSnapshot, t RDSTenantDatabase) strin
 	fmt.Fprintf(&b, "<TenantDatabaseResourceId>%s</TenantDatabaseResourceId>", xmlEscape(t.TenantDatabaseResourceId))
 	fmt.Fprintf(&b, "<CharacterSetName>%s</CharacterSetName>", xmlEscape(t.CharacterSetName))
 	fmt.Fprintf(&b, "<NcharCharacterSetName>%s</NcharCharacterSetName>", xmlEscape(t.NcharCharacterSetName))
-	arn := fmt.Sprintf("arn:aws:rds:%s:%s:snapshot-tenant-database:%s/%s",
-		awsRegion(), awsAccountID(), s.DBSnapshotIdentifier, t.TenantDBName)
+	arn := awsRegionalARN("rds", fmt.Sprintf("snapshot-tenant-database:%s/%s", s.DBSnapshotIdentifier, t.TenantDBName))
 	fmt.Fprintf(&b, "<DBSnapshotTenantDatabaseARN>%s</DBSnapshotTenantDatabaseARN>", xmlEscape(arn))
 	b.WriteString(renderRDSTagList(t.Tags))
 	b.WriteString("</DBSnapshotTenantDatabase>")

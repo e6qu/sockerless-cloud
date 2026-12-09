@@ -433,8 +433,7 @@ func ssmOpsMetadataArn(resourceID string) string {
 	// with the path of the Application Manager resource the ID names. The simulator
 	// substitutes a hash of the resource ID for that path.
 	h := sha256.Sum256([]byte(resourceID))
-	return "arn:aws:ssm:" + awsRegion() + ":" + awsAccountID() +
-		":opsmetadata/aws/ssm/" + hex.EncodeToString(h[:8]) + "/opsmetadata"
+	return awsRegionalARN("ssm", "opsmetadata/aws/ssm/"+hex.EncodeToString(h[:8])+"/opsmetadata")
 }
 
 func handleSSMCreateOpsMetadata(w http.ResponseWriter, r *http.Request) {
@@ -467,7 +466,7 @@ func handleSSMCreateOpsMetadata(w http.ResponseWriter, r *http.Request) {
 		Metadata:         md,
 		CreationDate:     now,
 		LastModifiedDate: now,
-		LastModifiedUser: "arn:aws:iam::" + awsAccountID() + ":root",
+		LastModifiedUser: awsGlobalARN("iam", "root"),
 	})
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"OpsMetadataArn": arn})
 }

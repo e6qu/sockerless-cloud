@@ -218,8 +218,7 @@ func sqsQueueURL(name string) string {
 }
 
 func sqsQueueARN(name string) string {
-	return fmt.Sprintf("arn:aws:sqs:%s:%s:%s",
-		awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("sqs", name)
 }
 
 // sqsEnqueueByARN delivers a plain-body message to the queue an ARN names and
@@ -1321,7 +1320,7 @@ func handleSQSAddPermission(w http.ResponseWriter, r *http.Request) {
 	}
 	principals := make([]string, 0, len(req.AWSAccountIds))
 	for _, acct := range req.AWSAccountIds {
-		principals = append(principals, "arn:aws:iam::"+acct+":root")
+		principals = append(principals, awsARNOf("iam", "", acct, "root"))
 	}
 	actions := make([]string, 0, len(req.Actions))
 	for _, a := range req.Actions {

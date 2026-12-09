@@ -756,7 +756,7 @@ func handleCreateCoipPool(w http.ResponseWriter, r *http.Request) {
 	id := ec2ID("coip-pool")
 	pool := EC2CoipPool{
 		PoolId:                   id,
-		PoolArn:                  fmt.Sprintf("arn:aws:ec2:%s:%s:coip-pool/%s", awsRegion(), ec2Owner(), id),
+		PoolArn:                  awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("coip-pool/%s", id)),
 		LocalGatewayRouteTableId: lgwRouteTable,
 		Tags:                     parseTags(r),
 	}

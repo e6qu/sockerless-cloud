@@ -44,7 +44,7 @@ func handleRDSDescribeEventCategories(w http.ResponseWriter, r *http.Request) {
 }
 
 func rdsEventSubscriptionARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:es:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("es:%s", name))
 }
 
 func findRDSEventSubscriptionByARN(arn string) (RDSEventSubscription, bool) {

@@ -198,7 +198,7 @@ func iamGroupArn(acct string, name, path string) string {
 	if path == "" {
 		path = "/"
 	}
-	return fmt.Sprintf("arn:aws:iam::%s:group%s%s", acct, path, name)
+	return awsARNOf("iam", "", acct, fmt.Sprintf("group%s%s", path, name))
 }
 
 func handleIAMCreateGroup(w http.ResponseWriter, r *http.Request) {

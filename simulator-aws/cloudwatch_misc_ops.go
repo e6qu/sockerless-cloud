@@ -31,7 +31,7 @@ type CWAlarmMuteRule struct {
 var cwAlarmMuteRules sim.Store[CWAlarmMuteRule]
 
 func cwAlarmMuteRuleArn(name string) string {
-	return "arn:aws:cloudwatch:" + awsRegion() + ":" + awsAccountID() + ":alarm-mute-rule:" + name
+	return awsRegionalARN("cloudwatch", "alarm-mute-rule:"+name)
 }
 
 // EXPIRED past ExpireDate, ACTIVE once the window has started, otherwise

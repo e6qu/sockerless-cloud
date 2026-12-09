@@ -215,7 +215,7 @@ func registerEC2VerifiedAccess(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func vaArn(resource string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:%s", awsRegion(), awsAccountID(), resource)
+	return awsRegionalARN("ec2", resource)
 }
 
 // ok is false when the parameter is absent.

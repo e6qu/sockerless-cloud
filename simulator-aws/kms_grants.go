@@ -66,7 +66,7 @@ func handleKMSCreateGrant(w http.ResponseWriter, r *http.Request) {
 		Operations:        req.Operations,
 		Constraints:       req.Constraints,
 		CreationDate:      float64(time.Now().Unix()),
-		IssuingAccount:    "arn:aws:iam::" + awsAccountID() + ":root",
+		IssuingAccount:    awsGlobalARN("iam", "root"),
 	}
 	kmsGrants.Put(grant.GrantId, grant)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{

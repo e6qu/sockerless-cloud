@@ -102,7 +102,7 @@ func handleELBv2CreateTrustStore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := sim.RandomHex(16)
-	arn := fmt.Sprintf("arn:aws:elasticloadbalancing:%s:%s:truststore/%s/%s", awsRegion(), awsAccountID(), name, id)
+	arn := awsRegionalARN("elasticloadbalancing", fmt.Sprintf("truststore/%s/%s", name, id))
 	ts := ELBv2TrustStore{
 		Arn:                                 arn,
 		Name:                                name,

@@ -211,11 +211,11 @@ func registerEC2TransitGateway(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func tgwArn(id string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:transit-gateway/%s", awsRegion(), ec2Owner(), id)
+	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("transit-gateway/%s", id))
 }
 
 func tgwMcastArn(id string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:transit-gateway-multicast-domain/%s", awsRegion(), ec2Owner(), id)
+	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("transit-gateway-multicast-domain/%s", id))
 }
 
 func tgwOptOrDefault(v, def string) string {

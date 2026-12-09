@@ -151,11 +151,11 @@ func registerCloudTrailLake(r *AWSRouter, srv *sim.Server) {
 }
 
 func cloudTrailEDSARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudtrail:%s:%s:eventdatastore/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("cloudtrail", fmt.Sprintf("eventdatastore/%s", id))
 }
 
 func cloudTrailDashboardARN(name string) string {
-	return fmt.Sprintf("arn:aws:cloudtrail:%s:%s:dashboard/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("cloudtrail", fmt.Sprintf("dashboard/%s", name))
 }
 
 // The EventDataStore field accepts an ARN or its trailing UUID.

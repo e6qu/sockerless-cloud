@@ -226,35 +226,35 @@ func recoverElastiCache() error {
 }
 
 func ecReservedNodeARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:reserved-instance:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("reserved-instance:%s", id))
 }
 
 func ecClusterARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:cluster:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("cluster:%s", id))
 }
 
 func ecReplGroupARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:replicationgroup:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("replicationgroup:%s", id))
 }
 
 func ecSubnetGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:subnetgroup:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("subnetgroup:%s", name))
 }
 
 func ecParamGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:parametergroup:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("parametergroup:%s", name))
 }
 
 func ecSnapshotARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:snapshot:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("snapshot:%s", name))
 }
 
 func ecUserARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:user:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("user:%s", id))
 }
 
 func ecUserGroupARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:usergroup:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("usergroup:%s", id))
 }
 
 func ecXMLResponse(w http.ResponseWriter, op string, body string, requestID string) {

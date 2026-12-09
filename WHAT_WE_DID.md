@@ -5,6 +5,29 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS ARNs take the partition of their Region
+
+Some three hundred sites built ARNs by hand as `fmt.Sprintf("arn:aws:…")` or
+a concatenation, so a simulator configured for `cn-north-1` or
+`us-gov-west-1` still answered `arn:aws:` ARNs, and the CloudFront VPC origin
+ARN named `us-east-1` where the model's example names no Region.
+`aws_partition.go` resolves a Region's partition as the SDKs' `aws.partition`
+function does — the partition that lists the Region, else the first whose
+`regionRegex` matches, else `aws` — from `aws_partitions_vendored.json`, the
+partitions model of the AWS SDK for Go that `simulator-aws/sdk-tests`
+requires; `scripts/gen-aws-partitions.go` copies it, and a pre-commit hook
+fails when the copy and that SDK version's differ. `awsARNOf`,
+`awsRegionalARN` and `awsGlobalARN` build every ARN those sites built; an ARN
+in another Region, such as a Multi-Region Access Point request in
+`us-west-2`, takes that Region's partition. Prefix checks and fixed ARNs, an
+AWS managed policy's among them, still name `aws` (BUG-4104).
+
+AWS CloudTrail `LookupEvents` sorted the whole event history before matching
+the lookup attribute, parsing both `EventTime`s inside the comparator, on every
+page. Late in the SDK suite one paginated lookup outlasted the ten seconds
+`TestCloudTrailRecordsRESTServiceAPICallsSDK` waits. It matches first and
+parses each time once, in the same order.
+
 ## Amazon CloudWatch alarms evaluate M out of N
 
 PutMetricAlarm dropped `DatapointsToAlarm`, so every alarm needed all N

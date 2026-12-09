@@ -143,8 +143,7 @@ func snsAttributesXML(b *strings.Builder, wrapper string, attrs map[string]strin
 }
 
 func snsPlatformApplicationARN(platform, name string) string {
-	return fmt.Sprintf("arn:aws:sns:%s:%s:app/%s/%s",
-		awsRegion(), awsAccountID(), platform, name)
+	return awsRegionalARN("sns", fmt.Sprintf("app/%s/%s", platform, name))
 }
 
 func handleSNSCreatePlatformApplication(w http.ResponseWriter, r *http.Request) {

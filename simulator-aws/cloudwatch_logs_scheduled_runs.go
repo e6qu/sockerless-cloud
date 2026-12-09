@@ -235,7 +235,7 @@ func cwDeliverScheduledS3(uri, roleArn, queryID string, rows [][]map[string]any)
 		prefix += "/"
 	}
 	key := prefix + queryID + ".json"
-	if err := iamValidateServiceRole(roleArn, "logs.amazonaws.com", map[string]string{"s3:PutObject": "arn:aws:s3:::" + bucket + "/" + key}); err != nil {
+	if err := iamValidateServiceRole(roleArn, "logs.amazonaws.com", map[string]string{"s3:PutObject": awsARNOf("s3", "", "", bucket+"/"+key)}); err != nil {
 		run.Status, run.ErrorMessage = "CLIENT_ERROR", err.Error()
 		return run
 	}

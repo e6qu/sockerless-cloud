@@ -91,7 +91,7 @@ type ecsRunTaskInput struct {
 }
 
 func ecsTaskArn(clusterName, taskID string) string {
-	return "arn:aws:ecs:" + awsRegion() + ":" + awsAccountID() + ":task/" + clusterName + "/" + taskID
+	return awsRegionalARN("ecs", "task/"+clusterName+"/"+taskID)
 }
 
 // The overrides' roles, else the task definition's.
@@ -322,7 +322,7 @@ func runECSTasks(ctx context.Context, in ecsRunTaskInput) ([]ECSTask, []ecsFailu
 		var containers []ECSTaskContainer
 		for _, cd := range td.ContainerDefinitions {
 			c := ECSTaskContainer{
-				ContainerArn: fmt.Sprintf("arn:aws:ecs:"+awsRegion()+":"+awsAccountID()+":container/%s", sim.NewUUID()),
+				ContainerArn: awsRegionalARN("ecs", "container/"+sim.NewUUID()),
 				TaskArn:      taskArn,
 				Name:         cd.Name,
 				Image:        cd.Image,

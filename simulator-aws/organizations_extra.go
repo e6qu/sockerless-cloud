@@ -141,8 +141,7 @@ func handleOrgListEffectivePolicyValidationErrors(w http.ResponseWriter, r *http
 // what is being transferred and which way it moves relative to this
 // organization — a transfer is only identifiable with both.
 func orgResponsibilityTransferArn(id, transferType, direction string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":transfer/" + awsOrgID() +
-		"/" + strings.ToLower(transferType) + "/" + strings.ToLower(direction) + "/" + id
+	return awsGlobalARN("organizations", "transfer/"+awsOrgID()+"/"+strings.ToLower(transferType)+"/"+strings.ToLower(direction)+"/"+id)
 }
 
 // orgHierarchyPath renders a node's place in the organization the way the

@@ -170,11 +170,11 @@ func writeDDBConditionalCheckFailed(w http.ResponseWriter, returnValues string, 
 }
 
 func ddbTableArn(name string) string {
-	return fmt.Sprintf("arn:aws:dynamodb:%s:%s:table/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("dynamodb", fmt.Sprintf("table/%s", name))
 }
 
 func ddbIndexArn(table, index string) string {
-	return fmt.Sprintf("arn:aws:dynamodb:%s:%s:table/%s/index/%s", awsRegion(), awsAccountID(), table, index)
+	return awsRegionalARN("dynamodb", fmt.Sprintf("table/%s/index/%s", table, index))
 }
 
 // Tagging operations address a table by ResourceArn.

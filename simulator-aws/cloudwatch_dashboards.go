@@ -24,7 +24,7 @@ var cwDashboards sim.Store[CWDashboard]
 
 func cwDashboardArn(name string) string {
 	// Dashboard ARNs carry no Region.
-	return fmt.Sprintf("arn:aws:cloudwatch::%s:dashboard/%s", awsAccountID(), name)
+	return awsGlobalARN("cloudwatch", fmt.Sprintf("dashboard/%s", name))
 }
 
 func cwPutDashboard(name, body string) {

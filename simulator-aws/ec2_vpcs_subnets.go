@@ -401,7 +401,7 @@ func ec2SubnetAvailableIPs(cidr string) int {
 }
 
 func subnetArn(s EC2Subnet) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:subnet/%s", awsRegion(), s.OwnerId, s.SubnetId)
+	return awsARNOf("ec2", awsRegion(), s.OwnerId, fmt.Sprintf("subnet/%s", s.SubnetId))
 }
 
 func ec2SubnetIpv6AssociationID(subnetID string) string {

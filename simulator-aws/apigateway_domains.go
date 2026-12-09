@@ -207,7 +207,7 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 			d.DomainNameId = apigwRandomLower(10)
 			d.Policy = req.Policy
 			key = req.DomainName + "+" + d.DomainNameId
-			d.DomainNameArn = fmt.Sprintf("arn:aws:apigateway:%s:%s:/domainnames/%s", awsRegion(), awsAccountID(), key)
+			d.DomainNameArn = awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s", key))
 		}
 	default:
 		AWSError(w, "BadRequestException", "Invalid endpoint type "+endpoint, http.StatusBadRequest)

@@ -291,7 +291,7 @@ type LambdaCapacityProvider struct {
 var lambdaCapacityProviders sim.Store[LambdaCapacityProvider]
 
 func lambdaCapacityProviderArn(name string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:capacity-provider:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("lambda", fmt.Sprintf("capacity-provider:%s", name))
 }
 
 func lambdaCapacityProviderBody(cp LambdaCapacityProvider) map[string]any {

@@ -33,7 +33,7 @@ func registerSSMServiceSettings(r *AWSRouter, srv *sim.Server) {
 }
 
 func ssmServiceSettingARN(settingID string) string {
-	return "arn:aws:ssm:" + awsRegion() + ":" + awsAccountID() + ":servicesetting" + ensureLeadingSlash(settingID)
+	return awsRegionalARN("ssm", "servicesetting"+ensureLeadingSlash(settingID))
 }
 
 // ssmDefaultServiceSettingValue returns the AWS-managed default of a setting
@@ -113,7 +113,7 @@ func handleSSMUpdateServiceSetting(w http.ResponseWriter, r *http.Request) {
 		SettingId:        req.SettingId,
 		SettingValue:     req.SettingValue,
 		LastModifiedDate: float64(time.Now().Unix()),
-		LastModifiedUser: "arn:aws:iam::" + awsAccountID() + ":root",
+		LastModifiedUser: awsGlobalARN("iam", "root"),
 		ARN:              ssmServiceSettingARN(req.SettingId),
 		Status:           "Customized",
 	})

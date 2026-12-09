@@ -883,9 +883,9 @@ func handleAPIGWRejectDomainNameAccessAssociation(w http.ResponseWriter, r *http
 }
 
 func apigwDomainNameARN(name string) string {
-	return fmt.Sprintf("arn:aws:apigateway:%s::/domainnames/%s", awsRegion(), name)
+	return awsARNOf("apigateway", awsRegion(), "", fmt.Sprintf("/domainnames/%s", name))
 }
 
 func apigwAccessAssocARN(id string) string {
-	return fmt.Sprintf("arn:aws:apigateway:%s:%s:/domainnameaccessassociations/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("apigateway", fmt.Sprintf("/domainnameaccessassociations/%s", id))
 }

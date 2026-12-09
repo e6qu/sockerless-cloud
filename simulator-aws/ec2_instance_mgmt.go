@@ -172,7 +172,7 @@ func handleCreateInstanceConnectEndpoint(w http.ResponseWriter, r *http.Request)
 }
 
 func ec2InstanceConnectEndpointArn(eice EC2InstanceConnectEndpoint) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:instance-connect-endpoint/%s", awsRegion(), eice.OwnerId, eice.InstanceConnectEndpointId)
+	return awsARNOf("ec2", awsRegion(), eice.OwnerId, fmt.Sprintf("instance-connect-endpoint/%s", eice.InstanceConnectEndpointId))
 }
 
 func ec2InstanceConnectEndpointFieldsXML(eice EC2InstanceConnectEndpoint) string {

@@ -244,7 +244,7 @@ func handleDescribePrincipalIdFormat(w http.ResponseWriter, r *http.Request) {
 	if list := ec2ParamList(r, "Resource"); len(list) > 0 {
 		resources = list
 	}
-	arn := fmt.Sprintf("arn:aws:iam::%s:root", awsAccountID())
+	arn := awsGlobalARN("iam", "root")
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DescribePrincipalIdFormatResponse %s><requestId>%s</requestId><principalSet><item><arn>%s</arn>%s</item></principalSet></DescribePrincipalIdFormatResponse>`,
 		ec2Xmlns(), sim.NewUUID(), arn, idFormatStatusSetXML(resources))
@@ -416,7 +416,7 @@ func handleAssociateEnclaveCertificateIamRole(w http.ResponseWriter, r *http.Req
 	// role_arn/certificate_arn key, with the private key encrypted by AWS KMS.
 	bucket := fmt.Sprintf("aws-ec2-enclave-certificate-%s", awsRegion())
 	objectKey := roleArn + "/" + certArn
-	kmsKey := fmt.Sprintf("arn:aws:kms:%s:%s:key/%s", awsRegion(), awsAccountID(), sim.NewUUID())
+	kmsKey := awsRegionalARN("kms", fmt.Sprintf("key/%s", sim.NewUUID()))
 	assoc := EC2EnclaveCertRole{
 		CertificateArn:          certArn,
 		RoleArn:                 roleArn,

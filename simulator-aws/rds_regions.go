@@ -12,7 +12,7 @@ func (i RDSInstance) region() string {
 }
 
 func rdsInstanceARNIn(region, id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:db:%s", region, awsAccountID(), id)
+	return awsARNOf("rds", region, awsAccountID(), fmt.Sprintf("db:%s", id))
 }
 
 func rdsInstanceEndpointIn(region, id string) string {
@@ -43,7 +43,7 @@ func (c RDSCluster) region() string {
 }
 
 func rdsClusterARNIn(region, id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:cluster:%s", region, awsAccountID(), id)
+	return awsARNOf("rds", region, awsAccountID(), fmt.Sprintf("cluster:%s", id))
 }
 
 // rdsClusterIn is the DB cluster id names in the Region r is signed for; id

@@ -28,7 +28,7 @@ func registerECSAccount(r *AWSRouter, srv *sim.Server) {
 }
 
 func ecsAccountRootArn() string {
-	return "arn:aws:iam::" + awsAccountID() + ":root"
+	return awsGlobalARN("iam", "root")
 }
 
 func ecsAccountSettingKey(principal, name string) string { return principal + "/" + name }

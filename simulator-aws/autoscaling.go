@@ -991,13 +991,11 @@ func terminateASGInstance(instanceID string) {
 }
 
 func scalingPolicyARN(group, name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:scalingPolicy:%s:autoScalingGroupName/%s:policyName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), group, name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("scalingPolicy:%s:autoScalingGroupName/%s:policyName/%s", sim.NewUUID(), group, name))
 }
 
 func scheduledActionARN(group, name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:scheduledUpdateGroupAction:%s:autoScalingGroupName/%s:scheduledActionName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), group, name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("scheduledUpdateGroupAction:%s:autoScalingGroupName/%s:scheduledActionName/%s", sim.NewUUID(), group, name))
 }
 
 func scalingPolicyXML(p ASScalingPolicy) string {
@@ -1514,13 +1512,11 @@ func asInstanceLifecycleState(group, instanceID string) string {
 // The ARN carries an assigned identifier before the name, so a policy written
 // against the real ARN shape matches.
 func launchConfigurationARN(name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:launchConfiguration:%s:launchConfigurationName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("launchConfiguration:%s:launchConfigurationName/%s", sim.NewUUID(), name))
 }
 
 func autoScalingGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:autoScalingGroup:%s:autoScalingGroupName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("autoScalingGroup:%s:autoScalingGroupName/%s", sim.NewUUID(), name))
 }
 
 func autoScalingGroupXML(asg AutoScalingGroup) string {

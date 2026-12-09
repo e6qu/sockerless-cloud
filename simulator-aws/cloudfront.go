@@ -472,7 +472,7 @@ func cfETag() string {
 }
 
 func cfDistributionARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:distribution/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("distribution/%s", id))
 }
 
 func cfNowISO() string {

@@ -70,7 +70,7 @@ func registerCloudWatchMonitoringExtra(r *AWSRouter, srv *sim.Server) {
 }
 
 func cwDatasetArn(id string) string {
-	return "arn:aws:cloudwatch:" + awsRegion() + ":" + awsAccountID() + ":dataset/" + id
+	return awsRegionalARN("cloudwatch", "dataset/"+id)
 }
 
 // Only the implicit default dataset exists; its stored record holds what a

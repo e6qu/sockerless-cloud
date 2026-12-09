@@ -133,16 +133,15 @@ func registerGlueCatalogOptimizer(r *AWSRouter, srv *sim.Server) {
 }
 
 func glueCatalogArn(name string) string {
-	return fmt.Sprintf("arn:aws:glue:%s:%s:catalog/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("glue", fmt.Sprintf("catalog/%s", name))
 }
 
 func glueIntegrationArn(id string) string {
-	return fmt.Sprintf("arn:aws:glue:%s:%s:integration:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("glue", fmt.Sprintf("integration:%s", id))
 }
 
 func glueIntegResPropArn(resourceArn string) string {
-	return fmt.Sprintf("arn:aws:glue:%s:%s:integrationresourceproperty/%s",
-		awsRegion(), awsAccountID(), strings.ReplaceAll(resourceArn, ":", "_"))
+	return awsRegionalARN("glue", fmt.Sprintf("integrationresourceproperty/%s", strings.ReplaceAll(resourceArn, ":", "_")))
 }
 
 func handleGlueCreateCatalog(w http.ResponseWriter, r *http.Request) {

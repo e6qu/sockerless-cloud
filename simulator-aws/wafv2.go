@@ -202,7 +202,7 @@ func wafARN(scope, resourceType, name, id string) string {
 		region = "us-east-1"
 		scopePath = "global"
 	}
-	return fmt.Sprintf("arn:aws:wafv2:%s:%s:%s/%s/%s/%s", region, awsAccountID(), scopePath, resourceType, name, id)
+	return awsARNOf("wafv2", region, awsAccountID(), fmt.Sprintf("%s/%s/%s/%s", scopePath, resourceType, name, id))
 }
 
 // wafKey keys a resource by "<scope>/<id>", as AWS WAF lets one Name and Id exist in both scopes.
@@ -1957,7 +1957,7 @@ func handleWAFDescribeManagedRuleGroup(w http.ResponseWriter, r *http.Request) {
 		"LabelNamespace":  "awswaf:managed:" + strings.ToLower(entry.VendorName) + ":" + entry.Name + ":",
 		"AvailableLabels": labels,
 		"ConsumedLabels":  []map[string]string{},
-		"SnsTopicArn":     "arn:aws:sns:us-east-1:" + awsAccountID() + ":" + entry.Name,
+		"SnsTopicArn":     awsARNOf("sns", "us-east-1", awsAccountID(), entry.Name),
 	}
 	if entry.VersioningSupported {
 		vn := req.VersionName
@@ -1977,7 +1977,7 @@ func wafProductDescriptor(e wafManagedRuleGroupEntry) map[string]any {
 		"ProductLink":              "https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html",
 		"ProductTitle":             e.Name,
 		"ProductDescription":       e.Description,
-		"SnsTopicArn":              "arn:aws:sns:us-east-1:" + awsAccountID() + ":" + e.Name,
+		"SnsTopicArn":              awsARNOf("sns", "us-east-1", awsAccountID(), e.Name),
 		"IsVersioningSupported":    e.VersioningSupported,
 		"IsAdvancedManagedRuleSet": false,
 	}

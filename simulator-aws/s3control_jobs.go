@@ -144,7 +144,7 @@ func s3BatchCall(job S3BatchJob, method, bucket, key, query string, header http.
 }
 
 func s3BatchJobARN(account, jobID string) string {
-	return fmt.Sprintf("arn:aws:s3:%s:%s:job/%s", awsRegion(), account, jobID)
+	return awsARNOf("s3", awsRegion(), account, fmt.Sprintf("job/%s", jobID))
 }
 
 func registerS3ControlJobs(srv *sim.Server) {

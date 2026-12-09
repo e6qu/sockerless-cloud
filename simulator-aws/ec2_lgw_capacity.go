@@ -203,7 +203,7 @@ func ensureSeedLocalGateway() EC2LocalGateway {
 	}
 	g := EC2LocalGateway{
 		LocalGatewayId: id,
-		OutpostArn:     fmt.Sprintf("arn:aws:outposts:%s:%s:outpost/op-sim00000000000000", awsRegion(), ec2Owner()),
+		OutpostArn:     awsARNOf("outposts", awsRegion(), ec2Owner(), "outpost/op-sim00000000000000"),
 		OwnerId:        ec2Owner(),
 		State:          "available",
 	}
@@ -240,7 +240,7 @@ func ensureSeedLocalGateway() EC2LocalGateway {
 }
 
 func ec2ArnFor(resType, id string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:%s/%s", awsRegion(), ec2Owner(), resType, id)
+	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("%s/%s", resType, id))
 }
 
 func lgwStateReasonXML() string {

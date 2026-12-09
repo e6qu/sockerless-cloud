@@ -342,7 +342,7 @@ func s3NotifyReplicationFailure(bucket, key string, obj S3Object, rule s3Replica
 	record["requestParameters"] = map[string]any{"sourceIPAddress": "s3.amazonaws.com"}
 	record["replicationEventData"] = map[string]any{
 		"replicationRuleId": rule.ID,
-		"destinationBucket": "arn:aws:s3:::" + rule.destinationBucket(),
+		"destinationBucket": awsARNOf("s3", "", "", rule.destinationBucket()),
 		"s3Operation":       "OBJECT_PUT",
 		"requestTime":       obj.LastModified.UTC().Format("2006-01-02T15:04:05.000Z"),
 		"failureReason":     failure.Reason,
@@ -387,9 +387,9 @@ func s3ReplicateTo(ctx context.Context, role, bucket, key string, version s3Obje
 	if err != nil {
 		return s3ReplicationFail("AssumeRoleNotPermitted", "%v", err), nil
 	}
-	sourceArn := "arn:aws:s3:::" + bucket + "/" + key
+	sourceArn := awsARNOf("s3", "", "", bucket+"/"+key)
 	destBucket := rule.destinationBucket()
-	destArn := "arn:aws:s3:::" + destBucket + "/" + key
+	destArn := awsARNOf("s3", "", "", destBucket+"/"+key)
 	required := []struct{ action, reason string }{
 		{"s3:GetObjectVersionForReplication", "SrcGetObjectNotPermitted"},
 		{"s3:GetObjectVersionAcl", "SrcGetAclNotPermitted"},
@@ -487,8 +487,8 @@ func s3ReplicateAnnotations(req *http.Request, bucket, key, versionID, destBucke
 	if len(annotations) == 0 {
 		return nil
 	}
-	sourceArn := "arn:aws:s3:::" + bucket + "/" + key
-	destArn := "arn:aws:s3:::" + destBucket + "/" + key
+	sourceArn := awsARNOf("s3", "", "", bucket+"/"+key)
+	destArn := awsARNOf("s3", "", "", destBucket+"/"+key)
 	if !s3ReplicationAllowed(req, "s3:GetObjectVersionAnnotationForReplication", sourceArn) {
 		return s3ReplicationFail("SrcGetObjectAnnotationNotPermitted",
 			"the replication role may not perform s3:GetObjectVersionAnnotationForReplication on %s", sourceArn)
@@ -554,8 +554,8 @@ func s3ScheduleAnnotationReplication(bucket, key string, version S3Object) {
 // (s3-replication-what-is-isnot-replicated).
 func s3ScheduleACLReplication(bucket, key string, version S3Object) {
 	s3ScheduleReplicaSync(bucket, key, version, "ACL", func(req *http.Request, destBucket string) error {
-		sourceArn := "arn:aws:s3:::" + bucket + "/" + key
-		destArn := "arn:aws:s3:::" + destBucket + "/" + key
+		sourceArn := awsARNOf("s3", "", "", bucket+"/"+key)
+		destArn := awsARNOf("s3", "", "", destBucket+"/"+key)
 		if !s3ReplicationAllowed(req, "s3:GetObjectVersionAcl", sourceArn) {
 			return s3ReplicationFail("SrcGetAclNotPermitted", "the replication role may not perform s3:GetObjectVersionAcl on %s", sourceArn)
 		}
@@ -576,8 +576,8 @@ func s3ScheduleACLReplication(bucket, key string, version S3Object) {
 // changed them (s3-replication-for-metadata-changes).
 func s3ScheduleTagReplication(bucket, key string, version S3Object) {
 	s3ScheduleReplicaSync(bucket, key, version, "tags", func(req *http.Request, destBucket string) error {
-		sourceArn := "arn:aws:s3:::" + bucket + "/" + key
-		destArn := "arn:aws:s3:::" + destBucket + "/" + key
+		sourceArn := awsARNOf("s3", "", "", bucket+"/"+key)
+		destArn := awsARNOf("s3", "", "", destBucket+"/"+key)
 		if !s3ReplicationAllowed(req, "s3:GetObjectVersionTagging", sourceArn) {
 			return s3ReplicationFail("SrcGetTaggingNotPermitted", "the replication role may not perform s3:GetObjectVersionTagging on %s", sourceArn)
 		}
@@ -601,8 +601,8 @@ func s3ScheduleTagReplication(bucket, key string, version S3Object) {
 // (s3-replication-for-metadata-changes).
 func s3ScheduleLockReplication(bucket, key string, version S3Object) {
 	s3ScheduleReplicaSync(bucket, key, version, "Object Lock settings", func(req *http.Request, destBucket string) error {
-		sourceArn := "arn:aws:s3:::" + bucket + "/" + key
-		destArn := "arn:aws:s3:::" + destBucket + "/" + key
+		sourceArn := awsARNOf("s3", "", "", bucket+"/"+key)
+		destArn := awsARNOf("s3", "", "", destBucket+"/"+key)
 		current, ok := s3LookupVersion(s3ObjectKey(bucket, key), version.VersionID)
 		if !ok {
 			return s3ReplicationFail("SrcVersionNotFound", "no version %s of %s", s3VersionLabel(version.VersionID), sourceArn)
@@ -750,7 +750,7 @@ func s3ReplicateDeleteMarkerTo(ctx context.Context, role, bucket, key string, ma
 		return s3ReplicationFail("AssumeRoleNotPermitted", "%v", err)
 	}
 	destBucket := rule.destinationBucket()
-	destArn := "arn:aws:s3:::" + destBucket + "/" + key
+	destArn := awsARNOf("s3", "", "", destBucket+"/"+key)
 	if _, ok := s3Buckets_.Get(destBucket); !ok {
 		return s3ReplicationFail("DstBucketNotFound", "the destination bucket %s does not exist", destBucket)
 	}
@@ -787,7 +787,7 @@ func s3SetReplicationStatusHeader(w http.ResponseWriter, obj S3Object) {
 // SrcObjectNotEligible and keeps its status; a failed annotation fails the
 // task but not the status.
 func s3BatchReplicateObject(ctx context.Context, job S3BatchJob, task S3BatchTask) (s3BatchTaskOutcome, bool) {
-	sourceArn := "arn:aws:s3:::" + task.Bucket + "/" + task.Key
+	sourceArn := awsARNOf("s3", "", "", task.Bucket+"/"+task.Key)
 	actor := awsActor{Service: "batchoperations.s3.amazonaws.com", Source: s3BatchJobARN(job.AccountID, job.JobID), Role: job.RoleArn}
 	req, err := awsCallRequest(ctx, actor, "s3", http.MethodGet, "/"+task.Bucket, nil, nil)
 	if err != nil {

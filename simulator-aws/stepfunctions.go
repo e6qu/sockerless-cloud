@@ -150,7 +150,7 @@ func registerStepFunctions(r *AWSRouter, srv *sim.Server) {
 }
 
 func sfnARN(resource string) string {
-	return fmt.Sprintf("arn:aws:states:%s:%s:%s", awsRegion(), awsAccountID(), resource)
+	return awsRegionalARN("states", resource)
 }
 
 func sfnEpochNow() float64 {

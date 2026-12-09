@@ -982,7 +982,7 @@ func handleGlueRegisterConnectionType(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "AlreadyExistsException", "Connection type already exists: "+req.ConnectionType)
 		return
 	}
-	arn := "arn:aws:glue:us-east-1:000000000000:connectionType/" + req.ConnectionType
+	arn := awsARNOf("glue", "us-east-1", "000000000000", "connectionType/"+req.ConnectionType)
 	glueConnectionTypes.Put(req.ConnectionType, GlueConnectionType{
 		ConnectionType:    req.ConnectionType,
 		ConnectionTypeArn: arn,

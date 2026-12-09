@@ -28,7 +28,7 @@ func orgCreateAccountAccessRole(account, name string) {
 	iamRolesIn(account).Put(name, IAMRole{
 		RoleName:                 name,
 		RoleId:                   "AROA" + strings.ToUpper(sim.NewUUID()[:16]),
-		Arn:                      fmt.Sprintf("arn:aws:iam::%s:role/%s", account, name),
+		Arn:                      awsARNOf("iam", "", account, fmt.Sprintf("role/%s", name)),
 		Path:                     "/",
 		AssumeRolePolicyDocument: trust,
 		CreateDate:               time.Now().UTC().Format(time.RFC3339),

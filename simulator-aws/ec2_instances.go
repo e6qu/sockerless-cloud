@@ -75,7 +75,7 @@ func ec2InstanceXML(inst EC2Instance) string {
 	if inst.IamInstanceProfileArn != "" || inst.IamInstanceProfileName != "" {
 		arn := inst.IamInstanceProfileArn
 		if arn == "" {
-			arn = fmt.Sprintf("arn:aws:iam::%s:instance-profile/%s", ec2Owner(), inst.IamInstanceProfileName)
+			arn = awsARNOf("iam", "", ec2Owner(), fmt.Sprintf("instance-profile/%s", inst.IamInstanceProfileName))
 		}
 		iamXML = fmt.Sprintf("<iamInstanceProfile><arn>%s</arn><id>AIPA%s</id></iamInstanceProfile>",
 			arn, strings.TrimPrefix(inst.InstanceId, "i-"))

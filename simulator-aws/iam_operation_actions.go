@@ -155,7 +155,7 @@ func iamDynamoDBTableARN(r *http.Request, table string) string {
 	if region == "" {
 		region = awsRegion()
 	}
-	return "arn:aws:dynamodb:" + region + ":" + awsAccountID() + ":table/" + table
+	return awsARNOf("dynamodb", region, awsAccountID(), "table/"+table)
 }
 
 // s3AuthorizationTargets is what Amazon S3 authorizes an API operation as. A
@@ -260,7 +260,7 @@ func s3CopySourceARN(r *http.Request) (arn, version string, ok bool) {
 	if !strings.Contains(path, "/") {
 		return "", "", false
 	}
-	return "arn:aws:s3:::" + path, version, true
+	return awsARNOf("s3", "", "", path), version, true
 }
 
 // s3DeleteObjectsTargets reads a DeleteObjects body and authorizes a delete of
@@ -288,7 +288,7 @@ func s3DeleteObjectsTargets(r *http.Request) []iamAuthorizationTarget {
 	bypass := s3BypassesGovernance(r)
 	var targets []iamAuthorizationTarget
 	for _, object := range request.Objects {
-		resource := "arn:aws:s3:::" + bucket + "/" + object.Key
+		resource := awsARNOf("s3", "", "", bucket+"/"+object.Key)
 		target := iamAuthorizationTarget{action: "s3:DeleteObject", resource: resource, entry: &object}
 		// Each entry names its own version, so s3:versionid belongs to the
 		// entry's authorization and not to the request.

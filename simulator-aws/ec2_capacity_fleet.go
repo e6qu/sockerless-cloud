@@ -286,11 +286,11 @@ func ec2ParseTagSpecs(r *http.Request) []EC2Tag {
 }
 
 func ec2CapReservationArn(id string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:capacity-reservation/%s", awsRegion(), ec2Owner(), id)
+	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("capacity-reservation/%s", id))
 }
 
 func ec2CapReservationFleetArn(id string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:capacity-reservation-fleet/%s", awsRegion(), ec2Owner(), id)
+	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("capacity-reservation-fleet/%s", id))
 }
 
 func handleCreateCapacityReservation(w http.ResponseWriter, r *http.Request) {

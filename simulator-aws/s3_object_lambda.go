@@ -109,11 +109,11 @@ func s3AccessPointKey(account, name string) string { return account + "/" + name
 func s3AccessPointAlias(name, account string) string { return name + "-" + account }
 
 func s3AccessPointARN(account, name string) string {
-	return fmt.Sprintf("arn:aws:s3:%s:%s:accesspoint/%s", awsRegion(), account, name)
+	return awsARNOf("s3", awsRegion(), account, fmt.Sprintf("accesspoint/%s", name))
 }
 
 func s3ObjectLambdaARN(account, name string) string {
-	return fmt.Sprintf("arn:aws:s3-object-lambda:%s:%s:accesspoint/%s", awsRegion(), account, name)
+	return awsARNOf("s3-object-lambda", awsRegion(), account, fmt.Sprintf("accesspoint/%s", name))
 }
 
 // s3ControlAccountID reads the account the s3-control request is for. Every

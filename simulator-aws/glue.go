@@ -514,7 +514,7 @@ func glueRFC3339() string {
 }
 
 func glueGlueArn(resource string) string {
-	return "arn:aws:glue:" + awsRegion() + ":" + awsAccountID() + ":" + resource
+	return awsRegionalARN("glue", resource)
 }
 
 func glueListNames[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], name func(T) string, field string, defaultMax int) {

@@ -17,29 +17,29 @@ The extractor reads the route out of a single string literal, so a registration 
 
 | Op (verb + path) | sim handler | sdk-test | tf-test | paged-shape verified | notes |
 |---|---|---|---|---|---|
-| `Action secretsmanager.CreateSecret` | ✓ `simulator-aws/secretsmanager.go:273::handleSMCreateSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.GetSecretValue` | ✓ `simulator-aws/secretsmanager.go:274::handleSMGetSecretValue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.DescribeSecret` | ✓ `simulator-aws/secretsmanager.go:275::handleSMDescribeSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.UpdateSecret` | ✓ `simulator-aws/secretsmanager.go:276::handleSMUpdateSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.PutSecretValue` | ✓ `simulator-aws/secretsmanager.go:277::handleSMPutSecretValue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.DeleteSecret` | ✓ `simulator-aws/secretsmanager.go:278::handleSMDeleteSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.ListSecrets` | ✓ `simulator-aws/secretsmanager.go:279::handleSMListSecrets` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.ListSecretVersionIds` | ✓ `simulator-aws/secretsmanager.go:280::handleSMListSecretVersionIds` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.TagResource` | ✓ `simulator-aws/secretsmanager.go:281::handleSMTagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.UntagResource` | ✓ `simulator-aws/secretsmanager.go:282::handleSMUntagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.GetResourcePolicy` | ✓ `simulator-aws/secretsmanager.go:283::handleSMGetResourcePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.GetRandomPassword` | ○ `simulator-aws/secretsmanager.go:284::handleSMGetRandomPassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.PutResourcePolicy` | ✓ `simulator-aws/secretsmanager.go:285::handleSMPutResourcePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.DeleteResourcePolicy` | ✓ `simulator-aws/secretsmanager.go:286::handleSMDeleteResourcePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.ValidateResourcePolicy` | ○ `simulator-aws/secretsmanager.go:287::handleSMValidateResourcePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.RestoreSecret` | ✓ `simulator-aws/secretsmanager.go:288::handleSMRestoreSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.RotateSecret` | ✓ `simulator-aws/secretsmanager.go:289::handleSMRotateSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.CancelRotateSecret` | ✓ `simulator-aws/secretsmanager.go:290::handleSMCancelRotateSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.BatchGetSecretValue` | ✓ `simulator-aws/secretsmanager.go:291::handleSMBatchGetSecretValue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.UpdateSecretVersionStage` | ✓ `simulator-aws/secretsmanager.go:292::handleSMUpdateSecretVersionStage` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.ReplicateSecretToRegions` | ✓ `simulator-aws/secretsmanager.go:293::handleSMReplicateSecretToRegions` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.RemoveRegionsFromReplication` | ✓ `simulator-aws/secretsmanager.go:294::handleSMRemoveRegionsFromReplication` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action secretsmanager.StopReplicationToReplica` | ✓ `simulator-aws/secretsmanager.go:295::handleSMStopReplicationToReplica` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.CreateSecret` | ✓ `simulator-aws/secretsmanager.go:272::handleSMCreateSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.GetSecretValue` | ✓ `simulator-aws/secretsmanager.go:273::handleSMGetSecretValue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.DescribeSecret` | ✓ `simulator-aws/secretsmanager.go:274::handleSMDescribeSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.UpdateSecret` | ✓ `simulator-aws/secretsmanager.go:275::handleSMUpdateSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.PutSecretValue` | ✓ `simulator-aws/secretsmanager.go:276::handleSMPutSecretValue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.DeleteSecret` | ✓ `simulator-aws/secretsmanager.go:277::handleSMDeleteSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.ListSecrets` | ✓ `simulator-aws/secretsmanager.go:278::handleSMListSecrets` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.ListSecretVersionIds` | ✓ `simulator-aws/secretsmanager.go:279::handleSMListSecretVersionIds` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.TagResource` | ✓ `simulator-aws/secretsmanager.go:280::handleSMTagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.UntagResource` | ✓ `simulator-aws/secretsmanager.go:281::handleSMUntagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.GetResourcePolicy` | ✓ `simulator-aws/secretsmanager.go:282::handleSMGetResourcePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.GetRandomPassword` | ○ `simulator-aws/secretsmanager.go:283::handleSMGetRandomPassword` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.PutResourcePolicy` | ✓ `simulator-aws/secretsmanager.go:284::handleSMPutResourcePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.DeleteResourcePolicy` | ✓ `simulator-aws/secretsmanager.go:285::handleSMDeleteResourcePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.ValidateResourcePolicy` | ○ `simulator-aws/secretsmanager.go:286::handleSMValidateResourcePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.RestoreSecret` | ✓ `simulator-aws/secretsmanager.go:287::handleSMRestoreSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.RotateSecret` | ✓ `simulator-aws/secretsmanager.go:288::handleSMRotateSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.CancelRotateSecret` | ✓ `simulator-aws/secretsmanager.go:289::handleSMCancelRotateSecret` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.BatchGetSecretValue` | ✓ `simulator-aws/secretsmanager.go:290::handleSMBatchGetSecretValue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.UpdateSecretVersionStage` | ✓ `simulator-aws/secretsmanager.go:291::handleSMUpdateSecretVersionStage` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.ReplicateSecretToRegions` | ✓ `simulator-aws/secretsmanager.go:292::handleSMReplicateSecretToRegions` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.RemoveRegionsFromReplication` | ✓ `simulator-aws/secretsmanager.go:293::handleSMRemoveRegionsFromReplication` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action secretsmanager.StopReplicationToReplica` | ✓ `simulator-aws/secretsmanager.go:294::handleSMStopReplicationToReplica` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

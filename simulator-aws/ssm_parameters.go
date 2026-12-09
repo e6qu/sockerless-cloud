@@ -104,7 +104,7 @@ func ssmTagOnCreate(resourceType, resourceID string, tags []SSMTag) {
 
 func ssmParamArn(name string) string {
 	// The ARN path keeps the parameter name's leading slash.
-	return "arn:aws:ssm:" + awsRegion() + ":" + awsAccountID() + ":parameter" + ensureLeadingSlash(name)
+	return awsRegionalARN("ssm", "parameter"+ensureLeadingSlash(name))
 }
 
 func ensureLeadingSlash(s string) string {

@@ -108,7 +108,7 @@ type cfStoredConnectionFunction struct {
 var cfConnectionFunctions sim.Store[cfStoredConnectionFunction]
 
 func cfConnectionFunctionARN(id string) string {
-	return "arn:aws:cloudfront::" + awsAccountID() + ":connection-function/" + id
+	return awsGlobalARN("cloudfront", "connection-function/"+id)
 }
 
 // encoding/xml leaves the SDK's base64 text verbatim in a []byte, so decode

@@ -168,26 +168,26 @@ func registerEventBridge(r *AWSRouter, srv *sim.Server) {
 }
 
 func ebRuleArn(name string) string {
-	return fmt.Sprintf("arn:aws:events:%s:%s:rule/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("events", fmt.Sprintf("rule/%s", name))
 }
 
 func ebRuleArnForBus(bus, name string) string {
 	if ebBusName(bus) == "default" {
 		return ebRuleArn(name)
 	}
-	return fmt.Sprintf("arn:aws:events:%s:%s:rule/%s/%s", awsRegion(), awsAccountID(), ebBusName(bus), name)
+	return awsRegionalARN("events", fmt.Sprintf("rule/%s/%s", ebBusName(bus), name))
 }
 
 func ebBusArn(name string) string {
-	return fmt.Sprintf("arn:aws:events:%s:%s:event-bus/%s", awsRegion(), awsAccountID(), ebBusName(name))
+	return awsRegionalARN("events", fmt.Sprintf("event-bus/%s", ebBusName(name)))
 }
 
 func ebArchiveArn(name string) string {
-	return fmt.Sprintf("arn:aws:events:%s:%s:archive/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("events", fmt.Sprintf("archive/%s", name))
 }
 
 func ebReplayArn(name string) string {
-	return fmt.Sprintf("arn:aws:events:%s:%s:replay/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("events", fmt.Sprintf("replay/%s", name))
 }
 
 // Accepts a name or an ARN.
