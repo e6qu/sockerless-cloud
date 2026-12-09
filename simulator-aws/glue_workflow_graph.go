@@ -32,7 +32,17 @@ type glueJobNode struct {
 }
 
 type glueCrawlerNode struct {
-	Crawls []any `json:"Crawls,omitempty"`
+	Crawls []glueGraphCrawl `json:"Crawls,omitempty"`
+}
+
+// glueGraphCrawl is the Crawl structure a crawler node lists.
+type glueGraphCrawl struct {
+	State        string  `json:"State"`
+	StartedOn    float64 `json:"StartedOn"`
+	CompletedOn  float64 `json:"CompletedOn,omitempty"`
+	ErrorMessage string  `json:"ErrorMessage,omitempty"`
+	LogGroup     string  `json:"LogGroup"`
+	LogStream    string  `json:"LogStream"`
 }
 
 type glueGraphEdge struct {
@@ -78,6 +88,14 @@ func glueWorkflowGraph(workflow string, started *glueWorkflowRunActions) *GlueWo
 			}
 		case "CRAWLER":
 			n.CrawlerDetails = &glueCrawlerNode{}
+			if started != nil {
+				for _, rec := range glueWorkflowCrawls(*started, name) {
+					n.CrawlerDetails.Crawls = append(n.CrawlerDetails.Crawls, glueGraphCrawl{
+						State: glueCrawlState(rec), StartedOn: rec.StartTime, CompletedOn: rec.EndTime,
+						ErrorMessage: rec.ErrorMessage, LogGroup: glueCrawlerLogGroup, LogStream: name,
+					})
+				}
+			}
 		}
 		graph.Nodes = append(graph.Nodes, n)
 		return id
@@ -193,7 +211,7 @@ func handleGlueResumeWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	for _, id := range req.NodeIds {
 		n, ok := nodes[id]
 		attempted := ok && (n.Type == "JOB" && len(n.JobDetails.JobRuns) > 0 ||
-			n.Type == "CRAWLER" && slices.Contains(priorStarted.Crawlers, n.Name))
+			n.Type == "CRAWLER" && len(n.CrawlerDetails.Crawls) > 0)
 		if !attempted {
 			glueWriteError(w, "InvalidInputException", "Node "+id+" has no run attempt in workflow run "+req.RunId)
 			return
@@ -251,8 +269,9 @@ func handleGlueResumeWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	extra := map[string]string{glueWorkflowNameArg: req.Name, glueWorkflowRunIDArg: runID}
 	for _, n := range restart {
 		if n.Type == "CRAWLER" {
-			name, _ := glueStartTriggerAction("", glueTriggerAction{CrawlerName: n.Name}, nil)
-			started.Crawlers = append(started.Crawlers, name)
+			if key, ok := glueStartTriggerAction("", glueTriggerAction{CrawlerName: n.Name}, nil); ok {
+				started.Crawlers = append(started.Crawlers, key)
+			}
 			continue
 		}
 		last := n.JobDetails.JobRuns[len(n.JobDetails.JobRuns)-1]

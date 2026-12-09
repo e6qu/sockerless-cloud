@@ -1541,7 +1541,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws IAM multi-account
             cloud: aws
-            tf_packages: "./iam-multi-account ./acm-certificate-tags ./ec2-tags"
+            tf_packages: "./iam-multi-account ./acm-certificate-tags ./ec2-tags ./glue-crawler"
             timeout_minutes: 12
           - suite: aws AWS Lambda concurrency
             cloud: aws

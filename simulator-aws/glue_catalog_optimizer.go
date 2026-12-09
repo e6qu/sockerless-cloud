@@ -505,7 +505,10 @@ func handleGlueBatchGetCrawlers(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueWriteBatchGet(w, req.CrawlerNames, glueCrawlers.Get, "Crawlers", "CrawlersNotFound")
+	glueWriteBatchGet(w, req.CrawlerNames, func(name string) (glueCrawlerWire, bool) {
+		c, ok := glueCrawlers.Get(name)
+		return glueCrawlerWire{c}, ok
+	}, "Crawlers", "CrawlersNotFound")
 }
 
 func handleGlueBatchGetJobs(w http.ResponseWriter, r *http.Request) {

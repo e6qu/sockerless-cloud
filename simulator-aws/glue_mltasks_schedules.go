@@ -395,98 +395,15 @@ func handleGlueUpdateCrawlerSchedule(w http.ResponseWriter, r *http.Request) {
 	if req.Schedule == "" {
 		crawler.Schedule = nil
 	} else {
+		if _, err := glueParseSchedule(req.Schedule); err != nil {
+			glueWriteError(w, "InvalidInputException", err.Error())
+			return
+		}
 		crawler.Schedule = &GlueSchedule{ScheduleExpression: req.Schedule, State: "SCHEDULED"}
 	}
 	crawler.LastUpdated = glueEpochNow()
 	glueCrawlers.Put(req.CrawlerName, crawler)
 	glueWriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-func handleGlueGetCrawlerMetrics(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		CrawlerNameList []string `json:"CrawlerNameList"`
-		NextToken       string   `json:"NextToken"`
-		MaxResults      *int     `json:"MaxResults"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	var names []string
-	if len(req.CrawlerNameList) > 0 {
-		names = req.CrawlerNameList
-	} else {
-		for _, c := range glueCrawlers.List() {
-			names = append(names, c.Name)
-		}
-	}
-	// The simulator runs no crawl, so the runtime and table counters are zero.
-	var metrics []map[string]any
-	for _, name := range names {
-		if _, ok := glueCrawlers.Get(name); !ok {
-			continue
-		}
-		metrics = append(metrics, map[string]any{
-			"CrawlerName":          name,
-			"TimeLeftSeconds":      0,
-			"StillEstimating":      false,
-			"LastRuntimeSeconds":   0,
-			"MedianRuntimeSeconds": 0,
-			"TablesCreated":        0,
-			"TablesUpdated":        0,
-			"TablesDeleted":        0,
-		})
-	}
-	maxR := 0
-	if req.MaxResults != nil {
-		maxR = *req.MaxResults
-	}
-	page, nextTok, pageOK := awsNamedOrKeyPage(w, glueBadToken, metrics, len(req.CrawlerNameList) > 0, awsFieldKey("CrawlerName"), req.NextToken, maxR, 100)
-	if !pageOK {
-		return
-	}
-	resp := map[string]any{"CrawlerMetricsList": page}
-	if nextTok != "" {
-		resp["NextToken"] = nextTok
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
-}
-
-func handleGlueListCrawls(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		CrawlerName string `json:"CrawlerName"`
-		NextToken   string `json:"NextToken"`
-		MaxResults  *int   `json:"MaxResults"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-	if req.CrawlerName == "" {
-		glueWriteError(w, "InvalidInputException", "CrawlerName is required")
-		return
-	}
-	if _, ok := glueCrawlers.Get(req.CrawlerName); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Crawler not found: "+req.CrawlerName)
-		return
-	}
-	// The simulator runs no crawl and StartCrawler records no history, so ListCrawls
-	// returns an empty history.
-	var crawls []map[string]any
-	maxR := 0
-	if req.MaxResults != nil {
-		maxR = *req.MaxResults
-	}
-	page, nextTok, pageOK := awsKeyPage(w, glueBadToken, crawls, awsFieldKey("CrawlId"), req.NextToken, maxR, 20)
-	if !pageOK {
-		return
-	}
-	resp := map[string]any{"Crawls": page}
-	if nextTok != "" {
-		resp["NextToken"] = nextTok
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
 }
 
 func glueMVRefreshKey(catalogID, runID string) string {

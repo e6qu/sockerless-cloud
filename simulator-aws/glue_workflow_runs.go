@@ -11,7 +11,7 @@ import (
 )
 
 // glueWorkflowRunActions is what a workflow run started: the keys of its job
-// runs, the crawlers it started and the triggers that fired in it. A resumed
+// runs and of its crawls, and the triggers that fired in it. A resumed
 // run inherits the job runs of the nodes it does not rerun, which its
 // predicates read and its statistics do not count.
 type glueWorkflowRunActions struct {
@@ -178,8 +178,9 @@ func glueAdvanceWorkflowRunLocked(workflow, runID string) {
 	glueWfRuns.Put(key, run)
 }
 
-// glueWorkflowPredicateMet reads a predicate's job conditions against the
-// latest completed run of each job within the workflow run: an ANY predicate
+// glueWorkflowPredicateMet reads a predicate's conditions against the latest
+// completed run of each job, and crawl of each crawler, within the workflow
+// run: an ANY predicate
 // needs one met condition and any other predicate needs all of them.
 func glueWorkflowPredicateMet(trigger GlueTrigger, started glueWorkflowRunActions) bool {
 	var predicate gluePredicate
@@ -189,7 +190,8 @@ func glueWorkflowPredicateMet(trigger GlueTrigger, started glueWorkflowRunAction
 	}
 	met := 0
 	for _, c := range predicate.Conditions {
-		if c.JobName != "" && glueWorkflowJobState(started, c.JobName) == c.State {
+		if c.JobName != "" && glueWorkflowJobState(started, c.JobName) == c.State ||
+			c.CrawlerName != "" && glueWorkflowCrawlState(started, c.CrawlerName) == c.CrawlState {
 			met++
 		}
 	}
@@ -197,6 +199,51 @@ func glueWorkflowPredicateMet(trigger GlueTrigger, started glueWorkflowRunAction
 		return met > 0
 	}
 	return len(predicate.Conditions) > 0 && met == len(predicate.Conditions)
+}
+
+// glueWorkflowCrawlEndedLocked advances the workflow run a crawl that ended
+// belongs to, and answers false for a crawl outside any workflow run. The
+// caller holds glueMu.
+func glueWorkflowCrawlEndedLocked(crawler, crawlID string) bool {
+	key := glueCrawlKey(crawler, crawlID)
+	for _, run := range glueWfRuns.List() {
+		if run.Status != "RUNNING" && run.Status != "STOPPING" {
+			continue
+		}
+		started, _ := glueWfRunActions.Get(glueWfRunKey(run.Name, run.WorkflowRunId))
+		if slices.Contains(started.Crawlers, key) {
+			glueAdvanceWorkflowRunLocked(run.Name, run.WorkflowRunId)
+			return true
+		}
+	}
+	return false
+}
+
+// glueWorkflowCrawls answers the crawls of crawler the run started.
+func glueWorkflowCrawls(started glueWorkflowRunActions, crawler string) []GlueCrawlRecord {
+	var out []GlueCrawlRecord
+	for _, key := range started.Crawlers {
+		name, id, _ := strings.Cut(key, "/")
+		if name == crawler {
+			out = append(out, glueCrawlRecord(name, id))
+		}
+	}
+	return out
+}
+
+// glueWorkflowCrawlState answers the CrawlState of crawler's latest
+// completed crawl within the run.
+func glueWorkflowCrawlState(started glueWorkflowRunActions, crawler string) string {
+	var latest GlueCrawlRecord
+	for _, rec := range glueWorkflowCrawls(started, crawler) {
+		if rec.EndTime > 0 && rec.EndTime >= latest.EndTime {
+			latest = rec
+		}
+	}
+	if latest.EndTime == 0 {
+		return ""
+	}
+	return glueCrawlState(latest)
 }
 
 func glueWorkflowJobState(started glueWorkflowRunActions, jobName string) string {
@@ -210,8 +257,7 @@ func glueWorkflowJobState(started glueWorkflowRunActions, jobName string) string
 	return latest.JobRunState
 }
 
-// glueWorkflowRunStatistics counts the run's actions by state. A crawl never
-// ends (crawlers do not crawl), so a crawler counts as running.
+// glueWorkflowRunStatistics counts the run's job runs and crawls by state.
 func glueWorkflowRunStatistics(workflow, runID string) *GlueWorkflowRunStatistics {
 	started, _ := glueWfRunActions.Get(glueWfRunKey(workflow, runID))
 	stats := &GlueWorkflowRunStatistics{TotalActions: len(started.JobRuns) + len(started.Crawlers)}
@@ -234,8 +280,16 @@ func glueWorkflowRunStatistics(workflow, runID string) *GlueWorkflowRunStatistic
 			stats.RunningActions++
 		}
 	}
-	for _, name := range started.Crawlers {
-		if crawler, ok := glueCrawlers.Get(name); ok && (crawler.State == "RUNNING" || crawler.State == "STOPPING") {
+	for _, key := range started.Crawlers {
+		name, id, _ := strings.Cut(key, "/")
+		switch glueCrawlState(glueCrawlRecord(name, id)) {
+		case "SUCCEEDED":
+			stats.SucceededActions++
+		case "FAILED":
+			stats.FailedActions++
+		case "CANCELLED":
+			stats.StoppedActions++
+		default:
 			stats.RunningActions++
 		}
 	}
@@ -300,11 +354,10 @@ func handleGlueStopWorkflowRun(w http.ResponseWriter, r *http.Request) {
 			control.end("STOPPED")
 		}
 	}
-	for _, name := range started.Crawlers {
-		if crawler, ok := glueCrawlers.Get(name); ok && crawler.State == "RUNNING" {
-			crawler.State = "STOPPING"
-			crawler.LastUpdated = glueEpochNow()
-			glueCrawlers.Put(name, crawler)
+	for _, key := range started.Crawlers {
+		name, id, _ := strings.Cut(key, "/")
+		if crawler, ok := glueCrawlers.Get(name); ok && crawler.CurrentCrawl == id && crawler.State == "RUNNING" {
+			glueStopCrawlLocked(name)
 		}
 	}
 	glueAdvanceWorkflowRunLocked(req.Name, req.RunId)

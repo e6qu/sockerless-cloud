@@ -107,19 +107,38 @@ type GluePartition struct {
 }
 
 type GlueCrawler struct {
-	Name         string            `json:"Name"`
-	Role         string            `json:"Role"`
-	Targets      map[string]any    `json:"Targets,omitempty"`
-	DatabaseName string            `json:"DatabaseName,omitempty"`
-	Description  string            `json:"Description,omitempty"`
-	Classifiers  []string          `json:"Classifiers,omitempty"`
-	TablePrefix  string            `json:"TablePrefix,omitempty"`
-	Schedule     *GlueSchedule     `json:"Schedule,omitempty"`
-	State        string            `json:"State"`
-	CreationTime float64           `json:"CreationTime"`
-	LastUpdated  float64           `json:"LastUpdated"`
-	Version      int               `json:"Version"`
-	Tags         map[string]string `json:"Tags,omitempty"`
+	Name                         string                  `json:"Name"`
+	Role                         string                  `json:"Role"`
+	Targets                      map[string]any          `json:"Targets,omitempty"`
+	DatabaseName                 string                  `json:"DatabaseName,omitempty"`
+	Description                  string                  `json:"Description,omitempty"`
+	Classifiers                  []string                `json:"Classifiers,omitempty"`
+	RecrawlPolicy                *GlueRecrawlPolicy      `json:"RecrawlPolicy,omitempty"`
+	SchemaChangePolicy           *GlueSchemaChangePolicy `json:"SchemaChangePolicy,omitempty"`
+	LineageConfiguration         map[string]any          `json:"LineageConfiguration,omitempty"`
+	TablePrefix                  string                  `json:"TablePrefix,omitempty"`
+	Schedule                     *GlueSchedule           `json:"Schedule,omitempty"`
+	State                        string                  `json:"State"`
+	CrawlElapsedTime             int64                   `json:"CrawlElapsedTime"`
+	CreationTime                 float64                 `json:"CreationTime"`
+	LastUpdated                  float64                 `json:"LastUpdated"`
+	LastCrawl                    *GlueLastCrawlInfo      `json:"LastCrawl,omitempty"`
+	Version                      int                     `json:"Version"`
+	Configuration                string                  `json:"Configuration,omitempty"`
+	CrawlerSecurityConfiguration string                  `json:"CrawlerSecurityConfiguration,omitempty"`
+	LakeFormationConfiguration   map[string]any          `json:"LakeFormationConfiguration,omitempty"`
+	Tags                         map[string]string       `json:"Tags,omitempty"`
+	CurrentCrawl                 string                  `json:"currentCrawl,omitempty"`
+	CurrentCrawlStart            float64                 `json:"currentCrawlStart,omitempty"`
+}
+
+type GlueRecrawlPolicy struct {
+	RecrawlBehavior string `json:"RecrawlBehavior,omitempty"`
+}
+
+type GlueSchemaChangePolicy struct {
+	UpdateBehavior string `json:"UpdateBehavior,omitempty"`
+	DeleteBehavior string `json:"DeleteBehavior,omitempty"`
 }
 
 type GlueSchedule struct {
@@ -360,6 +379,7 @@ func registerGlue(r *AWSRouter, srv *sim.Server) {
 	glueResourcePols = sim.MakeStore[GlueResourcePolicy](srv.DB(), "glue_resource_policies")
 	glueCatalogSettgs = sim.MakeStore[GlueCatalogSettings](srv.DB(), "glue_catalog_settings")
 	registerGlueCatalogExport(r, srv)
+	registerGlueCrawls(srv)
 	startGlueScheduledTriggers(srv)
 	startGlueEventTriggers(srv)
 

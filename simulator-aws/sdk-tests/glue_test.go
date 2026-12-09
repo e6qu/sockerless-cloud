@@ -701,14 +701,20 @@ func TestGlue_CrawlerCRUD_SDK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "updated crawler", aws.ToString(get.Crawler.Description))
 
+	assert.Equal(t, gluetypes.UpdateBehaviorUpdateInDatabase, get.Crawler.SchemaChangePolicy.UpdateBehavior)
+	assert.Equal(t, gluetypes.DeleteBehaviorDeprecateInDatabase, get.Crawler.SchemaChangePolicy.DeleteBehavior)
+	assert.Equal(t, gluetypes.RecrawlBehaviorCrawlEverything, get.Crawler.RecrawlPolicy.RecrawlBehavior)
+	assert.Equal(t, gluetypes.CrawlerLineageSettingsDisable, get.Crawler.LineageConfiguration.CrawlerLineageSettings)
+
 	_, err = c.StartCrawler(ctx, &glue.StartCrawlerInput{Name: aws.String("glue-sdk-crawler")})
 	require.NoError(t, err)
-	get, err = c.GetCrawler(ctx, &glue.GetCrawlerInput{Name: aws.String("glue-sdk-crawler")})
-	require.NoError(t, err)
-	assert.Equal(t, gluetypes.CrawlerStateRunning, get.Crawler.State)
+	crawled := awaitGlueCrawl(t, c, "glue-sdk-crawler")
+	assert.Equal(t, gluetypes.LastCrawlStatusFailed, crawled.LastCrawl.Status, "the crawl cannot list a bucket that does not exist")
+	assert.NotEmpty(t, aws.ToString(crawled.LastCrawl.ErrorMessage))
 
 	_, err = c.StopCrawler(ctx, &glue.StopCrawlerInput{Name: aws.String("glue-sdk-crawler")})
-	require.NoError(t, err)
+	var notRunning *gluetypes.CrawlerNotRunningException
+	require.ErrorAs(t, err, &notRunning)
 
 	crawlers, err := c.GetCrawlers(ctx, &glue.GetCrawlersInput{})
 	require.NoError(t, err)

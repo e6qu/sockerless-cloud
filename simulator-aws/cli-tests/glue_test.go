@@ -468,11 +468,11 @@ func TestGlue_CrawlerCRUD_CLI(t *testing.T) {
 	assert.Equal(t, "updated crawler", get.Crawler.Description)
 
 	runCLI(t, awsCLI("glue", "start-crawler", "--name", "glue-cli-crawler"))
-	out = runCLI(t, awsCLI("glue", "get-crawler", "--name", "glue-cli-crawler"))
-	parseJSON(t, out, &get)
-	assert.Equal(t, "RUNNING", get.Crawler.State)
+	crawled := awaitCLIGlueCrawl(t, "glue-cli-crawler")
+	assert.Equal(t, "FAILED", crawled.LastCrawl.Status, "the crawl cannot list a bucket that does not exist")
+	assert.NotEmpty(t, crawled.LastCrawl.ErrorMessage)
 
-	runCLI(t, awsCLI("glue", "stop-crawler", "--name", "glue-cli-crawler"))
+	assert.Contains(t, runCLIExpectError(t, awsCLI("glue", "stop-crawler", "--name", "glue-cli-crawler")), "CrawlerNotRunningException")
 
 	out = runCLI(t, awsCLI("glue", "get-crawlers"))
 	var gcs struct {

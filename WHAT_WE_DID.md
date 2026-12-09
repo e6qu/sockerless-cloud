@@ -5,6 +5,40 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Glue crawlers crawl Amazon S3 and write the Data Catalog
+
+StartCrawler moved a crawler to `RUNNING` and nothing moved it on: no target
+was read, no table written, `LastCrawl` never set and a schedule never fired.
+`glue_crawl.go` runs each crawl in the background as the crawler's role, the
+way the vendored `glue-add-crawler`, `glue-crawler-configuration` and
+`glue-crawler-schema-changes-prevent` pages describe. The crawl lists and
+samples the S3 targets through ListObjectsV2 and GetObject and honours
+exclusion globs and `SampleSize`. It classifies each file with the built-in
+JSON and CSV classifiers in `glue_crawl_classify.go`, which detect gzip and
+bzip2 and use the CSV header heuristic the `glue-add-classifier` page gives.
+`glue_crawl_group.go` groups files into tables and partitions: `k=v` folders
+name partition keys, unlike schemas split into one table per folder unless
+`CombineCompatibleSchemas`, and `TableLevelConfiguration` counts the bucket as
+level 1.
+
+The crawl writes through AWS Glue's own GetTable, CreateTable, UpdateTable,
+BatchCreatePartition and DeleteTable as the role. So the role's IAM policy
+decides what reaches the catalog, as it does in AWS. It honours the
+`SchemaChangePolicy`, `MergeNewColumns`, `InheritFromTable`,
+`TableThreshold` and `CRAWL_NEW_FOLDERS_ONLY`, which only takes `LOG` update
+and delete behaviors. It writes its log to `/aws-glue/crawlers` in a stream
+named after the crawler. StopCrawler moves a crawl through `STOPPING` to a
+`CANCELLED` `LastCrawl`. Schedules fire on a cron ticker.
+
+ListCrawls answers each crawl with its filters, and GetCrawlerMetrics answers
+from the finished crawls. A crawl's end fires `CONDITIONAL` triggers that watch
+`CrawlerName`/`CrawlState` and completes the workflow-run nodes that wait on
+it. A crawl that is running when a persistent simulator restarts starts again.
+
+Existing tests asserted that a started crawler stays `RUNNING`. They now wait
+for the crawl's end by polling GetCrawler, the only view of a crawl that AWS
+Glue offers.
+
 ## Amazon CloudWatch alarms honour warm-up, wall clock windows and low sample counts
 
 PutMetricAlarm dropped `EvaluateLowSampleCountPercentile`, `EvaluationWindow`
