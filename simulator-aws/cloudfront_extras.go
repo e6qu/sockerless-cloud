@@ -173,24 +173,22 @@ var handleCFUpdateOAI = cfOAIResource.update
 
 var handleCFDeleteOAI = cfOAIResource.delete
 
-func handleCFListOAIs(w http.ResponseWriter, _ *http.Request) {
-	items := []CFOriginAccessIdentitySummary{}
-	for _, stored := range cfOAIs.List() {
-		items = append(items, CFOriginAccessIdentitySummary{
+func handleCFListOAIs(w http.ResponseWriter, r *http.Request) {
+	page, ok := cfReadPage(w, r)
+	if !ok {
+		return
+	}
+	items, next := cfPaged(cfOAIs.List(), func(s cfStoredOAI) string { return s.Identity.Id }, page, func(stored cfStoredOAI) CFOriginAccessIdentitySummary {
+		return CFOriginAccessIdentitySummary{
 			Id:                stored.Identity.Id,
 			S3CanonicalUserId: stored.Identity.S3CanonicalUserId,
 			Comment:           stored.Identity.CloudFrontOriginAccessIdentityConfig.Comment,
-		})
-	}
-	list := CFOriginAccessIdentityList{
-		Xmlns:       cfNamespace,
-		Marker:      "",
-		MaxItems:    100,
-		IsTruncated: false,
-		Quantity:    len(items),
-		Items:       items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
+		}
+	})
+	cfWriteXML(w, http.StatusOK, CFOriginAccessIdentityList{
+		Xmlns: cfNamespace, Marker: page.Marker, NextMarker: next, MaxItems: page.MaxItems,
+		IsTruncated: next != "", Quantity: len(items), Items: items,
+	})
 }
 
 var handleCFCreateCDP = cfCDPResource.create
@@ -203,19 +201,13 @@ var handleCFUpdateCDP = cfCDPResource.update
 
 var handleCFDeleteCDP = cfCDPResource.delete
 
-func handleCFListCDPs(w http.ResponseWriter, _ *http.Request) {
-	items := []CFContinuousDeploymentPolicySummary{}
-	for _, stored := range cfContinuousDeploymentPolicy.List() {
-		items = append(items, CFContinuousDeploymentPolicySummary{ContinuousDeploymentPolicy: stored.Policy})
-	}
-	list := CFContinuousDeploymentPolicyList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
-}
+var handleCFListCDPs = cfListHandler(&cfContinuousDeploymentPolicy, nil, func(s cfStoredCDP) string { return s.Policy.Id },
+	func(stored cfStoredCDP) CFContinuousDeploymentPolicySummary {
+		return CFContinuousDeploymentPolicySummary{ContinuousDeploymentPolicy: stored.Policy}
+	},
+	func(p cfListPage[CFContinuousDeploymentPolicySummary]) any {
+		return CFContinuousDeploymentPolicyList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
+	})
 
 func handleCFCreateMonitoringSubscription(w http.ResponseWriter, r *http.Request) {
 	distID := r.PathValue("DistributionId")

@@ -22,32 +22,56 @@ const (
 )
 
 type CFDistributionConfig struct {
-	XMLName              xml.Name             `xml:"DistributionConfig"`
-	Xmlns                string               `xml:"xmlns,attr,omitempty"`
-	CallerReference      string               `xml:"CallerReference"`
-	Aliases              *CFAliases           `xml:"Aliases,omitempty"`
-	DefaultRootObject    string               `xml:"DefaultRootObject,omitempty"`
-	Origins              CFOrigins            `xml:"Origins"`
-	OriginGroups         *CFOriginGroups      `xml:"OriginGroups,omitempty"`
-	DefaultCacheBehavior CFCacheBehavior      `xml:"DefaultCacheBehavior"`
-	CacheBehaviors       *CFCacheBehaviors    `xml:"CacheBehaviors,omitempty"`
-	CustomErrorResponses *CFCustomErrors      `xml:"CustomErrorResponses,omitempty"`
-	Comment              string               `xml:"Comment"`
-	Logging              *CFLogging           `xml:"Logging,omitempty"`
-	PriceClass           string               `xml:"PriceClass,omitempty"`
-	Enabled              bool                 `xml:"Enabled"`
-	ViewerCertificate    *CFViewerCertificate `xml:"ViewerCertificate,omitempty"`
-	Restrictions         *CFRestrictions      `xml:"Restrictions,omitempty"`
-	WebACLId             string               `xml:"WebACLId,omitempty"`
-	HttpVersion          string               `xml:"HttpVersion,omitempty"`
-	IsIPV6Enabled        *bool                `xml:"IsIPV6Enabled,omitempty"`
-	Staging              *bool                `xml:"Staging,omitempty"`
+	XMLName                      xml.Name             `xml:"DistributionConfig"`
+	Xmlns                        string               `xml:"xmlns,attr,omitempty"`
+	CallerReference              string               `xml:"CallerReference"`
+	Aliases                      *CFAliases           `xml:"Aliases,omitempty"`
+	DefaultRootObject            string               `xml:"DefaultRootObject,omitempty"`
+	Origins                      CFOrigins            `xml:"Origins"`
+	OriginGroups                 *CFOriginGroups      `xml:"OriginGroups,omitempty"`
+	DefaultCacheBehavior         CFCacheBehavior      `xml:"DefaultCacheBehavior"`
+	CacheBehaviors               *CFCacheBehaviors    `xml:"CacheBehaviors,omitempty"`
+	CustomErrorResponses         *CFCustomErrors      `xml:"CustomErrorResponses,omitempty"`
+	Comment                      string               `xml:"Comment"`
+	Logging                      *CFLogging           `xml:"Logging,omitempty"`
+	PriceClass                   string               `xml:"PriceClass,omitempty"`
+	Enabled                      bool                 `xml:"Enabled"`
+	ViewerCertificate            *CFViewerCertificate `xml:"ViewerCertificate,omitempty"`
+	Restrictions                 *CFRestrictions      `xml:"Restrictions,omitempty"`
+	WebACLId                     string               `xml:"WebACLId,omitempty"`
+	HttpVersion                  string               `xml:"HttpVersion,omitempty"`
+	IsIPV6Enabled                *bool                `xml:"IsIPV6Enabled,omitempty"`
+	ContinuousDeploymentPolicyId string               `xml:"ContinuousDeploymentPolicyId,omitempty"`
+	Staging                      *bool                `xml:"Staging,omitempty"`
 	// ListDistributionsByAnycastIpListId and ListDistributionsByConnectionMode
 	// select on these; ConnectionMode defaults to "direct".
 	AnycastIpListId               string                           `xml:"AnycastIpListId,omitempty"`
 	ConnectionMode                string                           `xml:"ConnectionMode,omitempty"`
 	ViewerMtlsConfig              *CFViewerMtlsConfig              `xml:"ViewerMtlsConfig,omitempty"`
 	ConnectionFunctionAssociation *CFConnectionFunctionAssociation `xml:"ConnectionFunctionAssociation,omitempty"`
+	TenantConfig                  *CFTenantConfig                  `xml:"TenantConfig,omitempty"`
+	CacheTagConfig                *CFCacheTagConfig                `xml:"CacheTagConfig,omitempty"`
+}
+
+type CFTenantConfig struct {
+	ParameterDefinitions []CFParameterDefinition `xml:"ParameterDefinitions>member,omitempty"`
+}
+
+type CFParameterDefinition struct {
+	Name       string `xml:"Name"`
+	Definition struct {
+		StringSchema *CFStringSchema `xml:"StringSchema,omitempty"`
+	} `xml:"Definition"`
+}
+
+type CFStringSchema struct {
+	Comment      string `xml:"Comment,omitempty"`
+	DefaultValue string `xml:"DefaultValue,omitempty"`
+	Required     bool   `xml:"Required"`
+}
+
+type CFCacheTagConfig struct {
+	HeaderName string `xml:"HeaderName"`
 }
 
 type CFViewerMtlsConfig struct {
@@ -734,8 +758,11 @@ func handleCFDeleteDistribution(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCFListDistributions(w http.ResponseWriter, r *http.Request) {
-	items := []CFDistributionSummary{}
-	for _, stored := range cfDistributions.List() {
+	page, ok := cfReadPage(w, r)
+	if !ok {
+		return
+	}
+	items, next := cfPaged(cfDistributions.List(), func(s cfStoredDistribution) string { return s.Distribution.Id }, page, func(stored cfStoredDistribution) CFDistributionSummary {
 		d := stored.Distribution
 		c := d.DistributionConfig
 		s := CFDistributionSummary{
@@ -768,15 +795,12 @@ func handleCFListDistributions(w http.ResponseWriter, r *http.Request) {
 		if c.Staging != nil {
 			s.Staging = *c.Staging
 		}
-		items = append(items, s)
-	}
-	list := CFDistributionList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
+		return s
+	})
+	cfWriteXML(w, http.StatusOK, CFDistributionList{
+		Xmlns: cfNamespace, Marker: page.Marker, NextMarker: next, MaxItems: page.MaxItems,
+		IsTruncated: next != "", Quantity: len(items), Items: items,
+	})
 }
 
 var handleCFCreateOAC = cfOACResource.create
@@ -867,25 +891,25 @@ func handleCFUntagResource(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCFListOACs(w http.ResponseWriter, r *http.Request) {
-	items := []CFOriginAccessControlSummary{}
-	for _, stored := range cfOriginAccessControls.List() {
+	page, ok := cfReadPage(w, r)
+	if !ok {
+		return
+	}
+	items, next := cfPaged(cfOriginAccessControls.List(), func(s cfStoredOAC) string { return s.OAC.Id }, page, func(stored cfStoredOAC) CFOriginAccessControlSummary {
 		c := stored.OAC.OriginAccessControlConfig
-		items = append(items, CFOriginAccessControlSummary{
+		return CFOriginAccessControlSummary{
 			Id:                            stored.OAC.Id,
 			Name:                          c.Name,
 			Description:                   c.Description,
 			SigningProtocol:               c.SigningProtocol,
 			SigningBehavior:               c.SigningBehavior,
 			OriginAccessControlOriginType: c.OriginAccessControlOriginType,
-		})
-	}
-	list := CFOriginAccessControlList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
+		}
+	})
+	cfWriteXML(w, http.StatusOK, CFOriginAccessControlList{
+		Xmlns: cfNamespace, Marker: page.Marker, NextMarker: next, MaxItems: page.MaxItems,
+		IsTruncated: next != "", Quantity: len(items), Items: items,
+	})
 }
 
 func cfRetag(w http.ResponseWriter, arn string, retag func([]CFTag) []CFTag) {

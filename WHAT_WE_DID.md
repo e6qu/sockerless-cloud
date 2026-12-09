@@ -5,6 +5,29 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon CloudFront refuses to delete what is in use, and its lists page
+
+Deleting a cache, origin request or response headers policy, an origin access
+identity or control, a key group, a public key, a continuous deployment policy
+or a field-level encryption configuration or profile that something still
+references answers the model's 409 (CachePolicyInUse, PublicKeyInUse,
+ResourceInUse for a key group, and so on). `cfConfigResource` takes the check
+as `inUse`, and the scans read the references where they live: distributions'
+cache behaviors and origins, streaming distributions' S3 origins, key groups,
+field-level encryption profiles' entities and configurations' query-argument
+and content-type profiles. Those profile mappings and a distribution's
+`ContinuousDeploymentPolicyId`, `TenantConfig` and `CacheTagConfig` had been
+dropped on decode. A field-level encryption profile over a missing public key
+and a configuration over a missing profile are refused with NoSuchPublicKey
+and NoSuchFieldLevelEncryptionProfile, and Update… runs the same checks as
+Create….
+
+The lists of distributions, origin access identities and controls, public
+keys, key groups, the three policy kinds, continuous deployment policies and
+field-level encryption configurations and profiles answer `MaxItems` items in
+ID order, 100 unless set, from after `Marker`; `NextMarker` is the page's last
+ID, as the models document. The policy lists honour `Type`.
+
 ## Amazon EC2 describes refuse an unknown ID
 
 DescribeSecurityGroups refuses a `GroupId` no security group has with

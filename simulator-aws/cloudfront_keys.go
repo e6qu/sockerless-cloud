@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/xml"
-	"net/http"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 )
@@ -120,25 +119,19 @@ var handleCFUpdatePublicKey = cfPublicKeyResource.update
 
 var handleCFDeletePublicKey = cfPublicKeyResource.delete
 
-func handleCFListPublicKeys(w http.ResponseWriter, r *http.Request) {
-	items := []CFPublicKeySummary{}
-	for _, stored := range cfPublicKeys.List() {
-		items = append(items, CFPublicKeySummary{
+var handleCFListPublicKeys = cfListHandler(&cfPublicKeys, nil, func(s cfStoredPublicKey) string { return s.PublicKey.Id },
+	func(stored cfStoredPublicKey) CFPublicKeySummary {
+		return CFPublicKeySummary{
 			Id:          stored.PublicKey.Id,
 			Name:        stored.PublicKey.PublicKeyConfig.Name,
 			CreatedTime: stored.PublicKey.CreatedTime,
 			EncodedKey:  stored.PublicKey.PublicKeyConfig.EncodedKey,
 			Comment:     stored.PublicKey.PublicKeyConfig.Comment,
-		})
-	}
-	list := CFPublicKeyList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
-}
+		}
+	},
+	func(p cfListPage[CFPublicKeySummary]) any {
+		return CFPublicKeyList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
+	})
 
 var handleCFCreateKeyGroup = cfKeyGroupResource.create
 
@@ -150,16 +143,8 @@ var handleCFUpdateKeyGroup = cfKeyGroupResource.update
 
 var handleCFDeleteKeyGroup = cfKeyGroupResource.delete
 
-func handleCFListKeyGroups(w http.ResponseWriter, r *http.Request) {
-	items := []CFKeyGroupSummary{}
-	for _, stored := range cfKeyGroups.List() {
-		items = append(items, CFKeyGroupSummary{KeyGroup: stored.KeyGroup})
-	}
-	list := CFKeyGroupList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
-}
+var handleCFListKeyGroups = cfListHandler(&cfKeyGroups, nil, func(s cfStoredKeyGroup) string { return s.KeyGroup.Id },
+	func(stored cfStoredKeyGroup) CFKeyGroupSummary { return CFKeyGroupSummary{KeyGroup: stored.KeyGroup} },
+	func(p cfListPage[CFKeyGroupSummary]) any {
+		return CFKeyGroupList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
+	})

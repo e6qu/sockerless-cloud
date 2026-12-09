@@ -30,7 +30,26 @@ type cfConfigResource[S any, PS cfStoredConfig[S, C], C any, PC cfConfigDocument
 	location    string
 	idPrefix    string
 	validate    func(*C) string
-	build       func(id string, cfg C) S
+	// resolve names the error for a resource the configuration references that does not exist.
+	resolve func(*C) (code, msg string)
+	inUse   cfInUse
+	build   func(id string, cfg C) S
+}
+
+func (d cfConfigResource[S, PS, C, PC]) accepts(w http.ResponseWriter, cfg *C) bool {
+	if d.validate != nil {
+		if msg := d.validate(cfg); msg != "" {
+			cfWriteError(w, http.StatusBadRequest, "InvalidArgument", msg)
+			return false
+		}
+	}
+	if d.resolve != nil {
+		if code, msg := d.resolve(cfg); code != "" {
+			cfWriteError(w, http.StatusNotFound, code, msg)
+			return false
+		}
+	}
+	return true
 }
 
 func (d cfConfigResource[S, PS, C, PC]) lookup(w http.ResponseWriter, r *http.Request) (string, S, bool) {
@@ -44,14 +63,8 @@ func (d cfConfigResource[S, PS, C, PC]) lookup(w http.ResponseWriter, r *http.Re
 
 func (d cfConfigResource[S, PS, C, PC]) create(w http.ResponseWriter, r *http.Request) {
 	var cfg C
-	if !cfDecodeXML(w, r, d.configElem, &cfg) {
+	if !cfDecodeXML(w, r, d.configElem, &cfg) || !d.accepts(w, &cfg) {
 		return
-	}
-	if d.validate != nil {
-		if msg := d.validate(&cfg); msg != "" {
-			cfWriteError(w, http.StatusBadRequest, "InvalidArgument", msg)
-			return
-		}
 	}
 	*PC(&cfg).xmlnsRef() = ""
 	id := cfRandomID(d.idPrefix)
@@ -91,7 +104,7 @@ func (d cfConfigResource[S, PS, C, PC]) update(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var cfg C
-	if !cfDecodeXML(w, r, d.configElem, &cfg) {
+	if !cfDecodeXML(w, r, d.configElem, &cfg) || !d.accepts(w, &cfg) {
 		return
 	}
 	*PC(&cfg).xmlnsRef() = ""
@@ -108,6 +121,10 @@ func (d cfConfigResource[S, PS, C, PC]) update(w http.ResponseWriter, r *http.Re
 func (d cfConfigResource[S, PS, C, PC]) delete(w http.ResponseWriter, r *http.Request) {
 	id, stored, ok := d.lookup(w, r)
 	if !ok || !cfIfMatches(w, r, *PS(&stored).etagRef()) {
+		return
+	}
+	if d.inUse.check != nil && d.inUse.check(id) {
+		cfWriteError(w, http.StatusConflict, d.inUse.code, d.inUse.msg)
 		return
 	}
 	(*d.store).Delete(id)
@@ -131,6 +148,7 @@ var (
 		validate: func(c *CFOriginAccessIdentityConfig) string {
 			return cfRequire([2]string{c.CallerReference, "CallerReference"})
 		},
+		inUse: cfCloudFrontOriginAccessIdentityInUse,
 		build: func(id string, cfg CFOriginAccessIdentityConfig) cfStoredOAI {
 			return cfStoredOAI{Identity: CFOriginAccessIdentity{Xmlns: cfNamespace, Id: id, S3CanonicalUserId: cfCanonicalUserID(), CloudFrontOriginAccessIdentityConfig: cfg}}
 		},
@@ -142,6 +160,7 @@ var (
 		validate: func(c *CFOriginAccessControlConfig) string {
 			return cfRequire([2]string{c.Name, "Name"}, [2]string{c.SigningProtocol, "SigningProtocol"}, [2]string{c.SigningBehavior, "SigningBehavior"}, [2]string{c.OriginAccessControlOriginType, "OriginAccessControlOriginType"})
 		},
+		inUse: cfOriginAccessControlInUse,
 		build: func(id string, cfg CFOriginAccessControlConfig) cfStoredOAC {
 			return cfStoredOAC{OAC: CFOriginAccessControl{Xmlns: cfNamespace, Id: id, OriginAccessControlConfig: cfg}}
 		},
@@ -150,6 +169,7 @@ var (
 		store: &cfContinuousDeploymentPolicy, pathParam: "Id", configElem: "ContinuousDeploymentPolicyConfig",
 		missingCode: "NoSuchContinuousDeploymentPolicy", missingMsg: "The specified continuous deployment policy does not exist.",
 		location: "continuous-deployment-policy/", idPrefix: "CDP",
+		inUse: cfContinuousDeploymentPolicyInUse,
 		build: func(id string, cfg CFContinuousDeploymentPolicyConfig) cfStoredCDP {
 			return cfStoredCDP{Policy: CFContinuousDeploymentPolicy{Xmlns: cfNamespace, Id: id, LastModifiedTime: cfNowISO(), ContinuousDeploymentPolicyConfig: cfg}}
 		},
@@ -161,6 +181,8 @@ var (
 		validate: func(c *CFFieldLevelEncryptionConfig) string {
 			return cfRequire([2]string{c.CallerReference, "CallerReference"})
 		},
+		resolve: cfFieldLevelEncryptionProfilesExist,
+		inUse:   cfFieldLevelEncryptionConfigInUse,
 		build: func(id string, cfg CFFieldLevelEncryptionConfig) cfStoredFLE {
 			return cfStoredFLE{FLE: CFFieldLevelEncryption{Xmlns: cfNamespace, Id: id, LastModifiedTime: cfNowISO(), FieldLevelEncryptionConfig: cfg}}
 		},
@@ -172,6 +194,8 @@ var (
 		validate: func(c *CFFieldLevelEncryptionProfileConfig) string {
 			return cfRequire([2]string{c.CallerReference, "CallerReference"})
 		},
+		resolve: cfEncryptionEntityKeysExist,
+		inUse:   cfFieldLevelEncryptionProfileInUse,
 		build: func(id string, cfg CFFieldLevelEncryptionProfileConfig) cfStoredFLEProfile {
 			return cfStoredFLEProfile{Profile: CFFieldLevelEncryptionProfile{Xmlns: cfNamespace, Id: id, LastModifiedTime: cfNowISO(), FieldLevelEncryptionProfileConfig: cfg}}
 		},
@@ -183,6 +207,7 @@ var (
 		validate: func(c *CFPublicKeyConfig) string {
 			return cfRequire([2]string{c.Name, "Name"}, [2]string{c.CallerReference, "CallerReference"}, [2]string{c.EncodedKey, "EncodedKey"})
 		},
+		inUse: cfPublicKeyInUse,
 		build: func(id string, cfg CFPublicKeyConfig) cfStoredPublicKey {
 			return cfStoredPublicKey{PublicKey: CFPublicKey{Xmlns: cfNamespace, Id: id, CreatedTime: cfNowISO(), PublicKeyConfig: cfg}}
 		},
@@ -200,6 +225,7 @@ var (
 			}
 			return ""
 		},
+		inUse: cfKeyGroupInUse,
 		build: func(id string, cfg CFKeyGroupConfig) cfStoredKeyGroup {
 			return cfStoredKeyGroup{KeyGroup: CFKeyGroup{Xmlns: cfNamespace, Id: id, LastModifiedTime: cfNowISO(), KeyGroupConfig: cfg}}
 		},
@@ -209,6 +235,7 @@ var (
 		missingCode: "NoSuchCachePolicy", missingMsg: "The specified cache policy does not exist.",
 		location: "cache-policy/", idPrefix: "CP",
 		validate: func(c *CFCachePolicyConfig) string { return cfRequire([2]string{c.Name, "Name"}) },
+		inUse:    cfCachePolicyInUse,
 		build: func(id string, cfg CFCachePolicyConfig) cfStoredCachePolicy {
 			return cfStoredCachePolicy{Policy: CFCachePolicy{Xmlns: cfNamespace, Id: id, LastModifiedTime: cfNowISO(), CachePolicyConfig: cfg}}
 		},
@@ -218,6 +245,7 @@ var (
 		missingCode: "NoSuchOriginRequestPolicy", missingMsg: "The specified origin request policy does not exist.",
 		location: "origin-request-policy/", idPrefix: "ORP",
 		validate: func(c *CFOriginRequestPolicyConfig) string { return cfRequire([2]string{c.Name, "Name"}) },
+		inUse:    cfOriginRequestPolicyInUse,
 		build: func(id string, cfg CFOriginRequestPolicyConfig) cfStoredOriginRequestPolicy {
 			return cfStoredOriginRequestPolicy{Policy: CFOriginRequestPolicy{Xmlns: cfNamespace, Id: id, LastModifiedTime: cfNowISO(), OriginRequestPolicyConfig: cfg}}
 		},
@@ -227,6 +255,7 @@ var (
 		missingCode: "NoSuchResponseHeadersPolicy", missingMsg: "The specified response headers policy does not exist.",
 		location: "response-headers-policy/", idPrefix: "RHP",
 		validate: func(c *CFResponseHeadersPolicyConfig) string { return cfRequire([2]string{c.Name, "Name"}) },
+		inUse:    cfResponseHeadersPolicyInUse,
 		build: func(id string, cfg CFResponseHeadersPolicyConfig) cfStoredResponseHeadersPolicy {
 			return cfStoredResponseHeadersPolicy{Policy: CFResponseHeadersPolicy{Xmlns: cfNamespace, Id: id, LastModifiedTime: cfNowISO(), ResponseHeadersPolicyConfig: cfg}}
 		},

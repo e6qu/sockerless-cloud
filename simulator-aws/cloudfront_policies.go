@@ -305,19 +305,13 @@ var handleCFUpdateCachePolicy = cfCachePolicyResource.update
 
 var handleCFDeleteCachePolicy = cfCachePolicyResource.delete
 
-func handleCFListCachePolicies(w http.ResponseWriter, r *http.Request) {
-	items := []CFCachePolicySummary{}
-	for _, stored := range cfCachePolicies.List() {
-		items = append(items, CFCachePolicySummary{Type: "custom", CachePolicy: stored.Policy})
-	}
-	list := CFCachePolicyList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
-}
+var handleCFListCachePolicies = cfListHandler(&cfCachePolicies, cfCustomPolicies, func(s cfStoredCachePolicy) string { return s.Policy.Id },
+	func(stored cfStoredCachePolicy) CFCachePolicySummary {
+		return CFCachePolicySummary{Type: "custom", CachePolicy: stored.Policy}
+	},
+	func(p cfListPage[CFCachePolicySummary]) any {
+		return CFCachePolicyList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
+	})
 
 var handleCFCreateORP = cfORPResource.create
 
@@ -329,19 +323,13 @@ var handleCFUpdateORP = cfORPResource.update
 
 var handleCFDeleteORP = cfORPResource.delete
 
-func handleCFListORPs(w http.ResponseWriter, r *http.Request) {
-	items := []CFOriginRequestPolicySummary{}
-	for _, stored := range cfOriginRequestPolicies.List() {
-		items = append(items, CFOriginRequestPolicySummary{Type: "custom", OriginRequestPolicy: stored.Policy})
-	}
-	list := CFOriginRequestPolicyList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
-}
+var handleCFListORPs = cfListHandler(&cfOriginRequestPolicies, cfCustomPolicies, func(s cfStoredOriginRequestPolicy) string { return s.Policy.Id },
+	func(stored cfStoredOriginRequestPolicy) CFOriginRequestPolicySummary {
+		return CFOriginRequestPolicySummary{Type: "custom", OriginRequestPolicy: stored.Policy}
+	},
+	func(p cfListPage[CFOriginRequestPolicySummary]) any {
+		return CFOriginRequestPolicyList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
+	})
 
 var handleCFCreateRHP = cfRHPResource.create
 
@@ -353,16 +341,21 @@ var handleCFUpdateRHP = cfRHPResource.update
 
 var handleCFDeleteRHP = cfRHPResource.delete
 
-func handleCFListRHPs(w http.ResponseWriter, r *http.Request) {
-	items := []CFResponseHeadersPolicySummary{}
-	for _, stored := range cfResponseHeadersPolicies.List() {
-		items = append(items, CFResponseHeadersPolicySummary{Type: "custom", ResponseHeadersPolicy: stored.Policy})
+var handleCFListRHPs = cfListHandler(&cfResponseHeadersPolicies, cfCustomPolicies, func(s cfStoredResponseHeadersPolicy) string { return s.Policy.Id },
+	func(stored cfStoredResponseHeadersPolicy) CFResponseHeadersPolicySummary {
+		return CFResponseHeadersPolicySummary{Type: "custom", ResponseHeadersPolicy: stored.Policy}
+	},
+	func(p cfListPage[CFResponseHeadersPolicySummary]) any {
+		return CFResponseHeadersPolicyList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
+	})
+
+// cfCustomPolicies reads a policy list's Type filter and reports whether it
+// admits the account's own policies.
+func cfCustomPolicies(w http.ResponseWriter, r *http.Request) (bool, bool) {
+	kind := r.URL.Query().Get("Type")
+	if kind != "" && kind != "managed" && kind != "custom" {
+		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "Type must be managed or custom.")
+		return false, false
 	}
-	list := CFResponseHeadersPolicyList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
+	return kind != "managed", true
 }
