@@ -325,7 +325,7 @@ func ipamMatchesFilters(ipam EC2Ipam, filters map[string][]string) bool {
 }
 
 func handleDescribeIpams(w http.ResponseWriter, r *http.Request) {
-	ec2DescribeSelected(w, r, ec2Ipams.List(), []ec2ParamKey[EC2Ipam]{{"IpamId", func(it EC2Ipam) string { return it.IpamId }}},
+	ec2DescribeSelected(w, r, ec2Ipams.List(), []ec2ParamKey[EC2Ipam]{{"IpamId", func(it EC2Ipam) string { return it.IpamId }, "", ""}},
 		ipamMatchesFilters, func(it EC2Ipam) string { return "<item>" + ipamBodyXML(it) + "</item>" }, "DescribeIpams", "ipamSet")
 }
 
@@ -481,7 +481,7 @@ func ipamScopeMatchesFilters(s EC2IpamScope, filters map[string][]string) bool {
 }
 
 func handleDescribeIpamScopes(w http.ResponseWriter, r *http.Request) {
-	ec2DescribeSelected(w, r, ec2IpamScopes.List(), []ec2ParamKey[EC2IpamScope]{{"IpamScopeId", func(it EC2IpamScope) string { return it.IpamScopeId }}},
+	ec2DescribeSelected(w, r, ec2IpamScopes.List(), []ec2ParamKey[EC2IpamScope]{{"IpamScopeId", func(it EC2IpamScope) string { return it.IpamScopeId }, "", ""}},
 		ipamScopeMatchesFilters, func(it EC2IpamScope) string { return "<item>" + ipamScopeBodyXML(it) + "</item>" }, "DescribeIpamScopes", "ipamScopeSet")
 }
 
@@ -668,7 +668,7 @@ func ipamPoolMatchesFilters(p EC2IpamPool, filters map[string][]string) bool {
 }
 
 func handleDescribeIpamPools(w http.ResponseWriter, r *http.Request) {
-	ec2DescribeSelected(w, r, ec2IpamPools.List(), []ec2ParamKey[EC2IpamPool]{{"IpamPoolId", func(it EC2IpamPool) string { return it.IpamPoolId }}},
+	ec2DescribeSelected(w, r, ec2IpamPools.List(), []ec2ParamKey[EC2IpamPool]{{"IpamPoolId", func(it EC2IpamPool) string { return it.IpamPoolId }, "", ""}},
 		ipamPoolMatchesFilters, func(it EC2IpamPool) string { return "<item>" + ipamPoolBodyXML(it) + "</item>" }, "DescribeIpamPools", "ipamPoolSet")
 }
 
@@ -1172,7 +1172,7 @@ func ipamResourceDiscoveryMatchesFilters(rd EC2IpamResourceDiscovery, filters ma
 }
 
 func handleDescribeIpamResourceDiscoveries(w http.ResponseWriter, r *http.Request) {
-	ec2DescribeSelected(w, r, ec2IpamResourceDiscos.List(), []ec2ParamKey[EC2IpamResourceDiscovery]{{"IpamResourceDiscoveryId", func(it EC2IpamResourceDiscovery) string { return it.IpamResourceDiscoveryId }}},
+	ec2DescribeSelected(w, r, ec2IpamResourceDiscos.List(), []ec2ParamKey[EC2IpamResourceDiscovery]{{"IpamResourceDiscoveryId", func(it EC2IpamResourceDiscovery) string { return it.IpamResourceDiscoveryId }, "", ""}},
 		ipamResourceDiscoveryMatchesFilters, func(it EC2IpamResourceDiscovery) string {
 			return "<item>" + ipamResourceDiscoveryBodyXML(it) + "</item>"
 		}, "DescribeIpamResourceDiscoveries", "ipamResourceDiscoverySet")
@@ -1308,7 +1308,7 @@ func handleDisassociateIpamResourceDiscovery(w http.ResponseWriter, r *http.Requ
 }
 
 func handleDescribeIpamResourceDiscoveryAssociations(w http.ResponseWriter, r *http.Request) {
-	ec2DescribeSelected(w, r, ec2IpamResourceDiscoAsns.List(), []ec2ParamKey[EC2IpamResourceDiscoveryAssociation]{{"IpamResourceDiscoveryAssociationId", func(it EC2IpamResourceDiscoveryAssociation) string { return it.IpamResourceDiscoveryAssociationId }}},
+	ec2DescribeSelected(w, r, ec2IpamResourceDiscoAsns.List(), []ec2ParamKey[EC2IpamResourceDiscoveryAssociation]{{"IpamResourceDiscoveryAssociationId", func(it EC2IpamResourceDiscoveryAssociation) string { return it.IpamResourceDiscoveryAssociationId }, "", ""}},
 		ipamResourceDiscoveryAssociationMatchesFilters, func(it EC2IpamResourceDiscoveryAssociation) string {
 			return "<item>" + ipamResourceDiscoveryAssociationBodyXML(it) + "</item>"
 		}, "DescribeIpamResourceDiscoveryAssociations", "ipamResourceDiscoveryAssociationSet")

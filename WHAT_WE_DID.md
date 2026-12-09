@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon EC2 describes refuse an unknown ID
+
+DescribeSecurityGroups refuses a `GroupId` no security group has with
+InvalidGroup.NotFound, and DescribeAddresses an `AllocationId` or `PublicIp`
+no address has with InvalidAllocationID.NotFound or InvalidAddress.NotFound,
+as `ec2-api-error-codes` names them. `ec2DescribeSelected` takes the refusal
+per list parameter, so a describe opts in by naming the code. They had left an
+unknown ID out of the answer.
+
 ## Amazon RDS and Amazon ElastiCache describes page
 
 The describes that share `awsQueryDescribeNamed` (DB subnet groups, DB and DB

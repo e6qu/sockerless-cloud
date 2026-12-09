@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -134,10 +135,14 @@ func ec2NamedOrMatching[T any](w http.ResponseWriter, r *http.Request, store sim
 	return out, true
 }
 
-// ec2ParamKey pairs a request list parameter with the field of a resource it names.
+// ec2ParamKey pairs a request list parameter with the field of a resource it
+// names. A key with a notFoundCode refuses a value no resource has, with the
+// message notFoundFormat formats from the value.
 type ec2ParamKey[T any] struct {
-	param string
-	field func(T) string
+	param          string
+	field          func(T) string
+	notFoundCode   string
+	notFoundFormat string
 }
 
 // ec2DescribeSelected writes every resource each given list parameter names and the filters match, each item
@@ -146,6 +151,15 @@ func ec2DescribeSelected[T any](w http.ResponseWriter, r *http.Request, list []T
 	wanted := make([][]string, len(keys))
 	for i, k := range keys {
 		wanted[i] = ec2ParamList(r, k.param)
+		if k.notFoundCode == "" {
+			continue
+		}
+		for _, value := range wanted[i] {
+			if !slices.ContainsFunc(list, func(it T) bool { return k.field(it) == value }) {
+				ec2ErrorXML(w, k.notFoundCode, fmt.Sprintf(k.notFoundFormat, value), http.StatusBadRequest)
+				return
+			}
+		}
 	}
 	filters := ec2Filters(r)
 	var items strings.Builder

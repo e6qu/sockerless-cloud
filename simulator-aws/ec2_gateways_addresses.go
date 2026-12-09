@@ -267,8 +267,8 @@ func ec2ElasticIPMatchesFilters(e EC2ElasticIP, filters map[string][]string) boo
 
 func handleDescribeAddresses(w http.ResponseWriter, r *http.Request) {
 	ec2DescribeSelected(w, r, ec2ElasticIPs.List(), []ec2ParamKey[EC2ElasticIP]{
-		{"AllocationId", func(e EC2ElasticIP) string { return e.AllocationId }},
-		{"PublicIp", func(e EC2ElasticIP) string { return e.PublicIp }},
+		{"AllocationId", func(e EC2ElasticIP) string { return e.AllocationId }, "InvalidAllocationID.NotFound", "The allocation ID '%s' does not exist"},
+		{"PublicIp", func(e EC2ElasticIP) string { return e.PublicIp }, "InvalidAddress.NotFound", "Address '%s' not found."},
 	}, ec2ElasticIPMatchesFilters, eipItemXML, "DescribeAddresses", "addressesSet")
 }
 

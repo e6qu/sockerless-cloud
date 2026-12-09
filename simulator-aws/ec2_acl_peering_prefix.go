@@ -771,7 +771,7 @@ func flowLogBodyXML(fl EC2FlowLog) string {
 }
 
 func handleDescribeFlowLogs(w http.ResponseWriter, r *http.Request) {
-	ec2DescribeSelected(w, r, ec2FlowLogs.List(), []ec2ParamKey[EC2FlowLog]{{"FlowLogId", func(it EC2FlowLog) string { return it.FlowLogId }}},
+	ec2DescribeSelected(w, r, ec2FlowLogs.List(), []ec2ParamKey[EC2FlowLog]{{"FlowLogId", func(it EC2FlowLog) string { return it.FlowLogId }, "", ""}},
 		flowLogMatchesFilters, func(it EC2FlowLog) string { return "<item>" + flowLogBodyXML(it) + "</item>" }, "DescribeFlowLogs", "flowLogSet")
 }
 

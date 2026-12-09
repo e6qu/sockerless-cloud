@@ -150,8 +150,8 @@ func ipPermsXML(element string, perms []EC2IpPermission) string {
 
 func handleDescribeSecurityGroups(w http.ResponseWriter, r *http.Request) {
 	ec2DescribeSelected(w, r, ec2SecurityGroups.List(), []ec2ParamKey[EC2SecurityGroup]{
-		{"GroupId", func(sg EC2SecurityGroup) string { return sg.GroupId }},
-		{"GroupName", func(sg EC2SecurityGroup) string { return sg.GroupName }},
+		{"GroupId", func(sg EC2SecurityGroup) string { return sg.GroupId }, "InvalidGroup.NotFound", "The security group '%s' does not exist"},
+		{"GroupName", func(sg EC2SecurityGroup) string { return sg.GroupName }, "", ""},
 	}, ec2SecurityGroupMatchesFilters, sgItemXML, "DescribeSecurityGroups", "securityGroupInfo")
 }
 
