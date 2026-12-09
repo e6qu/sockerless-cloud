@@ -2,6 +2,7 @@ package aws_sdk_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/apigateway"
@@ -298,4 +299,80 @@ func TestAPIGateway_UsageAndAccess(t *testing.T) {
 		DomainNameAccessAssociationArn: aws.String(assocArn),
 	})
 	require.NoError(t, err)
+}
+
+// TestAPIGateway_UsageExtension grants an API key a quota extension with
+// UpdateUsage and reads it back through GetUsage's daily logs, one key per
+// page, until the key's deletion takes it out of the plan.
+func TestAPIGateway_UsageExtension(t *testing.T) {
+	t.Parallel()
+	c := apigwClient()
+
+	up, err := c.CreateUsagePlan(ctx, &apigateway.CreateUsagePlanInput{
+		Name:  aws.String("daily-plan"),
+		Quota: &apigwtypes.QuotaSettings{Limit: 1000, Period: apigwtypes.QuotaPeriodTypeDay},
+	})
+	require.NoError(t, err)
+	upID := aws.ToString(up.Id)
+	t.Cleanup(func() { _, _ = c.DeleteUsagePlan(ctx, &apigateway.DeleteUsagePlanInput{UsagePlanId: aws.String(upID)}) })
+	var keyIDs []string
+	for _, name := range []string{"usage-a", "usage-b"} {
+		key, err := c.CreateApiKey(ctx, &apigateway.CreateApiKeyInput{Name: aws.String(name), Enabled: true})
+		require.NoError(t, err)
+		keyID := aws.ToString(key.Id)
+		t.Cleanup(func() { _, _ = c.DeleteApiKey(ctx, &apigateway.DeleteApiKeyInput{ApiKey: aws.String(keyID)}) })
+		_, err = c.CreateUsagePlanKey(ctx, &apigateway.CreateUsagePlanKeyInput{
+			UsagePlanId: aws.String(upID), KeyId: aws.String(keyID), KeyType: aws.String("API_KEY"),
+		})
+		require.NoError(t, err)
+		keyIDs = append(keyIDs, keyID)
+	}
+	extended := keyIDs[0]
+
+	granted, err := c.UpdateUsage(ctx, &apigateway.UpdateUsageInput{
+		UsagePlanId: aws.String(upID), KeyId: aws.String(extended),
+		PatchOperations: []apigwtypes.PatchOperation{apigwPatch("/remaining", "500")},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][][]int64{extended: {{0, 500}}}, granted.Items)
+	today, err := time.Parse("2006-01-02", aws.ToString(granted.StartDate))
+	require.NoError(t, err)
+	day := func(offset int) *string { return aws.String(today.AddDate(0, 0, offset).Format("2006-01-02")) }
+
+	usage, err := c.GetUsage(ctx, &apigateway.GetUsageInput{
+		UsagePlanId: aws.String(upID), KeyId: aws.String(extended), StartDate: day(-1), EndDate: day(1),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string][][]int64{extended: {{0, 1000}, {0, 500}, {0, 1000}}}, usage.Items)
+
+	seen := map[string][][]int64{}
+	pages := apigateway.NewGetUsagePaginator(c, &apigateway.GetUsageInput{
+		UsagePlanId: aws.String(upID), StartDate: day(0), EndDate: day(0), Limit: aws.Int32(1),
+	})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		require.NoError(t, err)
+		require.Len(t, page.Items, 1)
+		for k, v := range page.Items {
+			seen[k] = v
+		}
+	}
+	assert.Equal(t, map[string][][]int64{keyIDs[0]: {{0, 500}}, keyIDs[1]: {{0, 1000}}}, seen)
+
+	_, err = c.GetUsage(ctx, &apigateway.GetUsageInput{UsagePlanId: aws.String(upID), StartDate: day(1), EndDate: day(0)})
+	assert.Equal(t, "BadRequestException", awsErrCode(err))
+	_, err = c.UpdateUsage(ctx, &apigateway.UpdateUsageInput{
+		UsagePlanId: aws.String(upID), KeyId: aws.String(extended),
+		PatchOperations: []apigwtypes.PatchOperation{{Op: apigwtypes.OpAdd, Path: aws.String("/remaining"), Value: aws.String("10")}},
+	})
+	assert.Equal(t, "BadRequestException", awsErrCode(err))
+
+	_, err = c.DeleteApiKey(ctx, &apigateway.DeleteApiKeyInput{ApiKey: aws.String(extended)})
+	require.NoError(t, err)
+	keys, err := c.GetUsagePlanKeys(ctx, &apigateway.GetUsagePlanKeysInput{UsagePlanId: aws.String(upID)})
+	require.NoError(t, err)
+	require.Len(t, keys.Items, 1)
+	assert.Equal(t, keyIDs[1], aws.ToString(keys.Items[0].Id))
+	_, err = c.GetUsage(ctx, &apigateway.GetUsageInput{UsagePlanId: aws.String(upID), KeyId: aws.String(extended), StartDate: day(0), EndDate: day(0)})
+	assert.Equal(t, "NotFoundException", awsErrCode(err))
 }

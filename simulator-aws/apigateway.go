@@ -686,9 +686,16 @@ func handleAPIGWUpdateApiKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWDeleteApiKey(w http.ResponseWriter, r *http.Request) {
-	if !apigwApiKeys.Delete(sim.PathParam(r, "apiKey")) {
+	keyID := sim.PathParam(r, "apiKey")
+	if !apigwApiKeys.Delete(keyID) {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API Key identifier specified")
 		return
+	}
+	for _, k := range apigwUsagePlanKeys.List() {
+		if k.Id == keyID {
+			apigwUsagePlanKeys.Delete(k.UsagePlanId + "/" + keyID)
+			apigwUsageExtensions.Delete(k.UsagePlanId + "/" + keyID)
+		}
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -801,6 +808,7 @@ func handleAPIGWDeleteUsagePlan(w http.ResponseWriter, r *http.Request) {
 	for _, k := range apigwUsagePlanKeys.List() {
 		if k.UsagePlanId == id {
 			apigwUsagePlanKeys.Delete(id + "/" + k.Id)
+			apigwUsageExtensions.Delete(id + "/" + k.Id)
 		}
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -875,6 +883,7 @@ func handleAPIGWDeleteUsagePlanKey(w http.ResponseWriter, r *http.Request) {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Usage Plan Key identifier specified")
 		return
 	}
+	apigwUsageExtensions.Delete(usagePlanId + "/" + keyId)
 	w.WriteHeader(http.StatusAccepted)
 }
 

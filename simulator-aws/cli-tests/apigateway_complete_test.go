@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -244,6 +245,15 @@ func TestAPIGatewayCompleteCLIUsageAndAccess(t *testing.T) {
 		"--patch-operations", "op=replace,path=/remaining,value=500"))
 	require.NoError(t, json.Unmarshal([]byte(out), &usage))
 	assert.Equal(t, up.ID, usage.UsagePlanID)
+	today := strings.TrimSpace(runCLI(t, awsCLI("apigateway", "update-usage", "--usage-plan-id", up.ID, "--key-id", key.ID,
+		"--patch-operations", "op=replace,path=/remaining,value=400", "--query", "startDate", "--output", "text")))
+	remaining := strings.TrimSpace(runCLI(t, awsCLI("apigateway", "get-usage", "--usage-plan-id", up.ID, "--key-id", key.ID,
+		"--start-date", today, "--end-date", today, "--query", "items.*[0][1]", "--output", "text")))
+	assert.Equal(t, "400", remaining)
+	if out := runCLIExpectError(t, awsCLI("apigateway", "update-usage", "--usage-plan-id", up.ID, "--key-id", key.ID,
+		"--patch-operations", "op=remove,path=/remaining")); !strings.Contains(out, "BadRequestException") {
+		t.Fatalf("removing /remaining: %s", out)
+	}
 
 	var assoc struct {
 		Arn string `json:"domainNameAccessAssociationArn"`

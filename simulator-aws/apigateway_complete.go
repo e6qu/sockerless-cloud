@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -76,6 +75,7 @@ func registerAPIGatewayComplete(srv *sim.Server) {
 	apigwV1DomainNames = sim.MakeStore[APIGWv1DomainName](srv.DB(), "apigw_v1_domainnames")
 	apigwV1VpcLinks = sim.MakeStore[APIGWv1VpcLink](srv.DB(), "apigw_v1_vpclinks")
 	apigwAccessAssocs = sim.MakeStore[APIGWDomainNameAccessAssociation](srv.DB(), "apigw_access_associations")
+	apigwUsageExtensions = sim.MakeStore[APIGWUsageExtension](srv.DB(), "apigw_usage_extensions")
 
 	mux := srv
 	const src = "apigateway.amazonaws.com"
@@ -330,51 +330,6 @@ func handleAPIGWUpdateVpcLink(w http.ResponseWriter, r *http.Request) {
 	apigwPatchNameDescription(ops, &v.Name, &v.Description)
 	apigwV1VpcLinks.Put(id, v)
 	sim.WriteJSON(w, http.StatusOK, v)
-}
-
-func handleAPIGWUpdateUsage(w http.ResponseWriter, r *http.Request) {
-	usagePlanId := sim.PathParam(r, "usagePlanId")
-	keyId := sim.PathParam(r, "keyId")
-	up, ok := apigwUsagePlans.Get(usagePlanId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Usage Plan ID specified")
-		return
-	}
-	if _, ok := apigwUsagePlanKeys.Get(usagePlanId + "/" + keyId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API Key identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
-	// UpdateUsage patches "/remaining" and answers with the plan's Usage report.
-	remaining := int64(0)
-	if up.Quota != nil {
-		remaining = int64(up.Quota.Limit)
-	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		if strings.TrimPrefix(op.Path, "/") == "remaining" {
-			if n, err := strconv.ParseInt(op.Value, 10, 64); err == nil {
-				remaining = n
-			}
-		}
-	}
-	limit := int64(0)
-	if up.Quota != nil {
-		limit = int64(up.Quota.Limit)
-	}
-	now := time.Now().UTC()
-	// The model names the map member `items` but its jsonName is `values`.
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"usagePlanId": usagePlanId,
-		"startDate":   now.AddDate(0, 0, -1).Format("2006-01-02"),
-		"endDate":     now.Format("2006-01-02"),
-		"values":      map[string][][]int64{keyId: {{limit - remaining, remaining}}},
-	})
 }
 
 func handleAPIGWTagResource(w http.ResponseWriter, r *http.Request) {

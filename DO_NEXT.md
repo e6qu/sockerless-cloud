@@ -45,7 +45,7 @@
 - **M4: the remaining cleanups.** Placement for the sites BUG-3609 names.
 - **Gaps the copy-paste cleanup surfaced.** AWS Glue crawlers that crawl
   (BUG-4096), CloudWatch alarm evaluation settings past `DatapointsToAlarm` (BUG-4101), CloudFront managed
-  policies, distribution reference checks and the remaining lists' paging (BUG-4097), API Gateway's Postman export and documentation import (BUG-4116) and model delete and domain owner filters (BUG-4117),
+  policies, distribution reference checks and the remaining lists' paging (BUG-4097), API Gateway's Postman export and documentation import (BUG-4116) and model delete, domain owner filters and usage quota periods (BUG-4117),
   Compute Engine disk types and zone processors (BUG-4118), Reachability
   Analyzer return paths and remaining components (BUG-4120), IPv6 and Amazon-owned EC2 address pools
   (BUG-4119), requester-managed network interface refusals (BUG-4121) and AWS Glue crawler conditions (BUG-4110).

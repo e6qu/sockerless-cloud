@@ -4331,6 +4331,14 @@ fails once the row closes or the operation is served.
   certificate whose common name is its identifier and whose validity ends at
   the `expirationDate` it reports; the private key stays in its own store,
   since no operation returns it.
+  `UpdateUsage` replaces `/remaining` alone, as the patch operations page
+  lists, and keeps the extension until the plan's quota period ends;
+  `GetUsage` answers the model's daily `[used, remaining]` log for every day
+  from `startDate` to `endDate`, for one `keyId` or a page of the plan's keys.
+  Use stays zero, because no request reaches an execute-api host to count
+  against a quota. `GetTags` answers every tag at once: the model marks its
+  `position` and `limit` "Not currently supported". Deleting an API key takes
+  it out of every usage plan.
   Both API versions serve one set of custom domain names: the v2 handlers
   read and write the v1 store and render a record as a v2
   `DomainNameConfiguration`, translating `RoutingMode` between the two enums,

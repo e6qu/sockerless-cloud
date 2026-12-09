@@ -775,40 +775,6 @@ func apigwSdkTypeExists(id string) bool {
 	return false
 }
 
-func handleAPIGWGetUsage(w http.ResponseWriter, r *http.Request) {
-	usagePlanId := sim.PathParam(r, "usagePlanId")
-	up, ok := apigwUsagePlans.Get(usagePlanId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Usage Plan ID specified")
-		return
-	}
-	startDate := r.URL.Query().Get("startDate")
-	endDate := r.URL.Query().Get("endDate")
-	if startDate == "" {
-		startDate = time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
-	}
-	if endDate == "" {
-		endDate = time.Now().UTC().Format("2006-01-02")
-	}
-	// Without traffic the usage is zero against the plan's quota.
-	limit := 0
-	if up.Quota != nil {
-		limit = up.Quota.Limit
-	}
-	values := map[string][][]int64{}
-	for _, k := range apigwUsagePlanKeys.List() {
-		if k.UsagePlanId == usagePlanId {
-			values[k.Id] = [][]int64{{0, int64(limit)}}
-		}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"usagePlanId": usagePlanId,
-		"startDate":   startDate,
-		"endDate":     endDate,
-		"values":      values,
-	})
-}
-
 func handleAPIGWGetTags(w http.ResponseWriter, r *http.Request) {
 	arn := sim.PathParam(r, "resourceArn")
 	tags, ok := apigwTagsForARN(arn)
