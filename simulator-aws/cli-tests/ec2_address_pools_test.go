@@ -88,7 +88,16 @@ func TestEC2CLI_NatGatewayHoldsItsAddress(t *testing.T) {
 	if out := runCLIExpectError(t, awsCLI("ec2", "release-address", "--allocation-id", allocID)); !strings.Contains(out, "InvalidIPAddress.InUse") {
 		t.Fatalf("releasing a NAT gateway's address: %s", out)
 	}
+	managed := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-network-interfaces",
+		"--filters", "Name=requester-managed,Values=true", "Name=subnet-id,Values="+subnet,
+		"--query", "NetworkInterfaces[].[NetworkInterfaceId,InterfaceType,RequesterManaged,Description]", "--output", "text")))
+	if want := natENI + "\tnat_gateway\tTrue\tInterface for NAT Gateway " + natID; managed != want {
+		t.Fatalf("NAT gateway interface: got %q, want %q", managed, want)
+	}
 	runCLI(t, awsCLI("ec2", "delete-nat-gateway", "--nat-gateway-id", natID))
 	runCLI(t, awsCLI("ec2", "wait", "nat-gateway-deleted", "--nat-gateway-ids", natID))
+	if out := runCLIExpectError(t, awsCLI("ec2", "describe-network-interfaces", "--network-interface-ids", natENI)); !strings.Contains(out, "InvalidNetworkInterfaceID.NotFound") {
+		t.Fatalf("describing a deleted NAT gateway's interface: %s", out)
+	}
 	runCLI(t, awsCLI("ec2", "release-address", "--allocation-id", allocID))
 }

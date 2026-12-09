@@ -169,6 +169,26 @@ func TestEC2_NatGatewayHoldsItsAddress(t *testing.T) {
 	assert.Equal(t, aws.ToString(held.NetworkInterfaceId), aws.ToString(address.NetworkInterfaceId))
 	assert.Equal(t, aws.ToString(held.PrivateIp), aws.ToString(address.PrivateIpAddress))
 
+	interfaces, err := c.DescribeNetworkInterfaces(ctx, &ec2.DescribeNetworkInterfacesInput{Filters: []types.Filter{
+		{Name: aws.String("requester-managed"), Values: []string{"true"}},
+		{Name: aws.String("subnet-id"), Values: []string{aws.ToString(subnet)}},
+	}})
+	require.NoError(t, err)
+	require.Len(t, interfaces.NetworkInterfaces, 1)
+	natInterface := interfaces.NetworkInterfaces[0]
+	assert.Equal(t, aws.ToString(held.NetworkInterfaceId), aws.ToString(natInterface.NetworkInterfaceId))
+	assert.True(t, aws.ToBool(natInterface.RequesterManaged))
+	assert.Equal(t, types.NetworkInterfaceType("nat_gateway"), natInterface.InterfaceType)
+	assert.Equal(t, "Interface for NAT Gateway "+natID, aws.ToString(natInterface.Description))
+	assert.Equal(t, types.NetworkInterfaceStatusInUse, natInterface.Status)
+	assert.Equal(t, aws.ToString(held.PrivateIp), aws.ToString(natInterface.PrivateIpAddress))
+	require.NotNil(t, natInterface.Attachment)
+	assert.Equal(t, "amazon-aws", aws.ToString(natInterface.Attachment.InstanceOwnerId))
+	assert.Nil(t, natInterface.Attachment.InstanceId)
+	require.NotNil(t, natInterface.Association)
+	assert.Equal(t, aws.ToString(eip.PublicIp), aws.ToString(natInterface.Association.PublicIp))
+	assert.Equal(t, aws.ToString(eip.AllocationId), aws.ToString(natInterface.Association.AllocationId))
+
 	_, err = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId})
 	assert.Equal(t, "InvalidIPAddress.InUse", awsErrCode(err))
 	_, err = c.AssociateAddress(ctx, &ec2.AssociateAddressInput{AllocationId: eip.AllocationId, InstanceId: aws.String("i-0123456789abcdef0")})
@@ -177,6 +197,8 @@ func TestEC2_NatGatewayHoldsItsAddress(t *testing.T) {
 	_, err = c.DeleteNatGateway(ctx, &ec2.DeleteNatGatewayInput{NatGatewayId: aws.String(natID)})
 	require.NoError(t, err)
 	require.NoError(t, ec2.NewNatGatewayDeletedWaiter(c).Wait(ctx, &ec2.DescribeNatGatewaysInput{NatGatewayIds: []string{natID}}, 2*time.Minute))
+	_, err = c.DescribeNetworkInterfaces(ctx, &ec2.DescribeNetworkInterfacesInput{NetworkInterfaceIds: []string{aws.ToString(held.NetworkInterfaceId)}})
+	assert.Equal(t, "InvalidNetworkInterfaceID.NotFound", awsErrCode(err))
 	_, err = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId})
 	require.NoError(t, err)
 }

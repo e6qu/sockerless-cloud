@@ -9,8 +9,9 @@ import (
 )
 
 // TestEIPFromIpamPoolTerraform allocates aws_eip addresses from a public IPAM
-// pool, the first free one and a chosen one, sets one's reverse DNS name, then
-// releases them with the pool.
+// pool, the first free one and a chosen one, sets one's reverse DNS name, hands
+// the chosen one to a NAT gateway whose requester-managed network interface
+// carries it, then releases them with the pool.
 func TestEIPFromIpamPoolTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -24,6 +25,9 @@ func TestEIPFromIpamPoolTerraform(t *testing.T) {
 	require.Equal(t, outputs["pool_id"].Value, outputs["sequential_pool"].Value)
 	require.Equal(t, "198.18.44.5", outputs["chosen_ip"].Value)
 	require.Equal(t, "mail.example.com.", outputs["ptr_record"].Value)
+	require.Equal(t, "nat_gateway", outputs["nat_interface_type"].Value)
+	require.Equal(t, "amazon-aws", outputs["nat_attachment_owner"].Value)
+	require.Equal(t, "198.18.44.5", outputs["nat_public_ip"].Value)
 
 	env.Terraform(t, "destroy", "-auto-approve")
 }

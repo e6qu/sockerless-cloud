@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -37,6 +38,10 @@ func ec2NetworkInterfaceMatchesFilters(eni EC2NetworkInterface, filters map[stri
 			}
 		case "interface-type":
 			if !ec2StrInValues(eni.InterfaceType, vals) {
+				return false
+			}
+		case "requester-managed":
+			if !ec2StrInValues(strconv.FormatBool(eni.RequesterManaged), vals) {
 				return false
 			}
 		case "private-ip-address", "addresses.private-ip-address":
@@ -96,15 +101,20 @@ func eniFieldsXML(eni EC2NetworkInterface) string {
 	if eni.SourceDestDisabled {
 		sourceDest = "false"
 	}
+	associations := ec2InterfaceAddressAssociations(eni.NetworkInterfaceId)
 	var privateIPs strings.Builder
-	fmt.Fprintf(&privateIPs, "<item><privateIpAddress>%s</privateIpAddress><primary>true</primary></item>", eni.PrivateIpAddress)
+	fmt.Fprintf(&privateIPs, "<item><privateIpAddress>%s</privateIpAddress><primary>true</primary>%s</item>", eni.PrivateIpAddress, associations[eni.PrivateIpAddress])
 	for _, ip := range eni.SecondaryPrivateIps {
-		fmt.Fprintf(&privateIPs, "<item><privateIpAddress>%s</privateIpAddress><primary>false</primary></item>", ip)
+		fmt.Fprintf(&privateIPs, "<item><privateIpAddress>%s</privateIpAddress><primary>false</primary>%s</item>", ip, associations[ip])
 	}
 	attachment := ""
 	if eni.AttachmentId != "" {
-		attachment = fmt.Sprintf(`<attachment><attachmentId>%s</attachmentId><instanceId>%s</instanceId><deviceIndex>%d</deviceIndex><status>attached</status><deleteOnTermination>%t</deleteOnTermination></attachment>`,
-			eni.AttachmentId, eni.InstanceId, eni.DeviceIndex, eni.DeleteOnTermination)
+		attached := fmt.Sprintf("<instanceId>%s</instanceId>", eni.InstanceId)
+		if eni.RequesterManaged {
+			attached = "<instanceOwnerId>amazon-aws</instanceOwnerId>"
+		}
+		attachment = fmt.Sprintf(`<attachment><attachmentId>%s</attachmentId>%s<deviceIndex>%d</deviceIndex><status>attached</status><deleteOnTermination>%t</deleteOnTermination></attachment>`,
+			eni.AttachmentId, attached, eni.DeviceIndex, eni.DeleteOnTermination)
 	}
 	return fmt.Sprintf(`<networkInterfaceId>%s</networkInterfaceId>
     <subnetId>%s</subnetId>
@@ -112,7 +122,7 @@ func eniFieldsXML(eni EC2NetworkInterface) string {
     <availabilityZone>%s</availabilityZone>
     <description>%s</description>
     <ownerId>%s</ownerId>
-    <requesterManaged>false</requesterManaged>
+    <requesterManaged>%t</requesterManaged>
     <status>%s</status>
     <macAddress>%s</macAddress>
     <privateIpAddress>%s</privateIpAddress>
@@ -122,10 +132,11 @@ func eniFieldsXML(eni EC2NetworkInterface) string {
     <groupSet>%s</groupSet>
     <privateIpAddressesSet>%s</privateIpAddressesSet>
     %s
+    %s
     %s`,
-		eni.NetworkInterfaceId, eni.SubnetId, eni.VpcId, awsAvailabilityZone(), eni.Description, eni.OwnerId, status,
+		eni.NetworkInterfaceId, eni.SubnetId, eni.VpcId, awsAvailabilityZone(), eni.Description, eni.OwnerId, eni.RequesterManaged, status,
 		ec2InterfaceMAC(eni.NetworkInterfaceId), eni.PrivateIpAddress, ec2PrivateDNSName(eni.PrivateIpAddress), sourceDest, ifaceType, groups.String(),
-		privateIPs.String(), attachment, writeTagSetXML(eni.Tags))
+		privateIPs.String(), associations[eni.PrivateIpAddress], attachment, writeTagSetXML(eni.Tags))
 }
 
 // A standalone network interface starts available with source/dest check on.
@@ -285,4 +296,64 @@ func handleAssignPrivateIpAddresses(w http.ResponseWriter, r *http.Request) {
   <networkInterfaceId>%s</networkInterfaceId>
   <assignedPrivateIpAddressesSet>%s</assignedPrivateIpAddressesSet>
 </AssignPrivateIpAddressesResponse>`, ec2Xmlns(), sim.NewUUID(), eniID, ipItems.String())
+}
+
+// ec2InterfaceAddressAssociations is the association element of each private
+// address of the interface an Elastic IP address is associated with.
+func ec2InterfaceAddressAssociations(eniID string) map[string]string {
+	out := map[string]string{}
+	for _, eip := range ec2ElasticIPViews() {
+		if eip.NetworkInterfaceId != eniID || eip.AssociationId == "" {
+			continue
+		}
+		out[eip.PrivateIpAddress] = fmt.Sprintf("<association><allocationId>%s</allocationId><associationId>%s</associationId><ipOwnerId>%s</ipOwnerId><publicIp>%s</publicIp></association>",
+			eip.AllocationId, eip.AssociationId, ec2Owner(), eip.PublicIp)
+	}
+	return out
+}
+
+// ec2SyncNatGatewayInterface keeps a zonal NAT gateway's requester-managed
+// network interface in step with the gateway's private addresses.
+func ec2SyncNatGatewayInterface(natgw EC2NatGateway) {
+	if natgw.SubnetId == "" || len(natgw.NatGatewayAddresses) == 0 {
+		return
+	}
+	primary := natgw.NatGatewayAddresses[0]
+	for _, a := range natgw.NatGatewayAddresses {
+		if a.IsPrimary {
+			primary = a
+		}
+	}
+	var secondary []string
+	for _, a := range natgw.NatGatewayAddresses {
+		if a.PrivateIp != "" && a.PrivateIp != primary.PrivateIp {
+			secondary = append(secondary, a.PrivateIp)
+		}
+	}
+	eni, ok := ec2NetworkInterfaces.Get(primary.NetworkInterfaceId)
+	if !ok {
+		eni = EC2NetworkInterface{
+			NetworkInterfaceId: primary.NetworkInterfaceId,
+			SubnetId:           natgw.SubnetId,
+			VpcId:              natgw.VpcId,
+			Status:             "in-use",
+			AttachmentId:       ec2ID("ela-attach"),
+			DeviceIndex:        1,
+			Description:        "Interface for NAT Gateway " + natgw.NatGatewayId,
+			InterfaceType:      "nat_gateway",
+			RequesterManaged:   true,
+			OwnerId:            ec2Owner(),
+		}
+	}
+	eni.PrivateIpAddress = primary.PrivateIp
+	eni.SecondaryPrivateIps = secondary
+	ec2NetworkInterfaces.Put(eni.NetworkInterfaceId, eni)
+}
+
+func ec2DeleteNatGatewayInterfaces(natgw EC2NatGateway) {
+	for _, a := range natgw.NatGatewayAddresses {
+		if eni, ok := ec2NetworkInterfaces.Get(a.NetworkInterfaceId); ok && eni.RequesterManaged {
+			ec2NetworkInterfaces.Delete(a.NetworkInterfaceId)
+		}
+	}
 }

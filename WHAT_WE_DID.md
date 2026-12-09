@@ -4413,7 +4413,14 @@ fails once the row closes or the operation is served.
   `ResetAddressAttribute` answer with the current record and the PENDING
   update they start; `DescribeAddressesAttribute` lists, for the
   `domain-name` attribute, the addresses with a record of their own, which is
-  what the Terraform `aws_eip_domain_name` destroy waits for.
+  what the Terraform `aws_eip_domain_name` destroy waits for. A zonal NAT
+  gateway owns a requester-managed network interface in its subnet (the
+  vendored `requester-managed-eni.md.gz` page): `DescribeNetworkInterfaces`
+  lists it with `InterfaceType` `nat_gateway` — the wire value the model's
+  `interface-type` filter documents, not the Smithy enum member
+  `natGateway` — `RequesterManaged` true, an attachment owned by
+  `amazon-aws`, the gateway's private addresses and each Elastic IP
+  address's association, and the gateway's deletion removes it.
 - **Amazon EC2 Reachability Analyzer.** StartNetworkInsightsAnalysis traces
   the path from its source network interface through the simulator's own
   state: the source's security group egress rules, its subnet's network ACL,

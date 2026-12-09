@@ -60,6 +60,41 @@ resource "aws_eip_domain_name" "sequential" {
   domain_name   = "mail.example.com"
 }
 
+resource "aws_vpc" "nat" {
+  cidr_block = "10.241.0.0/16"
+}
+
+resource "aws_internet_gateway" "nat" {
+  vpc_id = aws_vpc.nat.id
+}
+
+resource "aws_subnet" "nat" {
+  vpc_id     = aws_vpc.nat.id
+  cidr_block = "10.241.1.0/24"
+}
+
+resource "aws_nat_gateway" "chosen" {
+  subnet_id     = aws_subnet.nat.id
+  allocation_id = aws_eip.chosen.allocation_id
+  depends_on    = [aws_internet_gateway.nat]
+}
+
+data "aws_network_interface" "nat" {
+  id = aws_nat_gateway.chosen.network_interface_id
+}
+
+output "nat_interface_type" {
+  value = data.aws_network_interface.nat.interface_type
+}
+
+output "nat_attachment_owner" {
+  value = data.aws_network_interface.nat.attachment[0].instance_owner_id
+}
+
+output "nat_public_ip" {
+  value = data.aws_network_interface.nat.association[0].public_ip
+}
+
 output "ptr_record" {
   value = aws_eip_domain_name.sequential.ptr_record
 }

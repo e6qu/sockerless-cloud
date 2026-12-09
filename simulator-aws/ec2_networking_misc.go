@@ -652,6 +652,7 @@ func natGatewayAddressMutation(w http.ResponseWriter, r *http.Request, action st
 	id := natgw.NatGatewayId
 	ec2NatGateways.Update(id, mutate)
 	natgw, _ = ec2NatGateways.Get(id)
+	ec2SyncNatGatewayInterface(natgw)
 	writeNatGatewayAddressResponse(w, action, natgw)
 }
 

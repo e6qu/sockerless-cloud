@@ -428,11 +428,13 @@ func handleCreateNatGateway(w http.ResponseWriter, r *http.Request) {
 		CreateTime: time.Now().UTC().Format(time.RFC3339),
 	}
 	ec2NatGateways.Put(id, natgw)
+	ec2SyncNatGatewayInterface(natgw)
 	// Start the data plane now when the VPC network is up, otherwise with the
 	// network; a subnet already routed to the gateway's id leaves through it.
 	if network, ok := ec2VPCNetworkUp(vpcId); ok {
 		if err := ec2EnsureNatGatewayEgress(r.Context(), natgw, network); err != nil {
 			ec2NatGateways.Delete(id)
+			ec2DeleteNatGatewayInterfaces(natgw)
 			ec2ErrorXML(w, "InternalError", fmt.Sprintf("failed to start the NAT gateway: %v", err), http.StatusInternalServerError)
 			return
 		}
@@ -557,6 +559,7 @@ func handleDeleteNatGateway(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("NatGatewayId")
 	natgw, _ := ec2NatGateways.Get(id)
 	ec2NatGateways.Delete(id)
+	ec2DeleteNatGatewayInterfaces(natgw)
 	ec2RemoveNatGatewayEgress(id)
 	ec2ReleaseAmazonProvidedNatAddresses(natgw.NatGatewayAddresses)
 	ec2ReapplyRoutes(natgw.VpcId)

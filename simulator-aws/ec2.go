@@ -333,8 +333,11 @@ type EC2NetworkInterface struct {
 	SecondaryPrivateIps []string
 	SecurityGroupIds    []string
 	InterfaceType       string
-	Tags                []EC2Tag
-	OwnerId             string
+	// RequesterManaged marks an interface an AWS service created on the
+	// account's behalf, such as a NAT gateway's.
+	RequesterManaged bool
+	Tags             []EC2Tag
+	OwnerId          string
 }
 
 type EC2Volume struct {
