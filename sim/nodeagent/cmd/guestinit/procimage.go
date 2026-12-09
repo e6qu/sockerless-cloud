@@ -3,11 +3,11 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 
@@ -42,46 +42,70 @@ func serveProcessImage(group *members) http.HandlerFunc {
 			http.Error(rw, fmt.Sprintf("no member %q", req.Process), http.StatusNotFound)
 			return
 		}
-		image, err := readProcessImage(p.pid, req)
-		switch {
-		case errors.Is(err, errProcessGone), errors.Is(err, os.ErrNotExist):
+		if err := processListed(p.pid, req); err != nil {
 			http.Error(rw, err.Error(), http.StatusGone)
 			return
-		case err != nil:
-			http.Error(rw, err.Error(), http.StatusInternalServerError)
-			return
 		}
-		rw.Header().Set("Content-Type", "application/octet-stream")
-		_, _ = rw.Write(image)
+		out := &startedWriter{w: rw}
+		err := writeProcessImage(out, req)
+		switch {
+		case err == nil:
+		case out.started:
+			// The status and part of the image went out: break the response so
+			// the reader cannot take the truncated image for a whole one.
+			log.Printf("guestinit: process image of %d: %v", req.PID, err)
+			panic(http.ErrAbortHandler)
+		case errors.Is(err, os.ErrNotExist):
+			http.Error(rw, err.Error(), http.StatusGone)
+		default:
+			http.Error(rw, err.Error(), http.StatusInternalServerError)
+		}
 	}
+}
+
+// startedWriter answers an image's first bytes with its content type and
+// records that it did.
+type startedWriter struct {
+	w       http.ResponseWriter
+	started bool
+}
+
+func (s *startedWriter) Write(p []byte) (int, error) {
+	if !s.started {
+		s.started = true
+		s.w.Header().Set("Content-Type", "application/octet-stream")
+	}
+	return s.w.Write(p)
 }
 
 var errProcessGone = errors.New("the process is no longer running")
 
-// readProcessImage reads the whole image before answering: an error after the
-// first byte leaves a truncated core the caller cannot tell from a complete
-// one.
-func readProcessImage(root int, req processRead) ([]byte, error) {
+// processListed reports errProcessGone unless the process still runs the
+// command line the caller listed, in the member's tree.
+func processListed(root int, req processRead) error {
 	tree, err := readProcessTree("/proc", root)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errProcessGone, err)
+		return fmt.Errorf("%w: %v", errProcessGone, err)
 	}
-	listed := false
 	for _, p := range tree {
 		if p.PID == req.PID && p.CommandLine == req.CommandLine {
-			listed = true
-			break
+			return nil
 		}
 	}
-	if !listed {
-		return nil, fmt.Errorf("%w: process %d no longer runs %q", errProcessGone, req.PID, req.CommandLine)
-	}
+	return fmt.Errorf("%w: process %d no longer runs %q", errProcessGone, req.PID, req.CommandLine)
+}
+
+// writeProcessImage streams the image a page at a time: the guest's memory
+// cannot hold a second copy of a large process.
+func writeProcessImage(w io.Writer, req processRead) error {
 	if req.Image == "maps" {
-		return os.ReadFile(fmt.Sprintf("/proc/%d/maps", req.PID))
+		maps, err := os.Open(fmt.Sprintf("/proc/%d/maps", req.PID))
+		if err != nil {
+			return err
+		}
+		defer maps.Close()
+		_, err = io.Copy(w, maps)
+		return err
 	}
-	var core bytes.Buffer
-	if err := procimage.DumpProcess(&core, req.PID); err != nil {
-		return nil, err
-	}
-	return core.Bytes(), nil
+	return procimage.DumpProcess(w, req.PID)
 }

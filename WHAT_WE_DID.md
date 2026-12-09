@@ -206,7 +206,11 @@ reads `/proc/<pid>/maps` or writes the core with `sim/procimage`, which the
 agent's image build carries as a module of its own. App Service answers a
 process gone since the listing as not found, as Kudu does. The KVM job reads a
 member's mapping table and core, and the web microVM shard runs the process
-modules and dump test on Firecracker.
+modules and dump test on Firecracker. `procimage.WriteCore` finds the readable
+runs first and then streams them a page at a time: guestinit had built the
+core in memory, the guest ran out of it, and the machine stopped mid-dump.
+A read that fails after the first byte breaks the response, so no reader
+takes a truncated core for a whole one.
 
 ## App Service reads its instance through the placement backend
 
@@ -708,6 +712,21 @@ through GetObject as the job's role, which glue-create-an-iam-role says must
 grant access to the job's scripts, so a role without that access, a bucket
 policy or a key that refuses it fails the run with its `ErrorMessage` while
 StartJobRun returns the run's ID.
+
+AWS Glue triggers start runs. StartTrigger on an `ON_DEMAND` trigger starts
+each action's job run, or the action's crawler, and the trigger stays
+`CREATED`; a run a trigger starts carries the trigger's `TriggerName`, the
+action's `Arguments` and its `Timeout`. When a job run completes, each
+activated standalone `CONDITIONAL` trigger whose predicate watches that job
+for that state fires its actions, so a chain of triggers runs end to end.
+The script sees the job's `DefaultArguments` with the run's arguments laid
+over them; it had seen only the run's. BatchStopJobRun stops the run's
+environment and the run ends `STOPPED`, where it had only relabelled the run
+`STOPPING` and the script ran on. A job keeps its `Timeout`, defaulting to
+2,880 minutes up to Glue version 4.0 and to 480 from 5.0, as Glue's model
+states, and a run that outlives its timeout ends `TIMEOUT`. CreateTrigger
+refuses StartOnCreation on an `ON_DEMAND` trigger; the Terraform AWS provider
+calls StartTrigger itself after creating an enabled one.
 
 ## Amazon ElastiCache and CloudWatch Logs scheduled queries write through PutObject
 
@@ -1444,7 +1463,8 @@ was a flag that restored the table as it stood at the call.
   so `dynamodb.supplement.json` admits the suffix the guide names.
 - **Export and import run as background jobs over the caller's own Amazon
   S3 calls.** Each answers `IN_PROGRESS` and finishes in a job that resumes
-  after a restart. The job calls Amazon S3 through `awsCallResponse` as the
+  after a restart. The job starts once the response is written: a short
+  import had settled `FAILED` before its own ImportTable answered. The job calls Amazon S3 through `awsCallResponse` as the
   requester, so the bucket's policy, owner check and encryption settings
   apply as they would to the caller, and an Amazon S3 refusal ends the job
   `FAILED` with that error.

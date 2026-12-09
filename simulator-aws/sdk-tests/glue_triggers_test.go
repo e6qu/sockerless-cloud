@@ -1,0 +1,172 @@
+package aws_sdk_test
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/glue"
+	gluetypes "github.com/aws/aws-sdk-go-v2/service/glue/types"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// glueScriptJob creates a Python shell job running script and answers its name.
+func glueScriptJob(t *testing.T, c *glue.Client, bucket, name, script string, defaults map[string]string) string {
+	t.Helper()
+	_, err := s3Client().PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(bucket), Key: aws.String(name + ".py"), Body: bytes.NewReader([]byte(script)),
+	})
+	require.NoError(t, err)
+	_, err = c.CreateJob(ctx, &glue.CreateJobInput{
+		Name: aws.String(name),
+		Role: aws.String(createServiceRole(t, uniquename.New("glue"), "glue.amazonaws.com", "s3:GetObject")),
+		Command: &gluetypes.JobCommand{
+			Name:           aws.String("pythonshell"),
+			ScriptLocation: aws.String("s3://" + bucket + "/" + name + ".py"),
+		},
+		DefaultArguments: defaults,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteJob(ctx, &glue.DeleteJobInput{JobName: aws.String(name)}) })
+	return name
+}
+
+func glueScriptBucket(t *testing.T) string {
+	t.Helper()
+	bucket := uniquename.New("glue-trigger-scripts")
+	_, err := s3Client().CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+	require.NoError(t, err)
+	return bucket
+}
+
+// glueOnlyRun waits for job's single run to reach a terminal state and answers it.
+func glueOnlyRun(t *testing.T, c *glue.Client, job string) gluetypes.JobRun {
+	t.Helper()
+	var run gluetypes.JobRun
+	require.Eventually(t, func() bool {
+		runs, err := c.GetJobRuns(ctx, &glue.GetJobRunsInput{JobName: aws.String(job)})
+		require.NoError(t, err)
+		if len(runs.JobRuns) != 1 {
+			return false
+		}
+		run = runs.JobRuns[0]
+		switch run.JobRunState {
+		case gluetypes.JobRunStateRunning, gluetypes.JobRunStateStarting, gluetypes.JobRunStateStopping:
+			return false
+		}
+		return true
+	}, glueJobRunCompletionBudget, 100*time.Millisecond)
+	return run
+}
+
+// TestGlue_OnDemandTriggerStartsAConditionalChain starts an ON_DEMAND trigger,
+// whose job run takes the trigger's arguments over the job's defaults, and
+// sees the run's success fire a CONDITIONAL trigger watching it.
+func TestGlue_OnDemandTriggerStartsAConditionalChain(t *testing.T) {
+	t.Parallel()
+	ensureGluePythonShellImage(t)
+	c := glueClient()
+	bucket := glueScriptBucket(t)
+	first := glueScriptJob(t, c, bucket, uniquename.New("glue-first"),
+		"import sys\nprint(' '.join(sys.argv[1:]))\n",
+		map[string]string{"--greeting": "default", "--kept": "yes"})
+	second := glueScriptJob(t, c, bucket, uniquename.New("glue-second"), "print('second ran')\n", nil)
+
+	onDemand := uniquename.New("glue-on-demand")
+	_, err := c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(onDemand), Type: gluetypes.TriggerTypeOnDemand,
+		Actions: []gluetypes.Action{{JobName: aws.String(first), Arguments: map[string]string{"--greeting": "triggered"}, Timeout: aws.Int32(30)}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: aws.String(onDemand)}) })
+	conditional := uniquename.New("glue-conditional")
+	_, err = c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(conditional), Type: gluetypes.TriggerTypeConditional, StartOnCreation: true,
+		Predicate: &gluetypes.Predicate{Conditions: []gluetypes.Condition{{
+			LogicalOperator: gluetypes.LogicalOperatorEquals, JobName: aws.String(first), State: gluetypes.JobRunStateSucceeded,
+		}}},
+		Actions: []gluetypes.Action{{JobName: aws.String(second)}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: aws.String(conditional)}) })
+
+	_, err = c.StartTrigger(ctx, &glue.StartTriggerInput{Name: aws.String(onDemand)})
+	require.NoError(t, err)
+	got, err := c.GetTrigger(ctx, &glue.GetTriggerInput{Name: aws.String(onDemand)})
+	require.NoError(t, err)
+	assert.Equal(t, gluetypes.TriggerStateCreated, got.Trigger.State)
+
+	run := glueOnlyRun(t, c, first)
+	require.Equal(t, gluetypes.JobRunStateSucceeded, run.JobRunState, aws.ToString(run.ErrorMessage))
+	assert.Equal(t, onDemand, aws.ToString(run.TriggerName))
+	assert.Equal(t, int32(30), aws.ToInt32(run.Timeout))
+	assert.Equal(t, map[string]string{"--greeting": "triggered"}, run.Arguments)
+	events, err := cwLogsClient().GetLogEvents(ctx, &cloudwatchlogs.GetLogEventsInput{
+		LogGroupName: aws.String("/aws-glue/jobs/output"), LogStreamName: run.Id, StartFromHead: aws.Bool(true),
+	})
+	require.NoError(t, err)
+	var lines []string
+	for _, e := range events.Events {
+		lines = append(lines, aws.ToString(e.Message))
+	}
+	assert.Contains(t, strings.Join(lines, "\n"), "--greeting triggered --kept yes")
+
+	chained := glueOnlyRun(t, c, second)
+	assert.Equal(t, gluetypes.JobRunStateSucceeded, chained.JobRunState, aws.ToString(chained.ErrorMessage))
+	assert.Equal(t, conditional, aws.ToString(chained.TriggerName))
+}
+
+// TestGlue_TriggerRefusals refuses StartOnCreation on an ON_DEMAND trigger and
+// an ON_DEMAND trigger whose action names no job.
+func TestGlue_TriggerRefusals(t *testing.T) {
+	t.Parallel()
+	c := glueClient()
+	_, err := c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(uniquename.New("glue-on-demand")), Type: gluetypes.TriggerTypeOnDemand, StartOnCreation: true,
+		Actions: []gluetypes.Action{{JobName: aws.String("absent")}},
+	})
+	var invalid *gluetypes.InvalidInputException
+	require.ErrorAs(t, err, &invalid)
+
+	name := uniquename.New("glue-on-demand")
+	_, err = c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(name), Type: gluetypes.TriggerTypeOnDemand,
+		Actions: []gluetypes.Action{{JobName: aws.String(uniquename.New("glue-absent"))}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: aws.String(name)}) })
+	_, err = c.StartTrigger(ctx, &glue.StartTriggerInput{Name: aws.String(name)})
+	var missing *gluetypes.EntityNotFoundException
+	require.ErrorAs(t, err, &missing)
+}
+
+// TestGlue_BatchStopJobRunStopsTheRun stops a run whose script would sleep for
+// ten minutes: the run ends STOPPED, and its job keeps the default timeout.
+func TestGlue_BatchStopJobRunStopsTheRun(t *testing.T) {
+	t.Parallel()
+	ensureGluePythonShellImage(t)
+	c := glueClient()
+	job := glueScriptJob(t, c, glueScriptBucket(t), uniquename.New("glue-sleeper"), "import time\ntime.sleep(600)\n", nil)
+	got, err := c.GetJob(ctx, &glue.GetJobInput{JobName: aws.String(job)})
+	require.NoError(t, err)
+	assert.Equal(t, int32(2880), aws.ToInt32(got.Job.Timeout))
+
+	_, err = c.StartJobRun(ctx, &glue.StartJobRunInput{JobName: aws.String(job), Timeout: aws.Int32(10081)})
+	var invalid *gluetypes.InvalidInputException
+	require.ErrorAs(t, err, &invalid)
+
+	started, err := c.StartJobRun(ctx, &glue.StartJobRunInput{JobName: aws.String(job)})
+	require.NoError(t, err)
+	stopped, err := c.BatchStopJobRun(ctx, &glue.BatchStopJobRunInput{JobName: aws.String(job), JobRunIds: []string{aws.ToString(started.JobRunId)}})
+	require.NoError(t, err)
+	require.Len(t, stopped.SuccessfulSubmissions, 1)
+	run := glueOnlyRun(t, c, job)
+	assert.Equal(t, gluetypes.JobRunStateStopped, run.JobRunState)
+	assert.Less(t, run.ExecutionTime, int32(600))
+}

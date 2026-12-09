@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 
@@ -249,9 +250,11 @@ func handleGlueCreateTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := "CREATED"
-	if req.Type == "ON_DEMAND" {
-		state = "CREATED"
-	} else if req.StartOnCreation {
+	if req.StartOnCreation {
+		if req.Type == "ON_DEMAND" {
+			glueWriteError(w, "InvalidInputException", "StartOnCreation is not supported for ON_DEMAND triggers")
+			return
+		}
 		state = "ACTIVATED"
 	}
 	trigger := GlueTrigger{
@@ -351,8 +354,169 @@ func handleGlueDeleteTrigger(w http.ResponseWriter, r *http.Request) {
 	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
 }
 
+// handleGlueStartTrigger fires an ON_DEMAND trigger's actions at once and
+// leaves the trigger CREATED; it activates any other trigger.
 func handleGlueStartTrigger(w http.ResponseWriter, r *http.Request) {
-	glueSetTriggerState(w, r, "ACTIVATED")
+	var req struct {
+		Name string `json:"Name"`
+	}
+	if err := sim.ReadJSON(r, &req); err != nil {
+		glueWriteError(w, "InvalidInputException", "invalid JSON")
+		return
+	}
+
+	glueMu.Lock()
+	defer glueMu.Unlock()
+
+	trigger, ok := glueTriggers.Get(req.Name)
+	if !ok {
+		glueWriteError(w, "EntityNotFoundException", "Trigger not found: "+req.Name)
+		return
+	}
+	if trigger.Type != "ON_DEMAND" {
+		trigger.State = "ACTIVATED"
+		glueTriggers.Put(req.Name, trigger)
+		glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
+		return
+	}
+	actions, err := glueTriggerActions(trigger)
+	if err != nil {
+		glueWriteError(w, "InvalidInputException", err.Error())
+		return
+	}
+	for _, a := range actions {
+		if code, message := glueCheckTriggerAction(a); code != "" {
+			glueWriteError(w, code, message)
+			return
+		}
+	}
+	for _, a := range actions {
+		glueStartTriggerAction(trigger.Name, a)
+	}
+	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
+}
+
+type glueTriggerAction struct {
+	JobName     string            `json:"JobName"`
+	CrawlerName string            `json:"CrawlerName"`
+	Arguments   map[string]string `json:"Arguments"`
+	Timeout     *int              `json:"Timeout"`
+}
+
+type gluePredicate struct {
+	Logical    string `json:"Logical"`
+	Conditions []struct {
+		LogicalOperator string `json:"LogicalOperator"`
+		JobName         string `json:"JobName"`
+		State           string `json:"State"`
+		CrawlerName     string `json:"CrawlerName"`
+		CrawlState      string `json:"CrawlState"`
+	} `json:"Conditions"`
+}
+
+func glueTriggerActions(trigger GlueTrigger) ([]glueTriggerAction, error) {
+	var actions []glueTriggerAction
+	return actions, glueRecode(trigger.Actions, &actions)
+}
+
+func glueRecode(from, to any) error {
+	b, err := json.Marshal(from)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, to)
+}
+
+// glueCheckTriggerAction refuses an action StartJobRun or StartCrawler would
+// refuse. The caller holds glueMu.
+func glueCheckTriggerAction(a glueTriggerAction) (string, string) {
+	if a.JobName != "" {
+		job, ok := glueJobs.Get(a.JobName)
+		if !ok {
+			return "EntityNotFoundException", "Job not found: " + a.JobName
+		}
+		if _, err := gluePythonScriptLocation(job); err != nil {
+			return "InvalidInputException", err.Error()
+		}
+		return "", ""
+	}
+	crawler, ok := glueCrawlers.Get(a.CrawlerName)
+	if !ok {
+		return "EntityNotFoundException", "Crawler not found: " + a.CrawlerName
+	}
+	if crawler.State == "RUNNING" {
+		return "CrawlerRunningException", "Crawler is already running: " + a.CrawlerName
+	}
+	return "", ""
+}
+
+// glueStartTriggerAction starts an action's job run or crawl as the trigger's.
+// The caller holds glueMu.
+func glueStartTriggerAction(trigger string, a glueTriggerAction) {
+	if code, message := glueCheckTriggerAction(a); code != "" {
+		log.Printf("glue: trigger %s skips an action: %s: %s", trigger, code, message)
+		return
+	}
+	if a.JobName != "" {
+		glueStartJobRunLocked(a.JobName, a.Arguments, a.Timeout, trigger)
+		return
+	}
+	crawler, _ := glueCrawlers.Get(a.CrawlerName)
+	crawler.State = "RUNNING"
+	crawler.LastUpdated = glueEpochNow()
+	glueCrawlers.Put(a.CrawlerName, crawler)
+}
+
+// glueFireConditionalTriggersLocked fires each activated CONDITIONAL trigger
+// outside a workflow that watches jobName for state. An ANY predicate fires
+// on one met condition; an AND predicate fires when every watched job's
+// latest completed run is in its condition's state. The caller holds glueMu.
+func glueFireConditionalTriggersLocked(jobName, state string) {
+	for _, trigger := range glueTriggers.List() {
+		if trigger.Type != "CONDITIONAL" || trigger.State != "ACTIVATED" || trigger.WorkflowName != "" {
+			continue
+		}
+		var predicate gluePredicate
+		if err := glueRecode(trigger.Predicate, &predicate); err != nil {
+			log.Printf("glue: trigger %s has an unreadable predicate: %v", trigger.Name, err)
+			continue
+		}
+		met, fired := 0, false
+		for _, c := range predicate.Conditions {
+			if c.JobName == jobName && c.State == state {
+				fired = true
+			}
+			if c.JobName != "" && glueLatestRunState(c.JobName, jobName, state) == c.State {
+				met++
+			}
+		}
+		if !fired || (predicate.Logical != "ANY" && met < len(predicate.Conditions)) {
+			continue
+		}
+		actions, err := glueTriggerActions(trigger)
+		if err != nil {
+			log.Printf("glue: trigger %s has unreadable actions: %v", trigger.Name, err)
+			continue
+		}
+		for _, a := range actions {
+			glueStartTriggerAction(trigger.Name, a)
+		}
+	}
+}
+
+// glueLatestRunState answers the state of jobName's latest completed run,
+// which is state when jobName is the job whose run just completed.
+func glueLatestRunState(jobName, completedJob, state string) string {
+	if jobName == completedJob {
+		return state
+	}
+	var latest GlueJobRun
+	for _, run := range glueJobRuns.List() {
+		if run.JobName == jobName && run.CompletedOn > 0 && run.CompletedOn >= latest.CompletedOn {
+			latest = run
+		}
+	}
+	return latest.JobRunState
 }
 
 func handleGlueStopTrigger(w http.ResponseWriter, r *http.Request) {

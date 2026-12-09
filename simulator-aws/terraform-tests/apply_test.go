@@ -178,6 +178,12 @@ func TestStackProductionShape(t *testing.T) {
 		"Lambda alias ARN must point at the function alias")
 	require.Contains(t, outputs.must(t, "lambda_function_url"), ".lambda-url.us-east-1.on.aws/",
 		"Lambda function URL must use AWS's regional lambda-url host shape")
+	require.Equal(t, "2880", outputs.must(t, "glue_job_timeout"),
+		"a Glue 4.0 job without a timeout runs for at most 2,880 minutes")
+	require.Equal(t, "ACTIVATED", outputs.must(t, "glue_conditional_trigger_state"),
+		"an enabled CONDITIONAL trigger starts on creation")
+	require.Equal(t, "CREATED", outputs.must(t, "glue_on_demand_trigger_state"),
+		"an ON_DEMAND trigger stays CREATED")
 	require.JSONEq(t, `{"source":"terraform"}`, outputs.must(t, "lambda_invocation_result"),
 		"Lambda Terraform invocation must round-trip through the Runtime API handler")
 	require.Equal(t, "5", outputs.must(t, "lambda_reserved_concurrent_executions"),

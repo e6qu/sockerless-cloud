@@ -75,6 +75,7 @@ type GlueJob struct {
 	MaxCapacity      *float64          `json:"MaxCapacity,omitempty"`
 	WorkerType       string            `json:"WorkerType,omitempty"`
 	NumberOfWorkers  *int              `json:"NumberOfWorkers,omitempty"`
+	Timeout          int               `json:"Timeout,omitempty"`
 	CreatedOn        float64           `json:"CreatedOn"`
 	LastModifiedOn   float64           `json:"LastModifiedOn"`
 	Tags             map[string]string `json:"Tags,omitempty"`
@@ -90,6 +91,8 @@ type GlueJobRun struct {
 	Arguments     map[string]string `json:"Arguments,omitempty"`
 	ErrorMessage  string            `json:"ErrorMessage,omitempty"`
 	LogGroupName  string            `json:"LogGroupName,omitempty"`
+	Timeout       int               `json:"Timeout,omitempty"`
+	TriggerName   string            `json:"TriggerName,omitempty"`
 }
 
 type GluePartition struct {

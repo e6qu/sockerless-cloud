@@ -8,7 +8,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/placement"
@@ -45,6 +48,7 @@ func handleGlueCreateJob(w http.ResponseWriter, r *http.Request) {
 		MaxCapacity      *float64          `json:"MaxCapacity"`
 		WorkerType       string            `json:"WorkerType"`
 		NumberOfWorkers  *int              `json:"NumberOfWorkers"`
+		Timeout          *int              `json:"Timeout"`
 		Tags             map[string]string `json:"Tags"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
@@ -53,6 +57,10 @@ func handleGlueCreateJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name == "" {
 		glueWriteError(w, "InvalidInputException", "Name is required")
+		return
+	}
+	timeout, ok := glueJobTimeout(w, req.Timeout, req.GlueVersion)
+	if !ok {
 		return
 	}
 
@@ -77,6 +85,7 @@ func handleGlueCreateJob(w http.ResponseWriter, r *http.Request) {
 		MaxCapacity:      req.MaxCapacity,
 		WorkerType:       req.WorkerType,
 		NumberOfWorkers:  req.NumberOfWorkers,
+		Timeout:          timeout,
 		CreatedOn:        now,
 		LastModifiedOn:   now,
 		Tags:             req.Tags,
@@ -144,38 +153,149 @@ func handleGlueStartJobRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		JobName   string            `json:"JobName"`
 		Arguments map[string]string `json:"Arguments"`
+		Timeout   *int              `json:"Timeout"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-	job, ok := glueJobs.Get(req.JobName)
-	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "Job not found: "+req.JobName)
-		return
-	}
-	script, err := gluePythonScriptLocation(job)
-	if err != nil {
-		glueWriteError(w, "InvalidInputException", err.Error())
 		return
 	}
 
 	glueMu.Lock()
 	defer glueMu.Unlock()
 
+	runID, code, message := glueStartJobRunLocked(req.JobName, req.Arguments, req.Timeout, "")
+	if code != "" {
+		glueWriteError(w, code, message)
+		return
+	}
+	glueWriteJSON(w, http.StatusOK, map[string]any{"JobRunId": runID})
+}
+
+// glueJobTimeout resolves a job's or a run's Timeout: Glue runs a job for at
+// most 7 days and defaults to 2,880 minutes up to Glue version 4.0 and to 480
+// minutes from Glue version 5.0.
+func glueJobTimeout(w http.ResponseWriter, timeout *int, glueVersion string) (int, bool) {
+	if timeout == nil {
+		if v, err := strconv.ParseFloat(glueVersion, 64); err == nil && v >= 5 {
+			return 480, true
+		}
+		return 2880, true
+	}
+	if *timeout < 1 || *timeout > glueMaxTimeoutMinutes {
+		glueWriteError(w, "InvalidInputException", fmt.Sprintf("Timeout must be between 1 and %d minutes", glueMaxTimeoutMinutes))
+		return 0, false
+	}
+	return *timeout, true
+}
+
+const glueMaxTimeoutMinutes = 10080
+
+// glueStartJobRunLocked starts a run of jobName, which trigger names when a
+// trigger starts it. A run's Timeout overrides the job's. The caller holds
+// glueMu.
+func glueStartJobRunLocked(jobName string, args map[string]string, timeout *int, trigger string) (string, string, string) {
+	job, ok := glueJobs.Get(jobName)
+	if !ok {
+		return "", "EntityNotFoundException", "Job not found: " + jobName
+	}
+	script, err := gluePythonScriptLocation(job)
+	if err != nil {
+		return "", "InvalidInputException", err.Error()
+	}
+	minutes := job.Timeout
+	if timeout != nil {
+		if *timeout < 1 || *timeout > glueMaxTimeoutMinutes {
+			return "", "InvalidInputException", fmt.Sprintf("Timeout must be between 1 and %d minutes", glueMaxTimeoutMinutes)
+		}
+		minutes = *timeout
+	}
+
 	runID := strings.ReplaceAll(uuid.New().String(), "-", "")[:16]
-	now := glueEpochNow()
 	run := GlueJobRun{
 		ID:           runID,
-		JobName:      req.JobName,
+		JobName:      jobName,
 		JobRunState:  "RUNNING",
-		StartedOn:    now,
-		Arguments:    req.Arguments,
+		StartedOn:    glueEpochNow(),
+		Arguments:    args,
 		LogGroupName: glueJobsLogGroup,
+		Timeout:      minutes,
+		TriggerName:  trigger,
 	}
-	glueJobRuns.Put(req.JobName+"/"+runID, run)
-	go glueRunPythonJob(req.JobName, runID, job, script, req.Arguments)
-	glueWriteJSON(w, http.StatusOK, map[string]any{"JobRunId": runID})
+	glueJobRuns.Put(jobName+"/"+runID, run)
+	control := &glueRunControl{}
+	control.timer = time.AfterFunc(time.Duration(minutes)*time.Minute, func() { control.end("TIMEOUT") })
+	glueRunControlsMu.Lock()
+	glueRunControls[runID] = control
+	glueRunControlsMu.Unlock()
+	go glueRunPythonJob(jobName, runID, job, script, glueRunArguments(job.DefaultArguments, args), control)
+	return runID, "", ""
+}
+
+// glueRunArguments overlays a run's arguments on the job's default arguments:
+// a run's argument replaces the default of the same name.
+func glueRunArguments(defaults, run map[string]string) map[string]string {
+	out := make(map[string]string, len(defaults)+len(run))
+	for k, v := range defaults {
+		out[k] = v
+	}
+	for k, v := range run {
+		out[k] = v
+	}
+	return out
+}
+
+// glueRunControl ends a run early: BatchStopJobRun ends it STOPPED and its
+// timeout ends it TIMEOUT. The first ending wins.
+type glueRunControl struct {
+	mu     sync.Mutex
+	handle placement.Handle
+	ending string
+	timer  *time.Timer
+}
+
+var (
+	glueRunControlsMu sync.Mutex
+	glueRunControls   = map[string]*glueRunControl{}
+)
+
+func glueRunControlFor(runID string, take bool) *glueRunControl {
+	glueRunControlsMu.Lock()
+	defer glueRunControlsMu.Unlock()
+	control := glueRunControls[runID]
+	if take {
+		delete(glueRunControls, runID)
+	}
+	return control
+}
+
+func (c *glueRunControl) end(state string) {
+	c.mu.Lock()
+	if c.ending == "" {
+		c.ending = state
+	}
+	handle := c.handle
+	c.mu.Unlock()
+	if handle != nil {
+		go handle.Stop()
+	}
+}
+
+// attach records the run's environment and stops it when the run already
+// ended before its environment started.
+func (c *glueRunControl) attach(handle placement.Handle) {
+	c.mu.Lock()
+	c.handle = handle
+	ended := c.ending != ""
+	c.mu.Unlock()
+	if ended {
+		go handle.Stop()
+	}
+}
+
+func (c *glueRunControl) ended() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ending
 }
 
 func gluePythonScriptLocation(job GlueJob) (string, error) {
@@ -237,7 +357,7 @@ func gluePythonShellImage(job GlueJob) (string, error) {
 	}
 }
 
-func glueRunPythonJob(jobName, runID string, job GlueJob, location string, args map[string]string) {
+func glueRunPythonJob(jobName, runID string, job GlueJob, location string, args map[string]string, control *glueRunControl) {
 	script, err := glueReadScript(jobName, job, location)
 	if err != nil {
 		glueCompleteRun(jobName, runID, "FAILED", 0, err.Error())
@@ -302,6 +422,7 @@ func glueRunPythonJob(jobName, runID string, job GlueJob, location string, args 
 		glueCompleteRun(jobName, runID, "FAILED", 0, fmt.Sprintf("start job environment %s: %v", image, err))
 		return
 	}
+	control.attach(handle)
 	result := handle.Wait()
 	status := "SUCCEEDED"
 	reason := ""
@@ -320,6 +441,13 @@ func glueRunPythonJob(jobName, runID string, job GlueJob, location string, args 
 }
 
 func glueCompleteRun(jobName, runID, status string, executionTime int, reason string) {
+	if control := glueRunControlFor(runID, true); control != nil {
+		control.timer.Stop()
+		if ending := control.ended(); ending != "" {
+			status, reason = ending, ""
+		}
+	}
+
 	glueMu.Lock()
 	defer glueMu.Unlock()
 
@@ -333,6 +461,7 @@ func glueCompleteRun(jobName, runID, status string, executionTime int, reason st
 	run.ExecutionTime = executionTime
 	run.ErrorMessage = reason
 	glueJobRuns.Put(key, run)
+	glueFireConditionalTriggersLocked(jobName, status)
 }
 
 func handleGlueGetJobRun(w http.ResponseWriter, r *http.Request) {
@@ -402,6 +531,7 @@ func handleGlueUpdateJob(w http.ResponseWriter, r *http.Request) {
 			MaxCapacity      *float64          `json:"MaxCapacity"`
 			WorkerType       string            `json:"WorkerType"`
 			NumberOfWorkers  *int              `json:"NumberOfWorkers"`
+			Timeout          *int              `json:"Timeout"`
 		} `json:"JobUpdate"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
@@ -422,6 +552,11 @@ func handleGlueUpdateJob(w http.ResponseWriter, r *http.Request) {
 	if !glueCanAssumeRole(w, upd.Role, "job/"+req.JobName) {
 		return
 	}
+	timeout, ok := glueJobTimeout(w, upd.Timeout, upd.GlueVersion)
+	if !ok {
+		return
+	}
+	job.Timeout = timeout
 	job.Description = upd.Description
 	job.Role = upd.Role
 	job.Command = upd.Command
@@ -471,6 +606,9 @@ func handleGlueBatchStopJobRun(w http.ResponseWriter, r *http.Request) {
 		if run.JobRunState == "RUNNING" || run.JobRunState == "STARTING" {
 			run.JobRunState = "STOPPING"
 			glueJobRuns.Put(key, run)
+			if control := glueRunControlFor(id, false); control != nil {
+				control.end("STOPPED")
+			}
 		}
 		successes = append(successes, map[string]any{
 			"JobName":  req.JobName,

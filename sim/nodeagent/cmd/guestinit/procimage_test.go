@@ -22,8 +22,16 @@ func TestProcessImageReadsAListedProcess(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = child.Process.Kill(); _ = child.Wait() })
 	pid := child.Process.Pid
+	read := func(root int, req processRead) ([]byte, error) {
+		if err := processListed(root, req); err != nil {
+			return nil, err
+		}
+		var image bytes.Buffer
+		err := writeProcessImage(&image, req)
+		return image.Bytes(), err
+	}
 
-	maps, err := readProcessImage(os.Getpid(), processRead{PID: pid, CommandLine: "sleep 300", Image: "maps"})
+	maps, err := read(os.Getpid(), processRead{PID: pid, CommandLine: "sleep 300", Image: "maps"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +39,7 @@ func TestProcessImageReadsAListedProcess(t *testing.T) {
 		t.Errorf("the mapping table names no sleep image:\n%s", maps)
 	}
 
-	core, err := readProcessImage(os.Getpid(), processRead{PID: pid, CommandLine: "sleep 300", Image: "core"})
+	core, err := read(os.Getpid(), processRead{PID: pid, CommandLine: "sleep 300", Image: "core"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,10 +51,10 @@ func TestProcessImageReadsAListedProcess(t *testing.T) {
 		t.Errorf("type = %v, want ET_CORE", file.Type)
 	}
 
-	if _, err := readProcessImage(os.Getpid(), processRead{PID: pid, CommandLine: "sleep 301", Image: "maps"}); !errors.Is(err, errProcessGone) {
+	if _, err := read(os.Getpid(), processRead{PID: pid, CommandLine: "sleep 301", Image: "maps"}); !errors.Is(err, errProcessGone) {
 		t.Errorf("a PID running another command line read as %v, want errProcessGone", err)
 	}
-	if _, err := readProcessImage(pid, processRead{PID: os.Getpid(), CommandLine: "x", Image: "maps"}); !errors.Is(err, errProcessGone) {
+	if _, err := read(pid, processRead{PID: os.Getpid(), CommandLine: "x", Image: "maps"}); !errors.Is(err, errProcessGone) {
 		t.Errorf("a process outside the tree read as %v, want errProcessGone", err)
 	}
 }

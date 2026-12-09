@@ -883,12 +883,12 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 
 // aciContainerWorkload is the workload a group's container runs as, on the
 // group's network, with its runtime key; the caller adds the address.
-func aciContainerWorkload(group ACIContainerGroup, c map[string]any, network azureWorkloadNetwork) (string, sim.ContainerConfig, error) {
+func aciContainerWorkload(group ACIContainerGroup, c map[string]any, network azureWorkloadNetwork) (key string, cfg sim.ContainerConfig, err error) {
 	name, _ := c["name"].(string)
 	props, _ := c["properties"].(map[string]any)
 	image, _ := props["image"].(string)
 	if name == "" || image == "" {
-		return "", sim.ContainerConfig{}, fmt.Errorf("container name and image are required")
+		return "", cfg, fmt.Errorf("container name and image are required")
 	}
 	command := stringSlice(props["command"])
 	env := map[string]string{}
@@ -912,9 +912,9 @@ func aciContainerWorkload(group ACIContainerGroup, c map[string]any, network azu
 	// may not be one the image was built for.
 	platform, err := workload.LocalImagePlatform(context.Background(), localImage, "")
 	if err != nil {
-		return "", sim.ContainerConfig{}, fmt.Errorf("inspect container %q image platform: %w", name, err)
+		return "", cfg, fmt.Errorf("inspect container %q image platform: %w", name, err)
 	}
-	cfg := sim.ContainerConfig{
+	cfg = sim.ContainerConfig{
 		CancelGracePeriod: 5 * time.Second,
 		Image:             localImage,
 		Architecture:      platform,

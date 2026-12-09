@@ -49,7 +49,7 @@
   EC2 unknown-ID refusals (BUG-4099), RDS and ElastiCache describe paging
   (BUG-4100), Compute Engine zones and regions (BUG-4105), Reachability
   Analyzer paths (BUG-4106), EC2 BYOIP and ID-format state (BUG-4107) and AWS
-  Glue Data Quality runs and on-demand triggers (BUG-4108).
+  Glue scheduled triggers and workflow runs (BUG-4110).
 - **After M3's libraries** — every PLAN M3 item has landed; the
   CloudWatch metric details BUG-4053 lists; the AWS Secrets Manager rotation details still open
   (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key

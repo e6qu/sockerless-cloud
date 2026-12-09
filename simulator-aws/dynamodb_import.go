@@ -130,13 +130,18 @@ func ddbImportDescription(im DDBImport) map[string]any {
 }
 
 func handleDDBImportTable(w http.ResponseWriter, r *http.Request) {
-	arn, ok := ddbIdempotent(w, r, ddbImportTokens, "ImportConflictException",
+	arn, replayed, ok := ddbIdempotent(w, r, ddbImportTokens, "ImportConflictException",
 		func(req *ddbImportRequest) *string { return &req.ClientToken }, ddbStartImport)
 	if !ok {
 		return
 	}
 	im, _ := ddbImports.Get(arn)
 	writeDDBJSON(w, http.StatusOK, map[string]any{"ImportTableDescription": ddbImportDescription(im)})
+	// Start the import once the response holds it IN_PROGRESS: a short one
+	// could otherwise settle before its own start answers.
+	if !replayed {
+		ddbScheduleJob("Amazon DynamoDB table import", func(ctx context.Context) { ddbRunImport(ctx, arn) })
+	}
 }
 
 type ddbImportRequest struct {
@@ -152,7 +157,7 @@ type ddbImportRequest struct {
 	TableCreationParameters json.RawMessage `json:"TableCreationParameters"`
 }
 
-// ddbStartImport validates an import and starts it, answering its ARN, or
+// ddbStartImport validates an import and records it, answering its ARN, or
 // writes the refusal and answers errDDBAnswered.
 func ddbStartImport(w http.ResponseWriter, r *http.Request, req ddbImportRequest) (string, error) {
 	var tc ddbTableCreation
@@ -196,7 +201,6 @@ func ddbStartImport(w http.ResponseWriter, r *http.Request, req ddbImportRequest
 		Requester:               ddbRequesterOf(r),
 	}
 	ddbImports.Put(im.ImportArn, im)
-	ddbScheduleJob("Amazon DynamoDB table import", func(ctx context.Context) { ddbRunImport(ctx, im.ImportArn) })
 	return im.ImportArn, nil
 }
 

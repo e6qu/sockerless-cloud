@@ -161,13 +161,17 @@ func ddbExportDescription(e DDBExport) map[string]any {
 }
 
 func handleDDBExportTableToPointInTime(w http.ResponseWriter, r *http.Request) {
-	arn, ok := ddbIdempotent(w, r, ddbExportTokens, "ExportConflictException",
+	arn, replayed, ok := ddbIdempotent(w, r, ddbExportTokens, "ExportConflictException",
 		func(req *ddbExportRequest) *string { return &req.ClientToken }, ddbStartExport)
 	if !ok {
 		return
 	}
 	e, _ := ddbExports.Get(arn)
 	writeDDBJSON(w, http.StatusOK, map[string]any{"ExportDescription": ddbExportDescription(e)})
+	// Start the export once the response holds it IN_PROGRESS.
+	if !replayed {
+		ddbScheduleJob("Amazon DynamoDB table export", func(ctx context.Context) { ddbRunExport(ctx, arn) })
+	}
 }
 
 type ddbExportRequest struct {
@@ -185,7 +189,7 @@ type ddbExportRequest struct {
 	FilterSpecification            *DDBExportFilter          `json:"FilterSpecification"`
 }
 
-// ddbStartExport validates an export and starts it, answering its ARN, or
+// ddbStartExport validates an export and records it, answering its ARN, or
 // writes the refusal and answers errDDBAnswered.
 func ddbStartExport(w http.ResponseWriter, r *http.Request, req ddbExportRequest) (string, error) {
 	name, t, ok := ddbTableByArn(req.TableArn)
@@ -265,7 +269,6 @@ func ddbStartExport(w http.ResponseWriter, r *http.Request, req ddbExportRequest
 		return "", errDDBAnswered
 	}
 	ddbExports.Put(e.ExportArn, e)
-	ddbScheduleJob("Amazon DynamoDB table export", func(ctx context.Context) { ddbRunExport(ctx, e.ExportArn) })
 	return e.ExportArn, nil
 }
 

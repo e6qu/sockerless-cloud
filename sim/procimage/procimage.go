@@ -104,11 +104,14 @@ func Modules(mappings []Mapping) []Module {
 // segment of zeroes would claim the process holds zeroes there. The core
 // carries no register set, which PTRACE_GETREGSET reads only from a stopped
 // process; a debugger opens it, reads memory, and says so about the threads.
+//
+// WriteCore holds one page at a time: it finds the readable runs first and
+// then streams them, so a core larger than the writer's free memory still
+// writes. A page that stops being readable between the passes fails the
+// write, since the headers already promised it.
 func WriteCore(w io.Writer, mem io.ReaderAt, mappings []Mapping, pageSize int, machine elf.Machine) error {
 	type segment struct {
-		low    uint64
-		data   []byte
-		offset uint64
+		low, size, offset uint64
 	}
 	var segments []segment
 	page := uint64(pageSize)
@@ -128,7 +131,7 @@ func WriteCore(w io.Writer, mem io.ReaderAt, mappings []Mapping, pageSize int, m
 				segments = append(segments, segment{low: addr})
 				run = &segments[len(segments)-1]
 			}
-			run.data = append(run.data, buf[:n]...)
+			run.size += n
 		}
 	}
 	if len(segments) == 0 {
@@ -140,7 +143,7 @@ func WriteCore(w io.Writer, mem io.ReaderAt, mappings []Mapping, pageSize int, m
 	offset := uint64(headerSize + programHeaderSize*len(segments))
 	for i := range segments {
 		segments[i].offset = offset
-		offset += uint64(len(segments[i].data))
+		offset += segments[i].size
 	}
 	header := make([]byte, headerSize)
 	copy(header, []byte{0x7f, 'E', 'L', 'F'})
@@ -160,22 +163,27 @@ func WriteCore(w io.Writer, mem io.ReaderAt, mappings []Mapping, pageSize int, m
 		return err
 	}
 	for _, s := range segments {
-		size := uint64(len(s.data))
 		ph := make([]byte, programHeaderSize)
 		order.PutUint32(ph[0:], uint32(elf.PT_LOAD))
 		order.PutUint32(ph[4:], uint32(elf.PF_R))
 		order.PutUint64(ph[8:], s.offset)
-		order.PutUint64(ph[16:], s.low) // p_vaddr
-		order.PutUint64(ph[32:], size)  // p_filesz
-		order.PutUint64(ph[40:], size)  // p_memsz
-		order.PutUint64(ph[48:], 1)     // p_align
+		order.PutUint64(ph[16:], s.low)  // p_vaddr
+		order.PutUint64(ph[32:], s.size) // p_filesz
+		order.PutUint64(ph[40:], s.size) // p_memsz
+		order.PutUint64(ph[48:], 1)      // p_align
 		if _, err := w.Write(ph); err != nil {
 			return err
 		}
 	}
 	for _, s := range segments {
-		if _, err := w.Write(s.data); err != nil {
-			return err
+		for addr := s.low; addr < s.low+s.size; addr += page {
+			n := min(page, s.low+s.size-addr)
+			if _, err := mem.ReadAt(buf[:n], int64(addr)); err != nil {
+				return fmt.Errorf("the process's memory at %#x stopped being readable while its core was written: %w", addr, err)
+			}
+			if _, err := w.Write(buf[:n]); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

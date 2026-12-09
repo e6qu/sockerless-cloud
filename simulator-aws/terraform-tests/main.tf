@@ -2391,6 +2391,45 @@ output "glue_job_name" {
   value = aws_glue_job.tf_glue_job.name
 }
 
+resource "aws_glue_trigger" "tf_glue_conditional" {
+  name = "tf-glue-conditional"
+  type = "CONDITIONAL"
+
+  predicate {
+    conditions {
+      job_name = aws_glue_job.tf_glue_job.name
+      state    = "SUCCEEDED"
+    }
+  }
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+    timeout  = 30
+  }
+}
+
+resource "aws_glue_trigger" "tf_glue_on_demand" {
+  name    = "tf-glue-on-demand"
+  type    = "ON_DEMAND"
+  enabled = false
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+output "glue_job_timeout" {
+  value = tostring(aws_glue_job.tf_glue_job.timeout)
+}
+
+output "glue_conditional_trigger_state" {
+  value = aws_glue_trigger.tf_glue_conditional.state
+}
+
+output "glue_on_demand_trigger_state" {
+  value = aws_glue_trigger.tf_glue_on_demand.state
+}
+
 resource "aws_batch_compute_environment" "tf_batch_ce" {
   name  = "tf-batch-compute-env"
   type  = "UNMANAGED"
