@@ -541,7 +541,7 @@ func newMicroVMHandle(agent *nodeagent.Client, id, address string, startedAt tim
 		})
 		state, err := agent.Wait(ctx, id)
 		h.once.Do(func() {
-			h.result = sim.ProcessResult{ExitCode: state.ExitCode, StartedAt: started, StoppedAt: time.Now()}
+			h.result = sim.ProcessResult{ExitCode: state.ExitCode, StartedAt: started, StoppedAt: time.Now(), OOMKilled: state.OOMKilled}
 			if err != nil {
 				h.result.Error = err
 			} else if state.Error != "" {
@@ -635,7 +635,7 @@ func newMemberHandle(agent *nodeagent.Client, owner, name, address string, start
 		})
 		state, err := agent.WaitMember(ctx, owner, name)
 		h.once.Do(func() {
-			h.result = sim.ProcessResult{ExitCode: state.ExitCode, StartedAt: started, StoppedAt: time.Now()}
+			h.result = sim.ProcessResult{ExitCode: state.ExitCode, StartedAt: started, StoppedAt: time.Now(), OOMKilled: state.OOMKilled}
 			if err != nil {
 				h.result.Error = err
 			} else if state.Error != "" {
@@ -703,6 +703,22 @@ func (h *microVMHandle) SetGateway(ctx context.Context, gateway string) error {
 }
 
 // A member receives through its owner's tap.
+func (h *microVMHandle) Processes(ctx context.Context) ([]Process, error) {
+	return h.agent.Processes(ctx, h.id, "")
+}
+
+func (h *microVMHandle) Stats(ctx context.Context) (Stats, error) {
+	return h.agent.Stats(ctx, h.id, "")
+}
+
+func (h *memberHandle) Processes(ctx context.Context) ([]Process, error) {
+	return h.agent.Processes(ctx, h.owner, h.name)
+}
+
+func (h *memberHandle) Stats(ctx context.Context) (Stats, error) {
+	return h.agent.Stats(ctx, h.owner, h.name)
+}
+
 func (h *memberHandle) SetIngress(context.Context, [][]netrules.PacketRule) error {
 	return ErrNoIngressFilter
 }

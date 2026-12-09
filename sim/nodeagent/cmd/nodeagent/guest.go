@@ -110,6 +110,7 @@ type guestState struct {
 	AgentAddress string            `json:"agentAddress,omitempty"`
 	ExitCode     int               `json:"exitCode"`
 	Error        string            `json:"error,omitempty"`
+	OOMKilled    bool              `json:"oomKilled,omitempty"`
 	StartedAt    time.Time         `json:"startedAt"`
 	ExitedAt     time.Time         `json:"exitedAt,omitempty"`
 	StoppedAt    time.Time         `json:"stoppedAt"`
@@ -162,6 +163,7 @@ type guest struct {
 	status    string
 	exitCode  int
 	err       string
+	oomKilled bool
 	startedAt time.Time
 	exitedAt  time.Time
 	stoppedAt time.Time
@@ -305,7 +307,7 @@ func (g *guest) state() guestState {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	state := guestState{ID: g.spec.ID, Status: g.status, Labels: g.spec.Labels, Gateway: g.spec.Network.Gateway, AgentAddress: g.spec.Network.AgentAddress,
-		Address: g.address.Addr().String(), ExitCode: g.exitCode, Error: g.err, StartedAt: g.startedAt, ExitedAt: g.exitedAt, StoppedAt: g.stoppedAt}
+		Address: g.address.Addr().String(), ExitCode: g.exitCode, Error: g.err, OOMKilled: g.oomKilled, StartedAt: g.startedAt, ExitedAt: g.exitedAt, StoppedAt: g.stoppedAt}
 	for _, name := range g.memberOrder {
 		state.Members = append(state.Members, g.members[name].state())
 	}
@@ -546,7 +548,7 @@ func (g *guest) start(ctx context.Context) error {
 		g.exitOnce = sync.Once{}
 		g.processDone = make(chan struct{})
 		g.processOnce = sync.Once{}
-		g.exitCode, g.err, g.exitedAt, g.stoppedAt = 0, "", time.Time{}, time.Time{}
+		g.exitCode, g.err, g.oomKilled, g.exitedAt, g.stoppedAt = 0, "", false, time.Time{}, time.Time{}
 		g.disks = nil
 		g.usedSlots = map[int]bool{}
 		g.members = map[string]*member{}
@@ -645,7 +647,7 @@ func (g *guest) markExited(code int, message string) {
 		g.exitListener = nil
 		g.mu.Unlock()
 		for _, m := range members {
-			m.markExited(255, "the machine stopped before the member reported an exit")
+			m.markExited(255, "the machine stopped before the member reported an exit", false)
 		}
 		g.processOnce.Do(func() { close(g.processDone) })
 		if listener != nil {
@@ -659,10 +661,11 @@ func (g *guest) markExited(code int, message string) {
 // first process when Member is empty, with how many console lines it wrote,
 // so the agent knows when it has read them all.
 type exitReport struct {
-	Member   string `json:"member"`
-	ExitCode int    `json:"exitCode"`
-	Error    string `json:"error"`
-	Lines    int    `json:"lines"`
+	Member    string `json:"member"`
+	ExitCode  int    `json:"exitCode"`
+	Error     string `json:"error"`
+	OOMKilled bool   `json:"oomKilled"`
+	Lines     int    `json:"lines"`
 }
 
 // listenExit takes the exit reports guestinit sends over vsock: one per
@@ -693,7 +696,7 @@ func (g *guest) listenExit(boot int) {
 		log.Printf("nodeagent: guest %s: process %q exited %d %s", g.spec.ID, report.Member, report.ExitCode, report.Error)
 		if report.Member == "" {
 			g.mu.Lock()
-			g.exitCode, g.err = report.ExitCode, report.Error
+			g.exitCode, g.err, g.oomKilled = report.ExitCode, report.Error, report.OOMKilled
 			g.exitedAt = time.Now().UTC()
 			g.mu.Unlock()
 			g.processOnce.Do(func() { close(g.processDone) })
@@ -703,7 +706,7 @@ func (g *guest) listenExit(boot int) {
 		m := g.members[report.Member]
 		g.mu.Unlock()
 		if m != nil {
-			m.markExited(report.ExitCode, report.Error)
+			m.markExited(report.ExitCode, report.Error, report.OOMKilled)
 		}
 	}
 }
@@ -751,25 +754,39 @@ func (g *guest) consoleTail() string {
 }
 
 func (g *guest) exec(ctx context.Context, body []byte) ([]byte, error) {
+	return g.ask(ctx, http.MethodPost, "/exec", body)
+}
+
+// read asks guestinit for what it reads of its processes.
+func (g *guest) read(ctx context.Context, path string) ([]byte, error) {
+	return g.ask(ctx, http.MethodGet, path, nil)
+}
+
+func (g *guest) ask(ctx context.Context, method, path string, body []byte) ([]byte, error) {
 	g.mu.Lock()
 	running := g.status == statusRunning
 	g.mu.Unlock()
 	if !running {
 		return nil, fmt.Errorf("%w: the guest is not running", errGuestState)
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://guest/exec", strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
+	req, _ := http.NewRequestWithContext(ctx, method, "http://guest"+path, bytes.NewReader(body))
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	resp, err := g.vsockClient().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("exec in guest: %w", err)
+		return nil, fmt.Errorf("%s %s in guest: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	out, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("exec in guest: %s", strings.TrimSpace(string(out)))
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, fmt.Errorf("%w: %s", errMemberNotFound, strings.TrimSpace(string(out)))
+	case resp.StatusCode != http.StatusOK:
+		return nil, fmt.Errorf("%s %s in guest: %s", method, path, strings.TrimSpace(string(out)))
 	}
 	return out, nil
 }

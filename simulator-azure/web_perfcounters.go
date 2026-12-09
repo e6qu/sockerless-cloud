@@ -38,22 +38,21 @@ func webListPerfMonCounters(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	containerID := instance.ID()
-	stats, err := webContainerStats(containerID)
+	stats, err := webInstanceStats(r.Context(), instance)
 	if err != nil {
 		webEngineFailure(w, err)
 		return
 	}
 
-	sampledAt := time.Now().UTC()
-	// The engine measures over the gap between its two readings.
-	startedAt := sampledAt.Add(-time.Second)
+	// The backend measures over the gap between its two readings.
+	sampledAt, startedAt := stats.Read.UTC(), stats.PreRead.UTC()
 	instanceName := webInstanceName(containerID)
 
 	// A PerfMonResponse's data is a single PerfMonSet, not a list.
 	counter := func(name string, value uint64) map[string]any {
 		return map[string]any{
 			"code":    "Success",
-			"message": "The counter is the container engine's reading for this site's workload.",
+			"message": "The counter is the placement backend's reading for this site's workload.",
 			"data": map[string]any{
 				"name":      name,
 				"startTime": startedAt.Format(time.RFC3339),
@@ -68,16 +67,15 @@ func webListPerfMonCounters(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Each counter is the engine's reading for the container.
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"value": []any{
-			counter("cpuUsage", stats.CPUStats.CPUUsage.TotalUsage),
-			counter("cpuKernelUsage", stats.CPUStats.CPUUsage.UsageInKernelmode),
-			counter("cpuUserUsage", stats.CPUStats.CPUUsage.UsageInUsermode),
-			counter("cpuThrottledTime", stats.CPUStats.ThrottlingData.ThrottledTime),
-			counter("memoryWorkingSet", stats.MemoryStats.Usage),
-			counter("memoryPeakWorkingSet", stats.MemoryStats.MaxUsage),
-			counter("memoryLimit", stats.MemoryStats.Limit),
+			counter("cpuUsage", stats.CPU.TotalNanos),
+			counter("cpuKernelUsage", stats.CPU.KernelNanos),
+			counter("cpuUserUsage", stats.CPU.UserNanos),
+			counter("cpuThrottledTime", stats.CPU.ThrottledNanos),
+			counter("memoryWorkingSet", stats.Memory.Usage),
+			counter("memoryPeakWorkingSet", stats.Memory.MaxUsage),
+			counter("memoryLimit", stats.Memory.Limit),
 		},
 	})
 }

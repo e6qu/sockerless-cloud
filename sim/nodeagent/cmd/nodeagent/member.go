@@ -34,6 +34,7 @@ type memberState struct {
 	Labels    map[string]string `json:"labels,omitempty"`
 	ExitCode  int               `json:"exitCode"`
 	Error     string            `json:"error,omitempty"`
+	OOMKilled bool              `json:"oomKilled,omitempty"`
 	StartedAt time.Time         `json:"startedAt"`
 	StoppedAt time.Time         `json:"stoppedAt"`
 }
@@ -52,6 +53,7 @@ type member struct {
 	rootfs    bool
 	exitCode  int
 	err       string
+	oomKilled bool
 	startedAt time.Time
 	stoppedAt time.Time
 	exited    chan struct{}
@@ -198,7 +200,7 @@ func (g *guest) startMember(ctx context.Context, name string) (*member, error) {
 	out, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusCreated {
 		err := fmt.Errorf("start member %s: %s", name, strings.TrimSpace(string(out)))
-		m.markExited(127, err.Error())
+		m.markExited(127, err.Error(), false)
 		return nil, err
 	}
 	m.mu.Lock()
@@ -250,11 +252,11 @@ func (g *guest) endMember(ctx context.Context, name, verb string, grace func(*me
 	return m, nil
 }
 
-func (m *member) markExited(code int, message string) {
+func (m *member) markExited(code int, message string, oomKilled bool) {
 	m.exitOnce.Do(func() {
 		m.mu.Lock()
 		m.status = statusExited
-		m.exitCode, m.err = code, message
+		m.exitCode, m.err, m.oomKilled = code, message, oomKilled
 		m.stoppedAt = time.Now().UTC()
 		m.mu.Unlock()
 		close(m.exited)
@@ -264,5 +266,5 @@ func (m *member) markExited(code int, message string) {
 func (m *member) state() memberState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return memberState{Name: m.spec.Name, Status: m.status, Labels: m.spec.Labels, ExitCode: m.exitCode, Error: m.err, StartedAt: m.startedAt, StoppedAt: m.stoppedAt}
+	return memberState{Name: m.spec.Name, Status: m.status, Labels: m.spec.Labels, ExitCode: m.exitCode, Error: m.err, OOMKilled: m.oomKilled, StartedAt: m.startedAt, StoppedAt: m.stoppedAt}
 }

@@ -88,7 +88,7 @@ func (m *members) add(req memberRequest) error {
 	go func() {
 		defer m.running.Done()
 		result := p.wait()
-		reportExit(req.Name, result.code, result.message, m.logs.count(req.Name))
+		reportExit(req.Name, result, m.logs.count(req.Name))
 	}()
 	return nil
 }

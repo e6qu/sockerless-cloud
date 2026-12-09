@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/e6qu/sockerless-cloud/sim/placement"
 	"github.com/e6qu/sockerless-cloud/sim/procimage"
 )
 
@@ -20,7 +21,7 @@ type webProcModule struct {
 
 // The second result is false when the process is not the one the engine's
 // table named.
-func webProcessModules(ctx context.Context, containerID string, proc webProcess) ([]webProcModule, bool, error) {
+func webProcessModules(ctx context.Context, containerID string, proc placement.Process) ([]webProcModule, bool, error) {
 	if !webProcIsProcess(proc) {
 		return nil, false, nil
 	}
@@ -42,7 +43,7 @@ func webProcessModules(ctx context.Context, containerID string, proc webProcess)
 // webProcIsProcess compares the command line the kernel records with the one
 // the engine reported, so a reused PID, or one naming an unrelated process on
 // a host that is not the engine's, never reports another process's modules.
-func webProcIsProcess(proc webProcess) bool {
+func webProcIsProcess(proc placement.Process) bool {
 	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", proc.PID))
 	if err != nil {
 		return false

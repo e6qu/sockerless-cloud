@@ -257,6 +257,22 @@ func (c *Client) ExecIn(ctx context.Context, id, process string, command []strin
 	return out, err
 }
 
+// Processes lists the process tree of the process named: InitProcess or
+// empty for the first process, else a member.
+func (c *Client) Processes(ctx context.Context, id, process string) ([]Process, error) {
+	var out []Process
+	err := c.doJSON(ctx, http.MethodGet, "/v1/guests/"+id+"/processes?process="+url.QueryEscape(process), nil, &out)
+	return out, err
+}
+
+// Stats reads the counters of the process tree named, as Processes names
+// it, twice, a second apart.
+func (c *Client) Stats(ctx context.Context, id, process string) (Stats, error) {
+	var out Stats
+	err := c.doJSON(ctx, http.MethodGet, "/v1/guests/"+id+"/stats?process="+url.QueryEscape(process), nil, &out)
+	return out, err
+}
+
 // Stop ends the guest's first process within its grace; the machine powers
 // off once its members have ended too.
 func (c *Client) Stop(ctx context.Context, id string) error {

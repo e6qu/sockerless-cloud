@@ -14,6 +14,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/netrules"
+	"github.com/e6qu/sockerless-cloud/sim/nodeagent"
 	"github.com/e6qu/sockerless-cloud/sim/sidecar"
 )
 
@@ -94,7 +95,24 @@ type Handle interface {
 	// SetGateway replaces where the workload's default route goes, in the
 	// terms of Workload.Gateway, or returns ErrNoRouteControl.
 	SetGateway(ctx context.Context, gateway string) error
+	// Processes lists the running workload's processes with their threads,
+	// as the kernel that runs them accounts for them.
+	Processes(ctx context.Context) ([]Process, error)
+	// Stats reads the running workload's CPU, memory and network counters
+	// twice, a second apart, as the engine's statistics do.
+	Stats(ctx context.Context) (Stats, error)
 }
+
+// A workload's processes and counters, in the node agent's terms, which the
+// container backend fills from the engine's.
+type (
+	Process      = nodeagent.Process
+	Thread       = nodeagent.Thread
+	Stats        = nodeagent.Stats
+	CPUStats     = nodeagent.CPUStats
+	MemoryStats  = nodeagent.MemoryStats
+	NetworkStats = nodeagent.NetworkStats
+)
 
 // A handle whose backend cannot filter what the workload receives returns
 // ErrNoIngressFilter.

@@ -1448,6 +1448,14 @@ func waitAndCaptureLogs(ctx context.Context, cli *client.Client, containerID str
 			StartedAt: startedAt,
 			StoppedAt: time.Now(),
 		}
+		inspectCtx, inspectCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		switch inspected, err := cli.ContainerInspect(inspectCtx, containerID, client.ContainerInspectOptions{}); {
+		case err != nil:
+			log.Printf("container %s exited %d; reading whether the kernel killed it for memory: %v", containerID, status.StatusCode, err)
+		case inspected.Container.State != nil:
+			result.OOMKilled = inspected.Container.State.OOMKilled
+		}
+		inspectCancel()
 	case <-ctx.Done():
 		killCancelledContainer()
 		result = ProcessResult{

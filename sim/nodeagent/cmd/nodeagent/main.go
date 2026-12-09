@@ -16,6 +16,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -99,6 +100,8 @@ func (a *agent) handler() http.Handler {
 	mux.HandleFunc("GET /v1/guests/{id}/logs", a.handleLogs)
 	mux.HandleFunc("GET /v1/guests/{id}/rootfs", a.handleExport)
 	mux.HandleFunc("POST /v1/guests/{id}/exec", a.handleExec)
+	mux.HandleFunc("GET /v1/guests/{id}/processes", a.handleRead("/processes"))
+	mux.HandleFunc("GET /v1/guests/{id}/stats", a.handleRead("/stats"))
 	mux.HandleFunc("POST /v1/guests/{id}/stop", a.handleStop)
 	mux.HandleFunc("POST /v1/guests/{id}/kill", a.handleKill)
 	mux.HandleFunc("PUT /v1/guests/{id}/ingress", a.handleIngress)
@@ -281,6 +284,25 @@ func (a *agent) handleExec(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(resp)
+}
+
+// handleRead answers a read of a running guest's processes from guestinit,
+// for the process the query names.
+func (a *agent) handleRead(path string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		g, ok := a.get(r.PathValue("id"))
+		if !ok {
+			writeError(w, http.StatusNotFound, errGuestNotFound)
+			return
+		}
+		resp, err := g.read(r.Context(), path+"?process="+url.QueryEscape(r.URL.Query().Get("process")))
+		if err != nil {
+			writeError(w, statusFor(err), err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(resp)
+	}
 }
 
 func (a *agent) handleStop(w http.ResponseWriter, r *http.Request) {

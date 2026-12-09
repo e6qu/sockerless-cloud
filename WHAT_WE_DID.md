@@ -142,6 +142,29 @@ once. `Exec` and `Output` separate the engine's output streams, so a failed
 command's error carries its text without the stream framing it carried
 before.
 
+## App Service reads its instance through the placement backend
+
+A site instance's process table, threads, statistics and detectors read the
+engine's `top`, `stats` and `inspect` of a container ID, so a site placed on
+a microVM answered none of them. `placement.Handle` gained `Processes` and
+`Stats`: the container backend merges the engine's `ps` projections and maps
+its statistics, and the microVM backend asks the node agent, whose
+`GET /v1/guests/{id}/processes` and `/stats` guestinit answers from the guest
+kernel's `/proc` for the process tree of the first process or a member.
+guestinit names a process's owner from the passwd file of the process's own
+root and reads two CPU samples a second apart, as the engine does; a guest
+runs under no CPU quota and the kernel keeps no peak for a set of processes,
+so its throttling counters and peak memory read zero. `ProcessResult` carries
+`OOMKilled`, from the engine's inspect of an exited container and from a
+guest's out-of-memory kill count rising over the life of a process guestinit
+did not kill itself. The crash detector had only ever seen a running
+container, because it inspected the instance only while it ran; it reads the
+handle's exit, so a workload that exits on its own reports the crash and its
+code. ProcessInfo's CPU times are .NET TimeSpans, and the performance
+counters' span is the backend's two readings rather than the moment of the
+request less a second. The web-microvm shard runs the process, detector and
+crash tests on Firecracker.
+
 ## Amazon EC2 tags reach every resource that carries them
 
 CreateTags wrote tags on nine resource kinds and DeleteTags and DescribeTags

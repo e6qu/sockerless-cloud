@@ -30,7 +30,7 @@ import (
 
 // TestSDK_Diagnostics_DetectorsMeasureTheWorkloadContainer: before the
 // container starts, every container-backed detector measured nothing; once it
-// runs, the memory detector reports the engine's limit and usage and the
+// runs, the memory detector reports the backend's limit and usage and the
 // thread detector its process table; the restart detector reports a restart
 // only after one; a catalog detector whose input the simulator lacks names
 // that input, and a non-detector name is 404.
@@ -108,13 +108,13 @@ func TestSDK_Diagnostics_DetectorsMeasureTheWorkloadContainer(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Site Crash Events", *single.Properties.DisplayName)
 
-	// The memory figures are the container engine's own counters.
+	// The memory figures are the placement backend's own counters.
 	memory := executeDetector(t, client, rg, site, "sitememoryanalysis")
 	require.NotEmpty(t, memory.Properties.Data, "a running container has a memory sample")
 	limit := detectorValue(t, memory.Properties.Data[0], "MemoryLimitBytes")
 	limitBytes, err := strconv.ParseInt(limit, 10, 64)
 	require.NoError(t, err)
-	assert.Positive(t, limitBytes, "the memory limit is the engine's own counter")
+	assert.Positive(t, limitBytes, "the memory limit is the backend's own counter")
 	assert.Equal(t, "false", detectorValue(t, memory.Properties.Data[0], "OOMKilled"))
 	assert.False(t, *memory.Properties.IssueDetected,
 		"a container the kernel has not killed reports no memory issue")
@@ -127,7 +127,7 @@ func TestSDK_Diagnostics_DetectorsMeasureTheWorkloadContainer(t *testing.T) {
 	assert.Positive(t, *threads.Properties.Metrics[0].Values[0].Total,
 		"a running container has at least one thread")
 
-	// CPU is sampled with the engine's throttling counters beside it.
+	// CPU is sampled with the backend's throttling counters beside it.
 	cpu := executeDetector(t, client, rg, site, "sitecpuanalysis")
 	require.NotEmpty(t, cpu.Properties.Data)
 	assert.NotEmpty(t, detectorValue(t, cpu.Properties.Data[0], "CpuPercentage"))
@@ -227,6 +227,48 @@ func TestSDK_Diagnostics_DetectorsMeasureTheWorkloadContainer(t *testing.T) {
 	slotDetector, err := client.GetSiteDetectorResponseSlot(ctx, rg, site, "sitecrashes", "staging", nil)
 	require.NoError(t, err)
 	assert.Contains(t, *slotDetector.ID, "/slots/staging/detectors/sitecrashes")
+}
+
+// TestSDK_Diagnostics_SiteCrashesReportsTheWorkloadsExit: a site whose
+// workload exits on its own reports the exit as a crash, with the code the
+// process returned.
+func TestSDK_Diagnostics_SiteCrashesReportsTheWorkloadsExit(t *testing.T) {
+	t.Parallel()
+	rg := uniquename.New("sdk-crash-rg")
+	site := uniquename.New("crash-app")
+	host := createSiteForContainers(t, rg, site)
+
+	client, err := armappservice.NewDiagnosticsClient(subscriptionID, &clientCredential{}, clientOpts())
+	require.NoError(t, err)
+	webApps, err := armappservice.NewWebAppsClient(subscriptionID, &clientCredential{}, clientOpts())
+	require.NoError(t, err)
+	// The probe exits 2 on a mode it does not know.
+	_, err = webApps.CreateOrUpdateSiteContainer(ctx, rg, site, "main", armappservice.SiteContainer{
+		Properties: &armappservice.SiteContainerProperties{
+			Image:          to.Ptr(httpProbeImageName),
+			IsMain:         to.Ptr(true),
+			TargetPort:     to.Ptr("8080"),
+			StartUpCommand: to.Ptr("no-such-mode"),
+		},
+	}, nil)
+	require.NoError(t, err)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/function", strings.NewReader("{}"))
+	require.NoError(t, err)
+	req.Host = host
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	require.NotEqual(t, http.StatusOK, resp.StatusCode, "a workload that exits at once serves nothing")
+
+	crashes := executeDetector(t, client, rg, site, "sitecrashes")
+	require.True(t, *crashes.Properties.IssueDetected, "the workload's exit is a crash")
+	require.Len(t, crashes.Properties.Data, 1)
+	assert.Equal(t, "exited", detectorValue(t, crashes.Properties.Data[0], "State"))
+	assert.Equal(t, "2", detectorValue(t, crashes.Properties.Data[0], "ExitCode"))
+	assert.Equal(t, "false", detectorValue(t, crashes.Properties.Data[0], "OOMKilled"))
+	require.Len(t, crashes.Properties.AbnormalTimePeriods, 1)
 }
 
 // TestSDK_Diagnostics_HostingEnvironmentPublishesNoDetectors: every detector
