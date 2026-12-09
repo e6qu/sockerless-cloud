@@ -651,9 +651,10 @@ func glueWfRunKey(name, runID string) string {
 
 func handleGlueGetWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name       string `json:"Name"`
-		NextToken  string `json:"NextToken"`
-		MaxResults *int   `json:"MaxResults"`
+		Name         string `json:"Name"`
+		IncludeGraph bool   `json:"IncludeGraph"`
+		NextToken    string `json:"NextToken"`
+		MaxResults   *int   `json:"MaxResults"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
@@ -670,7 +671,7 @@ func handleGlueGetWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	var runs []GlueWorkflowRun
 	for _, run := range glueWfRuns.List() {
 		if run.Name == req.Name {
-			runs = append(runs, glueWorkflowRunWire(run))
+			runs = append(runs, glueWorkflowRunWire(run, req.IncludeGraph))
 		}
 	}
 	maxR := 0
@@ -732,43 +733,6 @@ func handleGluePutWorkflowRunProperties(w http.ResponseWriter, r *http.Request) 
 	run.WorkflowRunProperties = req.RunProperties
 	glueWfRuns.Put(key, run)
 	glueWriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-func handleGlueResumeWorkflowRun(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name    string   `json:"Name"`
-		RunId   string   `json:"RunId"`
-		NodeIds []string `json:"NodeIds"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	prior, ok := glueWfRuns.Get(glueWfRunKey(req.Name, req.RunId))
-	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "Workflow run not found: "+req.RunId)
-		return
-	}
-	// Each resume creates a run with a fresh ID that settles synchronously.
-	newRunID := "wr_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	now := glueEpochNow()
-	glueWfRuns.Put(glueWfRunKey(req.Name, newRunID), GlueWorkflowRun{
-		Name:                  req.Name,
-		WorkflowRunId:         newRunID,
-		WorkflowRunProperties: prior.WorkflowRunProperties,
-		StartedOn:             now,
-		CompletedOn:           now,
-		Status:                "COMPLETED",
-	})
-	resp := map[string]any{"RunId": newRunID}
-	if len(req.NodeIds) > 0 {
-		resp["NodeIds"] = req.NodeIds
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
 }
 
 func handleGlueUpdateWorkflow(w http.ResponseWriter, r *http.Request) {

@@ -183,3 +183,68 @@ func TestGlue_WorkflowTags_CLI(t *testing.T) {
 	parseJSON(t, runCLI(t, awsCLI("glue", "get-tags", "--resource-arn", arn)), &got)
 	assert.Equal(t, map[string]string{"team": "data"}, got.Tags)
 }
+
+// TestGlue_WorkflowGraphAndResume_CLI reads a run's graph with
+// --include-graph and resumes the run from its job node.
+func TestGlue_WorkflowGraphAndResume_CLI(t *testing.T) {
+	t.Parallel()
+	ensureGluePythonShellImage(t)
+	bucket := uniquename.New("glue-cli-resume-scripts")
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+
+	job := glueCLIScriptJob(t, bucket, "print('resumable')\n")
+	workflow := uniquename.New("glue-cli-resume-wf")
+	runCLI(t, awsCLI("glue", "create-workflow", "--name", workflow))
+	t.Cleanup(func() { runCLI(t, awsCLI("glue", "delete-workflow", "--name", workflow)) })
+	trigger := uniquename.New("glue-cli-resume-start")
+	runCLI(t, awsCLI("glue", "create-trigger", "--name", trigger, "--workflow-name", workflow,
+		"--type", "ON_DEMAND", "--actions", `[{"JobName":"`+job+`"}]`))
+	t.Cleanup(func() { runCLI(t, awsCLI("glue", "delete-trigger", "--name", trigger)) })
+
+	type run struct {
+		Run struct {
+			Status        string `json:"Status"`
+			PreviousRunId string `json:"PreviousRunId"`
+			Graph         struct {
+				Nodes []struct {
+					Type     string `json:"Type"`
+					Name     string `json:"Name"`
+					UniqueId string `json:"UniqueId"`
+				} `json:"Nodes"`
+			} `json:"Graph"`
+		} `json:"Run"`
+	}
+	settled := func(runID string) run {
+		var got run
+		require.Eventually(t, func() bool {
+			got = run{}
+			parseJSON(t, runCLI(t, awsCLI("glue", "get-workflow-run", "--name", workflow, "--run-id", runID, "--include-graph")), &got)
+			return got.Run.Status != "RUNNING"
+		}, glueJobRunCompletionBudget, 250*time.Millisecond)
+		return got
+	}
+	var started struct {
+		RunId string `json:"RunId"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("glue", "start-workflow-run", "--name", workflow)), &started)
+	original := settled(started.RunId)
+	require.Equal(t, "COMPLETED", original.Run.Status)
+	node := ""
+	for _, n := range original.Run.Graph.Nodes {
+		if n.Type == "JOB" && n.Name == job {
+			node = n.UniqueId
+		}
+	}
+	require.NotEmpty(t, node)
+
+	var resumed struct {
+		RunId   string   `json:"RunId"`
+		NodeIds []string `json:"NodeIds"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("glue", "resume-workflow-run", "--name", workflow,
+		"--run-id", started.RunId, "--node-ids", node)), &resumed)
+	assert.Equal(t, []string{node}, resumed.NodeIds)
+	again := settled(resumed.RunId)
+	assert.Equal(t, "COMPLETED", again.Run.Status)
+	assert.Equal(t, started.RunId, again.Run.PreviousRunId)
+}

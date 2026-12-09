@@ -31,6 +31,12 @@ func TestGlue_CustomEntityType_SDK(t *testing.T) {
 	assert.Equal(t, `\d{3}-\d{2}-\d{4}`, aws.ToString(get.RegexString))
 	assert.ElementsMatch(t, []string{"ssn", "social"}, get.ContextWords)
 
+	batch, err := c.BatchGetCustomEntityTypes(ctx, &glue.BatchGetCustomEntityTypesInput{Names: []string{name, "glue-sdk-cet-absent"}})
+	require.NoError(t, err)
+	require.Len(t, batch.CustomEntityTypes, 1)
+	assert.Equal(t, `\d{3}-\d{2}-\d{4}`, aws.ToString(batch.CustomEntityTypes[0].RegexString))
+	assert.Equal(t, []string{"glue-sdk-cet-absent"}, batch.CustomEntityTypesNotFound)
+
 	list, err := c.ListCustomEntityTypes(ctx, &glue.ListCustomEntityTypesInput{})
 	require.NoError(t, err)
 	found := false

@@ -225,7 +225,8 @@ func handleGlueCreateWorkflow(w http.ResponseWriter, r *http.Request) {
 
 func handleGlueGetWorkflow(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"Name"`
+		Name         string `json:"Name"`
+		IncludeGraph bool   `json:"IncludeGraph"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
@@ -236,16 +237,29 @@ func handleGlueGetWorkflow(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Workflow not found: "+req.Name)
 		return
 	}
-	var resp map[string]any
-	if err := glueRecode(wf, &resp); err != nil {
-		glueWriteError(w, "InternalServiceException", err.Error())
-		return
+	glueWriteJSON(w, http.StatusOK, map[string]any{"Workflow": glueWorkflowWire(wf, req.IncludeGraph)})
+}
+
+// glueWorkflowWire drops the persistence-only Tags, which the Workflow
+// structure lacks, and adds the latest run and, when asked, the graph.
+func glueWorkflowWire(wf GlueWorkflow, includeGraph bool) map[string]any {
+	out := map[string]any{"Name": wf.Name, "CreatedOn": wf.CreatedOn, "LastModifiedOn": wf.LastModifiedOn}
+	if wf.Description != "" {
+		out["Description"] = wf.Description
 	}
-	delete(resp, "Tags")
+	if wf.DefaultRunProperties != nil {
+		out["DefaultRunProperties"] = wf.DefaultRunProperties
+	}
+	if wf.MaxConcurrentRuns != nil {
+		out["MaxConcurrentRuns"] = *wf.MaxConcurrentRuns
+	}
 	if last, ok := glueLatestWorkflowRun(wf.Name); ok {
-		resp["LastRun"] = glueWorkflowRunWire(last)
+		out["LastRun"] = glueWorkflowRunWire(last, includeGraph)
 	}
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Workflow": resp})
+	if includeGraph {
+		out["Graph"] = glueWorkflowGraph(wf.Name, nil)
+	}
+	return out
 }
 
 func handleGlueListWorkflows(w http.ResponseWriter, r *http.Request) {
@@ -265,8 +279,9 @@ func handleGlueDeleteWorkflow(w http.ResponseWriter, r *http.Request) {
 
 func handleGlueGetWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name  string `json:"Name"`
-		RunId string `json:"RunId"`
+		Name         string `json:"Name"`
+		RunId        string `json:"RunId"`
+		IncludeGraph bool   `json:"IncludeGraph"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
@@ -277,7 +292,7 @@ func handleGlueGetWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Workflow run not found: "+req.RunId)
 		return
 	}
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Run": glueWorkflowRunWire(run)})
+	glueWriteJSON(w, http.StatusOK, map[string]any{"Run": glueWorkflowRunWire(run, req.IncludeGraph)})
 }
 
 func glueClassifierName(c GlueClassifier) string {

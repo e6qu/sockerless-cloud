@@ -178,6 +178,7 @@ type GlueWorkflowRun struct {
 	Status                string                     `json:"Status"`
 	ErrorMessage          string                     `json:"ErrorMessage,omitempty"`
 	Statistics            *GlueWorkflowRunStatistics `json:"Statistics,omitempty"`
+	Graph                 *GlueWorkflowGraph         `json:"Graph,omitempty"`
 }
 
 type GlueWorkflowRunStatistics struct {

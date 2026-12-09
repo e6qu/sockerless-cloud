@@ -761,6 +761,24 @@ run's job runs and crawls and settles the run `STOPPED` once they end; it
 refuses a run that is not running with IllegalWorkflowStateException. The run
 had been recorded `COMPLETED` in the request without firing a trigger.
 
+GetWorkflow, GetWorkflowRun, GetWorkflowRuns and BatchGetWorkflows answer the
+workflow's `Graph` when asked with `IncludeGraph`: a `TRIGGER` node for each
+trigger, a `JOB` or `CRAWLER` node for each action and condition, an edge from
+a trigger to each action and from each watched job or crawler to its trigger,
+and node IDs stable per workflow, type and name. A run's graph carries the job
+runs, crawls and trigger each node had in that run. ResumeWorkflowRun takes a
+`COMPLETED` or `STOPPED` run and the node IDs to rerun, refuses a node that
+had no run attempt with InvalidInputException, and starts a new run with
+`PreviousRunId` that keeps the earlier run's job runs outside the named nodes
+and their downstream nodes, reruns those nodes with the arguments of their
+last attempt, and fires the triggers below them as their predicates come
+true. ResumeWorkflowRun had recorded a fresh run `COMPLETED` without rerunning
+a node, and BatchGetWorkflows had answered every workflow without a graph.
+
+BatchGetCustomEntityTypes answers the custom entity types it holds and lists
+the rest under `CustomEntityTypesNotFound`; it had listed every name as not
+found.
+
 TagResource, UntagResource and GetTags resolve a resource ARN by its AWS Glue
 resource type (database, job, crawler, trigger, workflow, registry, schema,
 ML transform, data quality ruleset, session, development endpoint,

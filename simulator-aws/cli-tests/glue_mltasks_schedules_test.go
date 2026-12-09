@@ -181,13 +181,9 @@ func TestGlueWorkflowRunCLI(t *testing.T) {
 	assert.Equal(t, "v2", props.RunProperties["k"])
 	assert.Equal(t, "1", props.RunProperties["extra"])
 
-	out = runCLI(t, awsCLI("glue", "resume-workflow-run", "--name", wf,
+	resumeErr := runCLIExpectError(t, awsCLI("glue", "resume-workflow-run", "--name", wf,
 		"--run-id", start.RunId, "--node-ids", "node-1"))
-	var resume struct {
-		RunId string `json:"RunId"`
-	}
-	parseJSON(t, out, &resume)
-	require.NotEmpty(t, resume.RunId)
+	assert.Contains(t, resumeErr, "InvalidInputException", "a node outside the run's graph has no run attempt to resume")
 
 	stopErr := runCLIExpectError(t, awsCLI("glue", "stop-workflow-run", "--name", wf, "--run-id", start.RunId))
 	assert.Contains(t, stopErr, "IllegalWorkflowStateException", "a workflow without triggers completes its run at once")

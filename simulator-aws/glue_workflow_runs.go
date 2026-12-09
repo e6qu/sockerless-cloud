@@ -11,11 +11,14 @@ import (
 )
 
 // glueWorkflowRunActions is what a workflow run started: the keys of its job
-// runs, the crawlers it started and the triggers that fired in it.
+// runs, the crawlers it started and the triggers that fired in it. A resumed
+// run inherits the job runs of the nodes it does not rerun, which its
+// predicates read and its statistics do not count.
 type glueWorkflowRunActions struct {
-	JobRuns  []string `json:"jobRuns,omitempty"`
-	Crawlers []string `json:"crawlers,omitempty"`
-	Fired    []string `json:"fired,omitempty"`
+	JobRuns   []string `json:"jobRuns,omitempty"`
+	Inherited []string `json:"inherited,omitempty"`
+	Crawlers  []string `json:"crawlers,omitempty"`
+	Fired     []string `json:"fired,omitempty"`
 }
 
 var glueWfRunActions sim.Store[glueWorkflowRunActions]
@@ -198,7 +201,7 @@ func glueWorkflowPredicateMet(trigger GlueTrigger, started glueWorkflowRunAction
 
 func glueWorkflowJobState(started glueWorkflowRunActions, jobName string) string {
 	var latest GlueJobRun
-	for _, key := range started.JobRuns {
+	for _, key := range append(slices.Clone(started.Inherited), started.JobRuns...) {
 		run, ok := glueJobRuns.Get(key)
 		if ok && run.JobName == jobName && run.CompletedOn > 0 && run.CompletedOn >= latest.CompletedOn {
 			latest = run
@@ -240,10 +243,14 @@ func glueWorkflowRunStatistics(workflow, runID string) *GlueWorkflowRunStatistic
 }
 
 // glueWorkflowRunWire adds the statistics a run in progress or completed
-// reports.
-func glueWorkflowRunWire(run GlueWorkflowRun) GlueWorkflowRun {
+// reports, and the workflow's graph with the run's job runs when asked.
+func glueWorkflowRunWire(run GlueWorkflowRun, includeGraph bool) GlueWorkflowRun {
 	if run.Status != "ERROR" {
 		run.Statistics = glueWorkflowRunStatistics(run.Name, run.WorkflowRunId)
+	}
+	if includeGraph {
+		started, _ := glueWfRunActions.Get(glueWfRunKey(run.Name, run.WorkflowRunId))
+		run.Graph = glueWorkflowGraph(run.Name, &started)
 	}
 	return run
 }

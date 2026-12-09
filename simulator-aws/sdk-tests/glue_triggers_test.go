@@ -373,3 +373,95 @@ func TestGlue_TagsReachWorkflowsTriggersAndCrawlers(t *testing.T) {
 	var missing *gluetypes.EntityNotFoundException
 	require.ErrorAs(t, err, &missing)
 }
+
+// glueJobNode answers the UniqueId of the graph's JOB node for job.
+func glueJobNode(t *testing.T, graph *gluetypes.WorkflowGraph, job string) string {
+	t.Helper()
+	require.NotNil(t, graph)
+	for _, n := range graph.Nodes {
+		if n.Type == gluetypes.NodeTypeJob && aws.ToString(n.Name) == job {
+			return aws.ToString(n.UniqueId)
+		}
+	}
+	t.Fatalf("the graph has no node for job %s", job)
+	return ""
+}
+
+// TestGlue_WorkflowGraphAndResume reads a two-job workflow's graph, then
+// resumes a completed run twice: from the first job, which reruns both jobs
+// as the conditional trigger fires again, and from the second, which reruns
+// it alone.
+func TestGlue_WorkflowGraphAndResume(t *testing.T) {
+	t.Parallel()
+	ensureGluePythonShellImage(t)
+	c := glueClient()
+	bucket := glueScriptBucket(t)
+	first := glueScriptJob(t, c, bucket, uniquename.New("glue-resume-first"), "print('first')\n", nil)
+	second := glueScriptJob(t, c, bucket, uniquename.New("glue-resume-second"), "print('second')\n", nil)
+
+	workflow := uniquename.New("glue-resume-wf")
+	_, err := c.CreateWorkflow(ctx, &glue.CreateWorkflowInput{Name: aws.String(workflow)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteWorkflow(ctx, &glue.DeleteWorkflowInput{Name: aws.String(workflow)}) })
+	for _, trigger := range []*glue.CreateTriggerInput{
+		{
+			Name: aws.String(uniquename.New("glue-resume-start")), WorkflowName: aws.String(workflow),
+			Type: gluetypes.TriggerTypeOnDemand, Actions: []gluetypes.Action{{JobName: aws.String(first)}},
+		},
+		{
+			Name: aws.String(uniquename.New("glue-resume-then")), WorkflowName: aws.String(workflow),
+			Type: gluetypes.TriggerTypeConditional, StartOnCreation: true,
+			Predicate: &gluetypes.Predicate{Conditions: []gluetypes.Condition{{
+				LogicalOperator: gluetypes.LogicalOperatorEquals, JobName: aws.String(first), State: gluetypes.JobRunStateSucceeded,
+			}}},
+			Actions: []gluetypes.Action{{JobName: aws.String(second)}},
+		},
+	} {
+		_, err = c.CreateTrigger(ctx, trigger)
+		require.NoError(t, err)
+		name := trigger.Name
+		t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: name}) })
+	}
+
+	got, err := c.GetWorkflow(ctx, &glue.GetWorkflowInput{Name: aws.String(workflow), IncludeGraph: aws.Bool(true)})
+	require.NoError(t, err)
+	require.NotNil(t, got.Workflow.Graph)
+	assert.Len(t, got.Workflow.Graph.Nodes, 4, "two triggers and two jobs")
+	assert.Len(t, got.Workflow.Graph.Edges, 3, "start to first, first to then, then to second")
+
+	started, err := c.StartWorkflowRun(ctx, &glue.StartWorkflowRunInput{Name: aws.String(workflow)})
+	require.NoError(t, err)
+	original := aws.ToString(started.RunId)
+	assert.Equal(t, gluetypes.WorkflowRunStatusCompleted, glueSettledWorkflowRun(t, c, workflow, original).Status)
+	withGraph, err := c.GetWorkflowRun(ctx, &glue.GetWorkflowRunInput{Name: aws.String(workflow), RunId: aws.String(original), IncludeGraph: aws.Bool(true)})
+	require.NoError(t, err)
+	firstNode := glueJobNode(t, withGraph.Run.Graph, first)
+	secondNode := glueJobNode(t, withGraph.Run.Graph, second)
+	for _, n := range withGraph.Run.Graph.Nodes {
+		if n.Type == gluetypes.NodeTypeJob {
+			assert.Len(t, n.JobDetails.JobRuns, 1, aws.ToString(n.Name))
+		}
+	}
+
+	_, err = c.ResumeWorkflowRun(ctx, &glue.ResumeWorkflowRunInput{
+		Name: aws.String(workflow), RunId: aws.String(original), NodeIds: []string{"wnode_absent"},
+	})
+	var invalid *gluetypes.InvalidInputException
+	require.ErrorAs(t, err, &invalid)
+
+	for _, tc := range []struct {
+		node    string
+		actions int32
+	}{{firstNode, 2}, {secondNode, 1}} {
+		resumed, err := c.ResumeWorkflowRun(ctx, &glue.ResumeWorkflowRunInput{
+			Name: aws.String(workflow), RunId: aws.String(original), NodeIds: []string{tc.node},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{tc.node}, resumed.NodeIds)
+		run := glueSettledWorkflowRun(t, c, workflow, aws.ToString(resumed.RunId))
+		assert.Equal(t, gluetypes.WorkflowRunStatusCompleted, run.Status)
+		assert.Equal(t, original, aws.ToString(run.PreviousRunId))
+		assert.Equal(t, tc.actions, run.Statistics.TotalActions)
+		assert.Equal(t, tc.actions, run.Statistics.SucceededActions)
+	}
+}

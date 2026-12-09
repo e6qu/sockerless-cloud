@@ -535,17 +535,22 @@ func handleGlueBatchGetTriggers(w http.ResponseWriter, r *http.Request) {
 
 func handleGlueBatchGetWorkflows(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Names []string `json:"Names"`
+		Names        []string `json:"Names"`
+		IncludeGraph bool     `json:"IncludeGraph"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueWriteBatchGet(w, req.Names, glueWorkflows.Get, "Workflows", "MissingWorkflows")
+	glueWriteBatchGet(w, req.Names, func(name string) (map[string]any, bool) {
+		wf, ok := glueWorkflows.Get(name)
+		if !ok {
+			return nil, false
+		}
+		return glueWorkflowWire(wf, req.IncludeGraph), true
+	}, "Workflows", "MissingWorkflows")
 }
 
-// handleGlueBatchGetCustomEntityTypes reports every requested name as not found;
-// it does not consult glueCustomEntityTypes.
 func handleGlueBatchGetCustomEntityTypes(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Names []string `json:"Names"`
@@ -554,11 +559,13 @@ func handleGlueBatchGetCustomEntityTypes(w http.ResponseWriter, r *http.Request)
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	resp := map[string]any{}
-	if len(req.Names) > 0 {
-		resp["CustomEntityTypesNotFound"] = req.Names
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueWriteBatchGet(w, req.Names, func(name string) (map[string]any, bool) {
+		cet, ok := glueCustomEntityTypes.Get(name)
+		if !ok {
+			return nil, false
+		}
+		return glueCustomEntityTypeWire(cet), true
+	}, "CustomEntityTypes", "CustomEntityTypesNotFound")
 }
 
 func handleGlueBatchDeleteConnection(w http.ResponseWriter, r *http.Request) {
