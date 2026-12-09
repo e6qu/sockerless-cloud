@@ -138,6 +138,8 @@ type GlueTrigger struct {
 	Actions      []map[string]any  `json:"Actions,omitempty"`
 	Predicate    map[string]any    `json:"Predicate,omitempty"`
 	Tags         map[string]string `json:"Tags,omitempty"`
+
+	EventBatchingCondition *GlueEventBatchingCondition `json:"EventBatchingCondition,omitempty"`
 }
 
 type GlueConnection struct {
@@ -179,6 +181,8 @@ type GlueWorkflowRun struct {
 	ErrorMessage          string                     `json:"ErrorMessage,omitempty"`
 	Statistics            *GlueWorkflowRunStatistics `json:"Statistics,omitempty"`
 	Graph                 *GlueWorkflowGraph         `json:"Graph,omitempty"`
+
+	StartingEventBatchCondition *GlueStartingEventBatchCondition `json:"StartingEventBatchCondition,omitempty"`
 }
 
 type GlueWorkflowRunStatistics struct {
@@ -357,6 +361,7 @@ func registerGlue(r *AWSRouter, srv *sim.Server) {
 	glueCatalogSettgs = sim.MakeStore[GlueCatalogSettings](srv.DB(), "glue_catalog_settings")
 	registerGlueCatalogExport(r, srv)
 	startGlueScheduledTriggers(srv)
+	startGlueEventTriggers(srv)
 
 	r.Register("AWSGlue.CreateDatabase", handleGlueCreateDatabase)
 	r.Register("AWSGlue.GetDatabase", handleGlueGetDatabase)

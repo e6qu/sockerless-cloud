@@ -779,6 +779,20 @@ BatchGetCustomEntityTypes answers the custom entity types it holds and lists
 the rest under `CustomEntityTypesNotFound`; it had listed every name as not
 found.
 
+An Amazon EventBridge rule starts an AWS Glue workflow through the workflow's
+`EVENT` trigger. A target naming a workflow ARN delivers as its role, which
+must trust `events.amazonaws.com` and allow `glue:notifyEvent` on the
+workflow. Each activated `EVENT` trigger collects the events in a batch and
+starts a run once the batch holds its `EventBatchingCondition`'s `BatchSize`,
+or once its `BatchWindow` (900 seconds unless set), opened by the batch's first
+event, ends; a trigger without the condition starts a run per event. The run
+lists the batch's event IDs under the `aws:eventIds` run property, in the
+bracketed form AWS Glue writes, and reports the `StartingEventBatchCondition`
+that started it. The batch and its window live in the simulator's stores, so a
+persistent simulator closes a window that ended while it was down. CreateTrigger
+and UpdateTrigger keep the condition and refuse one outside its ranges; an
+`EVENT` trigger had stored no condition and never fired.
+
 TagResource, UntagResource and GetTags resolve a resource ARN by its AWS Glue
 resource type (database, job, crawler, trigger, workflow, registry, schema,
 ML transform, data quality ruleset, session, development endpoint,

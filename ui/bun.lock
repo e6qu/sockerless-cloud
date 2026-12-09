@@ -32,7 +32,7 @@
       "name": "@sockerless/ui-simulator-aws",
       "version": "0.1.0",
       "dependencies": {
-        "@cloudscape-design/components": "3.0.1434",
+        "@cloudscape-design/components": "3.0.1435",
         "@cloudscape-design/design-tokens": "^3.0.120",
         "@cloudscape-design/global-styles": "^1.0.73",
         "@sockerless/ui-core": "workspace:*",
@@ -127,7 +127,7 @@
 
     "@cloudscape-design/component-toolkit": ["@cloudscape-design/component-toolkit@1.0.0-beta.183", "", { "dependencies": { "tslib": "^2.3.1", "weekstart": "^2.0.0" }, "peerDependencies": { "react": ">=16.8.0" } }, "sha512-gsnvcZo85aJQuEFxvnqQQTzFaA3wd5zyFewHpVFKbteYgSKPSwrWFvSN3aKSrrxC7OckLYZvxGMXsu5Y8qYXvQ=="],
 
-    "@cloudscape-design/components": ["@cloudscape-design/components@3.0.1434", "", { "dependencies": { "@cloudscape-design/collection-hooks": "^1.0.0", "@cloudscape-design/component-toolkit": "^1.0.0-beta", "@cloudscape-design/test-utils-core": "^1.0.0", "@cloudscape-design/theming-runtime": "^1.0.0", "@dnd-kit/core": "^6.0.8", "@dnd-kit/sortable": "^7.0.2", "@dnd-kit/utilities": "^3.2.1", "ace-builds": "^1.34.0", "clsx": "^1.1.0", "d3-shape": "^1.3.7", "date-fns": "^2.25.0", "intl-messageformat": "^10.3.1", "mnth": "^2.0.0", "react-is": "^18.2.0", "react-transition-group": "^4.4.2", "tslib": "^2.4.0", "weekstart": "^1.1.0" }, "peerDependencies": { "react": ">=16.8.0" } }, "sha512-rUFuZDfWmCxn+tqkSH/Fwr+OA23ocXJMuYu8i5W+QWJ/HJa+QVjM+ffnbD7+8IgYkBl6+UJ2FO7Ec6puEFWsFw=="],
+    "@cloudscape-design/components": ["@cloudscape-design/components@3.0.1435", "", { "dependencies": { "@cloudscape-design/collection-hooks": "^1.0.0", "@cloudscape-design/component-toolkit": "^1.0.0-beta", "@cloudscape-design/test-utils-core": "^1.0.0", "@cloudscape-design/theming-runtime": "^1.0.0", "@dnd-kit/core": "^6.2.0", "@dnd-kit/sortable": "^7.0.2", "@dnd-kit/utilities": "^3.2.1", "ace-builds": "^1.34.0", "clsx": "^1.1.0", "d3-shape": "^1.3.7", "date-fns": "^2.25.0", "intl-messageformat": "^10.3.1", "mnth": "^2.0.0", "react-is": "^18.2.0", "react-transition-group": "^4.4.2", "tslib": "^2.4.0", "weekstart": "^1.1.0" }, "peerDependencies": { "react": ">=16.8.0" } }, "sha512-xC4cm06pEQHhZyfmaQfFIadsvknDt4mn1cbtARw3BLUO1MGGuRnSswzyN7povnFr7/fnfXRVsQqnK2kdTVx0Vw=="],
 
     "@cloudscape-design/design-tokens": ["@cloudscape-design/design-tokens@3.0.120", "", {}, "sha512-UOuHXBsRg1vANInQE9Jg+htaEiY4fypd794czi693Dk6XfcixKeFuSU++KhZJGHBBnWXUTnZ5T3XB4t7mKwe6w=="],
 

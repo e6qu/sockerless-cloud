@@ -809,6 +809,8 @@ func handleGlueUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 			Schedule    string           `json:"Schedule"`
 			Actions     []map[string]any `json:"Actions"`
 			Predicate   map[string]any   `json:"Predicate"`
+
+			EventBatchingCondition *GlueEventBatchingCondition `json:"EventBatchingCondition"`
 		} `json:"TriggerUpdate"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
@@ -824,6 +826,10 @@ func handleGlueUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 			glueWriteError(w, "InvalidInputException", err.Error())
 			return
 		}
+	}
+	if problem := glueCheckEventBatchingCondition(req.TriggerUpdate.EventBatchingCondition); problem != "" {
+		glueWriteError(w, "InvalidInputException", problem)
+		return
 	}
 
 	glueMu.Lock()
@@ -844,6 +850,9 @@ func handleGlueUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 	}
 	if upd.Predicate != nil {
 		trigger.Predicate = upd.Predicate
+	}
+	if upd.EventBatchingCondition != nil {
+		trigger.EventBatchingCondition = upd.EventBatchingCondition
 	}
 	glueTriggers.Put(req.Name, trigger)
 	glueWriteJSON(w, http.StatusOK, map[string]any{"Trigger": glueTriggerWire{trigger}})

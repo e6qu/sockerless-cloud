@@ -274,3 +274,21 @@ func ebPutOnBus(ctx context.Context, ruleArn string, target EBTarget, record EBE
 	}
 	return delivery.Delivered()
 }
+
+// ebNotifyGlueWorkflow hands the event to an AWS Glue workflow as the target's
+// role, which must allow glue:notifyEvent on the workflow. AWS Glue publishes
+// no API for the call, so EventBridge reaches the workflow's EVENT triggers
+// directly.
+func ebNotifyGlueWorkflow(ruleArn string, target EBTarget, record EBEventRecord) delivery.Outcome {
+	if refused := ebRequireRole(target); refused != nil {
+		return *refused
+	}
+	if err := iamValidateServiceRole(target.RoleArn, "events.amazonaws.com", map[string]string{"glue:notifyEvent": target.Arn}); err != nil {
+		return delivery.Permanent(ebTargetError{"AccessDeniedException", err.Error()})
+	}
+	_, workflow := glueResourceFromARN(target.Arn)
+	if code, message := glueNotifyEvent(workflow, record.ID); code != "" {
+		return delivery.Permanent(ebTargetError{code, message})
+	}
+	return delivery.Delivered()
+}

@@ -190,6 +190,10 @@ func TestStackProductionShape(t *testing.T) {
 		"a Glue workflow keeps its MaxConcurrentRuns")
 	require.Equal(t, "ACTIVATED", outputs.must(t, "glue_workflow_then_state"),
 		"an enabled CONDITIONAL trigger in a workflow starts on creation")
+	require.Equal(t, "3", outputs.must(t, "glue_event_trigger_batch_size"),
+		"a Glue EVENT trigger keeps its EventBatchingCondition")
+	require.Equal(t, "true", outputs.must(t, "glue_event_target_is_workflow"),
+		"an EventBridge rule targets a Glue workflow by the workflow's ARN")
 	require.JSONEq(t, `{"source":"terraform"}`, outputs.must(t, "lambda_invocation_result"),
 		"Lambda Terraform invocation must round-trip through the Runtime API handler")
 	require.Equal(t, "5", outputs.must(t, "lambda_reserved_concurrent_executions"),

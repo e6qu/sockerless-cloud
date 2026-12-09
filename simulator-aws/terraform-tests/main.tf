@@ -2465,6 +2465,71 @@ resource "aws_glue_trigger" "tf_glue_workflow_then" {
   }
 }
 
+resource "aws_glue_workflow" "tf_glue_event_workflow" {
+  name = "tf-glue-event-workflow"
+}
+
+resource "aws_glue_trigger" "tf_glue_event_start" {
+  name          = "tf-glue-event-start"
+  workflow_name = aws_glue_workflow.tf_glue_event_workflow.name
+  type          = "EVENT"
+
+  event_batching_condition {
+    batch_size   = 3
+    batch_window = 300
+  }
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+resource "aws_cloudwatch_event_rule" "tf_glue_event_rule" {
+  name          = "tf-glue-event-rule"
+  event_pattern = jsonencode({ source = ["tf.glue.event"] })
+}
+
+resource "aws_iam_role" "tf_glue_event_role" {
+  name = "tf-glue-event-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "events.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "tf_glue_event_policy" {
+  name = "tf-glue-event"
+  role = aws_iam_role.tf_glue_event_role.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["glue:notifyEvent"]
+      Resource = aws_glue_workflow.tf_glue_event_workflow.arn
+    }]
+  })
+}
+
+resource "aws_cloudwatch_event_target" "tf_glue_event_target" {
+  rule      = aws_cloudwatch_event_rule.tf_glue_event_rule.name
+  target_id = "tf-glue-event-workflow"
+  arn       = aws_glue_workflow.tf_glue_event_workflow.arn
+  role_arn  = aws_iam_role.tf_glue_event_role.arn
+}
+
+output "glue_event_trigger_batch_size" {
+  value = tostring(aws_glue_trigger.tf_glue_event_start.event_batching_condition[0].batch_size)
+}
+
+output "glue_event_target_is_workflow" {
+  value = tostring(aws_cloudwatch_event_target.tf_glue_event_target.arn == aws_glue_workflow.tf_glue_event_workflow.arn && endswith(aws_glue_workflow.tf_glue_event_workflow.arn, ":workflow/tf-glue-event-workflow"))
+}
+
 output "glue_workflow_max_concurrent_runs" {
   value = tostring(aws_glue_workflow.tf_glue_workflow.max_concurrent_runs)
 }

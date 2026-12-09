@@ -228,6 +228,8 @@ func handleGlueCreateTrigger(w http.ResponseWriter, r *http.Request) {
 		Description     string            `json:"Description"`
 		StartOnCreation bool              `json:"StartOnCreation"`
 		Tags            map[string]string `json:"Tags"`
+
+		EventBatchingCondition *GlueEventBatchingCondition `json:"EventBatchingCondition"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
@@ -250,6 +252,10 @@ func handleGlueCreateTrigger(w http.ResponseWriter, r *http.Request) {
 			glueWriteError(w, "InvalidInputException", err.Error())
 			return
 		}
+	}
+	if problem := glueCheckEventBatchingCondition(req.EventBatchingCondition); problem != "" {
+		glueWriteError(w, "InvalidInputException", problem)
+		return
 	}
 
 	glueMu.Lock()
@@ -278,6 +284,8 @@ func handleGlueCreateTrigger(w http.ResponseWriter, r *http.Request) {
 		Actions:      req.Actions,
 		Predicate:    req.Predicate,
 		Tags:         req.Tags,
+
+		EventBatchingCondition: req.EventBatchingCondition,
 	}
 	glueTriggers.Put(req.Name, trigger)
 	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
@@ -361,6 +369,7 @@ func handleGlueDeleteTrigger(w http.ResponseWriter, r *http.Request) {
 	defer glueMu.Unlock()
 
 	glueTriggers.Delete(req.Name)
+	glueDropEventBatch(req.Name)
 	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
 }
 

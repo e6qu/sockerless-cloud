@@ -157,6 +157,8 @@ func ebAttemptTarget(ctx context.Context, d ebTargetDelivery) delivery.Outcome {
 		return ebPutFirehoseRecord(ctx, d.RuleArn, target, body)
 	case awsIsARNOf(target.Arn, "ssm") && strings.Contains(target.Arn, ":document/"):
 		return ebSendCommand(ctx, d.RuleArn, target, body)
+	case awsIsARNOf(target.Arn, "glue") && strings.Contains(target.Arn, ":workflow/"):
+		return ebNotifyGlueWorkflow(d.RuleArn, target, d.Record)
 	case awsIsARNOf(target.Arn, "events") && strings.Contains(target.Arn, ":api-destination/"):
 		return ebInvokeApiDestination(ctx, target, body)
 	case awsIsARNOf(target.Arn, "events") && strings.Contains(target.Arn, ":event-bus/"):
