@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -831,76 +832,18 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 	// The group's containers share the first container's network namespace, so
 	// they reach each other on localhost.
 	owner := ""
-	containers := aciContainers(&group)
-	for _, c := range containers {
-		name, _ := c["name"].(string)
-		props, _ := c["properties"].(map[string]any)
-		image, _ := props["image"].(string)
-		if name == "" || image == "" {
-			return fmt.Errorf("container name and image are required")
+	for _, c := range aciContainers(&group) {
+		key, cfg, err := aciContainerWorkload(group, c, network)
+		if err != nil {
+			return err
 		}
-		key := aciRuntimeKey(group.ID, name)
 		if rec, ok := aciRuntimeRecords.Get(key); ok && rec.ContainerID != "" && rec.State == ACIStateRunning {
 			if owner == "" {
 				owner = rec.ContainerID
 			}
 			continue
 		}
-		command := stringSlice(props["command"])
-		env := map[string]string{}
-		if vals, ok := props["environmentVariables"].([]any); ok {
-			for _, item := range vals {
-				m, _ := item.(map[string]any)
-				n, _ := m["name"].(string)
-				v, _ := m["value"].(string)
-				if v == "" {
-					if sv, ok := m["secureValue"].(string); ok {
-						v = sv
-					}
-				}
-				if n != "" {
-					env[n] = v
-				}
-			}
-		}
-		logKey := key
-		sink := sim.FuncSink(func(line sim.LogLine) {
-			// The mutex keeps concurrent sink callbacks from dropping lines in this
-			// read-modify-write.
-			aciLogMu.Lock()
-			lines, _ := aciLogs.Get(logKey)
-			aciLogs.Put(logKey, append(lines, line.Text))
-			aciLogMu.Unlock()
-			aciPublishLine(logKey, line.Text)
-		})
-		localImage := sim.ResolveLocalImage(image)
-		// The platform comes from the image's own manifest; the host's architecture
-		// may not be one the image was built for.
-		platform, err := workload.LocalImagePlatform(context.Background(), localImage, "")
-		if err != nil {
-			return fmt.Errorf("inspect container %q image platform: %w", name, err)
-		}
-		cfg := sim.ContainerConfig{
-			CancelGracePeriod: 5 * time.Second,
-			Image:             localImage,
-			Architecture:      platform,
-			Env:               env,
-			Labels: map[string]string{
-				"sockerless-sim": "true",
-				"aci-group":      group.ID,
-				"aci-container":  name,
-			},
-			Name:    "sockerless-aci-" + sanitizeContainerName(group.Name) + "-" + sanitizeContainerName(name),
-			Network: network.Network,
-			DNS:     network.resolvers(),
-			Sandbox: SandboxACA,
-		}
-		if len(command) > 0 {
-			cfg.Command = command[:1]
-			if len(command) > 1 {
-				cfg.Args = command[1:]
-			}
-		}
+		sink := aciLogSink(key)
 		var handle placement.Handle
 		if owner == "" {
 			address, release, err := azureWorkloadAddress(context.Background(), network, subnetID, cfg.Name)
@@ -920,33 +863,12 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 			cfg.Network, cfg.DNS = "", nil
 			handle, err = backend.PlaceMember(context.Background(), owner, cfg, sink)
 			if err != nil {
-				return fmt.Errorf("start container %q in the group's network namespace: %w", name, err)
+				return fmt.Errorf("start container %q in the group's network namespace: %w", cfg.Labels["aci-container"], err)
 			}
 		}
 		start := time.Now().UTC().Format(time.RFC3339Nano)
 		aciRuntimeRecords.Put(key, aciRuntimeRecord{ContainerID: handle.ID(), State: ACIStateRunning, StartTime: start})
-		aciHandles.Store(key, handle)
-		groupID, h := group.ID, handle
-		var res sim.ProcessResult
-		bg.WatchThen(func() { res = h.Wait() }, func() {
-			aciHandles.CompareAndDelete(key, h)
-			// A container the group's stop ended stays Stopped.
-			exited := false
-			aciRuntimeRecords.Update(key, func(rec *aciRuntimeRecord) {
-				if rec.State != ACIStateRunning || rec.ContainerID != h.ID() {
-					return
-				}
-				exited = true
-				rec.State = ACIStateTerminated
-				rec.ExitCode = res.ExitCode
-				rec.FinishTime = time.Now().UTC().Format(time.RFC3339Nano)
-			})
-			if exited {
-				aciContainerGroups.Update(groupID, func(stored *ACIContainerGroup) {
-					aciSetGroupState(stored, ACIStateTerminated)
-				})
-			}
-		})
+		aciTrack(group.ID, key, handle)
 	}
 	aciContainerGroups.Update(group.ID, func(stored *ACIContainerGroup) {
 		aciSetGroupState(stored, ACIStateRunning)
@@ -956,6 +878,198 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 			stored.Properties["ipAddress"] = ip
 		}
 	})
+	return nil
+}
+
+// aciContainerWorkload is the workload a group's container runs as, on the
+// group's network, with its runtime key; the caller adds the address.
+func aciContainerWorkload(group ACIContainerGroup, c map[string]any, network azureWorkloadNetwork) (string, sim.ContainerConfig, error) {
+	name, _ := c["name"].(string)
+	props, _ := c["properties"].(map[string]any)
+	image, _ := props["image"].(string)
+	if name == "" || image == "" {
+		return "", sim.ContainerConfig{}, fmt.Errorf("container name and image are required")
+	}
+	command := stringSlice(props["command"])
+	env := map[string]string{}
+	if vals, ok := props["environmentVariables"].([]any); ok {
+		for _, item := range vals {
+			m, _ := item.(map[string]any)
+			n, _ := m["name"].(string)
+			v, _ := m["value"].(string)
+			if v == "" {
+				if sv, ok := m["secureValue"].(string); ok {
+					v = sv
+				}
+			}
+			if n != "" {
+				env[n] = v
+			}
+		}
+	}
+	localImage := sim.ResolveLocalImage(image)
+	// The platform comes from the image's own manifest; the host's architecture
+	// may not be one the image was built for.
+	platform, err := workload.LocalImagePlatform(context.Background(), localImage, "")
+	if err != nil {
+		return "", sim.ContainerConfig{}, fmt.Errorf("inspect container %q image platform: %w", name, err)
+	}
+	cfg := sim.ContainerConfig{
+		CancelGracePeriod: 5 * time.Second,
+		Image:             localImage,
+		Architecture:      platform,
+		Env:               env,
+		Labels: map[string]string{
+			"sockerless-sim": "true",
+			"aci-group":      group.ID,
+			"aci-container":  name,
+		},
+		Name:    "sockerless-aci-" + sanitizeContainerName(group.Name) + "-" + sanitizeContainerName(name),
+		Network: network.Network,
+		DNS:     network.resolvers(),
+		Sandbox: SandboxACA,
+	}
+	if len(command) > 0 {
+		cfg.Command = command[:1]
+		if len(command) > 1 {
+			cfg.Args = command[1:]
+		}
+	}
+	return aciRuntimeKey(group.ID, name), cfg, nil
+}
+
+func aciLogSink(key string) sim.LogSink {
+	return sim.FuncSink(func(line sim.LogLine) {
+		// The mutex keeps concurrent sink callbacks from dropping lines in this
+		// read-modify-write.
+		aciLogMu.Lock()
+		lines, _ := aciLogs.Get(key)
+		aciLogs.Put(key, append(lines, line.Text))
+		aciLogMu.Unlock()
+		aciPublishLine(key, line.Text)
+	})
+}
+
+// aciTrack holds a running container's handle and settles its record when
+// the container exits on its own; one the group's stop ended stays Stopped.
+func aciTrack(groupID, key string, h placement.Handle) {
+	aciHandles.Store(key, h)
+	var res sim.ProcessResult
+	bg.WatchThen(func() { res = h.Wait() }, func() {
+		aciHandles.CompareAndDelete(key, h)
+		if aciSettleExit(key, h.ID(), res.ExitCode) {
+			aciContainerGroups.Update(groupID, func(stored *ACIContainerGroup) {
+				aciSetGroupState(stored, ACIStateTerminated)
+			})
+		}
+	})
+}
+
+// aciSettleExit records a running container's exit and reports whether the
+// record was still the running container id names.
+func aciSettleExit(key, id string, exitCode int) bool {
+	exited := false
+	aciRuntimeRecords.Update(key, func(rec *aciRuntimeRecord) {
+		if rec.State != ACIStateRunning || rec.ContainerID != id {
+			return
+		}
+		exited = true
+		rec.State = ACIStateTerminated
+		rec.ExitCode = exitCode
+		rec.FinishTime = time.Now().UTC().Format(time.RFC3339Nano)
+	})
+	return exited
+}
+
+// adoptACIContainerGroups takes over the containers an earlier persistent
+// process left running: each record still Running whose workload runs is
+// adopted, its log rebuilt from the workload's own, and the first container
+// holds its address again; a workload that exited meanwhile reports its exit
+// through the adopted handle, and a record whose workload is gone reads
+// Terminated.
+func adoptACIContainerGroups(ctx context.Context) {
+	if !sim.HasPersistentWorkloadIdentity() {
+		return
+	}
+	backend, err := azurePlacementBackend(placementContainerInstances)
+	if err != nil {
+		log.Printf("Container Instances: adopt containers: %v", err)
+		return
+	}
+	existing, err := backend.Find(ctx, map[string]string{"aci-group": ""})
+	if err != nil {
+		log.Printf("Container Instances: find the containers an earlier process left: %v", err)
+		return
+	}
+	byID := map[string]placement.Existing{}
+	for _, e := range existing {
+		byID[e.ID] = e
+	}
+	adopted := map[string]bool{}
+	for _, group := range aciContainerGroups.List() {
+		for i, c := range aciContainers(&group) {
+			name, _ := c["name"].(string)
+			key := aciRuntimeKey(group.ID, name)
+			rec, ok := aciRuntimeRecords.Get(key)
+			if !ok || rec.State != ACIStateRunning {
+				continue
+			}
+			e, found := byID[rec.ContainerID]
+			if !found {
+				if aciSettleExit(key, rec.ContainerID, rec.ExitCode) {
+					aciContainerGroups.Update(group.ID, func(stored *ACIContainerGroup) {
+						aciSetGroupState(stored, ACIStateTerminated)
+					})
+				}
+				continue
+			}
+			if err := adoptACIContainer(ctx, backend, group, c, i == 0, e); err != nil {
+				log.Printf("Container Instances: adopt container %s of %s: %v", name, group.Name, err)
+				continue
+			}
+			adopted[e.ID] = true
+		}
+	}
+	for _, e := range existing {
+		if !adopted[e.ID] {
+			if err := backend.Remove(ctx, e.ID); err != nil {
+				log.Printf("Container Instances: remove container %s: %v", e.ID, err)
+			}
+		}
+	}
+}
+
+func adoptACIContainer(ctx context.Context, backend placement.Backend, group ACIContainerGroup, c map[string]any, first bool, e placement.Existing) error {
+	network, subnetID, err := aciGroupNetwork(ctx, group)
+	if err != nil {
+		return err
+	}
+	key, cfg, err := aciContainerWorkload(group, c, network)
+	if err != nil {
+		return err
+	}
+	// The workload's log is the container's whole log; adoption replays it.
+	aciLogMu.Lock()
+	aciLogs.Put(key, nil)
+	aciLogMu.Unlock()
+	handle, err := backend.Adopt(ctx, e.ID, cfg, aciLogSink(key))
+	if err != nil {
+		return err
+	}
+	if first && e.Running {
+		address, err := handle.Address(ctx)
+		if err != nil {
+			handle.Cancel()
+			return err
+		}
+		release, err := azureAdoptWorkloadAddress(ctx, network, subnetID, cfg.Name, address)
+		if err != nil {
+			handle.Cancel()
+			return err
+		}
+		azureReleaseOnExit(handle.Exited(), release)
+	}
+	aciTrack(group.ID, key, handle)
 	return nil
 }
 

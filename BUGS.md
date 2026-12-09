@@ -1,6 +1,6 @@
 # BUGS
 
-Open: 366.
+Open: 365.
 
 Resolved bugs are not kept here. Their fixes live in git history (`git log`
 over this file and the fixing commits), and the lasting rules they produced
@@ -10,7 +10,6 @@ live in `WHAT_WE_DID.md`.
 
 | ID | Sev | Area | Symptom and cause | Fix shape — what closes it |
 |----|-----|------|-------------------|----------------------------|
-| 4109 | P3 | Azure Container Instances keeps no container across a persistent restart | Container Apps adopts its replicas through `placement.Backend.Find` and `Adopt` when a persistent simulator restarts, but Container Instances restores nothing: a group's runtime records still read `Running` with the earlier process's workload IDs, no handle holds the workloads, so exec and attach answer that the container is not running, the group's stop leaves the workloads to the backend, and a start skips the containers its records call running. | On startup, find each group's workloads by their `aci-group` and `aci-container` labels, adopt the running ones and settle the records of the rest as `Terminated`, as Container Apps does for its replicas. |
 | 4106 | P2 | Amazon EC2 Reachability Analyzer reports a path it never traced | StartNetworkInsightsAnalysis settles every analysis as `succeeded` with `NetworkPathFound: true`, whatever the path's security groups, network ACLs and route tables allow. | Trace the path through the simulator's own security group, network ACL and route table state and report the blocking component in `Explanations` when no path exists, with SDK, CLI and Terraform tests. |
 | 4107 | P3 | Amazon EC2 BYOIP and ID-format writes land where nothing reads them | MoveByoipCidrToIpam writes a store no read consults and leaves the CIDR in the BYOIP store; ModifyIdentityIdFormat changes the Region-wide ID format rather than the named principal's. | Move the CIDR into the IPAM pool's allocations and out of DescribeByoipCidrs, and keep ID-format settings per principal as DescribeIdentityIdFormat reads them. |
 | 4108 | P2 | AWS Glue Data Quality runs and on-demand triggers do not run | A Data Quality ruleset evaluation or recommendation run settles as `SUCCEEDED` in the request that starts it, evaluating nothing; StartTrigger on an `ON_DEMAND` trigger changes its state and starts none of its actions. | Evaluate the ruleset against the table's data in the background and settle the run from the outcome; start the trigger's job and crawler actions as the trigger's own runs. |

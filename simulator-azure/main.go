@@ -84,6 +84,7 @@ func startAzureListeners(_ *sim.Server, cfg sim.Config) (func(context.Context) e
 	}
 	azureAdoptVMWorkloads(ctx)
 	adoptACAAppReplicas(ctx)
+	adoptACIContainerGroups(ctx)
 	resumeACAJobExecutions(ctx)
 	if amqpAddr := os.Getenv("SIM_SERVICEBUS_AMQP_LISTEN_ADDR"); amqpAddr != "" {
 		certFile := sim.EnvOr("SIM_SERVICEBUS_AMQP_TLS_CERT", cfg.TLSCert)

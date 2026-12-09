@@ -181,6 +181,15 @@ Container Instances and ECS Exec tests on Firecracker, and a CLI test drives
 `WEBSOCKET_CLIENT_CA_BUNDLE` as its HTTP requests do through
 `REQUESTS_CA_BUNDLE`.
 
+A persistent simulator that restarted held no Container Instances container:
+records still read `Running` under the earlier process's workload IDs and no
+handle reached them. On startup it finds the workloads by their `aci-group`
+label and adopts each one a `Running` record names, the first container
+holding its address again, its log rebuilt from the workload's own, which
+adoption replays; a workload that exited meanwhile reports its exit through
+the adopted handle, a record whose workload is gone reads `Terminated`, and
+workloads no record names are removed. Closed BUG-4109.
+
 ## App Service reads process images through the placement backend
 
 App Service's process dumps, loaded modules and Kudu minidumps read a
