@@ -672,25 +672,20 @@ func handleCFDeleteKVS(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListKVS(w http.ResponseWriter, _ *http.Request) {
-	items := []CFKeyValueStoreSummary{}
-	for _, stored := range cfKeyValueStores.List() {
-		items = append(items, CFKeyValueStoreSummary{
+var handleCFListKVS = cfListHandler(&cfKeyValueStores, nil, func(s cfStoredKVS) string { return s.KVS.Name },
+	func(stored cfStoredKVS) CFKeyValueStoreSummary {
+		return CFKeyValueStoreSummary{
 			Name:             stored.KVS.Name,
 			Id:               stored.KVS.Id,
 			Comment:          stored.KVS.Comment,
 			ARN:              stored.KVS.ARN,
 			Status:           stored.KVS.Status,
 			LastModifiedTime: stored.KVS.LastModifiedTime,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFKeyValueStoreList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+		}
+	},
+	func(p cfListPage[CFKeyValueStoreSummary]) any {
+		return CFKeyValueStoreList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
 	})
-}
 
 // Returns the Name key, or "".
 func cfRealtimeLogKey(name, arn string) string {
@@ -785,25 +780,19 @@ func handleCFDeleteRealtimeLog(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListRealtimeLog(w http.ResponseWriter, _ *http.Request) {
-	items := []CFRealtimeLogConfigMember{}
-	for _, rlc := range cfRealtimeLogConfigs.List() {
-		items = append(items, CFRealtimeLogConfigMember{
+var handleCFListRealtimeLog = cfListHandler(&cfRealtimeLogConfigs, nil, func(rlc CFRealtimeLogConfig) string { return rlc.Name },
+	func(rlc CFRealtimeLogConfig) CFRealtimeLogConfigMember {
+		return CFRealtimeLogConfigMember{
 			ARN:          rlc.ARN,
 			Name:         rlc.Name,
 			SamplingRate: rlc.SamplingRate,
 			EndPoints:    rlc.EndPoints,
 			Fields:       rlc.Fields,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFRealtimeLogConfigs{
-		Xmlns:       cfNamespace,
-		MaxItems:    100,
-		IsTruncated: false,
-		Marker:      "",
-		Items:       items,
+		}
+	},
+	func(p cfListPage[CFRealtimeLogConfigMember]) any {
+		return CFRealtimeLogConfigs{Xmlns: cfNamespace, MaxItems: p.MaxItems, IsTruncated: p.Next != "", Marker: p.Marker, NextMarker: p.Next, Items: p.Items}
 	})
-}
 
 func cfStreamingARN(id string) string {
 	return awsGlobalARN("cloudfront", fmt.Sprintf("streaming-distribution/%s", id))
@@ -930,15 +919,14 @@ func handleCFDeleteStreamingDist(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListStreamingDist(w http.ResponseWriter, _ *http.Request) {
-	items := []CFStreamingDistributionSummary{}
-	for _, stored := range cfStreamingDistributions.List() {
+var handleCFListStreamingDist = cfListHandler(&cfStreamingDistributions, nil, func(s cfStoredStreamingDist) string { return s.Dist.Id },
+	func(stored cfStoredStreamingDist) CFStreamingDistributionSummary {
 		c := stored.Dist.StreamingDistributionConfig
 		aliases := CFStreamingAliases{Quantity: 0}
 		if c.Aliases != nil {
 			aliases = *c.Aliases
 		}
-		items = append(items, CFStreamingDistributionSummary{
+		return CFStreamingDistributionSummary{
 			Id:               stored.Dist.Id,
 			ARN:              stored.Dist.ARN,
 			Status:           stored.Dist.Status,
@@ -950,16 +938,11 @@ func handleCFListStreamingDist(w http.ResponseWriter, _ *http.Request) {
 			Comment:          c.Comment,
 			PriceClass:       c.PriceClass,
 			Enabled:          c.Enabled,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFStreamingDistributionList{
-		Xmlns:    cfNamespace,
-		Marker:   "",
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+		}
+	},
+	func(p cfListPage[CFStreamingDistributionSummary]) any {
+		return CFStreamingDistributionList{Xmlns: cfNamespace, Marker: p.Marker, NextMarker: p.Next, MaxItems: p.MaxItems, IsTruncated: p.Next != "", Quantity: len(p.Items), Items: p.Items}
 	})
-}
 
 func cfVpcOriginARN(id string) string {
 	return awsGlobalARN("cloudfront", "vpcorigin/"+id)
@@ -1052,10 +1035,9 @@ func handleCFDeleteVpcOrigin(w http.ResponseWriter, r *http.Request) {
 	cfWriteXML(w, http.StatusAccepted, stored.Origin)
 }
 
-func handleCFListVpcOrigins(w http.ResponseWriter, _ *http.Request) {
-	items := []CFVpcOriginSummary{}
-	for _, stored := range cfVpcOrigins.List() {
-		items = append(items, CFVpcOriginSummary{
+var handleCFListVpcOrigins = cfListHandler(&cfVpcOrigins, nil, func(s cfStoredVpcOrigin) string { return s.Origin.Id },
+	func(stored cfStoredVpcOrigin) CFVpcOriginSummary {
+		return CFVpcOriginSummary{
 			Id:                stored.Origin.Id,
 			Name:              stored.Origin.VpcOriginEndpointConfig.Name,
 			Status:            stored.Origin.Status,
@@ -1064,16 +1046,11 @@ func handleCFListVpcOrigins(w http.ResponseWriter, _ *http.Request) {
 			Arn:               stored.Origin.Arn,
 			AccountId:         stored.Origin.AccountId,
 			OriginEndpointArn: stored.Origin.VpcOriginEndpointConfig.Arn,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFVpcOriginList{
-		Xmlns:    cfNamespace,
-		Marker:   "",
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+		}
+	},
+	func(p cfListPage[CFVpcOriginSummary]) any {
+		return CFVpcOriginList{Xmlns: cfNamespace, Marker: p.Marker, NextMarker: p.Next, MaxItems: p.MaxItems, IsTruncated: p.Next != "", Quantity: len(p.Items), Items: p.Items}
 	})
-}
 
 func cfAnycastARN(id string) string {
 	return awsGlobalARN("cloudfront", fmt.Sprintf("anycast-ip-list/%s", id))
@@ -1136,10 +1113,9 @@ func handleCFDeleteAnycastIpList(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListAnycastIpLists(w http.ResponseWriter, _ *http.Request) {
-	items := []CFAnycastIpListSummary{}
-	for _, stored := range cfAnycastIpLists.List() {
-		items = append(items, CFAnycastIpListSummary{
+var handleCFListAnycastIpLists = cfListHandler(&cfAnycastIpLists, nil, func(s cfStoredAnycastIpList) string { return s.List.Id },
+	func(stored cfStoredAnycastIpList) CFAnycastIpListSummary {
+		return CFAnycastIpListSummary{
 			Id:               stored.List.Id,
 			Name:             stored.List.Name,
 			Status:           stored.List.Status,
@@ -1148,13 +1124,8 @@ func handleCFListAnycastIpLists(w http.ResponseWriter, _ *http.Request) {
 			LastModifiedTime: stored.List.LastModifiedTime,
 			IpAddressType:    stored.List.IpAddressType,
 			ETag:             stored.ETag,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFAnycastIpListCollection{
-		Xmlns:    cfNamespace,
-		Items:    items,
-		Marker:   "",
-		MaxItems: 100,
-		Quantity: len(items),
+		}
+	},
+	func(p cfListPage[CFAnycastIpListSummary]) any {
+		return CFAnycastIpListCollection{Xmlns: cfNamespace, Items: p.Items, Marker: p.Marker, NextMarker: p.Next, MaxItems: p.MaxItems, IsTruncated: p.Next != "", Quantity: len(p.Items)}
 	})
-}

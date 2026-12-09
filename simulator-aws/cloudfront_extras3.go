@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -689,11 +690,25 @@ func handleCFDeleteTenant(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListTenants(w http.ResponseWriter, _ *http.Request) {
-	cfWriteXML(w, http.StatusOK, CFListDistributionTenantsResult{
-		Xmlns:                  cfNamespace,
-		DistributionTenantList: cfTenantSummaries(cfTenants.List()),
-	})
+func handleCFListTenants(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		XMLName           xml.Name `xml:"ListDistributionTenantsRequest"`
+		AssociationFilter struct {
+			DistributionId    string `xml:"DistributionId"`
+			ConnectionGroupId string `xml:"ConnectionGroupId"`
+		} `xml:"AssociationFilter"`
+		cfBodyPage
+	}
+	page, ok := cfDecodeListRequest(w, r, "ListDistributionTenantsRequest", &req, &req.cfBodyPage)
+	if !ok {
+		return
+	}
+	f := req.AssociationFilter
+	items, next := cfPaged(slices.DeleteFunc(cfTenants.List(), func(s cfStoredTenant) bool {
+		return (f.DistributionId != "" && s.Tenant.DistributionId != f.DistributionId) ||
+			(f.ConnectionGroupId != "" && s.Tenant.ConnectionGroupId != f.ConnectionGroupId)
+	}), cfTenantID, page, cfTenantSummary)
+	cfWriteXML(w, http.StatusOK, CFListDistributionTenantsResult{Xmlns: cfNamespace, NextMarker: next, DistributionTenantList: items})
 }
 
 func handleCFListTenantsByCustomization(w http.ResponseWriter, r *http.Request) {
@@ -701,47 +716,38 @@ func handleCFListTenantsByCustomization(w http.ResponseWriter, r *http.Request) 
 		XMLName        xml.Name `xml:"ListDistributionTenantsByCustomizationRequest"`
 		WebACLArn      string   `xml:"WebACLArn"`
 		CertificateArn string   `xml:"CertificateArn"`
+		cfBodyPage
 	}
-	if !cfDecodeXML(w, r, "ListDistributionTenantsByCustomizationRequest", &req) {
+	page, ok := cfDecodeListRequest(w, r, "ListDistributionTenantsByCustomizationRequest", &req, &req.cfBodyPage)
+	if !ok {
 		return
 	}
-	stored := []cfStoredTenant{}
-	for _, t := range cfTenants.List() {
+	items, next := cfPaged(slices.DeleteFunc(cfTenants.List(), func(t cfStoredTenant) bool {
 		c := t.Tenant.Customizations
-		if req.WebACLArn != "" && (c == nil || c.WebAcl == nil || c.WebAcl.Arn != req.WebACLArn) {
-			continue
-		}
-		if req.CertificateArn != "" && (c == nil || c.Certificate == nil || c.Certificate.Arn != req.CertificateArn) {
-			continue
-		}
-		stored = append(stored, t)
-	}
-	cfWriteXML(w, http.StatusOK, CFListDistributionTenantsByCustomizationResult{
-		Xmlns:                  cfNamespace,
-		DistributionTenantList: cfTenantSummaries(stored),
-	})
+		return (req.WebACLArn != "" && (c == nil || c.WebAcl == nil || c.WebAcl.Arn != req.WebACLArn)) ||
+			(req.CertificateArn != "" && (c == nil || c.Certificate == nil || c.Certificate.Arn != req.CertificateArn))
+	}), cfTenantID, page, cfTenantSummary)
+	cfWriteXML(w, http.StatusOK, CFListDistributionTenantsByCustomizationResult{Xmlns: cfNamespace, NextMarker: next, DistributionTenantList: items})
 }
 
-func cfTenantSummaries(stored []cfStoredTenant) []CFDistributionTenantSummary {
-	items := []CFDistributionTenantSummary{}
-	for _, s := range stored {
-		t := s.Tenant
-		items = append(items, CFDistributionTenantSummary{
-			Id:                t.Id,
-			DistributionId:    t.DistributionId,
-			Name:              t.Name,
-			Arn:               t.Arn,
-			Domains:           t.Domains,
-			ConnectionGroupId: t.ConnectionGroupId,
-			Customizations:    t.Customizations,
-			CreatedTime:       t.CreatedTime,
-			LastModifiedTime:  t.LastModifiedTime,
-			ETag:              s.ETag,
-			Enabled:           t.Enabled,
-			Status:            t.Status,
-		})
+func cfTenantID(s cfStoredTenant) string { return s.Tenant.Id }
+
+func cfTenantSummary(s cfStoredTenant) CFDistributionTenantSummary {
+	t := s.Tenant
+	return CFDistributionTenantSummary{
+		Id:                t.Id,
+		DistributionId:    t.DistributionId,
+		Name:              t.Name,
+		Arn:               t.Arn,
+		Domains:           t.Domains,
+		ConnectionGroupId: t.ConnectionGroupId,
+		Customizations:    t.Customizations,
+		CreatedTime:       t.CreatedTime,
+		LastModifiedTime:  t.LastModifiedTime,
+		ETag:              s.ETag,
+		Enabled:           t.Enabled,
+		Status:            t.Status,
 	}
-	return items
 }
 
 func handleCFAssociateTenantWebACL(w http.ResponseWriter, r *http.Request) {
@@ -827,24 +833,7 @@ func handleCFGetTenantInvalidation(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCFListTenantInvalidations(w http.ResponseWriter, r *http.Request) {
-	tenantID := r.PathValue("Id")
-	items := []CFInvalidationSummary{}
-	for _, stored := range cfInvalidations.List() {
-		if stored.DistributionID != tenantID {
-			continue
-		}
-		items = append(items, CFInvalidationSummary{
-			Id:         stored.Invalidation.Id,
-			CreateTime: stored.Invalidation.CreateTime,
-			Status:     stored.Invalidation.Status,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFInvalidationList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	})
+	cfWriteInvalidationList(w, r, r.PathValue("Id"))
 }
 
 func handleCFCreateConnectionGroup(w http.ResponseWriter, r *http.Request) {
@@ -955,11 +944,24 @@ func handleCFDeleteConnectionGroup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListConnectionGroups(w http.ResponseWriter, _ *http.Request) {
-	items := []CFConnectionGroupSummary{}
-	for _, s := range cfConnectionGroups.List() {
+func handleCFListConnectionGroups(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		XMLName           xml.Name `xml:"ListConnectionGroupsRequest"`
+		AssociationFilter struct {
+			AnycastIpListId string `xml:"AnycastIpListId"`
+		} `xml:"AssociationFilter"`
+		cfBodyPage
+	}
+	page, ok := cfDecodeListRequest(w, r, "ListConnectionGroupsRequest", &req, &req.cfBodyPage)
+	if !ok {
+		return
+	}
+	anycast := req.AssociationFilter.AnycastIpListId
+	items, next := cfPaged(slices.DeleteFunc(cfConnectionGroups.List(), func(s cfStoredConnectionGroup) bool {
+		return anycast != "" && s.Group.AnycastIpListId != anycast
+	}), func(s cfStoredConnectionGroup) string { return s.Group.Id }, page, func(s cfStoredConnectionGroup) CFConnectionGroupSummary {
 		g := s.Group
-		items = append(items, CFConnectionGroupSummary{
+		return CFConnectionGroupSummary{
 			Id:               g.Id,
 			Name:             g.Name,
 			Arn:              g.Arn,
@@ -971,9 +973,9 @@ func handleCFListConnectionGroups(w http.ResponseWriter, _ *http.Request) {
 			Enabled:          g.Enabled,
 			Status:           g.Status,
 			IsDefault:        g.IsDefault,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFListConnectionGroupsResult{Xmlns: cfNamespace, ConnectionGroups: items})
+		}
+	})
+	cfWriteXML(w, http.StatusOK, CFListConnectionGroupsResult{Xmlns: cfNamespace, NextMarker: next, ConnectionGroups: items})
 }
 
 func handleCFCreateTrustStore(w http.ResponseWriter, r *http.Request) {
@@ -1069,11 +1071,18 @@ func handleCFDeleteTrustStore(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListTrustStores(w http.ResponseWriter, _ *http.Request) {
-	items := []CFTrustStoreSummary{}
-	for _, s := range cfTrustStores.List() {
+func handleCFListTrustStores(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		XMLName xml.Name `xml:"ListTrustStoresRequest"`
+		cfBodyPage
+	}
+	page, ok := cfDecodeListRequest(w, r, "ListTrustStoresRequest", &req, &req.cfBodyPage)
+	if !ok {
+		return
+	}
+	items, next := cfPaged(cfTrustStores.List(), func(s cfStoredTrustStore) string { return s.Store.Id }, page, func(s cfStoredTrustStore) CFTrustStoreSummary {
 		t := s.Store
-		items = append(items, CFTrustStoreSummary{
+		return CFTrustStoreSummary{
 			Id:                     t.Id,
 			Arn:                    t.Arn,
 			Name:                   t.Name,
@@ -1082,19 +1091,23 @@ func handleCFListTrustStores(w http.ResponseWriter, _ *http.Request) {
 			LastModifiedTime:       t.LastModifiedTime,
 			Reason:                 t.Reason,
 			ETag:                   s.ETag,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFListTrustStoresResult{Xmlns: cfNamespace, TrustStoreList: items})
+		}
+	})
+	cfWriteXML(w, http.StatusOK, CFListTrustStoresResult{Xmlns: cfNamespace, NextMarker: next, TrustStoreList: items})
 }
 
 func handleCFListDistributionsByTrustStore(w http.ResponseWriter, r *http.Request) {
+	page, ok := cfReadPage(w, r)
+	if !ok {
+		return
+	}
 	identifier := r.URL.Query().Get("TrustStoreIdentifier")
 	if identifier == "" {
 		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "TrustStoreIdentifier query parameter is required")
 		return
 	}
-	stored, ok := cfResolveTrustStore(identifier)
-	if !ok {
+	stored, found := cfResolveTrustStore(identifier)
+	if !found {
 		cfWriteError(w, http.StatusNotFound, "EntityNotFound", "The specified trust store does not exist.")
 		return
 	}
@@ -1105,7 +1118,7 @@ func handleCFListDistributionsByTrustStore(w http.ResponseWriter, r *http.Reques
 			matches = append(matches, d)
 		}
 	}
-	cfWriteDistributionList(w, matches)
+	cfWriteDistributionList(w, page, matches)
 }
 
 func handleCFGetResourcePolicy(w http.ResponseWriter, r *http.Request) {
@@ -1217,30 +1230,27 @@ func handleCFAssociateAlias(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCFListConflictingAliases(w http.ResponseWriter, r *http.Request) {
+	page, ok := cfReadPage(w, r)
+	if !ok {
+		return
+	}
 	alias := r.URL.Query().Get("Alias")
-	items := []CFConflictingAlias{}
+	conflicts := []CFConflictingAlias{}
 	for _, stored := range cfDistributions.List() {
-		if stored.Distribution.Id == r.URL.Query().Get("DistributionId") {
+		if stored.Distribution.Id == r.URL.Query().Get("DistributionId") || stored.Distribution.DistributionConfig.Aliases == nil {
 			continue
 		}
-		if stored.Distribution.DistributionConfig.Aliases == nil {
-			continue
-		}
-		for _, a := range stored.Distribution.DistributionConfig.Aliases.Items {
-			if a == alias {
-				items = append(items, CFConflictingAlias{
-					Alias:          a,
-					DistributionId: stored.Distribution.Id,
-					AccountId:      awsAccountID(),
-				})
-			}
+		if slices.Contains(stored.Distribution.DistributionConfig.Aliases.Items, alias) {
+			conflicts = append(conflicts, CFConflictingAlias{Alias: alias, DistributionId: stored.Distribution.Id, AccountId: awsAccountID()})
 		}
 	}
+	items, next := cfPaged(conflicts, func(c CFConflictingAlias) string { return c.DistributionId }, page, func(c CFConflictingAlias) CFConflictingAlias { return c })
 	cfWriteXML(w, http.StatusOK, CFConflictingAliasesList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+		Xmlns:      cfNamespace,
+		NextMarker: next,
+		MaxItems:   page.MaxItems,
+		Quantity:   len(items),
+		Items:      items,
 	})
 }
 
@@ -1248,25 +1258,20 @@ func handleCFListDomainConflicts(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		XMLName xml.Name `xml:"ListDomainConflictsRequest"`
 		Domain  string   `xml:"Domain"`
+		cfBodyPage
 	}
-	_ = xml.NewDecoder(r.Body).Decode(&req)
-	items := []CFDomainConflict{}
+	page, ok := cfDecodeListRequest(w, r, "ListDomainConflictsRequest", &req, &req.cfBodyPage)
+	if !ok {
+		return
+	}
+	conflicts := []CFDomainConflict{}
 	for _, stored := range cfDistributions.List() {
-		if stored.Distribution.DistributionConfig.Aliases == nil {
-			continue
-		}
-		for _, a := range stored.Distribution.DistributionConfig.Aliases.Items {
-			if a == req.Domain {
-				items = append(items, CFDomainConflict{
-					Domain:       a,
-					ResourceType: "distribution",
-					ResourceId:   stored.Distribution.Id,
-					AccountId:    awsAccountID(),
-				})
-			}
+		if stored.Distribution.DistributionConfig.Aliases != nil && slices.Contains(stored.Distribution.DistributionConfig.Aliases.Items, req.Domain) {
+			conflicts = append(conflicts, CFDomainConflict{Domain: req.Domain, ResourceType: "distribution", ResourceId: stored.Distribution.Id, AccountId: awsAccountID()})
 		}
 	}
-	cfWriteXML(w, http.StatusOK, CFListDomainConflictsResult{Xmlns: cfNamespace, DomainConflicts: items})
+	items, next := cfPaged(conflicts, func(c CFDomainConflict) string { return c.ResourceId }, page, func(c CFDomainConflict) CFDomainConflict { return c })
+	cfWriteXML(w, http.StatusOK, CFListDomainConflictsResult{Xmlns: cfNamespace, DomainConflicts: items, NextMarker: next})
 }
 
 func handleCFUpdateDomainAssociation(w http.ResponseWriter, r *http.Request) {
@@ -1296,16 +1301,17 @@ func handleCFVerifyDnsConfiguration(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func cfWriteDistributionList(w http.ResponseWriter, matches []cfStoredDistribution) {
-	items := []CFDistributionSummary{}
-	for _, stored := range matches {
-		items = append(items, cfDistributionSummaryOf(stored.Distribution))
-	}
+func cfWriteDistributionList(w http.ResponseWriter, page cfPageRequest, matches []cfStoredDistribution) {
+	items, next := cfPaged(matches, func(s cfStoredDistribution) string { return s.Distribution.Id }, page,
+		func(s cfStoredDistribution) CFDistributionSummary { return cfDistributionSummaryOf(s.Distribution) })
 	cfWriteXML(w, http.StatusOK, CFDistributionList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+		Xmlns:       cfNamespace,
+		Marker:      page.Marker,
+		NextMarker:  next,
+		MaxItems:    page.MaxItems,
+		IsTruncated: next != "",
+		Quantity:    len(items),
+		Items:       items,
 	})
 }
 
@@ -1353,33 +1359,34 @@ type cfDistMatcher func(id string, d CFDistribution) bool
 
 func cfDistsByIDListHandler(pathParam string, match cfDistMatcher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue(pathParam)
-		ids := []string{}
-		for _, stored := range cfDistributions.List() {
-			if match(id, stored.Distribution) {
-				ids = append(ids, stored.Distribution.Id)
-			}
+		page, ok := cfReadPage(w, r)
+		if !ok {
+			return
 		}
+		id := r.PathValue(pathParam)
+		matches := slices.DeleteFunc(cfDistributions.List(), func(s cfStoredDistribution) bool { return !match(id, s.Distribution) })
+		ids, next := cfPaged(matches, func(s cfStoredDistribution) string { return s.Distribution.Id }, page,
+			func(s cfStoredDistribution) string { return s.Distribution.Id })
 		cfWriteXML(w, http.StatusOK, CFDistributionIdList{
-			Xmlns:    cfNamespace,
-			Marker:   "",
-			MaxItems: 100,
-			Quantity: len(ids),
-			Items:    ids,
+			Xmlns:       cfNamespace,
+			Marker:      page.Marker,
+			NextMarker:  next,
+			MaxItems:    page.MaxItems,
+			IsTruncated: next != "",
+			Quantity:    len(ids),
+			Items:       ids,
 		})
 	}
 }
 
 func cfDistsByListHandler(pathParam string, match cfDistMatcher) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue(pathParam)
-		matches := []cfStoredDistribution{}
-		for _, stored := range cfDistributions.List() {
-			if match(id, stored.Distribution) {
-				matches = append(matches, stored)
-			}
+		page, ok := cfReadPage(w, r)
+		if !ok {
+			return
 		}
-		cfWriteDistributionList(w, matches)
+		id := r.PathValue(pathParam)
+		cfWriteDistributionList(w, page, slices.DeleteFunc(cfDistributions.List(), func(s cfStoredDistribution) bool { return !match(id, s.Distribution) }))
 	}
 }
 
@@ -1456,29 +1463,34 @@ func cfDistMatchesConnectionMode(mode string, d CFDistribution) bool {
 
 func handleCFListDistributionsByRealtimeLogConfig(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		XMLName               xml.Name `xml:"ListDistributionsByRealtimeLogConfigRequest"`
-		RealtimeLogConfigName string   `xml:"RealtimeLogConfigName"`
-		RealtimeLogConfigArn  string   `xml:"RealtimeLogConfigArn"`
+		XMLName xml.Name `xml:"ListDistributionsByRealtimeLogConfigRequest"`
+		cfBodyPage
+		RealtimeLogConfigName string `xml:"RealtimeLogConfigName"`
+		RealtimeLogConfigArn  string `xml:"RealtimeLogConfigArn"`
 	}
-	_ = xml.NewDecoder(r.Body).Decode(&req)
-	matches := []cfStoredDistribution{}
-	for _, stored := range cfDistributions.List() {
-		for _, b := range cfBehaviors(stored.Distribution) {
-			if b.RealtimeLogConfigArn != "" && (b.RealtimeLogConfigArn == req.RealtimeLogConfigArn || (req.RealtimeLogConfigName != "" && strings.HasSuffix(b.RealtimeLogConfigArn, "/"+req.RealtimeLogConfigName))) {
-				matches = append(matches, stored)
-				break
-			}
-		}
+	page, ok := cfDecodeListRequest(w, r, "ListDistributionsByRealtimeLogConfigRequest", &req, &req.cfBodyPage)
+	if !ok {
+		return
 	}
-	cfWriteDistributionList(w, matches)
+	matches := slices.DeleteFunc(cfDistributions.List(), func(stored cfStoredDistribution) bool {
+		return !slices.ContainsFunc(cfBehaviors(stored.Distribution), func(b CFCacheBehavior) bool {
+			return b.RealtimeLogConfigArn != "" && (b.RealtimeLogConfigArn == req.RealtimeLogConfigArn ||
+				(req.RealtimeLogConfigName != "" && strings.HasSuffix(b.RealtimeLogConfigArn, "/"+req.RealtimeLogConfigName)))
+		})
+	})
+	cfWriteDistributionList(w, page, matches)
 }
 
 func handleCFListDistributionsByOwnedResource(w http.ResponseWriter, r *http.Request) {
+	page, ok := cfReadPage(w, r)
+	if !ok {
+		return
+	}
 	// No distribution is owned through a delegated resource in the simulator.
 	cfWriteXML(w, http.StatusOK, CFDistributionIdOwnerList{
 		Xmlns:    cfNamespace,
-		Marker:   "",
-		MaxItems: 100,
+		Marker:   page.Marker,
+		MaxItems: page.MaxItems,
 		Quantity: 0,
 		Items:    []CFDistributionIdOwner{},
 	})

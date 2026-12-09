@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/xml"
+	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"sort"
@@ -119,9 +122,13 @@ type cfPageRequest struct {
 
 func cfReadPage(w http.ResponseWriter, r *http.Request) (cfPageRequest, bool) {
 	q := r.URL.Query()
-	page := cfPageRequest{Marker: q.Get("Marker"), MaxItems: 100}
-	if raw := q.Get("MaxItems"); raw != "" {
-		n, err := strconv.Atoi(raw)
+	return cfParsePage(w, q.Get("Marker"), q.Get("MaxItems"))
+}
+
+func cfParsePage(w http.ResponseWriter, marker, maxItems string) (cfPageRequest, bool) {
+	page := cfPageRequest{Marker: marker, MaxItems: 100}
+	if maxItems != "" {
+		n, err := strconv.Atoi(maxItems)
 		if err != nil || n < 1 {
 			cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "MaxItems must be a positive integer.")
 			return page, false
@@ -129,6 +136,24 @@ func cfReadPage(w http.ResponseWriter, r *http.Request) (cfPageRequest, bool) {
 		page.MaxItems = n
 	}
 	return page, true
+}
+
+// cfBodyPage holds the Marker and MaxItems a POST list operation carries in
+// its XML body.
+type cfBodyPage struct {
+	Marker   string `xml:"Marker"`
+	MaxItems string `xml:"MaxItems"`
+}
+
+// cfDecodeListRequest reads a POST list operation's body, which a client
+// sends empty when it sets none of the request's members, and the page it
+// asks for.
+func cfDecodeListRequest(w http.ResponseWriter, r *http.Request, element string, v any, body *cfBodyPage) (cfPageRequest, bool) {
+	if err := xml.NewDecoder(r.Body).Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		cfWriteError(w, http.StatusBadRequest, "MalformedXML", "Could not decode "+element+": "+err.Error())
+		return cfPageRequest{}, false
+	}
+	return cfParsePage(w, body.Marker, body.MaxItems)
 }
 
 // cfPaged keeps the rows whose IDs sort after the marker, at most MaxItems of
@@ -153,6 +178,7 @@ func cfPaged[S, T any](rows []S, id func(S) string, page cfPageRequest, summary 
 
 type cfListPage[T any] struct {
 	Items    []T
+	Marker   string
 	Next     string
 	MaxItems int
 }
@@ -175,7 +201,7 @@ func cfListHandler[S, T any](store *sim.Store[S], admit func(http.ResponseWriter
 			return
 		}
 		items, next := cfPaged(rows, id, page, summary)
-		cfWriteXML(w, http.StatusOK, list(cfListPage[T]{Items: items, Next: next, MaxItems: page.MaxItems}))
+		cfWriteXML(w, http.StatusOK, list(cfListPage[T]{Items: items, Marker: page.Marker, Next: next, MaxItems: page.MaxItems}))
 	}
 }
 

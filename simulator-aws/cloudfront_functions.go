@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/xml"
 	"net/http"
+	"slices"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 )
@@ -343,22 +344,28 @@ func handleCFListInvalidations(w http.ResponseWriter, r *http.Request) {
 		cfWriteError(w, http.StatusNotFound, "NoSuchDistribution", "The specified distribution does not exist.")
 		return
 	}
-	items := []CFInvalidationSummary{}
-	for _, stored := range cfInvalidations.List() {
-		if stored.DistributionID != distID {
-			continue
-		}
-		items = append(items, CFInvalidationSummary{
-			Id:         stored.Invalidation.Id,
-			CreateTime: stored.Invalidation.CreateTime,
-			Status:     stored.Invalidation.Status,
+	cfWriteInvalidationList(w, r, distID)
+}
+
+// cfWriteInvalidationList pages the invalidations of a distribution or a
+// distribution tenant.
+func cfWriteInvalidationList(w http.ResponseWriter, r *http.Request, owner string) {
+	page, ok := cfReadPage(w, r)
+	if !ok {
+		return
+	}
+	items, next := cfPaged(slices.DeleteFunc(cfInvalidations.List(), func(s cfStoredInvalidation) bool { return s.DistributionID != owner }),
+		func(s cfStoredInvalidation) string { return s.Invalidation.Id }, page,
+		func(s cfStoredInvalidation) CFInvalidationSummary {
+			return CFInvalidationSummary{Id: s.Invalidation.Id, CreateTime: s.Invalidation.CreateTime, Status: s.Invalidation.Status}
 		})
-	}
-	list := CFInvalidationList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
+	cfWriteXML(w, http.StatusOK, CFInvalidationList{
+		Xmlns:       cfNamespace,
+		Marker:      page.Marker,
+		NextMarker:  next,
+		MaxItems:    page.MaxItems,
+		IsTruncated: next != "",
+		Quantity:    len(items),
+		Items:       items,
+	})
 }

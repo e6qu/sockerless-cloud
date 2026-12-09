@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon CloudFront lists page through Marker and MaxItems
+
+The lists of streaming distributions, key value stores, invalidations,
+distribution tenants and their invalidations, connection groups, trust stores,
+connection functions, VPC origins, Anycast IP lists, real-time log
+configurations and conflicting aliases, and every `ListDistributionsBy…`
+projection, answered every item at once and ignored `Marker` and `MaxItems`.
+Each now reads the page from the query string or, for the operations whose
+Smithy model puts it in the request body, from the body, sorts by the
+resource's identifier, and answers `Marker`, `NextMarker`, `IsTruncated` and
+`MaxItems` as its output shape names them. `ListDistributionTenants` and
+`ListConnectionGroups` apply their `AssociationFilter`. A `MaxItems` below 1 is
+refused with `InvalidArgument`. Three list handlers had discarded a request
+body that failed to decode and listed everything; `cfDecodeListRequest`
+answers `MalformedXML` instead. The AWS SDK for Go and the AWS CLI tests walk
+the lists one item a page, the CLI through its own paginator for the lists it
+paginates.
+
 ## Amazon CloudFront distributions refuse references to missing resources
 
 CreateDistribution and UpdateDistribution stored a cache behavior whose origin,
