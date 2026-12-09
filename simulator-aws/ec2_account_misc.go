@@ -318,8 +318,7 @@ func handleDescribePrincipalIdFormat(w http.ResponseWriter, r *http.Request) {
 		ec2Xmlns(), sim.NewUUID(), b.String())
 }
 
-// Without a stored attribute, derive the default reverse-DNS PtrRecord from
-// the address.
+// Without a stored attribute, an address carries no PtrRecord.
 func ec2AddrAttr(allocID string) (EC2AddressAttribute, bool) {
 	eip, ok := ec2ElasticIPs.Get(allocID)
 	if !ok {
@@ -332,14 +331,20 @@ func ec2AddrAttr(allocID string) (EC2AddressAttribute, bool) {
 	return EC2AddressAttribute{AllocationId: allocID, PublicIp: eip.PublicIp}, true
 }
 
-func addressAttributeBodyXML(a EC2AddressAttribute, ptrUpdate string) string {
+// addressAttributeBodyXML writes the address's reverse DNS record and, from
+// ModifyAddressAttribute and ResetAddressAttribute, the update they start.
+func addressAttributeBodyXML(a EC2AddressAttribute, update *string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<publicIp>%s</publicIp><allocationId>%s</allocationId>", a.PublicIp, a.AllocationId)
 	if a.PtrRecord != "" {
 		fmt.Fprintf(&b, "<ptrRecord>%s</ptrRecord>", a.PtrRecord)
 	}
-	if ptrUpdate != "" {
-		fmt.Fprintf(&b, "<ptrRecordUpdate><value>%s</value><status>PENDING</status></ptrRecordUpdate>", ptrUpdate)
+	if update != nil {
+		b.WriteString("<ptrRecordUpdate>")
+		if *update != "" {
+			fmt.Fprintf(&b, "<value>%s</value>", *update)
+		}
+		b.WriteString("<status>PENDING</status></ptrRecordUpdate>")
 	}
 	return b.String()
 }
@@ -352,15 +357,14 @@ func handleModifyAddressAttribute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	domainName := r.FormValue("DomainName")
-	a.PtrRecord = domainName
 	if domainName != "" && !strings.HasSuffix(domainName, ".") {
 		// Amazon EC2 stores the PTR record with a trailing dot.
-		a.PtrRecord = domainName + "."
+		domainName += "."
 	}
-	ec2AddressAttributes.Put(allocID, a)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyAddressAttributeResponse %s><requestId>%s</requestId><address>%s</address></ModifyAddressAttributeResponse>`,
-		ec2Xmlns(), sim.NewUUID(), addressAttributeBodyXML(a, a.PtrRecord))
+	stored := a
+	stored.PtrRecord = domainName
+	ec2AddressAttributes.Put(allocID, stored)
+	ec2WriteResponse(w, "ModifyAddressAttribute", "<address>"+addressAttributeBodyXML(a, &domainName)+"</address>")
 }
 
 func handleResetAddressAttribute(w http.ResponseWriter, r *http.Request) {
@@ -371,10 +375,8 @@ func handleResetAddressAttribute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ec2AddressAttributes.Delete(allocID)
-	a.PtrRecord = ""
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ResetAddressAttributeResponse %s><requestId>%s</requestId><address>%s</address></ResetAddressAttributeResponse>`,
-		ec2Xmlns(), sim.NewUUID(), addressAttributeBodyXML(a, ""))
+	none := ""
+	ec2WriteResponse(w, "ResetAddressAttribute", "<address>"+addressAttributeBodyXML(a, &none)+"</address>")
 }
 
 func handleMoveAddressToVpc(w http.ResponseWriter, r *http.Request) {

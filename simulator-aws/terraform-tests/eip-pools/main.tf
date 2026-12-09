@@ -55,6 +55,15 @@ resource "aws_eip" "chosen" {
   depends_on   = [aws_vpc_ipam_pool_cidr.public]
 }
 
+resource "aws_eip_domain_name" "sequential" {
+  allocation_id = aws_eip.sequential.allocation_id
+  domain_name   = "mail.example.com"
+}
+
+output "ptr_record" {
+  value = aws_eip_domain_name.sequential.ptr_record
+}
+
 output "sequential_ip" {
   value = aws_eip.sequential.public_ip
 }

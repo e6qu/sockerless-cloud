@@ -64,3 +64,31 @@ func TestEC2CLI_AllocateAddressFromPools(t *testing.T) {
 		t.Fatalf("releasing a released address: %s", out)
 	}
 }
+
+// TestEC2CLI_NatGatewayHoldsItsAddress expects the address a NAT gateway uses
+// to show the gateway's interface and to refuse release-address until the
+// gateway is deleted.
+func TestEC2CLI_NatGatewayHoldsItsAddress(t *testing.T) {
+	t.Parallel()
+	vpc := strings.TrimSpace(runCLI(t, awsCLI("ec2", "create-vpc", "--cidr-block", "10.240.0.0/16", "--query", "Vpc.VpcId", "--output", "text")))
+	subnet := strings.TrimSpace(runCLI(t, awsCLI("ec2", "create-subnet", "--vpc-id", vpc, "--cidr-block", "10.240.1.0/24",
+		"--query", "Subnet.SubnetId", "--output", "text")))
+	allocID := strings.TrimSpace(runCLI(t, awsCLI("ec2", "allocate-address", "--domain", "vpc", "--query", "AllocationId", "--output", "text")))
+	t.Cleanup(func() { _ = awsCLI("ec2", "release-address", "--allocation-id", allocID).Run() })
+	natID := strings.TrimSpace(runCLI(t, awsCLI("ec2", "create-nat-gateway", "--subnet-id", subnet, "--allocation-id", allocID,
+		"--query", "NatGateway.NatGatewayId", "--output", "text")))
+	runCLI(t, awsCLI("ec2", "wait", "nat-gateway-available", "--nat-gateway-ids", natID))
+	natENI := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-nat-gateways", "--nat-gateway-ids", natID,
+		"--query", "NatGateways[0].NatGatewayAddresses[0].NetworkInterfaceId", "--output", "text")))
+	addressENI := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-addresses", "--allocation-ids", allocID,
+		"--query", "Addresses[0].NetworkInterfaceId", "--output", "text")))
+	if addressENI != natENI {
+		t.Fatalf("address interface: got %q, want the NAT gateway's %q", addressENI, natENI)
+	}
+	if out := runCLIExpectError(t, awsCLI("ec2", "release-address", "--allocation-id", allocID)); !strings.Contains(out, "InvalidIPAddress.InUse") {
+		t.Fatalf("releasing a NAT gateway's address: %s", out)
+	}
+	runCLI(t, awsCLI("ec2", "delete-nat-gateway", "--nat-gateway-id", natID))
+	runCLI(t, awsCLI("ec2", "wait", "nat-gateway-deleted", "--nat-gateway-ids", natID))
+	runCLI(t, awsCLI("ec2", "release-address", "--allocation-id", allocID))
+}

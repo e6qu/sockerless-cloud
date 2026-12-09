@@ -2,6 +2,7 @@ package aws_sdk_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -100,7 +101,8 @@ func TestEC2_AllocateAddressFromIpamPool(t *testing.T) {
 }
 
 // TestEC2_ReleaseAssociatedAddress expects ReleaseAddress to refuse an
-// address until it is disassociated.
+// associated address, and AssociateAddress to move an interface to its new
+// address.
 func TestEC2_ReleaseAssociatedAddress(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
@@ -111,13 +113,70 @@ func TestEC2_ReleaseAssociatedAddress(t *testing.T) {
 	require.NoError(t, err)
 	eip, err := c.AllocateAddress(ctx, &ec2.AllocateAddressInput{Domain: types.DomainTypeVpc})
 	require.NoError(t, err)
-	assoc, err := c.AssociateAddress(ctx, &ec2.AssociateAddressInput{AllocationId: eip.AllocationId, NetworkInterfaceId: eni.NetworkInterface.NetworkInterfaceId})
+	_, err = c.AssociateAddress(ctx, &ec2.AssociateAddressInput{AllocationId: eip.AllocationId, NetworkInterfaceId: eni.NetworkInterface.NetworkInterfaceId})
 	require.NoError(t, err)
 
 	_, err = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId})
 	assert.Equal(t, "InvalidIPAddress.InUse", awsErrCode(err))
-	_, err = c.DisassociateAddress(ctx, &ec2.DisassociateAddressInput{AssociationId: assoc.AssociationId})
+	_, err = c.AssociateAddress(ctx, &ec2.AssociateAddressInput{AllocationId: eip.AllocationId,
+		NetworkInterfaceId: eni.NetworkInterface.NetworkInterfaceId, AllowReassociation: aws.Bool(false)})
+	assert.Equal(t, "Resource.AlreadyAssociated", awsErrCode(err), "AllowReassociation false refuses an associated address")
+
+	next, err := c.AllocateAddress(ctx, &ec2.AllocateAddressInput{Domain: types.DomainTypeVpc})
 	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: next.AllocationId}) })
+	_, err = c.AssociateAddress(ctx, &ec2.AssociateAddressInput{AllocationId: next.AllocationId, NetworkInterfaceId: eni.NetworkInterface.NetworkInterfaceId})
+	require.NoError(t, err)
+	addresses, err := c.DescribeAddresses(ctx, &ec2.DescribeAddressesInput{AllocationIds: []string{aws.ToString(eip.AllocationId), aws.ToString(next.AllocationId)}})
+	require.NoError(t, err)
+	byID := map[string]types.Address{}
+	for _, a := range addresses.Addresses {
+		byID[aws.ToString(a.AllocationId)] = a
+	}
+	assert.Empty(t, aws.ToString(byID[aws.ToString(eip.AllocationId)].AssociationId), "the interface's earlier address is disassociated")
+	assert.Equal(t, aws.ToString(eni.NetworkInterface.NetworkInterfaceId), aws.ToString(byID[aws.ToString(next.AllocationId)].NetworkInterfaceId))
+
+	_, err = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId})
+	require.NoError(t, err)
+}
+
+// TestEC2_NatGatewayHoldsItsAddress expects the Elastic IP address a NAT
+// gateway uses to show the gateway's association and to stay allocated until
+// the gateway is gone.
+func TestEC2_NatGatewayHoldsItsAddress(t *testing.T) {
+	t.Parallel()
+	c := ec2Client()
+	vpc, err := c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.239.0.0/16")})
+	require.NoError(t, err)
+	subnet := createSubnetFor(t, c, vpc.Vpc.VpcId, "10.239.1.0/24")
+	eip, err := c.AllocateAddress(ctx, &ec2.AllocateAddressInput{Domain: types.DomainTypeVpc})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId}) })
+	nat, err := c.CreateNatGateway(ctx, &ec2.CreateNatGatewayInput{SubnetId: subnet, AllocationId: eip.AllocationId})
+	require.NoError(t, err)
+	natID := aws.ToString(nat.NatGateway.NatGatewayId)
+	require.NoError(t, ec2.NewNatGatewayAvailableWaiter(c).Wait(ctx, &ec2.DescribeNatGatewaysInput{NatGatewayIds: []string{natID}}, 2*time.Minute))
+	gateways, err := c.DescribeNatGateways(ctx, &ec2.DescribeNatGatewaysInput{NatGatewayIds: []string{natID}})
+	require.NoError(t, err)
+	require.Len(t, gateways.NatGateways, 1)
+	held := gateways.NatGateways[0].NatGatewayAddresses[0]
+
+	addresses, err := c.DescribeAddresses(ctx, &ec2.DescribeAddressesInput{AllocationIds: []string{aws.ToString(eip.AllocationId)}})
+	require.NoError(t, err)
+	require.Len(t, addresses.Addresses, 1)
+	address := addresses.Addresses[0]
+	assert.Equal(t, aws.ToString(held.AssociationId), aws.ToString(address.AssociationId))
+	assert.Equal(t, aws.ToString(held.NetworkInterfaceId), aws.ToString(address.NetworkInterfaceId))
+	assert.Equal(t, aws.ToString(held.PrivateIp), aws.ToString(address.PrivateIpAddress))
+
+	_, err = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId})
+	assert.Equal(t, "InvalidIPAddress.InUse", awsErrCode(err))
+	_, err = c.AssociateAddress(ctx, &ec2.AssociateAddressInput{AllocationId: eip.AllocationId, InstanceId: aws.String("i-0123456789abcdef0")})
+	assert.Equal(t, "Resource.AlreadyAssociated", awsErrCode(err))
+
+	_, err = c.DeleteNatGateway(ctx, &ec2.DeleteNatGatewayInput{NatGatewayId: aws.String(natID)})
+	require.NoError(t, err)
+	require.NoError(t, ec2.NewNatGatewayDeletedWaiter(c).Wait(ctx, &ec2.DescribeNatGatewaysInput{NatGatewayIds: []string{natID}}, 2*time.Minute))
 	_, err = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId})
 	require.NoError(t, err)
 }

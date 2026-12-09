@@ -61,9 +61,18 @@ func TestEC2CLI_AddressAttributeRoundTrip(t *testing.T) {
 
 	ptr := strings.TrimSpace(runCLI(t, awsCLI("ec2", "modify-address-attribute",
 		"--allocation-id", allocID, "--domain-name", "example.com",
-		"--query", "Address.PtrRecord", "--output", "text")))
+		"--query", "Address.PtrRecordUpdate.Value", "--output", "text")))
 	if ptr != "example.com." {
-		t.Fatalf("modify-address-attribute PtrRecord: got %q, want example.com.", ptr)
+		t.Fatalf("modify-address-attribute PtrRecordUpdate: got %q, want example.com.", ptr)
+	}
+	described := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-addresses-attribute",
+		"--allocation-ids", allocID, "--attribute", "domain-name",
+		"--query", "Addresses[0].[PublicIp,PtrRecord]", "--output", "text")))
+	if described != publicIP+"\texample.com." {
+		t.Fatalf("describe-addresses-attribute: got %q, want %s and example.com.", described, publicIP)
+	}
+	if out := runCLIExpectError(t, awsCLI("ec2", "release-address", "--allocation-id", allocID)); !strings.Contains(out, "InvalidAddress.Locked") {
+		t.Fatalf("releasing an address with a reverse DNS record: %s", out)
 	}
 
 	gotAlloc := strings.TrimSpace(runCLI(t, awsCLI("ec2", "reset-address-attribute",
@@ -71,6 +80,12 @@ func TestEC2CLI_AddressAttributeRoundTrip(t *testing.T) {
 		"--query", "Address.AllocationId", "--output", "text")))
 	if gotAlloc != allocID {
 		t.Fatalf("reset-address-attribute AllocationId: got %q, want %q", gotAlloc, allocID)
+	}
+	left := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-addresses-attribute",
+		"--allocation-ids", allocID, "--attribute", "domain-name",
+		"--query", "length(Addresses)", "--output", "text")))
+	if left != "0" {
+		t.Fatalf("describe-addresses-attribute after reset: got %s addresses, want 0", left)
 	}
 
 	rcStatus := strings.TrimSpace(runCLI(t, awsCLI("ec2", "restore-address-to-classic",

@@ -188,3 +188,37 @@ func ec2PoolRangeAvailable(rng EC2PublicIpv4PoolRange, held map[string]bool) int
 	}
 	return rng.AddressCount - used
 }
+
+// ec2NatGatewayHolding is the NAT gateway address that holds the Elastic IP
+// allocation; DescribeAddresses shows its association as the address's own.
+func ec2NatGatewayHolding(allocID string) (EC2NatGatewayAddress, bool) {
+	for _, natgw := range ec2NatGateways.List() {
+		if natgw.State == "deleted" || natgw.State == "failed" {
+			continue
+		}
+		for _, a := range natgw.NatGatewayAddresses {
+			if a.AllocationId == allocID && a.Status != "failed" {
+				return a, true
+			}
+		}
+	}
+	return EC2NatGatewayAddress{}, false
+}
+
+func ec2ElasticIPView(e EC2ElasticIP) EC2ElasticIP {
+	if e.AssociationId != "" {
+		return e
+	}
+	if a, ok := ec2NatGatewayHolding(e.AllocationId); ok {
+		e.AssociationId, e.NetworkInterfaceId, e.PrivateIpAddress = a.AssociationId, a.NetworkInterfaceId, a.PrivateIp
+	}
+	return e
+}
+
+func ec2ElasticIPViews() []EC2ElasticIP {
+	eips := ec2ElasticIPs.List()
+	for i := range eips {
+		eips[i] = ec2ElasticIPView(eips[i])
+	}
+	return eips
+}

@@ -546,3 +546,4 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `cloudtrail-concepts.md.gz` | `docs.aws.amazon.com` | `awscloudtrail/latest/userguide/cloudtrail-concepts.md` | CC-BY-SA-4.0 | `sha256050c33aad69fab9807bdc216b167fc64a418eeae6a790cb2636e1cc990916250` | 2026-12-09T16:10:30Z |
 | `reachability-explanation-codes.md.gz` | `docs.aws.amazon.com` | `vpc/latest/reachability/explanation-codes.md` | CC-BY-SA-4.0 | `sha256345bbd5e2a3eda9749bc1b08d118497043721821d5d6f390ee46a51905dcfa18` | 2026-12-09T16:25:52Z |
 | `ipam-tutorials-eip-pool.md.gz` | `docs.aws.amazon.com` | `vpc/latest/ipam/tutorials-eip-pool.md` | CC-BY-SA-4.0 | `sha2566a4a6d0c1e009c0738dff4cf4efd3e870925b292d188fa5c2d1fcd7fba8f68fb` | 2026-12-09T16:46:24Z |
+| `eip-reverse-dns.md.gz` | `docs.aws.amazon.com` | `AWSEC2/latest/UserGuide/Using_Elastic_Addressing_Reverse_DNS.md` | CC-BY-SA-4.0 | `sha256d7e0cee498fe5168c905d4509b0dd39ed236d3f3c4e79e2b12da292ba55067d6` | 2026-12-09T17:23:30Z |

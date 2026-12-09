@@ -128,7 +128,20 @@ func TestEC2_AddressAttributeRoundTripSDK(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, mod.Address)
 	assert.Equal(t, allocID, aws.ToString(mod.Address.AllocationId))
-	assert.Equal(t, "example.com.", aws.ToString(mod.Address.PtrRecord))
+	require.NotNil(t, mod.Address.PtrRecordUpdate)
+	assert.Equal(t, "example.com.", aws.ToString(mod.Address.PtrRecordUpdate.Value), "the record lands as a pending update")
+	assert.Equal(t, "PENDING", aws.ToString(mod.Address.PtrRecordUpdate.Status))
+	attrs, err := c.DescribeAddressesAttribute(ctx, &ec2.DescribeAddressesAttributeInput{
+		AllocationIds: []string{allocID}, Attribute: types.AddressAttributeNameDomainName})
+	require.NoError(t, err)
+	require.Len(t, attrs.Addresses, 1)
+	assert.Equal(t, aws.ToString(eip.PublicIp), aws.ToString(attrs.Addresses[0].PublicIp))
+	assert.Equal(t, "example.com.", aws.ToString(attrs.Addresses[0].PtrRecord))
+	_, err = c.DescribeAddressesAttribute(ctx, &ec2.DescribeAddressesAttributeInput{
+		AllocationIds: []string{"eipalloc-0123456789abcdef0"}, Attribute: types.AddressAttributeNameDomainName})
+	assert.Equal(t, "InvalidAllocationID.NotFound", awsErrCode(err))
+	_, err = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId})
+	assert.Equal(t, "InvalidAddress.Locked", awsErrCode(err), "a reverse DNS record locks the address")
 
 	rst, err := c.ResetAddressAttribute(ctx, &ec2.ResetAddressAttributeInput{
 		AllocationId: aws.String(allocID),
@@ -137,6 +150,11 @@ func TestEC2_AddressAttributeRoundTripSDK(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, rst.Address)
 	assert.Equal(t, allocID, aws.ToString(rst.Address.AllocationId))
+	assert.Equal(t, "example.com.", aws.ToString(rst.Address.PtrRecord))
+	cleared, err := c.DescribeAddressesAttribute(ctx, &ec2.DescribeAddressesAttributeInput{
+		AllocationIds: []string{allocID}, Attribute: types.AddressAttributeNameDomainName})
+	require.NoError(t, err)
+	assert.Empty(t, cleared.Addresses, "an address without a reverse DNS record of its own carries no domain-name attribute")
 }
 
 // TestEC2_MovingAddressesRoundTripSDK covers the EC2-Classic and VPC domain

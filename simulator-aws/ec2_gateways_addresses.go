@@ -172,8 +172,13 @@ func handleAssociateAddress(w http.ResponseWriter, r *http.Request) {
 	instanceId := r.FormValue("InstanceId")
 	eniId := r.FormValue("NetworkInterfaceId")
 	privateIp := r.FormValue("PrivateIpAddress")
-	if _, ok := ec2ElasticIPs.Get(allocId); !ok {
+	eip, ok := ec2ElasticIPs.Get(allocId)
+	if !ok {
 		ec2ErrorXML(w, "InvalidAllocationID.NotFound", fmt.Sprintf("The allocation ID '%s' does not exist", allocId), http.StatusBadRequest)
+		return
+	}
+	if _, held := ec2NatGatewayHolding(allocId); held || (eip.AssociationId != "" && r.FormValue("AllowReassociation") == "false") {
+		ec2ErrorXML(w, "Resource.AlreadyAssociated", fmt.Sprintf("resource %s is already associated with associate-id %s", allocId, ec2ElasticIPView(eip).AssociationId), http.StatusBadRequest)
 		return
 	}
 	// Without a private IP, use the instance's primary private address. An
@@ -186,6 +191,19 @@ func handleAssociateAddress(w http.ResponseWriter, r *http.Request) {
 		}
 		if privateIp == "" {
 			privateIp = inst.PrivateIpAddress
+		}
+	}
+	// An instance or private address holds one Elastic IP address: the one it
+	// held before is disassociated.
+	for _, other := range ec2ElasticIPs.List() {
+		if other.AllocationId == allocId || other.AssociationId == "" {
+			continue
+		}
+		if (instanceId != "" && other.InstanceId == instanceId && other.PrivateIpAddress == privateIp) ||
+			(eniId != "" && other.NetworkInterfaceId == eniId && other.PrivateIpAddress == privateIp) {
+			ec2ElasticIPs.Update(other.AllocationId, func(e *EC2ElasticIP) {
+				e.AssociationId, e.InstanceId, e.NetworkInterfaceId, e.PrivateIpAddress = "", "", "", ""
+			})
 		}
 	}
 	assocId := ec2ID("eipassoc")
@@ -262,7 +280,7 @@ func ec2ElasticIPMatchesFilters(e EC2ElasticIP, filters map[string][]string) boo
 }
 
 func handleDescribeAddresses(w http.ResponseWriter, r *http.Request) {
-	ec2DescribeSelected(w, r, ec2ElasticIPs.List(), []ec2ParamKey[EC2ElasticIP]{
+	ec2DescribeSelected(w, r, ec2ElasticIPViews(), []ec2ParamKey[EC2ElasticIP]{
 		{"AllocationId", func(e EC2ElasticIP) string { return e.AllocationId }, "InvalidAllocationID.NotFound", "The allocation ID '%s' does not exist"},
 		{"PublicIp", func(e EC2ElasticIP) string { return e.PublicIp }, "InvalidAddress.NotFound", "Address '%s' not found."},
 	}, ec2ElasticIPMatchesFilters, eipItemXML, "DescribeAddresses", "addressesSet")
@@ -275,8 +293,12 @@ func handleReleaseAddress(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidAllocationID.NotFound", fmt.Sprintf("The allocation ID '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
-	if eip.AssociationId != "" {
+	if eip = ec2ElasticIPView(eip); eip.AssociationId != "" {
 		ec2ErrorXML(w, "InvalidIPAddress.InUse", fmt.Sprintf("Address %s is in use.", eip.PublicIp), http.StatusBadRequest)
+		return
+	}
+	if a, _ := ec2AddrAttr(id); a.PtrRecord != "" {
+		ec2ErrorXML(w, "InvalidAddress.Locked", fmt.Sprintf("The address %s cannot be released because it is locked to your account.", eip.PublicIp), http.StatusBadRequest)
 		return
 	}
 	if eip.PublicIpv4Pool == "amazon" {
@@ -286,6 +308,7 @@ func handleReleaseAddress(w http.ResponseWriter, r *http.Request) {
 		ec2IpamReleaseAllocation(eip.PublicIpv4Pool, eip.IpamPoolAllocationId)
 	}
 	ec2ElasticIPs.Delete(id)
+	ec2AddressAttributes.Delete(id)
 
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<ReleaseAddressResponse %s>
@@ -294,24 +317,48 @@ func handleReleaseAddress(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDescribeAddressesAttribute(w http.ResponseWriter, r *http.Request) {
-	allocId := r.FormValue("AllocationId.1")
-
-	w.Header().Set("Content-Type", "text/xml")
-	if allocId != "" {
-		fmt.Fprintf(w, `<DescribeAddressesAttributeResponse %s>
-  <requestId>%s</requestId>
-  <addressSet>
-    <item>
-      <allocationId>%s</allocationId>
-    </item>
-  </addressSet>
-</DescribeAddressesAttributeResponse>`, ec2Xmlns(), sim.NewUUID(), allocId)
-	} else {
-		fmt.Fprintf(w, `<DescribeAddressesAttributeResponse %s>
-  <requestId>%s</requestId>
-  <addressSet/>
-</DescribeAddressesAttributeResponse>`, ec2Xmlns(), sim.NewUUID())
+	if attr := r.FormValue("Attribute"); attr != "" && attr != "domain-name" {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Value (%s) for parameter attribute is invalid.", attr), http.StatusBadRequest)
+		return
 	}
+	maxResults := atoiOr(r.FormValue("MaxResults"), 1000)
+	if maxResults < 1 || maxResults > 1000 {
+		ec2ErrorXML(w, "InvalidParameterValue", "Value for parameter maxResults is invalid. Must be between 1 and 1000.", http.StatusBadRequest)
+		return
+	}
+	// The domain-name attribute lists the addresses that carry a reverse DNS
+	// record of their own.
+	ids := ec2ParamList(r, "AllocationId")
+	if len(ids) == 0 {
+		for _, eip := range ec2ElasticIPs.List() {
+			ids = append(ids, eip.AllocationId)
+		}
+	}
+	var attrs []EC2AddressAttribute
+	for _, id := range ids {
+		a, ok := ec2AddrAttr(id)
+		if !ok {
+			ec2ErrorXML(w, "InvalidAllocationID.NotFound", fmt.Sprintf("The allocation ID '%s' does not exist", id), http.StatusBadRequest)
+			return
+		}
+		if a.PtrRecord != "" {
+			attrs = append(attrs, a)
+		}
+	}
+	page, next, ok := awsKeyPage(w, ec2BadToken, attrs, func(a EC2AddressAttribute) string { return a.AllocationId }, r.FormValue("NextToken"), maxResults, 1000)
+	if !ok {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("<addressSet>")
+	for _, a := range page {
+		b.WriteString("<item>" + addressAttributeBodyXML(a, nil) + "</item>")
+	}
+	b.WriteString("</addressSet>")
+	if next != "" {
+		fmt.Fprintf(&b, "<nextToken>%s</nextToken>", next)
+	}
+	ec2WriteResponse(w, "DescribeAddressesAttribute", b.String())
 }
 
 func handleCreateNatGateway(w http.ResponseWriter, r *http.Request) {

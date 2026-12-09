@@ -4402,8 +4402,18 @@ fails once the row closes or the operation is served.
   another allocation holds is `InvalidAddress.NotFound`. A public IPv4 pool
   counts its available addresses from the Elastic IP addresses that hold
   them, so a release returns the address. `ReleaseAddress` refuses an
-  unknown allocation and an associated address (`InvalidIPAddress.InUse`)
-  and releases the IPAM allocation with the address.
+  unknown allocation, an associated address (`InvalidIPAddress.InUse`) and an
+  address with a reverse DNS record (`InvalidAddress.Locked`, as the vendored
+  `eip-reverse-dns.md.gz` page states), and releases the IPAM allocation with
+  the address. An address a NAT gateway uses shows the gateway's association,
+  interface and private address in `DescribeAddresses` and stays allocated
+  until the gateway is gone; `AssociateAddress` refuses it, refuses an
+  associated address under `AllowReassociation` false, and disassociates the
+  address an interface or instance held before. `ModifyAddressAttribute` and
+  `ResetAddressAttribute` answer with the current record and the PENDING
+  update they start; `DescribeAddressesAttribute` lists, for the
+  `domain-name` attribute, the addresses with a record of their own, which is
+  what the Terraform `aws_eip_domain_name` destroy waits for.
 - **Amazon EC2 Reachability Analyzer.** StartNetworkInsightsAnalysis traces
   the path from its source network interface through the simulator's own
   state: the source's security group egress rules, its subnet's network ACL,

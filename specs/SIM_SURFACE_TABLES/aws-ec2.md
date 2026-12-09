@@ -38,7 +38,7 @@ The extractor reads the route out of a single string literal, so a registration 
 | `Action AssociateAddress` | ✓ `simulator-aws/ec2.go:643::handleAssociateAddress` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action DisassociateAddress` | ✓ `simulator-aws/ec2.go:644::handleDisassociateAddress` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action DescribeAddresses` | ✓ `simulator-aws/ec2.go:645::handleDescribeAddresses` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action DescribeAddressesAttribute` | ○ `simulator-aws/ec2.go:646::handleDescribeAddressesAttribute` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action DescribeAddressesAttribute` | ✓ `simulator-aws/ec2.go:646::handleDescribeAddressesAttribute` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action ReleaseAddress` | ✓ `simulator-aws/ec2.go:647::handleReleaseAddress` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action CreateNatGateway` | ✓ `simulator-aws/ec2.go:649::handleCreateNatGateway` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action DescribeNatGateways` | ✓ `simulator-aws/ec2.go:650::handleDescribeNatGateways` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |

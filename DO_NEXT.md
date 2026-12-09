@@ -48,7 +48,7 @@
   policies, distribution reference checks and the remaining lists' paging (BUG-4097), API Gateway's Postman export and documentation import (BUG-4116) and model delete and domain owner filters (BUG-4117),
   Compute Engine disk types and zone processors (BUG-4118), Reachability
   Analyzer return paths and remaining components (BUG-4120), IPv6 and Amazon-owned EC2 address pools
-  (BUG-4119), NAT gateway Elastic IP associations (BUG-4121) and AWS Glue crawler conditions (BUG-4110).
+  (BUG-4119), NAT gateway network interfaces (BUG-4121) and AWS Glue crawler conditions (BUG-4110).
 - **After M3's libraries** — every PLAN M3 item has landed; the
   CloudWatch metric details BUG-4053 lists; the AWS Secrets Manager rotation details still open
   (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key
