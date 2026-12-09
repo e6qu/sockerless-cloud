@@ -1756,8 +1756,8 @@ func RemoveDockerNetworkContext(ctx context.Context, name string) error {
 }
 
 // ConnectContainerToNetwork connects a running container to a Docker
-// network with the given DNS aliases. Idempotent: if the container is
-// already on the network, the call updates aliases and returns nil.
+// network with the given DNS aliases. The engine refuses a container already
+// on the network.
 func ConnectContainerToNetwork(containerName, networkName string, aliases []string) error {
 	cli := DockerClient()
 	if err := RequireContainerRuntime("attaching a container to a network"); err != nil {

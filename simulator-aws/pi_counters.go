@@ -232,7 +232,7 @@ func piNumbers(raw map[string]any, into map[string]float64, prefix string) {
 }
 
 func piPostgresCounters(instance RDSInstance, engine dbengine.Engine, counters map[string]float64) error {
-	out, err := piEngineQuery(instance, engine, piPostgresCountersQuery)
+	out, err := piEngineQuery(instance, piPostgresCountersQuery)
 	if err != nil {
 		return err
 	}
@@ -242,7 +242,7 @@ func piPostgresCounters(instance RDSInstance, engine dbengine.Engine, counters m
 	}
 	piNumbers(raw, counters, "")
 	if counters["version"] >= 170000 {
-		out, err := piEngineQuery(instance, engine, piPostgresCheckpointerQuery)
+		out, err := piEngineQuery(instance, piPostgresCheckpointerQuery)
 		if err != nil {
 			return err
 		}
@@ -266,7 +266,7 @@ func piMySQLCounters(instance RDSInstance, engine dbengine.Engine, counters map[
 	if engine.Client == dbengine.MariaDB114.Client {
 		statusTable = "information_schema.GLOBAL_STATUS"
 	}
-	out, err := piEngineQuery(instance, engine, "SELECT JSON_OBJECT('status', (SELECT JSON_OBJECTAGG(VARIABLE_NAME, VARIABLE_VALUE) FROM "+statusTable+
+	out, err := piEngineQuery(instance, "SELECT JSON_OBJECT('status', (SELECT JSON_OBJECTAGG(VARIABLE_NAME, VARIABLE_VALUE) FROM "+statusTable+
 		"), 'max_connections', @@max_connections, 'active_transactions', (SELECT COUNT(1) FROM information_schema.INNODB_TRX)"+
 		", 'metrics', (SELECT JSON_OBJECTAGG(NAME, `COUNT`) FROM information_schema.INNODB_METRICS WHERE NAME IN ('lock_deadlocks', 'lock_timeouts', 'lock_row_lock_waits')))")
 	if err != nil {
@@ -312,8 +312,7 @@ func piMySQLStatusName(name string) string {
 
 // piHostCounters reads the kernel figures of the host the engine runs on.
 func piHostCounters(instance RDSInstance) (map[string]float64, error) {
-	out, err := rdsContainerOutput(rdsEngineLabels(instance.DBInstanceIdentifier), "DB instance "+instance.DBInstanceIdentifier,
-		[]string{"cat", "/proc/stat", "/proc/meminfo", "/proc/loadavg"})
+	out, err := rdsEngineOutput(instance.DBInstanceIdentifier, []string{"cat", "/proc/stat", "/proc/meminfo", "/proc/loadavg"})
 	if err != nil {
 		return nil, err
 	}

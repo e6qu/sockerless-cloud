@@ -202,7 +202,7 @@ func (s *rdsStandby) ready(resourceID string) error {
 	if !ok {
 		return fmt.Errorf("the DB instance of %s no longer exists", s.name)
 	}
-	if err := rdsJoinNetwork(s.labels, s.name, rdsReplicationNetwork(instance), nil); err != nil {
+	if err := s.engine.JoinNetwork(rdsReplicationNetwork(instance), nil); err != nil {
 		return fmt.Errorf("attach %s to its primary's network: %w", s.name, err)
 	}
 	s.mu.Lock()
@@ -225,7 +225,7 @@ func (s *rdsStandby) ready(resourceID string) error {
 }
 
 func (s *rdsStandby) sql(instance RDSInstance, statements string) (string, error) {
-	return rdsEngineSQL(s.labels, s.name, instance, s.engine.Engine, statements)
+	return rdsEngineSQL(s.engine, instance, statements)
 }
 
 func (s *rdsStandby) query(instance RDSInstance) func(string) (string, error) {
@@ -493,7 +493,7 @@ func rdsSemiSyncPluginInstalled(instance RDSInstance, engine dbengine.Engine) (b
 	if plugin == "" {
 		return true, nil
 	}
-	output, err := rdsInstanceSQL(instance, engine,
+	output, err := rdsInstanceSQL(instance,
 		"SELECT COUNT(*) AS installed FROM information_schema.PLUGINS WHERE PLUGIN_NAME = "+dbengine.QuoteMySQLLiteral(plugin))
 	if err != nil {
 		return false, err
@@ -510,7 +510,7 @@ func rdsSynchronizeStandby(instance RDSInstance, plane *rdsDataPlane, standby *r
 			return fmt.Errorf("name the synchronous standby: %w", err)
 		}
 		return rdsAwait("synchronous replication to "+standby.name, func() (bool, error) {
-			output, err := rdsInstanceSQL(instance, engine, "SELECT count(*) FROM pg_stat_replication WHERE application_name = "+
+			output, err := rdsInstanceSQL(instance, "SELECT count(*) FROM pg_stat_replication WHERE application_name = "+
 				dbengine.QuoteLiteral(rdsStandbyApplicationName)+" AND sync_state = 'sync'")
 			return strings.TrimSpace(output) == "1", err
 		})
@@ -524,11 +524,11 @@ func rdsSynchronizeStandby(instance RDSInstance, plane *rdsDataPlane, standby *r
 		if err := plane.engine.Exec([]string{"env", "DATA=" + engine.DataPath, "PLUGIN=" + library, "sh", "-c", rdsCopyEnginePluginScript}); err != nil {
 			return fmt.Errorf("copy the semisynchronous source plugin: %w", err)
 		}
-		if _, err := rdsInstanceSQL(instance, engine, "INSTALL PLUGIN "+plugin+" SONAME "+dbengine.QuoteMySQLLiteral(library)); err != nil {
+		if _, err := rdsInstanceSQL(instance, "INSTALL PLUGIN "+plugin+" SONAME "+dbengine.QuoteMySQLLiteral(library)); err != nil {
 			return fmt.Errorf("install semisynchronous replication: %w", err)
 		}
 	}
-	if _, err := rdsInstanceSQL(instance, engine, "SET GLOBAL "+enabled+" = ON"); err != nil {
+	if _, err := rdsInstanceSQL(instance, "SET GLOBAL "+enabled+" = ON"); err != nil {
 		return fmt.Errorf("enable semisynchronous replication: %w", err)
 	}
 	// The primary's dump thread takes a replica as semisynchronous only when
@@ -537,7 +537,7 @@ func rdsSynchronizeStandby(instance RDSInstance, plane *rdsDataPlane, standby *r
 		return fmt.Errorf("reconnect %s: %w", standby.name, err)
 	}
 	return rdsAwait("semisynchronous replication to "+standby.name, func() (bool, error) {
-		output, err := rdsInstanceSQL(instance, engine, "SHOW GLOBAL STATUS LIKE "+dbengine.QuoteMySQLLiteral(clients))
+		output, err := rdsInstanceSQL(instance, "SHOW GLOBAL STATUS LIKE "+dbengine.QuoteMySQLLiteral(clients))
 		if err != nil {
 			return false, err
 		}
@@ -561,7 +561,7 @@ func rdsDesynchronizeStandby(instance RDSInstance) error {
 		return err
 	}
 	_, _, enabled, _, _ := rdsSemiSyncNames(engine)
-	_, err = rdsInstanceSQL(instance, engine, "SET GLOBAL "+enabled+" = OFF")
+	_, err = rdsInstanceSQL(instance, "SET GLOBAL "+enabled+" = OFF")
 	return err
 }
 

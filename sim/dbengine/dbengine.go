@@ -8,6 +8,7 @@
 package dbengine
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
@@ -23,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/moby/moby/api/pkg/stdcopy"
 	dockerclient "github.com/moby/moby/client"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -462,17 +464,24 @@ func (i *Instance) stopEngine() error {
 }
 
 // Exec runs command inside the running engine container and fails with the
-// command's output when it exits non-zero. A command that lands while a
-// volume capture holds the engine frozen waits for the capture, which bounds
-// the freeze, to thaw it.
+// command's output when it exits non-zero.
 func (i *Instance) Exec(command []string) error {
+	_, err := i.Output(command)
+	return err
+}
+
+// Output runs command inside the running engine container and returns what
+// it wrote to standard output, failing with both streams when it exits
+// non-zero. A command that lands while a volume capture holds the engine
+// frozen waits for the capture, which bounds the freeze, to thaw it.
+func (i *Instance) Output(command []string) (string, error) {
 	_, handle := i.snapshot()
 	if handle == nil {
-		return fmt.Errorf("database engine is not running")
+		return "", fmt.Errorf("database engine is not running")
 	}
 	release, err := sim.HoldThawed(context.Background(), handle.ContainerID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer release()
 	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
@@ -482,25 +491,47 @@ func (i *Instance) Exec(command []string) error {
 		Cmd: command, AttachStdout: true, AttachStderr: true,
 	})
 	if err != nil {
-		return fmt.Errorf("create engine command: %w", err)
+		return "", fmt.Errorf("create engine command: %w", err)
 	}
 	attached, err := docker.ExecAttach(ctx, created.ID, dockerclient.ExecAttachOptions{})
 	if err != nil {
-		return fmt.Errorf("attach engine command: %w", err)
+		return "", fmt.Errorf("attach engine command: %w", err)
 	}
-	output, readErr := io.ReadAll(attached.Reader)
+	var stdout, stderr bytes.Buffer
+	_, readErr := stdcopy.StdCopy(&stdout, &stderr, attached.Reader)
 	attached.Close()
 	if readErr != nil {
-		return fmt.Errorf("read engine command output: %w", readErr)
+		return "", fmt.Errorf("read engine command output: %w", readErr)
 	}
 	inspected, err := docker.ExecInspect(ctx, created.ID, dockerclient.ExecInspectOptions{})
 	if err != nil {
-		return fmt.Errorf("inspect engine command: %w", err)
+		return "", fmt.Errorf("inspect engine command: %w", err)
 	}
 	if inspected.ExitCode != 0 {
-		return fmt.Errorf("engine command exited %d: %s", inspected.ExitCode, strings.TrimSpace(string(output)))
+		return "", fmt.Errorf("engine command exited %d: %s", inspected.ExitCode, strings.TrimSpace(stderr.String()+stdout.String()))
 	}
-	return nil
+	return stdout.String(), nil
+}
+
+// JoinNetwork attaches the running engine to an engine network, which it
+// creates when missing, answering there as aliases. An engine already on the
+// network stays as it joined.
+func (i *Instance) JoinNetwork(network string, aliases []string) error {
+	_, handle := i.snapshot()
+	if handle == nil {
+		return fmt.Errorf("database engine is not running")
+	}
+	if _, err := sim.EnsureDockerNetwork(network); err != nil {
+		return err
+	}
+	joined, err := sim.ContainerNetworkAddresses(context.Background(), handle.ContainerID)
+	if err != nil {
+		return err
+	}
+	if _, ok := joined[network]; ok {
+		return nil
+	}
+	return sim.ConnectContainerToNetwork(handle.ContainerID, network, aliases)
 }
 
 func (i *Instance) serveConnection(client net.Conn, readOnly bool) {

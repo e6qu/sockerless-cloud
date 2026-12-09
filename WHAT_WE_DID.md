@@ -131,6 +131,17 @@ and the seeder no longer skips a file whose only registrations sit in such a
 loop: about twenty AWS files, 440 operations, had been missing from the
 surface tables. The gaps this reading turned up are BUG-4105 to BUG-4108.
 
+## Amazon RDS reaches its engines through the data plane
+
+Read replicas, the Multi-AZ standby and Performance Insights found an
+instance's engine container by its labels and inspected, joined and ran
+commands in it through the engine client. They now ask the instance's
+`dbengine.Instance`, whose `Output` runs a command and returns its standard
+output and whose `JoinNetwork` attaches the engine to a replication network
+once. `Exec` and `Output` separate the engine's output streams, so a failed
+command's error carries its text without the stream framing it carried
+before.
+
 ## Amazon EC2 tags reach every resource that carries them
 
 CreateTags wrote tags on nine resource kinds and DeleteTags and DescribeTags
