@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"sync/atomic"
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
@@ -507,18 +508,95 @@ func ExecInContainer(ctx context.Context, containerID string, command []string) 
 	if _, err := stdcopy.StdCopy(&stdout, &stderr, attached.Reader); err != nil && err != io.EOF {
 		return ExecResult{}, fmt.Errorf("exec read: %w", err)
 	}
+	code, err := execExitCode(ctx, cli, created.ID)
+	if err != nil {
+		return ExecResult{}, err
+	}
+	return ExecResult{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: code}, nil
+}
+
+// execExitCode reads how an exec whose output has ended exited. The engine
+// closes the output as the process ends and records the exit just after,
+// with no event to wait on, so it reads the exec's state until it shows.
+func execExitCode(ctx context.Context, cli *client.Client, execID string) (int, error) {
 	for {
-		inspected, err := cli.ExecInspect(ctx, created.ID, client.ExecInspectOptions{})
+		inspected, err := cli.ExecInspect(ctx, execID, client.ExecInspectOptions{})
 		if err != nil {
-			return ExecResult{}, fmt.Errorf("exec inspect: %w", err)
+			return 0, fmt.Errorf("exec inspect: %w", err)
 		}
 		if !inspected.Running {
-			return ExecResult{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: inspected.ExitCode}, nil
+			return inspected.ExitCode, nil
 		}
 		select {
 		case <-ctx.Done():
-			return ExecResult{}, ctx.Err()
+			return 0, ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
 }
+
+func (c containerHandle) Session(ctx context.Context, spec SessionSpec) (Session, error) {
+	cli := sim.DockerClient()
+	if err := sim.RequireContainerRuntime("running a command in a container"); err != nil {
+		return nil, err
+	}
+	opts := client.ExecCreateOptions{Cmd: spec.Command, TTY: spec.TTY, AttachStdin: true, AttachStdout: true, AttachStderr: true}
+	if spec.TTY && spec.Rows > 0 && spec.Cols > 0 {
+		opts.ConsoleSize = client.ConsoleSize{Height: uint(spec.Rows), Width: uint(spec.Cols)}
+	}
+	created, err := cli.ExecCreate(ctx, c.ContainerID, opts)
+	if err != nil {
+		return nil, fmt.Errorf("exec create: %w", err)
+	}
+	attached, err := cli.ExecAttach(ctx, created.ID, client.ExecAttachOptions{TTY: spec.TTY, ConsoleSize: opts.ConsoleSize})
+	if err != nil {
+		return nil, fmt.Errorf("exec attach: %w", err)
+	}
+	return &containerSession{cli: cli, id: created.ID, tty: spec.TTY, attached: attached}, nil
+}
+
+type containerSession struct {
+	cli      *client.Client
+	id       string
+	tty      bool
+	attached client.ExecAttachResult
+	closed   atomic.Bool
+}
+
+func (s *containerSession) Write(p []byte) (int, error) { return s.attached.Conn.Write(p) }
+func (s *containerSession) CloseStdin() error           { return s.attached.CloseWrite() }
+
+func (s *containerSession) Close() error {
+	s.closed.Store(true)
+	s.attached.Close()
+	return nil
+}
+
+func (s *containerSession) Resize(rows, cols uint16) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := s.cli.ExecResize(ctx, s.id, client.ExecResizeOptions{Height: uint(rows), Width: uint(cols)})
+	return err
+}
+
+// Stream copies the exec's output: raw from a terminal, else demultiplexed
+// from the engine's stream framing.
+func (s *containerSession) Stream(stdout, stderr io.Writer) (int, error) {
+	var err error
+	if s.tty {
+		_, err = io.Copy(stdout, s.attached.Reader)
+	} else {
+		_, err = stdcopy.StdCopy(stdout, stderr, s.attached.Reader)
+	}
+	if s.closed.Load() {
+		return 0, errSessionClosed
+	}
+	if err != nil && err != io.EOF {
+		return 0, fmt.Errorf("exec read: %w", err)
+	}
+	return execExitCode(context.Background(), s.cli, s.id)
+}
+
+// The engine keeps an exec running once its caller detaches, so a closed
+// session has no exit to report.
+var errSessionClosed = errors.New("the session was closed before its command exited")

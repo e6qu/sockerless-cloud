@@ -351,10 +351,6 @@ func (p *process) start() error {
 	if err != nil {
 		return err
 	}
-	cmd.Dir = p.spec.WorkingDir
-	if cmd.Dir == "" {
-		cmd.Dir = "/"
-	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -404,7 +400,13 @@ func (p *process) command(command, args []string, env []string) (*exec.Cmd, erro
 	if err != nil {
 		return nil, err
 	}
-	cmd := &exec.Cmd{Path: path, Args: append(append([]string{command[0]}, command[1:]...), args...), Env: env}
+	// A command run in the process, as the engine's exec does, starts in
+	// the process's working directory.
+	dir := p.spec.WorkingDir
+	if dir == "" {
+		dir = "/"
+	}
+	cmd := &exec.Cmd{Path: path, Args: append(append([]string{command[0]}, command[1:]...), args...), Env: env, Dir: dir}
 	// Each process leads a group of its own, so its tree is one thing to
 	// end.
 	attr := &syscall.SysProcAttr{Setpgid: true}
@@ -880,6 +882,7 @@ func serveControl(group *members) {
 		rw.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(rw).Encode(map[string]any{"stdout": stdout, "stderr": stderr, "exitCode": code})
 	})
+	mux.HandleFunc("POST /session", serveSession(group))
 	mux.HandleFunc("GET /processes", func(rw http.ResponseWriter, r *http.Request) {
 		p, ok := group.process(r.URL.Query().Get("process"))
 		if !ok {

@@ -11,7 +11,6 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim/placement"
 	"github.com/e6qu/sockerless-cloud/sim/workload"
 	"github.com/e6qu/sockerless-cloud/sim/workloadhost"
-	dockerclient "github.com/moby/moby/client"
 )
 
 // SiteContainer is Microsoft.Web/sites/{name}/sitecontainers/{containerName}.
@@ -247,10 +246,8 @@ func cleanupSiteContainers(siteID, siteName string) {
 		}
 		azfSiteContainers.Delete(sc.ID)
 	}
-	if cli := sim.DockerClient(); cli != nil {
-		for v := range vols {
-			_, _ = cli.VolumeRemove(context.Background(), v, dockerclient.VolumeRemoveOptions{Force: true})
-		}
+	for v := range vols {
+		sim.RemoveVolumeSettled(v, "azure-sitecontainers")
 	}
 }
 

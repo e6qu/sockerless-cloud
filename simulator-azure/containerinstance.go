@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,7 +17,6 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim/placement"
 	"github.com/e6qu/sockerless-cloud/sim/workload"
 	"github.com/gorilla/websocket"
-	dockerclient "github.com/moby/moby/client"
 )
 
 // Microsoft.ContainerInstance/containerGroups. With a container runtime the
@@ -52,17 +52,20 @@ type aciRuntimeRecord struct {
 	FinishTime  string            `json:"finishTime,omitempty"`
 }
 
+// aciExecSession is a pending exec: a command to run on a terminal of the
+// size the request named, once the websocket client sends the password.
 type aciExecSession struct {
-	ContainerID string `json:"containerId"`
-	Command     string `json:"command"`
-	Password    string `json:"password"`
+	Key        string
+	Command    string
+	Password   string
+	Rows, Cols uint16
 }
 
 // aciAttachSession is a pending websocket attach to a running container's
-// standard streams.
+// output.
 type aciAttachSession struct {
-	ContainerID string `json:"containerId"`
-	Password    string `json:"password"`
+	Key      string
+	Password string
 }
 
 var (
@@ -70,7 +73,14 @@ var (
 	aciRuntimeRecords  sim.Store[aciRuntimeRecord]
 	aciExecSessions    sync.Map
 	aciAttachSessions  sync.Map
-	aciLogMu           sync.Mutex
+	// aciHandles holds the placement handle of each running container, by
+	// runtime key.
+	aciHandles sync.Map
+	// aciFollowers holds, by runtime key, the attach sessions following a
+	// container's output.
+	aciFollowers   = map[string]map[chan string]struct{}{}
+	aciFollowersMu sync.Mutex
+	aciLogMu       sync.Mutex
 	// Store-backed so a SIM_PERSIST restart keeps serving a finished container's
 	// logs while its group persists, as Azure does.
 	aciLogs sim.Store[[]string]
@@ -285,7 +295,11 @@ func handleACIContainerExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Command string `json:"command"`
+		Command      string `json:"command"`
+		TerminalSize struct {
+			Rows int `json:"rows"`
+			Cols int `json:"cols"`
+		} `json:"terminalSize"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AzureErrorf(w, "BadRequest", http.StatusBadRequest, "invalid request body: %v", err)
@@ -305,26 +319,78 @@ func handleACIContainerExec(w http.ResponseWriter, r *http.Request) {
 	sessionID := sim.NewUUID()
 	password := sim.NewUUID()
 	aciExecSessions.Store(sessionID, aciExecSession{
-		ContainerID: rec.ContainerID,
-		Command:     req.Command,
-		Password:    password,
+		Key:      aciRuntimeKey(id, containerName),
+		Command:  req.Command,
+		Password: password,
+		Rows:     aciTerminalDimension(req.TerminalSize.Rows),
+		Cols:     aciTerminalDimension(req.TerminalSize.Cols),
 	})
+	sim.WriteJSON(w, http.StatusOK, map[string]any{
+		"webSocketUri": aciSessionURI(r, id, containerName, "execSessions", sessionID),
+		"password":     password,
+	})
+}
+
+func aciTerminalDimension(n int) uint16 {
+	if n <= 0 || n > 0xffff {
+		return 0
+	}
+	return uint16(n)
+}
+
+// aciSessionURI is the websocket a client opens for an exec or attach
+// session; the client proves itself with the password as its first message.
+func aciSessionURI(r *http.Request, groupID, containerName, kind, sessionID string) string {
 	scheme := "ws"
 	if strings.EqualFold(azureRequestScheme(r), "https") {
 		scheme = "wss"
 	}
 	query := url.Values{}
-	query.Set("password", password)
 	if apiVersion := r.URL.Query().Get("api-version"); apiVersion != "" {
 		query.Set("api-version", apiVersion)
 	}
-	uri := fmt.Sprintf("%s://%s%s/containers/%s/execSessions/%s?%s",
-		scheme, r.Host, aciContainerGroupID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "containerGroupName")),
-		containerName, sessionID, query.Encode())
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"webSocketUri": uri,
-		"password":     password,
-	})
+	return fmt.Sprintf("%s://%s%s/containers/%s/%s/%s?%s", scheme, r.Host, groupID, containerName, kind, sessionID, query.Encode())
+}
+
+// aciAcceptSession upgrades the session's websocket and reads the password
+// the client sends first, as the Azure CLI does; a wrong one closes it.
+func aciAcceptSession(w http.ResponseWriter, r *http.Request, password string) *websocket.Conn {
+	conn, err := acaWSUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return nil
+	}
+	_, first, err := conn.ReadMessage()
+	if err != nil {
+		_ = conn.Close()
+		return nil
+	}
+	if subtle.ConstantTimeCompare(first, []byte(password)) != 1 {
+		_ = conn.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "invalid session password"),
+			time.Now().Add(5*time.Second))
+		_ = conn.Close()
+		return nil
+	}
+	return conn
+}
+
+func aciCloseSession(conn *websocket.Conn, code int, text string) {
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, text), time.Now().Add(5*time.Second))
+}
+
+// aciSessionWriter sends what a session writes as binary websocket messages.
+type aciSessionWriter struct {
+	conn *websocket.Conn
+	mu   *sync.Mutex
+}
+
+func (w aciSessionWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.conn.WriteMessage(websocket.BinaryMessage, p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 func handleACIContainerExecSession(w http.ResponseWriter, r *http.Request) {
@@ -339,82 +405,45 @@ func handleACIContainerExecSession(w http.ResponseWriter, r *http.Request) {
 		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Exec session %q not found.", sessionID)
 		return
 	}
-	if session.Password != "" && r.URL.Query().Get("password") != session.Password && r.Header.Get("Authorization") != session.Password {
-		AzureError(w, "Unauthorized", "Invalid exec session password.", http.StatusUnauthorized)
-		return
-	}
-	conn, err := acaWSUpgrader.Upgrade(w, r, nil)
-	if err != nil {
+	conn := aciAcceptSession(w, r, session.Password)
+	if conn == nil {
 		return
 	}
 	defer conn.Close() //nolint:errcheck
-
-	cli := sim.DockerClient()
-	if cli == nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "docker client not initialised"))
+	h, ok := aciHandle(session.Key)
+	if !ok {
+		aciCloseSession(conn, websocket.CloseInternalServerErr, "the container is not running")
 		return
 	}
-	command := strings.Fields(session.Command)
-	if len(command) == 0 {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "command is required"))
-		return
-	}
-	execCfg := dockerclient.ExecCreateOptions{
-		Cmd:          command,
-		AttachStdin:  true,
-		AttachStdout: true,
-		AttachStderr: true,
-	}
-	ctx := r.Context()
-	execResp, err := cli.ExecCreate(ctx, session.ContainerID, execCfg)
+	exec, err := h.Session(r.Context(), placement.SessionSpec{
+		Command: strings.Fields(session.Command),
+		TTY:     true,
+		Rows:    session.Rows,
+		Cols:    session.Cols,
+	})
 	if err != nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
+		aciCloseSession(conn, websocket.CloseInternalServerErr, err.Error())
 		return
 	}
-	attach, err := cli.ExecAttach(ctx, execResp.ID, dockerclient.ExecAttachOptions{})
-	if err != nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
-		return
-	}
-	defer attach.Close()
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		buf := make([]byte, 4096)
+	defer exec.Close() //nolint:errcheck
+	bg.Go(func() {
 		for {
-			n, rerr := attach.Reader.Read(buf)
-			if n > 0 {
-				if werr := conn.WriteMessage(websocket.BinaryMessage, buf[:n]); werr != nil {
-					return
-				}
+			_, msg, err := conn.ReadMessage()
+			if err != nil {
+				_ = exec.Close()
+				return
 			}
-			if rerr != nil {
+			if _, err := exec.Write(msg); err != nil {
 				return
 			}
 		}
-	}()
-
-	for {
-		_, msg, err := conn.ReadMessage()
-		if err != nil {
-			break
-		}
-		if _, werr := attach.Conn.Write(msg); werr != nil {
-			break
-		}
+	})
+	out := aciSessionWriter{conn: conn, mu: &sync.Mutex{}}
+	if _, err := exec.Stream(out, out); err != nil {
+		aciCloseSession(conn, websocket.CloseInternalServerErr, err.Error())
+		return
 	}
-	_ = attach.CloseWrite()
-	<-done
-	_ = conn.WriteControl(
-		websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
-		time.Now().Add(5*time.Second),
-	)
+	aciCloseSession(conn, websocket.CloseNormalClosure, "")
 }
 
 func handleACIOperationsList(w http.ResponseWriter, _ *http.Request) {
@@ -534,24 +563,16 @@ func handleACIContainerAttach(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID := sim.NewUUID()
 	password := sim.NewUUID()
-	aciAttachSessions.Store(sessionID, aciAttachSession{ContainerID: rec.ContainerID, Password: password})
-	scheme := "ws"
-	if strings.EqualFold(azureRequestScheme(r), "https") {
-		scheme = "wss"
-	}
-	query := url.Values{}
-	query.Set("password", password)
-	if apiVersion := r.URL.Query().Get("api-version"); apiVersion != "" {
-		query.Set("api-version", apiVersion)
-	}
-	uri := fmt.Sprintf("%s://%s%s/containers/%s/attachSessions/%s?%s",
-		scheme, r.Host, id, containerName, sessionID, query.Encode())
+	aciAttachSessions.Store(sessionID, aciAttachSession{Key: aciRuntimeKey(id, containerName), Password: password})
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"webSocketUri": uri,
+		"webSocketUri": aciSessionURI(r, id, containerName, "attachSessions", sessionID),
 		"password":     password,
 	})
 }
 
+// handleACIContainerAttachSession streams what the container writes from the
+// moment the client attaches until the container exits. An ACI container
+// has no standard input, so what the client sends goes nowhere.
 func handleACIContainerAttachSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := sim.PathParam(r, "sessionID")
 	v, ok := aciAttachSessions.LoadAndDelete(sessionID)
@@ -564,69 +585,97 @@ func handleACIContainerAttachSession(w http.ResponseWriter, r *http.Request) {
 		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Attach session %q not found.", sessionID)
 		return
 	}
-	if session.Password != "" && r.URL.Query().Get("password") != session.Password && r.Header.Get("Authorization") != session.Password {
-		AzureError(w, "Unauthorized", "Invalid attach session password.", http.StatusUnauthorized)
-		return
-	}
-	conn, err := acaWSUpgrader.Upgrade(w, r, nil)
-	if err != nil {
+	conn := aciAcceptSession(w, r, session.Password)
+	if conn == nil {
 		return
 	}
 	defer conn.Close() //nolint:errcheck
-
-	cli := sim.DockerClient()
-	if cli == nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "docker client not initialised"))
+	h, ok := aciHandle(session.Key)
+	if !ok {
+		aciCloseSession(conn, websocket.CloseInternalServerErr, "the container is not running")
 		return
 	}
-	ctx := r.Context()
-	attach, err := cli.ContainerAttach(ctx, session.ContainerID, dockerclient.ContainerAttachOptions{
-		Stream: true,
-		Stdin:  true,
-		Stdout: true,
-		Stderr: true,
-	})
-	if err != nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
-		return
-	}
-	defer attach.Close()
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		buf := make([]byte, 4096)
+	lines := aciFollow(session.Key)
+	defer aciUnfollow(session.Key, lines)
+	left := make(chan struct{})
+	bg.Go(func() {
+		defer close(left)
 		for {
-			n, rerr := attach.Reader.Read(buf)
-			if n > 0 {
-				if werr := conn.WriteMessage(websocket.BinaryMessage, buf[:n]); werr != nil {
-					return
-				}
-			}
-			if rerr != nil {
+			if _, _, err := conn.ReadMessage(); err != nil {
 				return
 			}
 		}
-	}()
-
+	})
+	exited := h.Exited()
 	for {
-		_, msg, err := conn.ReadMessage()
-		if err != nil {
-			break
-		}
-		if _, werr := attach.Conn.Write(msg); werr != nil {
-			break
+		select {
+		case line := <-lines:
+			if err := conn.WriteMessage(websocket.BinaryMessage, []byte(line+"\n")); err != nil {
+				return
+			}
+		case <-exited:
+			// The backend hands the sink every line before it reports the exit.
+			for {
+				select {
+				case line := <-lines:
+					if err := conn.WriteMessage(websocket.BinaryMessage, []byte(line+"\n")); err != nil {
+						return
+					}
+					continue
+				default:
+				}
+				break
+			}
+			aciCloseSession(conn, websocket.CloseNormalClosure, "")
+			return
+		case <-left:
+			return
 		}
 	}
-	_ = attach.CloseWrite()
-	<-done
-	_ = conn.WriteControl(
-		websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
-		time.Now().Add(5*time.Second),
-	)
+}
+
+func aciHandle(key string) (placement.Handle, bool) {
+	v, ok := aciHandles.Load(key)
+	if !ok {
+		return nil, false
+	}
+	h, ok := v.(placement.Handle)
+	return h, ok
+}
+
+// aciFollow subscribes to the lines a container writes from now on.
+func aciFollow(key string) chan string {
+	ch := make(chan string, 256)
+	aciFollowersMu.Lock()
+	defer aciFollowersMu.Unlock()
+	if aciFollowers[key] == nil {
+		aciFollowers[key] = map[chan string]struct{}{}
+	}
+	aciFollowers[key][ch] = struct{}{}
+	return ch
+}
+
+func aciUnfollow(key string, ch chan string) {
+	aciFollowersMu.Lock()
+	defer aciFollowersMu.Unlock()
+	delete(aciFollowers[key], ch)
+	if len(aciFollowers[key]) == 0 {
+		delete(aciFollowers, key)
+	}
+}
+
+// aciPublishLine hands a container's line to each attach session following
+// it; a session that has fallen a buffer behind misses the line rather than
+// stalling the container's log.
+func aciPublishLine(key, line string) {
+	aciFollowersMu.Lock()
+	defer aciFollowersMu.Unlock()
+	for ch := range aciFollowers[key] {
+		select {
+		case ch <- line:
+		default:
+		}
+	}
 }
 
 // The link lives on the subnet, so the subnet has to exist; answering 204 for
@@ -822,6 +871,7 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 			lines, _ := aciLogs.Get(logKey)
 			aciLogs.Put(logKey, append(lines, line.Text))
 			aciLogMu.Unlock()
+			aciPublishLine(logKey, line.Text)
 		})
 		localImage := sim.ResolveLocalImage(image)
 		// The platform comes from the image's own manifest; the host's architecture
@@ -875,9 +925,11 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 		}
 		start := time.Now().UTC().Format(time.RFC3339Nano)
 		aciRuntimeRecords.Put(key, aciRuntimeRecord{ContainerID: handle.ID(), State: ACIStateRunning, StartTime: start})
+		aciHandles.Store(key, handle)
 		groupID, h := group.ID, handle
 		var res sim.ProcessResult
 		bg.WatchThen(func() { res = h.Wait() }, func() {
+			aciHandles.CompareAndDelete(key, h)
 			aciRuntimeRecords.Update(key, func(rec *aciRuntimeRecord) {
 				rec.State = ACIStateTerminated
 				rec.ExitCode = res.ExitCode

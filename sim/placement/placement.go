@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
@@ -101,6 +102,31 @@ type Handle interface {
 	// Stats reads the running workload's CPU, memory and network counters
 	// twice, a second apart, as the engine's statistics do.
 	Stats(ctx context.Context) (Stats, error)
+	// Session starts an interactive command inside the running workload.
+	Session(ctx context.Context, spec SessionSpec) (Session, error)
+}
+
+// SessionSpec is an interactive command: with TTY it runs on a terminal of
+// Rows by Cols, else on pipes.
+type SessionSpec struct {
+	Command    []string
+	TTY        bool
+	Rows, Cols uint16
+}
+
+// Session is an interactive command running inside a workload. Writes go to
+// the command's standard input.
+type Session interface {
+	Write(p []byte) (int, error)
+	// CloseStdin ends the command's standard input.
+	CloseStdin() error
+	// Resize changes a terminal session's window.
+	Resize(rows, cols uint16) error
+	// Stream copies the command's output until the command ends and returns
+	// its exit code; a terminal session writes all of it to stdout.
+	Stream(stdout, stderr io.Writer) (int, error)
+	// Close ends the session; a command still running is killed with it.
+	Close() error
 }
 
 // A workload's processes and counters, in the node agent's terms, which the

@@ -123,6 +123,24 @@ func TestNodeAgentBootsAGuestFromAnOCIImage(t *testing.T) {
 	if strings.TrimSpace(out.Stdout) != "arithmetic" || out.ExitCode != 0 {
 		t.Fatalf("exec answered %+v", out)
 	}
+	// A terminal session runs on a terminal of its own, takes its input and
+	// window, and reports its exit.
+	terminal, err := handle.Session(execCtx, placement.SessionSpec{Command: []string{"sh", "-c", "tty; read line; stty size; echo got:$line; exit 4"}, TTY: true, Rows: 30, Cols: 100})
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	if err := terminal.Resize(40, 120); err != nil {
+		t.Fatalf("resize: %v", err)
+	}
+	if _, err := terminal.Write([]byte("typed\n")); err != nil {
+		t.Fatalf("session input: %v", err)
+	}
+	var termOut strings.Builder
+	code, err := terminal.Stream(&termOut, &termOut)
+	_ = terminal.Close()
+	if err != nil || code != 4 || !strings.Contains(termOut.String(), "/dev/pts/") || !strings.Contains(termOut.String(), "40 120") || !strings.Contains(termOut.String(), "got:typed") {
+		t.Fatalf("the terminal session exited %d (%v) after writing %q", code, err, termOut.String())
+	}
 	hosts, err := handle.Exec(execCtx, []string{"cat", "/etc/hosts"})
 	if err != nil {
 		t.Fatalf("exec: %v", err)
@@ -178,6 +196,22 @@ func TestNodeAgentBootsAGuestFromAnOCIImage(t *testing.T) {
 	}
 	if out, err := member.Exec(execCtx, []string{"cat", "/www/hello"}); err != nil || strings.TrimSpace(out.Stdout) != "from the member" {
 		t.Fatalf("exec in the member answered %+v (%v)", out, err)
+	}
+	piped, err := member.Session(execCtx, placement.SessionSpec{Command: []string{"sh", "-c", "cat /www/hello -; echo to-stderr >&2"}})
+	if err != nil {
+		t.Fatalf("member session: %v", err)
+	}
+	if _, err := piped.Write([]byte("from stdin")); err != nil {
+		t.Fatalf("member session input: %v", err)
+	}
+	if err := piped.CloseStdin(); err != nil {
+		t.Fatalf("member session end of input: %v", err)
+	}
+	var pipedOut, pipedErr strings.Builder
+	code, err = piped.Stream(&pipedOut, &pipedErr)
+	_ = piped.Close()
+	if err != nil || code != 0 || pipedOut.String() != "from the member\nfrom stdin" || pipedErr.String() != "to-stderr\n" {
+		t.Fatalf("the member session exited %d (%v) with stdout %q and stderr %q", code, err, pipedOut.String(), pipedErr.String())
 	}
 	if out, err := handle.Exec(execCtx, []string{"cat", "/www/hello"}); err != nil || out.ExitCode == 0 {
 		t.Fatalf("the member's file is visible from the first process's root: %+v (%v)", out, err)

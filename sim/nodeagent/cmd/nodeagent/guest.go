@@ -762,6 +762,39 @@ func (g *guest) read(ctx context.Context, path string) ([]byte, error) {
 	return g.ask(ctx, http.MethodGet, path, nil)
 }
 
+// session asks guestinit to start an interactive command and returns the
+// connection guestinit switched to the session protocol.
+func (g *guest) session(ctx context.Context, protocol string, body []byte) (io.ReadWriteCloser, error) {
+	g.mu.Lock()
+	running := g.status == statusRunning
+	g.mu.Unlock()
+	if !running {
+		return nil, fmt.Errorf("%w: the guest is not running", errGuestState)
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://guest/session", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", protocol)
+	resp, err := g.vsockClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("session in guest: %w", err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		defer func() { _ = resp.Body.Close() }()
+		out, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("%w: %s", errMemberNotFound, strings.TrimSpace(string(out)))
+		}
+		return nil, fmt.Errorf("session in guest: %s", strings.TrimSpace(string(out)))
+	}
+	conn, ok := resp.Body.(io.ReadWriteCloser)
+	if !ok {
+		_ = resp.Body.Close()
+		return nil, errors.New("session in guest: the upgraded body is not writable")
+	}
+	return conn, nil
+}
+
 func (g *guest) ask(ctx context.Context, method, path string, body []byte) ([]byte, error) {
 	g.mu.Lock()
 	running := g.status == statusRunning

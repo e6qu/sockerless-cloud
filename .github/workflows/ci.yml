@@ -487,12 +487,13 @@ jobs:
             deadline: 9m
           # The Container Apps microVM shard places each replica and job
           # execution in one guest, its sidecars as members, at an address
-          # leased from the platform network.
+          # leased from the platform network; a container group runs there
+          # too, with its exec sessions on the guest's terminals.
           - cloud: azure
             suite: sdk
             shard: containerapps-microvm
-            run: '^Test(SDK_ContainerAppsApps_(StartsRealReplicaAndLogs|MultiContainerSharesLocalhost|DaprSidecarServesRealDaprAPI)|ContainerApps_(MultiContainerJobSharesLocalhost|ExecutionRunsCommand|ExecutionLogsRealOutput|StartJobInjectsLogs))'
-            placement: containerapps=microvm
+            run: '^Test(SDK_ContainerAppsApps_(StartsRealReplicaAndLogs|MultiContainerSharesLocalhost|DaprSidecarServesRealDaprAPI)|ContainerApps_(MultiContainerJobSharesLocalhost|ExecutionRunsCommand|ExecutionLogsRealOutput|StartJobInjectsLogs)|ContainerInstances_GroupLogsExecSDK)'
+            placement: containerapps=microvm,containerinstances=microvm
             deadline: 9m
           # App Service on guests: the site's persistent /home, which Kudu
           # and the WebJobs share, reaches the guest as a file share the
@@ -841,10 +842,11 @@ jobs:
           # its ENI's address with the other containers as members: the
           # shared localhost, the ENI attachment, overrides, secrets, the
           # exit codes and stop codes, a managed EBS volume served to the
-          # guest from a share container, a service's tasks behind a load
-          # balancer, and the service lifecycle.
+          # guest from a share container, ECS Exec sessions in the task's
+          # working directory, a service's tasks behind a load balancer, and
+          # the service lifecycle.
           - suite: ecs-microvm
-            run: '^TestECS_(MultiContainerTaskSharesLocalhost|RunTask_AwsvpcAttachesElasticNetworkInterface|StopCodeUserInitiated|ExitCodeNilWhileRunning|RunTaskContainerOverridesApplyToRuntimeSDK|TaskDefinitionSecretsInjected|RunTask_RunningDoesNotWaitForTheApplication|ManagedEBSVolumeIsTheTasksOwnSDK|TaskVolumeIsSharedByItsContainersAndItsOwn)$'
+            run: '^TestECS_(MultiContainerTaskSharesLocalhost|RunTask_AwsvpcAttachesElasticNetworkInterface|StopCodeUserInitiated|ExitCodeNilWhileRunning|RunTaskContainerOverridesApplyToRuntimeSDK|TaskDefinitionSecretsInjected|RunTask_RunningDoesNotWaitForTheApplication|ManagedEBSVolumeIsTheTasksOwnSDK|TaskVolumeIsSharedByItsContainersAndItsOwn|ExecDataChannelHandshake|ExecRunsInTaskWorkingDirectory)$'
             placement: ecs:FARGATE=microvm
             deadline: 420s
           - suite: ecs-services-microvm

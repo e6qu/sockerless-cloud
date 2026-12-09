@@ -315,9 +315,10 @@ rest of placement everywhere and the 100-token measurement stay planned.
   directly through `placement.Backend`. Amplify Hosting builds and compute,
   AWS Batch and AWS CodeBuild recovery, Elastic Load Balancing's task
   addresses, Memorystore for Redis, Cloud Build, App Service's process
-  kills, configuration reads, process tables, statistics and detectors, and
-  Amazon RDS's engine commands and replication network joins moved; the
-  sites BUG-3609 names remain.
+  kills, configuration reads, process tables, statistics and detectors,
+  Amazon RDS's engine commands and replication network joins, App Service
+  sitecontainers, and the interactive sessions of Container Instances exec
+  and attach and Amazon ECS Exec moved; the sites BUG-3609 names remain.
 - **Waits on events, not clocks** — *landed*. Amazon ECS, Amplify Hosting,
   Memorystore for Redis and the Container Apps group wait on workload events;
   `sim.WaitContainerRemoved` and `sim.RemoveVolumeSettled` wait on the

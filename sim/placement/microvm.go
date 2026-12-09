@@ -719,6 +719,22 @@ func (h *memberHandle) Stats(ctx context.Context) (Stats, error) {
 	return h.agent.Stats(ctx, h.owner, h.name)
 }
 
+func (h *microVMHandle) Session(ctx context.Context, spec SessionSpec) (Session, error) {
+	return agentSession(ctx, h.agent, h.id, "", spec)
+}
+
+func (h *memberHandle) Session(ctx context.Context, spec SessionSpec) (Session, error) {
+	return agentSession(ctx, h.agent, h.owner, h.name, spec)
+}
+
+func agentSession(ctx context.Context, agent *nodeagent.Client, guest, process string, spec SessionSpec) (Session, error) {
+	session, err := agent.Session(ctx, guest, nodeagent.SessionRequest{Command: spec.Command, Process: process, TTY: spec.TTY, Rows: spec.Rows, Cols: spec.Cols})
+	if err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
 func (h *memberHandle) SetIngress(context.Context, [][]netrules.PacketRule) error {
 	return ErrNoIngressFilter
 }

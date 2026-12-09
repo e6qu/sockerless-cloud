@@ -142,6 +142,37 @@ once. `Exec` and `Output` separate the engine's output streams, so a failed
 command's error carries its text without the stream framing it carried
 before.
 
+## Interactive sessions run through the placement backend
+
+Container Instances exec and attach and Amazon ECS Exec created engine execs
+against the container ID their records held, so a container group or a task
+placed on a microVM had no session at all. `placement.Handle` gained
+`Session`: an interactive command on a terminal of a given size or on pipes,
+whose standard input, window and output the caller drives and whose exit it
+reads. The container backend runs an engine exec with or without a TTY and
+reads its exit from the exec's state. The microVM backend asks the node
+agent, which switches the connection to `sockerless-session` and splices it
+to guestinit over vsock; guestinit runs the command on a pseudo-terminal it
+opens through `/dev/ptmx`, or on pipes, and frames stdin, its end, resizes,
+output and the exit code both ways. A peer that leaves closes the command's
+input: on a terminal, closing the master hangs it up. guestinit had run exec
+commands in its own directory rather than the process's working directory,
+as the engine's exec does; every command a process runs now starts there.
+
+Container Instances followed the Azure CLI's protocol only in part: the
+websocket URI carried the password, and the password the client sends as its
+first message reached the command's standard input. The URI carries none
+now, the first message must match the password or the session closes with a
+policy violation, and the command runs on a terminal of the request's
+`terminalSize`. Attach streams the lines the container writes after the
+client attached, from the same sink its logs fill, and closes when the
+container exits; an ACI container has no standard input, so what the client
+sends goes nowhere. ECS Exec keeps its pipes, which `cat`, `tar` and `gzip`
+need, and its Session Manager framing. App Service sitecontainers remove
+their volumes through `sim.RemoveVolumeSettled`. The KVM job runs terminal
+and piped sessions on a guest and a member, and the microVM shards run the
+Container Instances and ECS Exec tests on Firecracker.
+
 ## App Service reads its instance through the placement backend
 
 A site instance's process table, threads, statistics and detectors read the

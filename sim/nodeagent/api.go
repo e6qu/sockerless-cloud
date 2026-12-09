@@ -313,3 +313,31 @@ const (
 	ControlPort = 5000
 	ExitPort    = 5001
 )
+
+// SessionRequest starts an interactive command in a guest, as ExecRequest
+// names where; with TTY the command runs on a terminal of Rows by Cols.
+type SessionRequest struct {
+	Command []string `json:"command"`
+	Process string   `json:"process,omitempty"`
+	TTY     bool     `json:"tty,omitempty"`
+	Rows    uint16   `json:"rows,omitempty"`
+	Cols    uint16   `json:"cols,omitempty"`
+}
+
+// SessionProtocol is the Upgrade token of a session: once the guest answers
+// 101, each side writes frames of one kind byte, a big-endian uint32 length
+// and the payload.
+const SessionProtocol = "sockerless-session"
+
+// The frame kinds of a session. The client writes stdin, the end of stdin
+// and resizes (rows then cols, two big-endian uint16s); the guest writes
+// output and, once the command has ended and its output is drained, its exit
+// code as a big-endian int32.
+const (
+	FrameStdin byte = iota
+	FrameStdinEnd
+	FrameResize
+	FrameStdout
+	FrameStderr
+	FrameExit
+)

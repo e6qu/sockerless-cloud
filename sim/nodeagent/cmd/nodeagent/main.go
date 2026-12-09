@@ -100,6 +100,7 @@ func (a *agent) handler() http.Handler {
 	mux.HandleFunc("GET /v1/guests/{id}/logs", a.handleLogs)
 	mux.HandleFunc("GET /v1/guests/{id}/rootfs", a.handleExport)
 	mux.HandleFunc("POST /v1/guests/{id}/exec", a.handleExec)
+	mux.HandleFunc("POST /v1/guests/{id}/session", a.handleSession)
 	mux.HandleFunc("GET /v1/guests/{id}/processes", a.handleRead("/processes"))
 	mux.HandleFunc("GET /v1/guests/{id}/stats", a.handleRead("/stats"))
 	mux.HandleFunc("POST /v1/guests/{id}/stop", a.handleStop)
@@ -284,6 +285,54 @@ func (a *agent) handleExec(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(resp)
+}
+
+// handleSession joins the caller to an interactive command in the guest:
+// once guestinit has switched protocols, the agent copies bytes both ways
+// until either side closes.
+func (a *agent) handleSession(w http.ResponseWriter, r *http.Request) {
+	g, ok := a.get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, errGuestNotFound)
+		return
+	}
+	protocol := r.Header.Get("Upgrade")
+	if protocol == "" {
+		writeError(w, http.StatusBadRequest, errors.New("an Upgrade header is required"))
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	guestConn, err := g.session(r.Context(), protocol, body)
+	if err != nil {
+		writeError(w, statusFor(err), err)
+		return
+	}
+	defer func() { _ = guestConn.Close() }()
+	conn, buffered, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Time{})
+	if _, err := fmt.Fprintf(buffered, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n", protocol); err != nil {
+		return
+	}
+	if err := buffered.Flush(); err != nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(guestConn, buffered)
+		_ = guestConn.Close()
+	}()
+	_, _ = io.Copy(conn, guestConn)
+	_ = conn.Close()
+	<-done
 }
 
 // handleRead answers a read of a running guest's processes from guestinit,

@@ -15,7 +15,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: container-command hold|spin|http|hostname-http|instance-http|log-http|env-http|serve|files-http|relay-http|probe-http|log|log-until|print|resolve|sleep|stdin-echo")
+		fmt.Fprintln(os.Stderr, "usage: container-command hold|spin|http|hostname-http|instance-http|log-http|env-http|serve|files-http|relay-http|probe-http|log|log-until|log-after|touch|print|resolve|sleep|stdin-echo")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -373,6 +373,29 @@ func main() {
 				return
 			}
 			time.Sleep(50 * time.Millisecond)
+		}
+	case "log-after":
+		// Hold until PATH exists, then write MESSAGE, so a reader attached in
+		// the meantime sees output written after it attached.
+		if len(os.Args) != 4 {
+			fmt.Fprintln(os.Stderr, "usage: container-command log-after PATH MESSAGE")
+			os.Exit(2)
+		}
+		for {
+			if _, err := os.Stat(os.Args[2]); err == nil {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		fmt.Println(os.Args[3])
+	case "touch":
+		if len(os.Args) != 3 {
+			fmt.Fprintln(os.Stderr, "usage: container-command touch PATH")
+			os.Exit(2)
+		}
+		if err := os.WriteFile(os.Args[2], nil, 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 	case "print":
 		if len(os.Args) < 3 {
