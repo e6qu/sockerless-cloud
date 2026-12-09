@@ -5,6 +5,13 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## The Amazon SNS delivery status Terraform shard splits in two
+
+The `tf (aws Amazon SNS delivery status)` job ran eight Terraform packages and
+outgrew the fifteen-minute job ceiling on a slow runner. `iam-multi-account`,
+`acm-certificate-tags` and `ec2-tags` run in their own `tf (aws IAM
+multi-account)` job.
+
 ## Compute Engine zones and regions come from the published catalogue
 
 `scripts/gen-gcp-compute-zones.go` compiles the zones of the vendored regions
