@@ -36,7 +36,7 @@ func ec2cliIpamExtrasFixture(t *testing.T) (ipamID, poolID string) {
 
 func TestEC2CLI_IpamByoasn(t *testing.T) {
 	t.Parallel()
-	ipamID, poolID := ec2cliIpamExtrasFixture(t)
+	ipamID, _ := ec2cliIpamExtrasFixture(t)
 	const asn = "64513"
 
 	asnState := strings.TrimSpace(runCLI(t, awsCLI("ec2", "provision-ipam-byoasn",
@@ -69,12 +69,49 @@ func TestEC2CLI_IpamByoasn(t *testing.T) {
 	if disassoc != asn {
 		t.Fatalf("disassociate-ipam-byoasn: got %q", disassoc)
 	}
+}
 
-	moved := strings.TrimSpace(runCLI(t, awsCLI("ec2", "move-byoip-cidr-to-ipam",
-		"--cidr", "198.51.100.0/24", "--ipam-pool-id", poolID, "--ipam-pool-owner", "123456789012",
-		"--query", "ByoipCidr.Cidr", "--output", "text")))
-	if moved != "198.51.100.0/24" {
-		t.Fatalf("move-byoip-cidr-to-ipam: got %q", moved)
+// ec2cliPublicIpamPool creates an IPAM and a BYOIP pool in its public scope.
+func ec2cliPublicIpamPool(t *testing.T) string {
+	t.Helper()
+	ipamID, _ := ec2cliIpamExtrasFixture(t)
+	scopeID := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-ipams", "--ipam-ids", ipamID,
+		"--query", "Ipams[0].PublicDefaultScopeId", "--output", "text")))
+	poolID := strings.TrimSpace(runCLI(t, awsCLI("ec2", "create-ipam-pool",
+		"--ipam-scope-id", scopeID, "--address-family", "ipv4", "--locale", "us-east-1",
+		"--aws-service", "ec2", "--public-ip-source", "byoip",
+		"--query", "IpamPool.IpamPoolId", "--output", "text")))
+	if poolID == "" {
+		t.Fatal("no public pool id")
+	}
+	t.Cleanup(func() { _ = awsCLI("ec2", "delete-ipam-pool", "--ipam-pool-id", poolID).Run() })
+	return poolID
+}
+
+// TestEC2CLI_MoveByoipCidrToIpam expects the moved CIDR in the IPAM pool,
+// allocated to the public IPv4 pool that holds its addresses.
+func TestEC2CLI_MoveByoipCidrToIpam(t *testing.T) {
+	t.Parallel()
+	const cidr = "203.0.113.0/24"
+	runCLI(t, awsCLI("ec2", "provision-byoip-cidr", "--cidr", cidr))
+	t.Cleanup(func() { _ = awsCLI("ec2", "deprovision-byoip-cidr", "--cidr", cidr).Run() })
+	publicPool := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-public-ipv4-pools",
+		"--query", "PublicIpv4Pools[?PoolAddressRanges[?FirstAddress=='203.0.113.0']] | [0].PoolId", "--output", "text")))
+	poolID := ec2cliPublicIpamPool(t)
+	owner := strings.TrimSpace(runCLI(t, awsCLI("sts", "get-caller-identity", "--query", "Account", "--output", "text")))
+
+	move := []string{"ec2", "move-byoip-cidr-to-ipam", "--cidr", cidr, "--ipam-pool-id", poolID,
+		"--ipam-pool-owner", owner, "--query", "ByoipCidr.[Cidr,State]", "--output", "text"}
+	if got := strings.TrimSpace(runCLI(t, awsCLI(move...))); got != cidr+"\tpending-transfer" {
+		t.Fatalf("move-byoip-cidr-to-ipam: got %q", got)
+	}
+	if got := strings.TrimSpace(runCLI(t, awsCLI(move...))); got != cidr+"\tcomplete-transfer" {
+		t.Fatalf("move-byoip-cidr-to-ipam again: got %q", got)
+	}
+	alloc := strings.TrimSpace(runCLI(t, awsCLI("ec2", "get-ipam-pool-allocations", "--ipam-pool-id", poolID,
+		"--query", "IpamPoolAllocations[0].[Cidr,ResourceType,ResourceId]", "--output", "text")))
+	if alloc != cidr+"\tec2-public-ipv4-pool\t"+publicPool {
+		t.Fatalf("get-ipam-pool-allocations: got %q", alloc)
 	}
 }
 

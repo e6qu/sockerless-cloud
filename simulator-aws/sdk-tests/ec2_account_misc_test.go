@@ -1,19 +1,42 @@
 package aws_sdk_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestEC2_IdFormatRoundTripSDK(t *testing.T) {
+// TestEC2_IdFormatPerPrincipalSDK expects each principal to keep its own ID
+// format: ModifyIdFormat sets the caller's, ModifyIdentityIdFormat a named
+// principal's or, for "all", every principal's.
+func TestEC2_IdFormatPerPrincipalSDK(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
+	iamc := iamClient()
+
+	user, err := iamc.CreateUser(ctx, &iam.CreateUserInput{UserName: aws.String("idformat-user")})
+	require.NoError(t, err)
+	userArn := aws.ToString(user.User.Arn)
+	_, err = iamc.PutUserPolicy(ctx, &iam.PutUserPolicyInput{
+		UserName:       aws.String("idformat-user"),
+		PolicyName:     aws.String("ec2"),
+		PolicyDocument: aws.String(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"ec2:*","Resource":"*"}]}`),
+	})
+	require.NoError(t, err)
+	key, err := iamc.CreateAccessKey(ctx, &iam.CreateAccessKeyInput{UserName: aws.String("idformat-user")})
+	require.NoError(t, err)
+	cfg := sdkConfig()
+	cfg.Credentials = credentials.NewStaticCredentialsProvider(
+		aws.ToString(key.AccessKey.AccessKeyId), aws.ToString(key.AccessKey.SecretAccessKey), "")
+	asUser := ec2.NewFromConfig(cfg, func(o *ec2.Options) { o.BaseEndpoint = aws.String(baseURL) })
 
 	desc, err := c.DescribeIdFormat(ctx, &ec2.DescribeIdFormatInput{Resource: aws.String("vpc")})
 	require.NoError(t, err)
@@ -21,38 +44,70 @@ func TestEC2_IdFormatRoundTripSDK(t *testing.T) {
 	assert.Equal(t, "vpc", aws.ToString(desc.Statuses[0].Resource))
 	assert.True(t, aws.ToBool(desc.Statuses[0].UseLongIds), "long IDs default on")
 
-	_, err = c.ModifyIdFormat(ctx, &ec2.ModifyIdFormatInput{
-		Resource:   aws.String("instance"),
-		UseLongIds: aws.Bool(true),
-	})
+	_, err = asUser.ModifyIdFormat(ctx, &ec2.ModifyIdFormatInput{Resource: aws.String("flow-log"), UseLongIds: aws.Bool(false)})
 	require.NoError(t, err)
+	mine, err := asUser.DescribeIdFormat(ctx, &ec2.DescribeIdFormatInput{Resource: aws.String("flow-log")})
+	require.NoError(t, err)
+	assert.False(t, aws.ToBool(mine.Statuses[0].UseLongIds), "the caller reads its own choice")
+	rootView, err := c.DescribeIdFormat(ctx, &ec2.DescribeIdFormatInput{Resource: aws.String("flow-log")})
+	require.NoError(t, err)
+	assert.True(t, aws.ToBool(rootView.Statuses[0].UseLongIds), "another principal keeps its own")
+	named, err := c.DescribeIdentityIdFormat(ctx, &ec2.DescribeIdentityIdFormatInput{
+		PrincipalArn: aws.String(userArn), Resource: aws.String("flow-log")})
+	require.NoError(t, err)
+	assert.False(t, aws.ToBool(named.Statuses[0].UseLongIds))
 
+	account := strings.Split(userArn, ":")[4]
+	role := "arn:aws:iam::" + account + ":role/idformat-role"
+	_, err = c.ModifyIdentityIdFormat(ctx, &ec2.ModifyIdentityIdFormatInput{
+		PrincipalArn: aws.String(role), Resource: aws.String("export-task"), UseLongIds: aws.Bool(false)})
+	require.NoError(t, err)
 	idn, err := c.DescribeIdentityIdFormat(ctx, &ec2.DescribeIdentityIdFormatInput{
-		PrincipalArn: aws.String("arn:aws:iam::000000000000:role/r"),
-		Resource:     aws.String("subnet"),
-	})
+		PrincipalArn: aws.String(role), Resource: aws.String("export-task")})
 	require.NoError(t, err)
 	require.Len(t, idn.Statuses, 1)
-	assert.Equal(t, "subnet", aws.ToString(idn.Statuses[0].Resource))
-
-	_, err = c.ModifyIdentityIdFormat(ctx, &ec2.ModifyIdentityIdFormatInput{
-		PrincipalArn: aws.String("arn:aws:iam::000000000000:role/r"),
-		Resource:     aws.String("subnet"),
-		UseLongIds:   aws.Bool(true),
-	})
-	require.NoError(t, err)
+	assert.False(t, aws.ToBool(idn.Statuses[0].UseLongIds))
 
 	agg, err := c.DescribeAggregateIdFormat(ctx, &ec2.DescribeAggregateIdFormatInput{})
 	require.NoError(t, err)
-	assert.NotEmpty(t, agg.Statuses)
+	assert.False(t, aws.ToBool(agg.UseLongIdsAggregated), "a principal on short IDs breaks the aggregate")
+	aggByRes := map[string]bool{}
+	for _, s := range agg.Statuses {
+		aggByRes[aws.ToString(s.Resource)] = aws.ToBool(s.UseLongIds)
+	}
+	assert.False(t, aggByRes["export-task"])
+	assert.True(t, aggByRes["vpc"])
 
-	pr, err := c.DescribePrincipalIdFormat(ctx, &ec2.DescribePrincipalIdFormatInput{
-		Resources: []string{"vpc"},
-	})
+	var principals []string
+	pages := ec2.NewDescribePrincipalIdFormatPaginator(c, &ec2.DescribePrincipalIdFormatInput{
+		Resources: []string{"export-task"}, MaxResults: aws.Int32(1)})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		require.NoError(t, err)
+		require.LessOrEqual(t, len(page.Principals), 1)
+		for _, p := range page.Principals {
+			principals = append(principals, aws.ToString(p.Arn))
+			if aws.ToString(p.Arn) == role {
+				assert.False(t, aws.ToBool(p.Statuses[0].UseLongIds))
+			}
+		}
+	}
+	assert.Contains(t, principals, "arn:aws:iam::"+account+":root")
+	assert.Contains(t, principals, role)
+	assert.Contains(t, principals, userArn)
+
+	for _, res := range []string{"flow-log", "export-task"} {
+		_, err = c.ModifyIdentityIdFormat(ctx, &ec2.ModifyIdentityIdFormatInput{
+			PrincipalArn: aws.String("all"), Resource: aws.String(res), UseLongIds: aws.Bool(true)})
+		require.NoError(t, err)
+	}
+	idn, err = c.DescribeIdentityIdFormat(ctx, &ec2.DescribeIdentityIdFormatInput{
+		PrincipalArn: aws.String(role), Resource: aws.String("export-task")})
 	require.NoError(t, err)
-	require.NotEmpty(t, pr.Principals)
-	assert.NotEmpty(t, aws.ToString(pr.Principals[0].Arn))
-	assert.NotEmpty(t, pr.Principals[0].Statuses)
+	assert.True(t, aws.ToBool(idn.Statuses[0].UseLongIds), "all reaches every principal")
+	mine, err = asUser.DescribeIdFormat(ctx, &ec2.DescribeIdFormatInput{Resource: aws.String("flow-log")})
+	require.NoError(t, err)
+	assert.True(t, aws.ToBool(mine.Statuses[0].UseLongIds))
 }
 
 // TestEC2_AddressAttributeRoundTripSDK covers the PTR record on an Elastic IP

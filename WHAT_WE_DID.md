@@ -4376,6 +4376,23 @@ fails once the row closes or the operation is served.
   A group stores its `InstanceMaintenancePolicy` within the ranges the model
   documents, clears it with `-1`, and lends it to an instance refresh whose
   preferences omit `MinHealthyPercentage` or `MaxHealthyPercentage`.
+- **Amazon EC2 ID formats.** Each principal keeps its own ID format per
+  resource type: `ModifyIdFormat` and `DescribeIdFormat` act on the caller (an
+  assumed-role session on its role), `ModifyIdentityIdFormat` and
+  `DescribeIdentityIdFormat` on the named principal, and a principal without
+  its own choice takes its account root's. `PrincipalArn` `all` sets the root
+  and every principal holding a choice. `DescribePrincipalIdFormat` pages the
+  root and those principals, and `DescribeAggregateIdFormat` reports a type on
+  long IDs only when every principal uses them.
+- **Amazon EC2 BYOIP and public IPv4 pools.** `ProvisionByoipCidr` places an
+  IPv4 CIDR's addresses, first and last included, in a public IPv4 pool of
+  its own, which `DeprovisionByoipCidr` removes. `ProvisionPublicIpv4PoolCidr`
+  carves its CIDR from the named IPAM pool and records the allocation to the
+  public IPv4 pool there; `DeprovisionPublicIpv4PoolCidr` drops that range
+  alone and releases the allocation. `MoveByoipCidrToIpam` provisions the CIDR
+  in the IPAM pool and allocates it to the public IPv4 pool that holds it, as
+  the vendored `ipam-byoip-transfer-ipv4.md.gz` tutorial shows; the first call
+  reports `pending-transfer` and a repeat reports `complete-transfer`.
 - **Elastic Load Balancing.** A Network Load Balancer holds
   `EnablePrefixForIpv6SourceNat`, `off` until set; the setting is `on` only on
   a dualstack load balancer, and a subnet mapping's `SourceNatIpv6Prefix` needs

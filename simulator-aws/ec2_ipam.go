@@ -944,6 +944,35 @@ func ipamCidrTaken(pool EC2IpamPool, cidr string) bool {
 	return false
 }
 
+func ec2IpamReleaseAllocation(poolID, allocID string) {
+	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
+		next := p.Allocations[:0:0]
+		for _, a := range p.Allocations {
+			if a.IpamPoolAllocationId != allocID {
+				next = append(next, a)
+			}
+		}
+		p.Allocations = next
+	})
+}
+
+// ec2IpamAllocateTo records cidr in the IPAM pool as allocated to an AWS
+// resource of the caller's and returns the allocation ID.
+func ec2IpamAllocateTo(poolID, cidr, resourceType, resourceID string) string {
+	alloc := EC2IpamPoolAllocation{
+		Cidr:                 cidr,
+		IpamPoolAllocationId: ec2ID("ipam-pool-alloc"),
+		ResourceId:           resourceID,
+		ResourceType:         resourceType,
+		ResourceOwner:        ec2Owner(),
+		ResourceRegion:       awsRegion(),
+	}
+	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
+		p.Allocations = append(append([]EC2IpamPoolAllocation{}, p.Allocations...), alloc)
+	})
+	return alloc.IpamPoolAllocationId
+}
+
 func handleAllocateIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
 	poolID := r.FormValue("IpamPoolId")
 	pool, ok := ec2IpamPools.Get(poolID)
@@ -1009,15 +1038,7 @@ func handleReleaseIpamPoolAllocation(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "IpamAllocationNotFound", fmt.Sprintf("The allocation '%s' does not exist in pool %s", allocID, poolID), http.StatusBadRequest)
 		return
 	}
-	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
-		next := p.Allocations[:0:0]
-		for _, a := range p.Allocations {
-			if a.IpamPoolAllocationId != allocID {
-				next = append(next, a)
-			}
-		}
-		p.Allocations = next
-	})
+	ec2IpamReleaseAllocation(poolID, allocID)
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<ReleaseIpamPoolAllocationResponse %s>
   <requestId>%s</requestId>

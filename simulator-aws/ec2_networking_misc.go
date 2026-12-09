@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -25,6 +27,7 @@ type EC2ByoipCidr struct {
 	StatusMessage      string
 	NetworkBorderGroup string
 	AdvertisementType  string
+	PublicIpv4PoolId   string
 }
 
 type EC2PublicIpv4Pool struct {
@@ -36,6 +39,9 @@ type EC2PublicIpv4Pool struct {
 }
 
 type EC2PublicIpv4PoolRange struct {
+	Cidr                  string
+	IpamPoolId            string
+	IpamPoolAllocationId  string
 	FirstAddress          string
 	LastAddress           string
 	AddressCount          int
@@ -254,10 +260,36 @@ func addressTransferBodyXML(at EC2AddressTransfer) string {
 	return b.String()
 }
 
+// ec2Ipv4CidrRange is the address range a public IPv4 pool holds for an IPv4
+// CIDR: every address in it, the first and the last included.
+func ec2Ipv4CidrRange(cidr string) (EC2PublicIpv4PoolRange, bool) {
+	_, n, err := net.ParseCIDR(cidr)
+	if err != nil || n.IP.To4() == nil {
+		return EC2PublicIpv4PoolRange{}, false
+	}
+	ones, _ := n.Mask.Size()
+	count := 1 << uint(32-ones)
+	last := make(net.IP, 4)
+	binary.BigEndian.PutUint32(last, binary.BigEndian.Uint32(n.IP.To4())+uint32(count-1))
+	return EC2PublicIpv4PoolRange{
+		Cidr:                  n.String(),
+		FirstAddress:          n.IP.String(),
+		LastAddress:           last.String(),
+		AddressCount:          count,
+		AvailableAddressCount: count,
+	}, true
+}
+
+// Provisioning a BYOIP IPv4 CIDR places its addresses in a public IPv4 pool of
+// the account, as DescribePublicIpv4Pools lists and AllocateAddress draws from.
 func handleProvisionByoipCidr(w http.ResponseWriter, r *http.Request) {
 	cidr := r.FormValue("Cidr")
 	if cidr == "" {
 		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter cidr", http.StatusBadRequest)
+		return
+	}
+	if _, _, err := net.ParseCIDR(cidr); err != nil {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Invalid CIDR: %s", cidr), http.StatusBadRequest)
 		return
 	}
 	byoip := EC2ByoipCidr{
@@ -266,6 +298,19 @@ func handleProvisionByoipCidr(w http.ResponseWriter, r *http.Request) {
 		State:              "provisioned",
 		NetworkBorderGroup: r.FormValue("NetworkBorderGroup"),
 		AdvertisementType:  "bgp",
+	}
+	if rng, ok := ec2Ipv4CidrRange(cidr); ok {
+		byoip.PublicIpv4PoolId = ec2ID("ipv4pool-ec2")
+		nbg := byoip.NetworkBorderGroup
+		if nbg == "" {
+			nbg = awsRegion()
+		}
+		ec2PublicIpv4Pools.Put(byoip.PublicIpv4PoolId, EC2PublicIpv4Pool{
+			PoolId:             byoip.PublicIpv4PoolId,
+			Description:        byoip.Description,
+			NetworkBorderGroup: nbg,
+			Ranges:             []EC2PublicIpv4PoolRange{rng},
+		})
 	}
 	ec2ByoipCidrs.Put(cidr, byoip)
 	ec2WriteResponse(w, "ProvisionByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
@@ -280,6 +325,10 @@ func handleDeprovisionByoipCidr(w http.ResponseWriter, r *http.Request) {
 	}
 	byoip.State = "pending-deprovision"
 	ec2ByoipCidrs.Delete(cidr)
+	if byoip.PublicIpv4PoolId != "" {
+		ec2PublicIpv4Pools.Delete(byoip.PublicIpv4PoolId)
+	}
+	ec2ByoipIpamTransfers.Delete(cidr)
 	ec2WriteResponse(w, "DeprovisionByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
 }
 
@@ -366,6 +415,8 @@ func handleDescribePublicIpv4Pools(w http.ResponseWriter, r *http.Request) {
 	ec2WriteResponse(w, "DescribePublicIpv4Pools", "<publicIpv4PoolSet>"+items.String()+"</publicIpv4PoolSet>")
 }
 
+// The CIDR comes from the named IPAM pool, which records it as an allocation
+// to the public IPv4 pool.
 func handleProvisionPublicIpv4PoolCidr(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("PoolId")
 	pool, ok := ec2PublicIpv4Pools.Get(id)
@@ -373,29 +424,33 @@ func handleProvisionPublicIpv4PoolCidr(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidPublicIpv4PoolID.NotFound", fmt.Sprintf("The pool ID '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
-	netmask, _ := strconv.Atoi(r.FormValue("NetmaskLength"))
-	if netmask <= 0 || netmask > 32 {
-		netmask = 32
+	ipamPoolID := r.FormValue("IpamPoolId")
+	ipamPool, ok := ec2IpamPools.Get(ipamPoolID)
+	if !ok {
+		ec2ErrorXML(w, "InvalidIpamPoolId.NotFound", fmt.Sprintf("The ipam pool ID '%s' does not exist", ipamPoolID), http.StatusBadRequest)
+		return
 	}
-	count := 1 << uint(32-netmask)
-	// A /N contributes 2^(32-N) addresses; the SDK shape surfaces only first and
-	// last, so the range is derived deterministically.
-	rng := EC2PublicIpv4PoolRange{
-		FirstAddress:          "10.0.0.0",
-		LastAddress:           fmt.Sprintf("10.0.%d.%d", (count-1)>>8&0xff, (count-1)&0xff),
-		AddressCount:          count,
-		AvailableAddressCount: count,
+	netmask, err := strconv.Atoi(r.FormValue("NetmaskLength"))
+	if err != nil || netmask < 0 || netmask > 32 {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Invalid netmask length: %s", r.FormValue("NetmaskLength")), http.StatusBadRequest)
+		return
 	}
+	cidr := ipamCarveCidr(ipamPool, netmask)
+	if cidr == "" {
+		ec2ErrorXML(w, "IpamAllocationNotFound", "No available CIDR of the requested size in the pool.", http.StatusBadRequest)
+		return
+	}
+	rng, _ := ec2Ipv4CidrRange(cidr)
+	rng.IpamPoolId = ipamPoolID
+	rng.IpamPoolAllocationId = ec2IpamAllocateTo(ipamPoolID, cidr, "ec2-public-ipv4-pool", id)
 	ec2PublicIpv4Pools.Update(id, func(p *EC2PublicIpv4Pool) {
-		next := make([]EC2PublicIpv4PoolRange, 0, len(p.Ranges)+1)
-		next = append(next, p.Ranges...)
-		next = append(next, rng)
-		p.Ranges = next
+		p.Ranges = append(append([]EC2PublicIpv4PoolRange{}, p.Ranges...), rng)
 	})
 	ec2WriteResponse(w, "ProvisionPublicIpv4PoolCidr",
 		fmt.Sprintf("<poolId>%s</poolId><poolAddressRange>%s</poolAddressRange>", pool.PoolId, publicIpv4PoolRangeXML(rng)))
 }
 
+// The CIDR's addresses leave the pool and its IPAM allocation is released.
 func handleDeprovisionPublicIpv4PoolCidr(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("PoolId")
 	cidr := r.FormValue("Cidr")
@@ -404,15 +459,25 @@ func handleDeprovisionPublicIpv4PoolCidr(w http.ResponseWriter, r *http.Request)
 		ec2ErrorXML(w, "InvalidPublicIpv4PoolID.NotFound", fmt.Sprintf("The pool ID '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
-	ec2PublicIpv4Pools.Update(id, func(p *EC2PublicIpv4Pool) { p.Ranges = nil })
-	var deprov strings.Builder
-	deprov.WriteString("<deprovisionedAddressSet>")
-	if cidr != "" {
-		fmt.Fprintf(&deprov, "<item>%s</item>", cidr)
+	var gone *EC2PublicIpv4PoolRange
+	kept := make([]EC2PublicIpv4PoolRange, 0, len(pool.Ranges))
+	for _, rng := range pool.Ranges {
+		if rng.Cidr == cidr && gone == nil {
+			gone = &rng
+			continue
+		}
+		kept = append(kept, rng)
 	}
-	deprov.WriteString("</deprovisionedAddressSet>")
+	if gone == nil {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("CIDR %s is not provisioned in pool %s", cidr, id), http.StatusBadRequest)
+		return
+	}
+	ec2PublicIpv4Pools.Update(id, func(p *EC2PublicIpv4Pool) { p.Ranges = kept })
+	if gone.IpamPoolAllocationId != "" {
+		ec2IpamReleaseAllocation(gone.IpamPoolId, gone.IpamPoolAllocationId)
+	}
 	ec2WriteResponse(w, "DeprovisionPublicIpv4PoolCidr",
-		fmt.Sprintf("<poolId>%s</poolId>%s", pool.PoolId, deprov.String()))
+		fmt.Sprintf("<poolId>%s</poolId><deprovisionedAddressSet><item>%s</item></deprovisionedAddressSet>", pool.PoolId, cidr))
 }
 
 func publicIpv4PoolBodyXML(p EC2PublicIpv4Pool) string {

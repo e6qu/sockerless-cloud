@@ -13,6 +13,7 @@ import (
 // Amazon EC2 has long IDs permanently enabled for every resource type, so the
 // default is true.
 type EC2IdFormatSetting struct {
+	Principal  string
 	Resource   string
 	UseLongIds bool
 }
@@ -151,79 +152,142 @@ func registerEC2AccountMisc(r *AWSQueryRouter, srv *sim.Server) {
 	}
 }
 
-func ec2IdFormatUseLongIds(resource string) bool {
-	if s, ok := ec2IdFormatSettings.Get(resource); ok {
+// A principal's own ID-format choice overrides its account root's, and the
+// root's choice is every principal's default. An assumed-role session holds
+// its role's settings.
+func ec2IdFormatPrincipal(arn string) string {
+	if a, ok := awsARNOfService(arn, "sts"); ok && strings.HasPrefix(a.Resource, "assumed-role/") {
+		role, _, _ := strings.Cut(strings.TrimPrefix(a.Resource, "assumed-role/"), "/")
+		return awsARNOf("iam", "", a.AccountID, "role/"+role)
+	}
+	return arn
+}
+
+func ec2IdFormatRoot(principal string) string {
+	return awsARNOf("iam", "", iamArnAccount(principal), "root")
+}
+
+func ec2IdFormatUseLongIds(principal, resource string) bool {
+	if s, ok := ec2IdFormatSettings.Get(principal + "|" + resource); ok {
+		return s.UseLongIds
+	}
+	if s, ok := ec2IdFormatSettings.Get(ec2IdFormatRoot(principal) + "|" + resource); ok {
 		return s.UseLongIds
 	}
 	return true
 }
 
-func idFormatStatusSetXML(resources []string) string {
+func ec2IdFormatPut(principal, resource string, useLong bool) {
+	ec2IdFormatSettings.Put(principal+"|"+resource, EC2IdFormatSetting{Principal: principal, Resource: resource, UseLongIds: useLong})
+}
+
+func idFormatStatusSetXML(principal string, resources []string) string {
 	var b strings.Builder
 	b.WriteString("<statusSet>")
 	for _, res := range resources {
-		fmt.Fprintf(&b, "<item><resource>%s</resource><useLongIds>%t</useLongIds></item>", res, ec2IdFormatUseLongIds(res))
+		fmt.Fprintf(&b, "<item><resource>%s</resource><useLongIds>%t</useLongIds></item>", res, ec2IdFormatUseLongIds(principal, res))
 	}
 	b.WriteString("</statusSet>")
 	return b.String()
 }
 
-func handleDescribeIdFormat(w http.ResponseWriter, r *http.Request) {
-	resources := ec2IdFormatResources
+func ec2IdFormatRequestResources(r *http.Request) []string {
 	if res := r.FormValue("Resource"); res != "" {
-		resources = []string{res}
+		return []string{res}
 	}
+	return ec2IdFormatResources
+}
+
+func handleDescribeIdFormat(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DescribeIdFormatResponse %s><requestId>%s</requestId>%s</DescribeIdFormatResponse>`,
-		ec2Xmlns(), sim.NewUUID(), idFormatStatusSetXML(resources))
+		ec2Xmlns(), sim.NewUUID(), idFormatStatusSetXML(ec2IdFormatPrincipal(awsCallerArn(r)), ec2IdFormatRequestResources(r)))
 }
 
 func handleModifyIdFormat(w http.ResponseWriter, r *http.Request) {
-	ec2SetIdFormat(w, r, "ModifyIdFormat")
+	ec2SetIdFormat(w, r, "ModifyIdFormat", []string{ec2IdFormatPrincipal(awsCallerArn(r))})
 }
 
-func ec2SetIdFormat(w http.ResponseWriter, r *http.Request, action string) {
+func ec2SetIdFormat(w http.ResponseWriter, r *http.Request, action string, principals []string) {
 	resource := r.FormValue("Resource")
 	useLong := r.FormValue("UseLongIds") == "true"
 	if resource == "" {
 		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter resource", http.StatusBadRequest)
 		return
 	}
+	resources := []string{resource}
 	if resource == "all-current" {
-		for _, res := range ec2IdFormatResources {
-			ec2IdFormatSettings.Put(res, EC2IdFormatSetting{Resource: res, UseLongIds: useLong})
+		resources = ec2IdFormatResources
+	}
+	for _, p := range principals {
+		for _, res := range resources {
+			ec2IdFormatPut(p, res, useLong)
 		}
-	} else {
-		ec2IdFormatSettings.Put(resource, EC2IdFormatSetting{Resource: resource, UseLongIds: useLong})
 	}
 	ec2WriteReturnTrue(w, action)
 }
 
 func handleDescribeIdentityIdFormat(w http.ResponseWriter, r *http.Request) {
-	resources := ec2IdFormatResources
-	if res := r.FormValue("Resource"); res != "" {
-		resources = []string{res}
+	principal := r.FormValue("PrincipalArn")
+	if principal == "" {
+		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter principalArn", http.StatusBadRequest)
+		return
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DescribeIdentityIdFormatResponse %s><requestId>%s</requestId>%s</DescribeIdentityIdFormatResponse>`,
-		ec2Xmlns(), sim.NewUUID(), idFormatStatusSetXML(resources))
+		ec2Xmlns(), sim.NewUUID(), idFormatStatusSetXML(principal, ec2IdFormatRequestResources(r)))
 }
 
+// PrincipalArn "all" sets the root user and every principal that holds its
+// own choice, so none keeps an override.
 func handleModifyIdentityIdFormat(w http.ResponseWriter, r *http.Request) {
-	ec2SetIdFormat(w, r, "ModifyIdentityIdFormat")
+	principal := r.FormValue("PrincipalArn")
+	if principal == "" {
+		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter principalArn", http.StatusBadRequest)
+		return
+	}
+	principals := []string{principal}
+	if principal == "all" {
+		principals = ec2IdFormatPrincipals(iamRequestAccount(r))
+	}
+	ec2SetIdFormat(w, r, "ModifyIdentityIdFormat", principals)
 }
 
-func handleDescribeAggregateIdFormat(w http.ResponseWriter, r *http.Request) {
-	aggregated := true
-	for _, res := range ec2IdFormatResources {
-		if !ec2IdFormatUseLongIds(res) {
-			aggregated = false
-			break
+// The account's root user, then every principal that holds its own choice.
+func ec2IdFormatPrincipals(account string) []string {
+	root := awsARNOf("iam", "", account, "root")
+	seen := map[string]bool{root: true}
+	out := []string{root}
+	var others []string
+	for _, s := range ec2IdFormatSettings.List() {
+		if !seen[s.Principal] && iamArnAccount(s.Principal) == account {
+			seen[s.Principal] = true
+			others = append(others, s.Principal)
 		}
 	}
+	sort.Strings(others)
+	return append(out, others...)
+}
+
+// A resource type uses long IDs in aggregate only when every principal of
+// the account uses them for it.
+func handleDescribeAggregateIdFormat(w http.ResponseWriter, r *http.Request) {
+	principals := ec2IdFormatPrincipals(iamRequestAccount(r))
+	aggregated := true
+	var b strings.Builder
+	b.WriteString("<statusSet>")
+	for _, res := range ec2IdFormatResources {
+		all := true
+		for _, p := range principals {
+			all = all && ec2IdFormatUseLongIds(p, res)
+		}
+		aggregated = aggregated && all
+		fmt.Fprintf(&b, "<item><resource>%s</resource><useLongIds>%t</useLongIds></item>", res, all)
+	}
+	b.WriteString("</statusSet>")
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DescribeAggregateIdFormatResponse %s><requestId>%s</requestId><useLongIdsAggregated>%t</useLongIdsAggregated>%s</DescribeAggregateIdFormatResponse>`,
-		ec2Xmlns(), sim.NewUUID(), aggregated, idFormatStatusSetXML(ec2IdFormatResources))
+		ec2Xmlns(), sim.NewUUID(), aggregated, b.String())
 }
 
 func handleDescribePrincipalIdFormat(w http.ResponseWriter, r *http.Request) {
@@ -231,10 +295,27 @@ func handleDescribePrincipalIdFormat(w http.ResponseWriter, r *http.Request) {
 	if list := ec2ParamList(r, "Resource"); len(list) > 0 {
 		resources = list
 	}
-	arn := awsGlobalARN("iam", "root")
+	maxResults := ec2AtoiOr(r.FormValue("MaxResults"), 0)
+	if r.FormValue("MaxResults") != "" && (maxResults < 1 || maxResults > 1000) {
+		ec2ErrorXML(w, "InvalidParameterValue", "Value for parameter maxResults is invalid. Must be between 1 and 1000.", http.StatusBadRequest)
+		return
+	}
+	page, next, ok := awsKeyPage(w, ec2BadToken, ec2IdFormatPrincipals(iamRequestAccount(r)), func(p string) string { return p }, r.FormValue("NextToken"), maxResults, 0)
+	if !ok {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("<principalSet>")
+	for _, p := range page {
+		fmt.Fprintf(&b, "<item><arn>%s</arn>%s</item>", p, idFormatStatusSetXML(p, resources))
+	}
+	b.WriteString("</principalSet>")
+	if next != "" {
+		fmt.Fprintf(&b, "<nextToken>%s</nextToken>", next)
+	}
 	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribePrincipalIdFormatResponse %s><requestId>%s</requestId><principalSet><item><arn>%s</arn>%s</item></principalSet></DescribePrincipalIdFormatResponse>`,
-		ec2Xmlns(), sim.NewUUID(), arn, idFormatStatusSetXML(resources))
+	fmt.Fprintf(w, `<DescribePrincipalIdFormatResponse %s><requestId>%s</requestId>%s</DescribePrincipalIdFormatResponse>`,
+		ec2Xmlns(), sim.NewUUID(), b.String())
 }
 
 // Without a stored attribute, derive the default reverse-DNS PtrRecord from

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -114,7 +115,7 @@ type EC2IpamExternalResourceVerificationToken struct {
 var (
 	ec2IpamPolicies       sim.Store[EC2IpamPolicy]
 	ec2IpamByoasns        sim.Store[EC2IpamByoasn]
-	ec2IpamByoipCidrs     sim.Store[EC2ByoipCidr]
+	ec2ByoipIpamTransfers sim.Store[EC2ByoipCidr]
 	ec2IpamPLResolvers    sim.Store[EC2IpamPrefixListResolver]
 	ec2IpamPLResolverTgts sim.Store[EC2IpamPrefixListResolverTarget]
 	ec2IpamExtResTokens   sim.Store[EC2IpamExternalResourceVerificationToken]
@@ -125,7 +126,7 @@ func registerEC2IPAMExtras(r *AWSQueryRouter, srv *sim.Server) {
 	registerEC2ApplicationStatus(r, srv)
 	ec2IpamPolicies = sim.MakeStore[EC2IpamPolicy](srv.DB(), "ec2_ipam_policies")
 	ec2IpamByoasns = sim.MakeStore[EC2IpamByoasn](srv.DB(), "ec2_ipam_byoasns")
-	ec2IpamByoipCidrs = sim.MakeStore[EC2ByoipCidr](srv.DB(), "ec2_ipam_byoip_cidrs")
+	ec2ByoipIpamTransfers = sim.MakeStore[EC2ByoipCidr](srv.DB(), "ec2_byoip_ipam_transfers")
 	ec2IpamPLResolvers = sim.MakeStore[EC2IpamPrefixListResolver](srv.DB(), "ec2_ipam_pl_resolvers")
 	ec2IpamPLResolverTgts = sim.MakeStore[EC2IpamPrefixListResolverTarget](srv.DB(), "ec2_ipam_pl_resolver_targets")
 	ec2IpamExtResTokens = sim.MakeStore[EC2IpamExternalResourceVerificationToken](srv.DB(), "ec2_ipam_ext_res_tokens")
@@ -496,23 +497,52 @@ func handleDisassociateIpamByoasn(w http.ResponseWriter, r *http.Request) {
 </DisassociateIpamByoasnResponse>`, ec2Xmlns(), sim.NewUUID(), ipamAsnAssociationXML(assoc))
 }
 
+// Moving a BYOIP IPv4 CIDR provisions it in the IPAM pool and records it there
+// as allocated to the public IPv4 pool that holds its addresses. The first
+// call starts the transfer and reports it pending-transfer; a repeat call
+// reports the transfer's state.
 func handleMoveByoipCidrToIpam(w http.ResponseWriter, r *http.Request) {
 	cidr := r.FormValue("Cidr")
-	if _, ok := ec2IpamPools.Get(r.FormValue("IpamPoolId")); !ok {
-		ec2ErrorXML(w, "InvalidIpamPoolId.NotFound", fmt.Sprintf("The ipam pool ID '%s' does not exist", r.FormValue("IpamPoolId")), http.StatusBadRequest)
+	poolID := r.FormValue("IpamPoolId")
+	pool, ok := ec2IpamPools.Get(poolID)
+	if owner := r.FormValue("IpamPoolOwner"); !ok || (owner != "" && owner != pool.OwnerId) {
+		ec2ErrorXML(w, "InvalidIpamPoolId.NotFound", fmt.Sprintf("The ipam pool ID '%s' does not exist", poolID), http.StatusBadRequest)
 		return
 	}
-	byo := EC2ByoipCidr{
-		Cidr:              cidr,
-		State:             "provisioned",
-		AdvertisementType: "manual",
+	if strings.Contains(cidr, ":") {
+		ec2ErrorXML(w, "InvalidParameterValue", "You cannot move an IPv6 CIDR to IPAM.", http.StatusBadRequest)
+		return
 	}
-	ec2IpamByoipCidrs.Put(cidr, byo)
+	byo, ok := ec2ByoipCidrs.Get(cidr)
+	if !ok {
+		ec2ErrorXML(w, "InvalidByoipCidr.NotFound", fmt.Sprintf("The CIDR '%s' is not provisioned", cidr), http.StatusBadRequest)
+		return
+	}
+	reply := EC2ByoipCidr{Cidr: cidr, State: "pending-transfer"}
+	if done, ok := ec2ByoipIpamTransfers.Get(cidr); ok {
+		reply.State = done.State
+	} else {
+		_, n, _ := net.ParseCIDR(cidr)
+		ones, _ := n.Mask.Size()
+		ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
+			p.Cidrs = append(append([]EC2IpamPoolCidr{}, p.Cidrs...), EC2IpamPoolCidr{
+				Cidr: cidr, State: "provisioned", IpamPoolCidrId: ec2ID("ipam-pool-cidr"), NetmaskLength: ones})
+		})
+		allocID := ec2IpamAllocateTo(poolID, cidr, "ec2-public-ipv4-pool", byo.PublicIpv4PoolId)
+		ec2PublicIpv4Pools.Update(byo.PublicIpv4PoolId, func(p *EC2PublicIpv4Pool) {
+			for i := range p.Ranges {
+				if p.Ranges[i].Cidr == n.String() {
+					p.Ranges[i].IpamPoolId, p.Ranges[i].IpamPoolAllocationId = poolID, allocID
+				}
+			}
+		})
+		ec2ByoipIpamTransfers.Put(cidr, EC2ByoipCidr{Cidr: cidr, State: "complete-transfer"})
+	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<MoveByoipCidrToIpamResponse %s>
   <requestId>%s</requestId>
   <byoipCidr>%s</byoipCidr>
-</MoveByoipCidrToIpamResponse>`, ec2Xmlns(), sim.NewUUID(), byoipCidrBodyXML(byo))
+</MoveByoipCidrToIpamResponse>`, ec2Xmlns(), sim.NewUUID(), byoipCidrBodyXML(reply))
 }
 
 func ec2ParseIpamPLResolverRules(r *http.Request, prefix string) []EC2IpamPrefixListResolverRule {
