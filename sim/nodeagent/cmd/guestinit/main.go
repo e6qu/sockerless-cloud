@@ -346,6 +346,13 @@ func newProcess(name, root string, spec processSpec, logs *logBook) *process {
 }
 
 func (p *process) start() error {
+	// The engine's runtime creates a working directory the image lacks, owned
+	// by root, before it starts the process there.
+	if p.spec.WorkingDir != "" {
+		if err := os.MkdirAll(filepath.Join("/", p.root, p.spec.WorkingDir), 0o755); err != nil {
+			return fmt.Errorf("create the working directory %s: %w", p.spec.WorkingDir, err)
+		}
+	}
 	env := environ(p.spec.Env, p.spec.User, p.root)
 	cmd, err := p.command(p.spec.Command, p.spec.Args, env)
 	if err != nil {

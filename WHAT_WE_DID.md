@@ -157,7 +157,9 @@ opens through `/dev/ptmx`, or on pipes, and frames stdin, its end, resizes,
 output and the exit code both ways. A peer that leaves closes the command's
 input: on a terminal, closing the master hangs it up. guestinit had run exec
 commands in its own directory rather than the process's working directory,
-as the engine's exec does; every command a process runs now starts there.
+as the engine's exec does; every command a process runs now starts there,
+and guestinit creates a working directory the image lacks, root-owned, as the
+engine's runtime does, before it starts the process.
 
 Container Instances followed the Azure CLI's protocol only in part: the
 websocket URI carried the password, and the password the client sends as its
