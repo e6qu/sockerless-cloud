@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -448,7 +449,11 @@ func serveKuduProcesses(w http.ResponseWriter, r *http.Request, site *Site, rest
 			kuduWebAPIError(w, http.StatusBadRequest, fmt.Sprintf("Dump format '%s' is not supported.", format))
 			return
 		}
-		core, err := webReadProcess(r.Context(), instance.ID(), pid, "core")
+		core, err := instance.ReadProcess(r.Context(), *proc, placement.ProcessCore)
+		if errors.Is(err, placement.ErrProcessGone) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if err != nil {
 			kuduWebAPIError(w, http.StatusInternalServerError, err.Error())
 			return

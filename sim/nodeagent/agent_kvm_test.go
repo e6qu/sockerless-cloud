@@ -3,7 +3,10 @@
 package nodeagent_test
 
 import (
+	"bytes"
 	"context"
+	"debug/elf"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -196,6 +199,30 @@ func TestNodeAgentBootsAGuestFromAnOCIImage(t *testing.T) {
 	}
 	if out, err := member.Exec(execCtx, []string{"cat", "/www/hello"}); err != nil || strings.TrimSpace(out.Stdout) != "from the member" {
 		t.Fatalf("exec in the member answered %+v (%v)", out, err)
+	}
+	// guestinit reads a member's process as a platform helper with permission
+	// to trace it: its mapping table, an ELF core, and a refusal once the PID
+	// names another command line.
+	procs, err := member.Processes(execCtx)
+	if err != nil || len(procs) == 0 {
+		t.Fatalf("the member's processes are %+v (%v)", procs, err)
+	}
+	httpd := procs[0]
+	maps, err := member.ReadProcess(execCtx, httpd, placement.ProcessMappings)
+	if err != nil || !strings.Contains(string(maps), "/bin/") {
+		t.Fatalf("the member's mapping table is %q (%v)", maps, err)
+	}
+	core, err := member.ReadProcess(execCtx, httpd, placement.ProcessCore)
+	if err != nil {
+		t.Fatalf("the member's core: %v", err)
+	}
+	if file, err := elf.NewFile(bytes.NewReader(core)); err != nil || file.Type != elf.ET_CORE {
+		t.Fatalf("the member's core is not an ELF core (%v)", err)
+	}
+	moved := httpd
+	moved.CommandLine += " moved"
+	if _, err := member.ReadProcess(execCtx, moved, placement.ProcessMappings); !errors.Is(err, placement.ErrProcessGone) {
+		t.Fatalf("a PID running another command line read as %v, want ErrProcessGone", err)
 	}
 	piped, err := member.Session(execCtx, placement.SessionSpec{Command: []string{"sh", "-c", "cat /www/hello -; echo to-stderr >&2"}})
 	if err != nil {

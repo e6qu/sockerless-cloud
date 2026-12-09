@@ -455,9 +455,8 @@ func webListProcessModules(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	modules, readable, err := webProcessModules(r.Context(), instance.ID(), proc)
-	if !readable {
-		webProcessModulesUnreadable(w, "WebApps_ListProcessModules")
+	modules, err := webProcessModules(r.Context(), instance, proc)
+	if !webProcessReadable(w, r, proc, err, "WebApps_ListProcessModules", webProcessModulesRead) {
 		return
 	}
 	if err != nil {
@@ -475,9 +474,8 @@ func webGetProcessModule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	modules, readable, err := webProcessModules(r.Context(), instance.ID(), proc)
-	if !readable {
-		webProcessModulesUnreadable(w, "WebApps_GetProcessModule")
+	modules, err := webProcessModules(r.Context(), instance, proc)
+	if !webProcessReadable(w, r, proc, err, "WebApps_GetProcessModule", webProcessModulesRead) {
 		return
 	}
 	if err != nil {
@@ -548,10 +546,4 @@ func webProcessModuleDocs(base, instanceID string, proc placement.Process, modul
 // The engine reports processes in its own host's PID namespace, so /proc holds
 // them only where the simulator shares that kernel; an engine in a virtual
 // machine, as on every macOS host, leaves no mapping table to read.
-func webProcessModulesUnreadable(w http.ResponseWriter, operation string) {
-	AzureErrorf(w, "NotImplemented", http.StatusNotImplemented,
-		"%s is not implemented by the simulator: a process's loaded modules and "+
-			"their base addresses are read from its own /proc/<pid>/maps, and this "+
-			"host does not share a kernel with the container engine, so the site's "+
-			"processes are not in its /proc.", operation)
-}
+const webProcessModulesRead = "a process's loaded modules and their base addresses are read from its own /proc/<pid>/maps"

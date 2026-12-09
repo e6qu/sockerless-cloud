@@ -104,7 +104,31 @@ type Handle interface {
 	Stats(ctx context.Context) (Stats, error)
 	// Session starts an interactive command inside the running workload.
 	Session(ctx context.Context, spec SessionSpec) (Session, error)
+	// ReadProcess reads the memory image of one of the processes Processes
+	// listed, as a platform helper with permission to trace it does. It
+	// returns ErrProcessGone when the PID no longer names that command line,
+	// and ErrProcessUnreadable when the backend cannot reach the process's
+	// /proc entry to tell.
+	ReadProcess(ctx context.Context, proc Process, image ProcessImage) ([]byte, error)
 }
+
+// ProcessImage is what ReadProcess reads.
+type ProcessImage string
+
+const (
+	// ProcessMappings is the process's mapping table, as /proc/<pid>/maps
+	// spells it.
+	ProcessMappings ProcessImage = "maps"
+	// ProcessCore is an ELF core of the process, without a register set:
+	// reading one stops the process, and a dump of a running process must not.
+	ProcessCore ProcessImage = "core"
+)
+
+// ReadProcess's refusals.
+var (
+	ErrProcessGone       = errors.New("the process is no longer running")
+	ErrProcessUnreadable = errors.New("the process's /proc entry is not readable")
+)
 
 // SessionSpec is an interactive command: with TTY it runs on a terminal of
 // Rows by Cols, else on pipes.

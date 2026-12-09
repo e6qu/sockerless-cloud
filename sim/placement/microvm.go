@@ -727,6 +727,22 @@ func (h *memberHandle) Session(ctx context.Context, spec SessionSpec) (Session, 
 	return agentSession(ctx, h.agent, h.owner, h.name, spec)
 }
 
+func (h *microVMHandle) ReadProcess(ctx context.Context, proc Process, image ProcessImage) ([]byte, error) {
+	return agentReadProcess(ctx, h.agent, h.id, "", proc, image)
+}
+
+func (h *memberHandle) ReadProcess(ctx context.Context, proc Process, image ProcessImage) ([]byte, error) {
+	return agentReadProcess(ctx, h.agent, h.owner, h.name, proc, image)
+}
+
+func agentReadProcess(ctx context.Context, agent *nodeagent.Client, guest, process string, proc Process, image ProcessImage) ([]byte, error) {
+	out, err := agent.ReadProcess(ctx, guest, nodeagent.ProcessRead{Process: process, PID: proc.PID, CommandLine: proc.CommandLine, Image: string(image)})
+	if errors.Is(err, nodeagent.ErrProcessGone) {
+		return nil, fmt.Errorf("%w: %v", ErrProcessGone, err)
+	}
+	return out, err
+}
+
 func agentSession(ctx context.Context, agent *nodeagent.Client, guest, process string, spec SessionSpec) (Session, error) {
 	session, err := agent.Session(ctx, guest, nodeagent.SessionRequest{Command: spec.Command, Process: process, TTY: spec.TTY, Rows: spec.Rows, Cols: spec.Cols})
 	if err != nil {

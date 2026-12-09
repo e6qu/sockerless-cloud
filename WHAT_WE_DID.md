@@ -179,6 +179,24 @@ Container Instances and ECS Exec tests on Firecracker, and a CLI test drives
 `WEBSOCKET_CLIENT_CA_BUNDLE` as its HTTP requests do through
 `REQUESTS_CA_BUNDLE`.
 
+## App Service reads process images through the placement backend
+
+App Service's process dumps, loaded modules and Kudu minidumps read a
+process's mapping table and core through a sidecar that joined the
+container's pid namespace, so a site placed on a microVM had neither.
+`placement.Handle` gained `ReadProcess`, which reads one process the handle's
+`Processes` listed and refuses with `ErrProcessGone` once its PID names
+another command line, or `ErrProcessUnreadable` where the backend cannot see
+the process. The container backend keeps the sidecar, behind the host's
+`/proc` confirming the process. On a microVM the node agent forwards the read
+to guestinit, which runs as root in the guest's one pid namespace, confirms
+the PID is in the tree it was asked about with the command line listed, and
+reads `/proc/<pid>/maps` or writes the core with `sim/procimage`, which the
+agent's image build carries as a module of its own. App Service answers a
+process gone since the listing as not found, as Kudu does. The KVM job reads a
+member's mapping table and core, and the web microVM shard runs the process
+modules and dump test on Firecracker.
+
 ## App Service reads its instance through the placement backend
 
 A site instance's process table, threads, statistics and detectors read the

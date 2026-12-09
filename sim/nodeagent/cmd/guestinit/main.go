@@ -883,6 +883,7 @@ func serveControl(group *members) {
 		_ = json.NewEncoder(rw).Encode(map[string]any{"stdout": stdout, "stderr": stderr, "exitCode": code})
 	})
 	mux.HandleFunc("POST /session", serveSession(group))
+	mux.HandleFunc("POST /process-image", serveProcessImage(group))
 	mux.HandleFunc("GET /processes", func(rw http.ResponseWriter, r *http.Request) {
 		p, ok := group.process(r.URL.Query().Get("process"))
 		if !ok {

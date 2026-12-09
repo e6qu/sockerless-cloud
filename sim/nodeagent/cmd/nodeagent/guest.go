@@ -795,6 +795,36 @@ func (g *guest) session(ctx context.Context, protocol string, body []byte) (io.R
 	return conn, nil
 }
 
+// processImage asks guestinit for a process's memory image and returns the
+// body it streams.
+func (g *guest) processImage(ctx context.Context, body []byte) (io.ReadCloser, error) {
+	g.mu.Lock()
+	running := g.status == statusRunning
+	g.mu.Unlock()
+	if !running {
+		return nil, fmt.Errorf("%w: the guest is not running", errGuestState)
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://guest/process-image", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := g.vsockClient().Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("process image in guest: %w", err)
+	}
+	if resp.StatusCode == http.StatusOK {
+		return resp.Body, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	text := strings.TrimSpace(string(out))
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		return nil, fmt.Errorf("%w: %s", errMemberNotFound, text)
+	case http.StatusGone:
+		return nil, fmt.Errorf("%w: %s", errProcessGone, text)
+	}
+	return nil, fmt.Errorf("process image in guest: %s", text)
+}
+
 func (g *guest) ask(ctx context.Context, method, path string, body []byte) ([]byte, error) {
 	g.mu.Lock()
 	running := g.status == statusRunning

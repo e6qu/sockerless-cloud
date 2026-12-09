@@ -324,6 +324,17 @@ type SessionRequest struct {
 	Cols    uint16   `json:"cols,omitempty"`
 }
 
+// ProcessRead reads the memory image of a process in the tree of the guest
+// process Process names, as ExecRequest names it: Image is "maps", its
+// mapping table, or "core", an ELF core. The guest refuses with ErrProcessGone
+// when PID no longer runs CommandLine.
+type ProcessRead struct {
+	Process     string `json:"process,omitempty"`
+	PID         int    `json:"pid"`
+	CommandLine string `json:"commandLine"`
+	Image       string `json:"image"`
+}
+
 // SessionProtocol is the Upgrade token of a session: once the guest answers
 // 101, each side writes frames of one kind byte, a big-endian uint32 length
 // and the payload.

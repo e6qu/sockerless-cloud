@@ -504,7 +504,7 @@ jobs:
           - cloud: azure
             suite: sdk
             shard: web-microvm
-            run: '^TestSDK_(WebApps_(FilesTheAppWritesPersist|KuduVFSCommandAndSettings|WebJobsRealRuns|ContainerLogs|SlotRunsItsOwnInstanceAndSwaps|InstancesAndProcesses)|Diagnostics_(DetectorsMeasureTheWorkloadContainer|SiteCrashesReportsTheWorkloadsExit)|WebVnet_JoinsRealNetwork)'
+            run: '^TestSDK_(WebApps_(FilesTheAppWritesPersist|KuduVFSCommandAndSettings|WebJobsRealRuns|ContainerLogs|SlotRunsItsOwnInstanceAndSwaps|InstancesAndProcesses|ProcessModulesAndKill)|Diagnostics_(DetectorsMeasureTheWorkloadContainer|SiteCrashesReportsTheWorkloadsExit)|WebVnet_JoinsRealNetwork)'
             placement: web=microvm
             deadline: 9m
           - cloud: azure

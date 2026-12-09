@@ -30,6 +30,10 @@ func NewClient(base, token string) *Client {
 // The client wraps ErrNotFound when the agent knows no guest of the id.
 var ErrNotFound = errors.New("the agent knows no such guest")
 
+// The client wraps ErrProcessGone when a ProcessRead's PID no longer names
+// the process it listed.
+var ErrProcessGone = errors.New("the process is no longer running")
+
 func (c *Client) do(ctx context.Context, method, path string, body io.Reader, contentType string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
@@ -53,8 +57,11 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, co
 		if fault.Error == "" {
 			fault.Error = strings.TrimSpace(string(data))
 		}
-		if resp.StatusCode == http.StatusNotFound {
+		switch resp.StatusCode {
+		case http.StatusNotFound:
 			return nil, fmt.Errorf("node agent %s %s: %w: %s", method, path, ErrNotFound, fault.Error)
+		case http.StatusGone:
+			return nil, fmt.Errorf("node agent %s %s: %w: %s", method, path, ErrProcessGone, fault.Error)
 		}
 		return nil, fmt.Errorf("node agent %s %s: HTTP %d: %s", method, path, resp.StatusCode, fault.Error)
 	}
@@ -263,6 +270,20 @@ func (c *Client) Processes(ctx context.Context, id, process string) ([]Process, 
 	var out []Process
 	err := c.doJSON(ctx, http.MethodGet, "/v1/guests/"+id+"/processes?process="+url.QueryEscape(process), nil, &out)
 	return out, err
+}
+
+// ReadProcess reads a process's mapping table or core.
+func (c *Client) ReadProcess(ctx context.Context, id string, read ProcessRead) ([]byte, error) {
+	data, err := json.Marshal(read)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.do(ctx, http.MethodPost, "/v1/guests/"+id+"/process-image", bytes.NewReader(data), "application/json")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return io.ReadAll(resp.Body)
 }
 
 // Stats reads the counters of the process tree named, as Processes names

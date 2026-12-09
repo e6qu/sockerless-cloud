@@ -103,6 +103,7 @@ func (a *agent) handler() http.Handler {
 	mux.HandleFunc("POST /v1/guests/{id}/session", a.handleSession)
 	mux.HandleFunc("GET /v1/guests/{id}/processes", a.handleRead("/processes"))
 	mux.HandleFunc("GET /v1/guests/{id}/stats", a.handleRead("/stats"))
+	mux.HandleFunc("POST /v1/guests/{id}/process-image", a.handleProcessImage)
 	mux.HandleFunc("POST /v1/guests/{id}/stop", a.handleStop)
 	mux.HandleFunc("POST /v1/guests/{id}/kill", a.handleKill)
 	mux.HandleFunc("PUT /v1/guests/{id}/ingress", a.handleIngress)
@@ -335,6 +336,31 @@ func (a *agent) handleSession(w http.ResponseWriter, r *http.Request) {
 	<-done
 }
 
+// handleProcessImage streams guestinit's read of a process's memory image.
+func (a *agent) handleProcessImage(w http.ResponseWriter, r *http.Request) {
+	g, ok := a.get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, errGuestNotFound)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err)
+		return
+	}
+	image, err := g.processImage(r.Context(), body)
+	if err != nil {
+		writeError(w, statusFor(err), err)
+		return
+	}
+	defer func() { _ = image.Close() }()
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if _, err := io.Copy(w, image); err != nil {
+		log.Printf("nodeagent: process image of %s: %v", g.spec.ID, err)
+		panic(http.ErrAbortHandler)
+	}
+}
+
 // handleRead answers a read of a running guest's processes from guestinit,
 // for the process the query names.
 func (a *agent) handleRead(path string) http.HandlerFunc {
@@ -549,6 +575,7 @@ var (
 	errGuestExists    = errors.New("a guest of that id exists")
 	errGuestState     = errors.New("the guest is not in a state for that")
 	errMemberNotFound = errors.New("no such member")
+	errProcessGone    = errors.New("the process is no longer running")
 	errMemberExists   = errors.New("a member of that name exists")
 )
 
@@ -560,6 +587,8 @@ func statusFor(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, errGuestState), errors.Is(err, errNetworkInUse):
 		return http.StatusConflict
+	case errors.Is(err, errProcessGone):
+		return http.StatusGone
 	case strings.Contains(err.Error(), "required"):
 		return http.StatusBadRequest
 	}

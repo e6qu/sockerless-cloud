@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,7 +14,39 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/sidecar"
 )
+
+// ReadProcess reads the process where the simulator shares the engine's
+// kernel: the engine's table reports host PIDs, the host's /proc confirms one
+// still runs the command line listed, its NSpid line names it inside the
+// container, and the sidecar reads it from there. The simulator's own host
+// cannot read another identity's /proc, and a core needs permission to trace.
+func (c containerHandle) ReadProcess(ctx context.Context, proc Process, image ProcessImage) ([]byte, error) {
+	if image != ProcessMappings && image != ProcessCore {
+		return nil, fmt.Errorf("read %q of a process: only maps and core can be read", image)
+	}
+	if !hostProcessRuns(proc) {
+		return nil, fmt.Errorf("%w: the host's /proc holds no process %d running %q", ErrProcessUnreadable, proc.PID, proc.CommandLine)
+	}
+	pid, err := sidecar.NamespacePID(proc.PID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrProcessUnreadable, err)
+	}
+	return sidecar.ReadProcess(ctx, c.ContainerID, pid, string(image))
+}
+
+// hostProcessRuns compares the command line the kernel records with the one
+// the engine reported, so a reused PID, or one naming an unrelated process on
+// a host that is not the engine's, never reads another process.
+func hostProcessRuns(proc Process) bool {
+	raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", proc.PID))
+	if err != nil {
+		return false
+	}
+	kernel := strings.Join(strings.FieldsFunc(string(raw), func(r rune) bool { return r == 0 }), " ")
+	return strings.TrimSpace(kernel) == strings.TrimSpace(proc.CommandLine)
+}
 
 // Processes merges three of the engine's `ps` projections of the container:
 // the default one, whose trailing command column keeps the command line's
