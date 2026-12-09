@@ -2,6 +2,8 @@ package aws_cli_test
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -129,4 +131,75 @@ func TestAPIGateway_MethodMembers_CLI(t *testing.T) {
 		}
 	}
 	require.Equal(t, map[string]string{"/orders POST": "CreateOrder"}, embedded)
+}
+
+func TestAPIGateway_ImportRestApiYAML_CLI(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	doc := filepath.Join(dir, "orders.yaml")
+	require.NoError(t, os.WriteFile(doc, []byte(`swagger: "2.0"
+info:
+  title: cli-orders
+  version: "1"
+basePath: /api
+x-amazon-apigateway-binary-media-types: [application/pdf]
+definitions:
+  Order:
+    type: object
+paths:
+  /orders/{orderId}/items:
+    get:
+      operationId: ListItems
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          type: string
+      responses:
+        200:
+          description: items
+          schema:
+            $ref: "#/definitions/Order"
+      x-amazon-apigateway-integration:
+        type: mock
+        responses:
+          default:
+            statusCode: "200"
+`), 0o644))
+	var api struct {
+		Id               string
+		Name             string
+		BinaryMediaTypes []string
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("apigateway", "import-rest-api", "--body", "fileb://"+doc,
+		"--parameters", "basepath=prepend,endpointConfigurationTypes=REGIONAL", "--output", "json"))), &api))
+	t.Cleanup(func() { runCLIIgnore(awsCLI("apigateway", "delete-rest-api", "--rest-api-id", api.Id)) })
+	require.Equal(t, "cli-orders", api.Name)
+	require.Equal(t, []string{"application/pdf"}, api.BinaryMediaTypes)
+
+	var resources struct {
+		Items []struct {
+			Path            string
+			ResourceMethods map[string]struct {
+				OperationName   string
+				MethodResponses map[string]struct{ ResponseModels map[string]string }
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("apigateway", "get-resources", "--rest-api-id", api.Id,
+		"--embed", "methods", "--output", "json"))), &resources))
+	paths := map[string]string{}
+	for _, item := range resources.Items {
+		paths[item.Path] = ""
+		if m, ok := item.ResourceMethods["GET"]; ok {
+			paths[item.Path] = m.OperationName + " " + m.MethodResponses["200"].ResponseModels["application/json"]
+		}
+	}
+	require.Equal(t, map[string]string{"/": "", "/api": "", "/api/orders": "", "/api/orders/{orderId}": "",
+		"/api/orders/{orderId}/items": "ListItems Order"}, paths)
+
+	unparseable := filepath.Join(dir, "broken.yaml")
+	require.NoError(t, os.WriteFile(unparseable, []byte("swagger: [2.0\n  paths: {"), 0o644))
+	require.Contains(t, runCLIExpectError(t, awsCLI("apigateway", "put-rest-api", "--rest-api-id", api.Id, "--mode", "merge",
+		"--body", "fileb://"+unparseable)), "BadRequestException")
 }

@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon API Gateway imports OpenAPI documents whole
+
+ImportRestApi and PutRestApi read OpenAPI 2.0 and 3.0 in JSON or YAML and
+refuse a document that does not parse or declares neither version. They
+build the resource tree one path segment at a time and apply what the API
+Gateway extensions to OpenAPI describe: the API key source, binary media
+types, minimum compression size, policy and endpoint configuration; models
+from `definitions` or `components.schemas`, their local references pointing
+at the API's model URLs; request validators, the document's default and each
+operation's own; authorizers from security schemes; gateway responses; and
+for each operation its parameters, request and response models, security
+requirement, method responses, `x-amazon-apigateway-integration` and its
+responses. `basepath` ignores, prepends or splits the document's base path,
+`endpointConfigurationTypes` picks the endpoint type, `mode` merges or
+overwrites, and `failonwarnings` turns warnings into a refusal; otherwise
+they come back in `warnings`. An import that hits an error refuses the whole
+document with BadRequestException and leaves the API as it was.
+
 ## Amazon API Gateway methods and integrations keep every member
 
 PutMethod stores `authorizerId`, `requestValidatorId`, `operationName` and

@@ -224,19 +224,9 @@ func handleAPIGWDeleteRestApi(w http.ResponseWriter, r *http.Request) {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
 		return
 	}
-	apigwDropKeyed(apigwResources, id)
-	apigwDropKeyed(apigwMethods, id)
-	apigwDropKeyed(apigwIntegrations, id)
-	apigwDropKeyed(apigwMethodResponses, id)
-	apigwDropKeyed(apigwIntegrationResponses, id)
-	apigwDropKeyed(apigwModels, id)
-	apigwDropKeyed(apigwRequestValidators, id)
-	apigwDropKeyed(apigwAuthorizers, id)
-	apigwDropKeyed(apigwGatewayResponses, id)
-	apigwDropKeyed(apigwDocParts, id)
-	apigwDropKeyed(apigwDocVersions, id)
-	apigwDropKeyed(apigwDeployments, id)
-	apigwDropKeyed(apigwStages, id)
+	for _, store := range apigwAllApiStores() {
+		store.drop(id)
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 

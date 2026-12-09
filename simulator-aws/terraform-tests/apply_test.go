@@ -196,6 +196,8 @@ func TestStackProductionShape(t *testing.T) {
 		"a REST API keeps its binary media types, compression size, API key source and execute-api switch")
 	require.Equal(t, "/tf/{id},GetItem,validated,own-namespace,INTERNET,WHEN_NO_MATCH,29000", outputs.must(t, "apigw_item_method"),
 		"a method keeps its operation name and validator, and its integration takes the documented defaults")
+	require.Equal(t, "{id},nested,under-root", outputs.must(t, "apigw_openapi_widget"),
+		"a REST API body builds its resource tree one path segment at a time")
 	require.Equal(t, "3", outputs.must(t, "glue_event_trigger_batch_size"),
 		"a Glue EVENT trigger keeps its EventBatchingCondition")
 	require.Equal(t, "true", outputs.must(t, "glue_event_target_is_workflow"),

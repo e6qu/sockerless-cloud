@@ -887,6 +887,38 @@ resource "aws_api_gateway_rest_api" "tf_rest_api_regional" {
   }
 }
 
+resource "aws_api_gateway_rest_api" "tf_rest_api_openapi" {
+  name = "tf-rest-api-openapi"
+  body = jsonencode({
+    openapi = "3.0.1"
+    info    = { title = "tf-rest-api-openapi", version = "1" }
+    paths = {
+      "/widgets/{id}" = {
+        get = {
+          operationId = "GetWidget"
+          parameters  = [{ name = "id", in = "path", required = true, schema = { type = "string" } }]
+          responses   = { "200" = { description = "ok" } }
+          "x-amazon-apigateway-integration" = {
+            type             = "mock"
+            requestTemplates = { "application/json" = "{\"statusCode\":200}" }
+            responses        = { default = { statusCode = "200" } }
+          }
+        }
+      }
+    }
+  })
+}
+
+data "aws_api_gateway_resource" "tf_openapi_widgets" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  path        = "/widgets"
+}
+
+data "aws_api_gateway_resource" "tf_openapi_widget" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  path        = "/widgets/{id}"
+}
+
 resource "aws_api_gateway_resource" "tf_rest_resource" {
   rest_api_id = aws_api_gateway_rest_api.tf_rest_api.id
   parent_id   = aws_api_gateway_rest_api.tf_rest_api.root_resource_id
@@ -2945,5 +2977,13 @@ output "apigw_item_method" {
     aws_api_gateway_integration.tf_rest_item_get.connection_type,
     aws_api_gateway_integration.tf_rest_item_get.passthrough_behavior,
     tostring(aws_api_gateway_integration.tf_rest_item_get.timeout_milliseconds),
+  ])
+}
+
+output "apigw_openapi_widget" {
+  value = join(",", [
+    data.aws_api_gateway_resource.tf_openapi_widget.path_part,
+    data.aws_api_gateway_resource.tf_openapi_widget.parent_id == data.aws_api_gateway_resource.tf_openapi_widgets.id ? "nested" : "flat",
+    data.aws_api_gateway_resource.tf_openapi_widgets.parent_id == aws_api_gateway_rest_api.tf_rest_api_openapi.root_resource_id ? "under-root" : "elsewhere",
   ])
 }

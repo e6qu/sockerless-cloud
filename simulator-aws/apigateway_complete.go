@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -461,103 +460,6 @@ func apigwTagged(arn string, fn func(*map[string]string)) bool {
 		return apigwTagsIn(apigwV1VpcLinks, id, func(v *APIGWv1VpcLink) *map[string]string { return &v.Tags }, fn)
 	}
 	return false
-}
-
-// The name comes from info.title; each path operation yields a resource and
-// method.
-func apigwBuildRestApiFromOpenAPI(api *APIGWRestApi, body []byte) {
-	var doc struct {
-		Info struct {
-			Title       string `json:"title"`
-			Description string `json:"description"`
-		} `json:"info"`
-		Paths map[string]map[string]any `json:"paths"`
-	}
-	_ = json.Unmarshal(body, &doc)
-	if doc.Info.Title != "" {
-		api.Name = doc.Info.Title
-	}
-	if doc.Info.Description != "" {
-		api.Description = doc.Info.Description
-	}
-	root, _ := apigwResources.Get(api.Id + "/" + api.RootResourceId)
-	for rawPath, methods := range doc.Paths {
-		res := APIGWResource{
-			Id:        apigwRandomLower(10),
-			RestApiId: api.Id,
-			ParentId:  api.RootResourceId,
-			PathPart:  strings.Trim(rawPath, "/"),
-			Path:      apigwChildPath(root.Path, rawPath),
-		}
-		apigwResources.Put(api.Id+"/"+res.Id, res)
-		for verb := range methods {
-			httpMethod := strings.ToUpper(verb)
-			apigwMethods.Put(apigwMethodKey(api.Id, res.Id, httpMethod), APIGWMethod{
-				HttpMethod:        httpMethod,
-				ResourceId:        res.Id,
-				RestApiId:         api.Id,
-				AuthorizationType: "NONE",
-			})
-		}
-	}
-}
-
-func handleAPIGWImportRestApi(w http.ResponseWriter, r *http.Request) {
-	body := apigwReadRawBody(r)
-	api := APIGWRestApi{
-		Id:          apigwRandomLower(10),
-		CreatedDate: time.Now().Unix(),
-		ApiStatus:   apigwStatusAvailable,
-	}
-	apigwDefaultRestApi(&api)
-	root := APIGWResource{
-		Id:        apigwRandomLower(10),
-		RestApiId: api.Id,
-		Path:      "/",
-	}
-	api.RootResourceId = root.Id
-	apigwResources.Put(api.Id+"/"+root.Id, root)
-	apigwBuildRestApiFromOpenAPI(&api, body)
-	apigwRestApis.Put(api.Id, api)
-	sim.WriteJSON(w, http.StatusCreated, api)
-}
-
-func handleAPIGWPutRestApi(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "restApiId")
-	api, ok := apigwRestApis.Get(id)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
-		return
-	}
-	var req struct {
-		Mode string `json:"mode"`
-		Body string `json:"body"`
-	}
-	// The SDK sends the raw document, the CLI a base64-wrapped envelope.
-	raw := apigwReadRawBody(r)
-	if err := json.Unmarshal(raw, &req); err == nil && req.Body != "" {
-		raw = []byte(req.Body)
-	}
-	mode := strings.ToLower(r.URL.Query().Get("mode"))
-	if mode == "" {
-		mode = strings.ToLower(req.Mode)
-	}
-	if mode == "overwrite" {
-		// Replace the tree: drop every non-root resource and its methods.
-		for _, res := range apigwResources.List() {
-			if res.RestApiId == id && res.Id != api.RootResourceId {
-				apigwResources.Delete(id + "/" + res.Id)
-			}
-		}
-		for _, m := range apigwMethods.List() {
-			if m.RestApiId == id {
-				apigwMethods.Delete(apigwMethodKey(id, m.ResourceId, m.HttpMethod))
-			}
-		}
-	}
-	apigwBuildRestApiFromOpenAPI(&api, raw)
-	apigwRestApis.Put(id, api)
-	sim.WriteJSON(w, http.StatusOK, api)
 }
 
 func handleAPIGWImportApiKeys(w http.ResponseWriter, r *http.Request) {
