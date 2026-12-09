@@ -12,10 +12,21 @@ import (
 // Amazon API Gateway REST APIs speak restJson1 under /restapis.
 
 type APIGWRestApi struct {
-	Id          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	CreatedDate int64  `json:"createdDate"`
+	Id                        string                      `json:"id"`
+	Name                      string                      `json:"name"`
+	Description               string                      `json:"description,omitempty"`
+	CreatedDate               int64                       `json:"createdDate"`
+	Version                   string                      `json:"version,omitempty"`
+	Warnings                  []string                    `json:"warnings,omitempty"`
+	BinaryMediaTypes          []string                    `json:"binaryMediaTypes,omitempty"`
+	MinimumCompressionSize    *int                        `json:"minimumCompressionSize,omitempty"`
+	ApiKeySource              string                      `json:"apiKeySource,omitempty"`
+	EndpointConfiguration     *APIGWEndpointConfiguration `json:"endpointConfiguration,omitempty"`
+	Policy                    string                      `json:"policy,omitempty"`
+	DisableExecuteApiEndpoint bool                        `json:"disableExecuteApiEndpoint"`
+	SecurityPolicy            string                      `json:"securityPolicy,omitempty"`
+	EndpointAccessMode        string                      `json:"endpointAccessMode,omitempty"`
+	ApiStatusMessage          string                      `json:"apiStatusMessage,omitempty"`
 	// A client waits for AVAILABLE before deploying and treats an absent status
 	// as unknown. The simulator's API is usable once created, so it reports
 	// AVAILABLE from creation on.
@@ -26,8 +37,6 @@ type APIGWRestApi struct {
 
 const apigwStatusAvailable = "AVAILABLE"
 
-// Store linkage fields under non-wire tag names instead of `json:"-"` so they
-// survive Store persistence; the SDK ignores the unknown fields.
 type APIGWResource struct {
 	Id        string `json:"id"`
 	RestApiId string `json:"-"`
@@ -272,36 +281,6 @@ func registerAPIGateway(srv *sim.Server) {
 	registerAPIGatewayV2Domains(srv)
 }
 
-func handleAPIGWCreateRestApi(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name        string            `json:"name"`
-		Description string            `json:"description"`
-		Tags        map[string]string `json:"tags"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	api := APIGWRestApi{
-		Id:          apigwRandomLower(10),
-		Name:        req.Name,
-		Description: req.Description,
-		CreatedDate: time.Now().Unix(),
-		ApiStatus:   apigwStatusAvailable,
-		Tags:        req.Tags,
-	}
-	// Amazon API Gateway creates the root "/" resource with the API.
-	root := APIGWResource{
-		Id:        apigwRandomLower(10),
-		RestApiId: api.Id,
-		Path:      "/",
-	}
-	api.RootResourceId = root.Id
-	apigwRestApis.Put(api.Id, api)
-	apigwResources.Put(api.Id+"/"+root.Id, root)
-	sim.WriteJSON(w, http.StatusCreated, api)
-}
-
 func handleAPIGWListRestApis(w http.ResponseWriter, r *http.Request) {
 	all := apigwRestApis.List()
 	if all == nil {
@@ -318,40 +297,6 @@ func handleAPIGWGetRestApi(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, api)
-}
-
-func handleAPIGWDeleteRestApi(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "restApiId")
-	if !apigwRestApis.Delete(id) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
-		return
-	}
-	for _, res := range apigwResources.List() {
-		if res.RestApiId == id {
-			apigwResources.Delete(id + "/" + res.Id)
-		}
-	}
-	for _, m := range apigwMethods.List() {
-		if m.RestApiId == id {
-			apigwMethods.Delete(apigwMethodKey(id, m.ResourceId, m.HttpMethod))
-		}
-	}
-	for _, in := range apigwIntegrations.List() {
-		if in.RestApiId == id {
-			apigwIntegrations.Delete(apigwMethodKey(id, in.ResourceId, in.HttpMethod))
-		}
-	}
-	for _, d := range apigwDeployments.List() {
-		if d.RestApiId == id {
-			apigwDeployments.Delete(apigwDeploymentKey(id, d.Id))
-		}
-	}
-	for _, s := range apigwStages.List() {
-		if s.RestApiId == id {
-			apigwStages.Delete(apigwStageKey(id, s.StageName))
-		}
-	}
-	w.WriteHeader(http.StatusAccepted)
 }
 
 func handleAPIGWCreateResource(w http.ResponseWriter, r *http.Request) {

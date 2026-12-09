@@ -115,14 +115,29 @@ func TestCloudTrail_MemberAccountTrailSDK(t *testing.T) {
 	_, err = memberTrail.CreateTrail(ctx, &cloudtrail.CreateTrailInput{Name: aws.String(trail), S3BucketName: aws.String(bucket)})
 	requireCloudTrailError(t, err, "TrailAlreadyExistsException")
 
+	// A parallel test's organization trail reaches every member account, so
+	// the member sees its own trail and, of other accounts', only that one.
 	described, err := memberTrail.DescribeTrails(ctx, &cloudtrail.DescribeTrailsInput{})
 	require.NoError(t, err)
-	require.Len(t, described.TrailList, 1, "the member account sees its own trail alone")
-	assert.Equal(t, trailARN, aws.ToString(described.TrailList[0].TrailARN))
+	var own []string
+	organizationTrails := map[string]bool{}
+	for _, trail := range described.TrailList {
+		if aws.ToBool(trail.IsOrganizationTrail) {
+			organizationTrails[aws.ToString(trail.TrailARN)] = true
+		} else {
+			own = append(own, aws.ToString(trail.TrailARN))
+		}
+	}
+	assert.Equal(t, []string{trailARN}, own, "the member account sees its own trail alone")
 	listed, err := memberTrail.ListTrails(ctx, &cloudtrail.ListTrailsInput{})
 	require.NoError(t, err)
-	require.Len(t, listed.Trails, 1)
-	assert.Equal(t, trailARN, aws.ToString(listed.Trails[0].TrailARN))
+	own = nil
+	for _, trail := range listed.Trails {
+		if !organizationTrails[aws.ToString(trail.TrailARN)] {
+			own = append(own, aws.ToString(trail.TrailARN))
+		}
+	}
+	assert.Equal(t, []string{trailARN}, own)
 
 	_, err = cloudTrailClient().GetTrail(ctx, &cloudtrail.GetTrailInput{Name: aws.String(trail)})
 	requireCloudTrailError(t, err, "TrailNotFoundException")

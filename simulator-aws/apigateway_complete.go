@@ -164,22 +164,6 @@ func apigwPatchNameDescription(ops []apigwPatchOp, name, description *string) {
 	}
 }
 
-func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "restApiId")
-	api, ok := apigwRestApis.Get(id)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
-	apigwPatchNameDescription(ops, &api.Name, &api.Description)
-	apigwRestApis.Put(id, api)
-	sim.WriteJSON(w, http.StatusOK, api)
-}
-
 func handleAPIGWUpdateResource(w http.ResponseWriter, r *http.Request) {
 	apiId := sim.PathParam(r, "restApiId")
 	resourceId := sim.PathParam(r, "resourceId")
@@ -634,6 +618,7 @@ func handleAPIGWImportRestApi(w http.ResponseWriter, r *http.Request) {
 		CreatedDate: time.Now().Unix(),
 		ApiStatus:   apigwStatusAvailable,
 	}
+	apigwDefaultRestApi(&api)
 	root := APIGWResource{
 		Id:        apigwRandomLower(10),
 		RestApiId: api.Id,

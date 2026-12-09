@@ -875,6 +875,18 @@ resource "aws_api_gateway_rest_api" "tf_rest_api" {
   description = "terraform API Gateway REST API coverage"
 }
 
+resource "aws_api_gateway_rest_api" "tf_rest_api_regional" {
+  name                         = "tf-rest-api-regional"
+  binary_media_types           = ["image/png"]
+  minimum_compression_size     = "1024"
+  api_key_source               = "AUTHORIZER"
+  disable_execute_api_endpoint = true
+
+  endpoint_configuration {
+    types = ["REGIONAL"]
+  }
+}
+
 resource "aws_api_gateway_resource" "tf_rest_resource" {
   rest_api_id = aws_api_gateway_rest_api.tf_rest_api.id
   parent_id   = aws_api_gateway_rest_api.tf_rest_api.root_resource_id
@@ -2870,4 +2882,16 @@ output "ec2_default_subnet_cidr" {
 
 output "ec2_default_subnet_existing" {
   value = tostring(aws_default_subnet.tf_default_c.existing_default_subnet)
+}
+
+output "apigw_regional_endpoint" {
+  value = join(",", concat(aws_api_gateway_rest_api.tf_rest_api_regional.endpoint_configuration[0].types, [aws_api_gateway_rest_api.tf_rest_api_regional.endpoint_configuration[0].ip_address_type]))
+}
+
+output "apigw_regional_settings" {
+  value = join(",", concat(aws_api_gateway_rest_api.tf_rest_api_regional.binary_media_types, [
+    aws_api_gateway_rest_api.tf_rest_api_regional.minimum_compression_size,
+    aws_api_gateway_rest_api.tf_rest_api_regional.api_key_source,
+    tostring(aws_api_gateway_rest_api.tf_rest_api_regional.disable_execute_api_endpoint),
+  ]))
 }

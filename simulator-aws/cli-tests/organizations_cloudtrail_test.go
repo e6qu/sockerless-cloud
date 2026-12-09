@@ -104,10 +104,20 @@ func TestCloudTrailCLI_MemberAccountTrail(t *testing.T) {
 	assert.Contains(t, runCLIExpectError(t, session.asSession(awsCLI("cloudtrail", "create-trail", "--name", trail,
 		"--s3-bucket-name", bucket))), "TrailAlreadyExistsException")
 
-	var seen []string
-	parseJSON(t, runCLI(t, session.asSession(awsCLI("cloudtrail", "describe-trails",
-		"--query", "trailList[].TrailARN", "--output", "json"))), &seen)
-	assert.Equal(t, []string{trailARN}, seen, "the member account sees its own trail alone")
+	var seen []struct {
+		TrailARN            string
+		IsOrganizationTrail bool
+	}
+	parseJSON(t, runCLI(t, session.asSession(awsCLI("cloudtrail", "describe-trails", "--output", "json",
+		"--query", "trailList[].{TrailARN: TrailARN, IsOrganizationTrail: IsOrganizationTrail}"))), &seen)
+	var own []string
+	for _, trail := range seen {
+		if !trail.IsOrganizationTrail {
+			own = append(own, trail.TrailARN)
+		}
+	}
+	assert.Equal(t, []string{trailARN}, own,
+		"the member account sees its own trail and, of other accounts' trails, only an organization trail a parallel test may hold")
 	assert.Contains(t, runCLIExpectError(t, awsCLI("cloudtrail", "get-trail", "--name", trail)), "TrailNotFoundException")
 	var managementSees []string
 	parseJSON(t, runCLI(t, awsCLI("cloudtrail", "list-trails", "--query", "Trails[].TrailARN", "--output", "json")), &managementSees)

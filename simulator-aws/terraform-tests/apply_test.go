@@ -190,6 +190,10 @@ func TestStackProductionShape(t *testing.T) {
 		"a Glue workflow keeps its MaxConcurrentRuns")
 	require.Equal(t, "ACTIVATED", outputs.must(t, "glue_workflow_then_state"),
 		"an enabled CONDITIONAL trigger in a workflow starts on creation")
+	require.Equal(t, "REGIONAL,ipv4", outputs.must(t, "apigw_regional_endpoint"),
+		"a REST API keeps its endpoint type and defaults a public endpoint to IPv4")
+	require.Equal(t, "image/png,1024,AUTHORIZER,true", outputs.must(t, "apigw_regional_settings"),
+		"a REST API keeps its binary media types, compression size, API key source and execute-api switch")
 	require.Equal(t, "3", outputs.must(t, "glue_event_trigger_batch_size"),
 		"a Glue EVENT trigger keeps its EventBatchingCondition")
 	require.Equal(t, "true", outputs.must(t, "glue_event_target_is_workflow"),

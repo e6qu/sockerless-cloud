@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon API Gateway REST APIs keep every member
+
+CreateRestApi stores `version`, `binaryMediaTypes`, `minimumCompressionSize`,
+`apiKeySource`, `endpointConfiguration`, `policy`,
+`disableExecuteApiEndpoint`, `securityPolicy` and `endpointAccessMode`, and
+fills what API Gateway defaults: a `HEADER` API key source and an
+edge-optimized endpoint, IPv4 for a public endpoint and dualstack, the only
+type a private API takes. `cloneFrom` copies the source API's resource tree
+under new resource IDs with its methods, integrations, responses, models,
+request validators, authorizers and gateway responses. UpdateRestApi applies
+each path and `op` the Developer Guide's patch-operations table admits, and
+refuses every other with BadRequestException. DeleteRestApi drops everything
+keyed under the API, where it had left method and integration responses,
+models, validators, authorizers, gateway responses and documentation behind.
+
 ## Amazon CloudFront refuses to delete what is in use, and its lists page
 
 Deleting a cache, origin request or response headers policy, an origin access
