@@ -200,6 +200,8 @@ func TestStackProductionShape(t *testing.T) {
 		"a REST API body builds its resource tree one path segment at a time")
 	require.Equal(t, "application/json,GetWidget,mock,v1", outputs.must(t, "apigw_openapi_export"),
 		"a stage exports the API its deployment froze, with its integrations")
+	require.Equal(t, "1,tf-customer-key,valued", outputs.must(t, "apigw_customer_keys"),
+		"GetApiKeys filters on the customer and answers values when asked")
 	require.Equal(t, "3", outputs.must(t, "glue_event_trigger_batch_size"),
 		"a Glue EVENT trigger keeps its EventBatchingCondition")
 	require.Equal(t, "true", outputs.must(t, "glue_event_target_is_workflow"),

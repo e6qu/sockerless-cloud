@@ -134,10 +134,9 @@ func TestAPIGateway_ClientCertificates(t *testing.T) {
 		_, _ = c.DeleteClientCertificate(ctx, &apigateway.DeleteClientCertificateInput{ClientCertificateId: aws.String(certID)})
 	})
 
-	list, err := c.GetClientCertificates(ctx, &apigateway.GetClientCertificatesInput{})
-	require.NoError(t, err)
 	found := false
-	for _, cc := range list.Items {
+	for _, cc := range apigwAll(t, apigateway.NewGetClientCertificatesPaginator(c, &apigateway.GetClientCertificatesInput{}),
+		func(o *apigateway.GetClientCertificatesOutput) []apigwtypes.ClientCertificate { return o.Items }) {
 		if aws.ToString(cc.ClientCertificateId) == certID {
 			found = true
 		}

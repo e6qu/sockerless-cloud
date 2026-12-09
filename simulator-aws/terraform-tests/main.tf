@@ -938,6 +938,16 @@ data "aws_api_gateway_export" "tf_openapi_export" {
   parameters  = { extensions = "integrations" }
 }
 
+resource "aws_api_gateway_api_key" "tf_customer_key" {
+  name        = "tf-customer-key"
+  customer_id = "tf-customer"
+}
+
+data "aws_api_gateway_api_keys" "tf_customer_keys" {
+  customer_id    = aws_api_gateway_api_key.tf_customer_key.customer_id
+  include_values = true
+}
+
 resource "aws_api_gateway_resource" "tf_rest_resource" {
   rest_api_id = aws_api_gateway_rest_api.tf_rest_api.id
   parent_id   = aws_api_gateway_rest_api.tf_rest_api.root_resource_id
@@ -2997,6 +3007,15 @@ output "apigw_item_method" {
     aws_api_gateway_integration.tf_rest_item_get.passthrough_behavior,
     tostring(aws_api_gateway_integration.tf_rest_item_get.timeout_milliseconds),
   ])
+}
+
+output "apigw_customer_keys" {
+  value = join(",", [
+    length(data.aws_api_gateway_api_keys.tf_customer_keys.items),
+    data.aws_api_gateway_api_keys.tf_customer_keys.items[0].name,
+    data.aws_api_gateway_api_keys.tf_customer_keys.items[0].value == aws_api_gateway_api_key.tf_customer_key.value ? "valued" : "hidden",
+  ])
+  sensitive = true
 }
 
 output "apigw_openapi_export" {

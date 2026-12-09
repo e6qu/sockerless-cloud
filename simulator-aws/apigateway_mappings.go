@@ -143,7 +143,7 @@ func handleAPIGWListBasePathMappings(w http.ResponseWriter, r *http.Request) {
 	for _, m := range apigwMappingsOf(domain) {
 		out = append(out, apigwBasePathView(m.Item))
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWritePage(w, r, out, func(m APIGWBasePathMapping) string { return m.BasePath })
 }
 
 func handleAPIGWGetBasePathMapping(w http.ResponseWriter, r *http.Request) {

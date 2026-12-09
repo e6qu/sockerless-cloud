@@ -10,6 +10,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/apigateway"
+	apigwtypes "github.com/aws/aws-sdk-go-v2/service/apigateway/types"
 	"github.com/aws/aws-sdk-go-v2/service/batch"
 	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
@@ -104,8 +105,8 @@ func TestSFN_GenericAWSSDKIntegrations_SDK(t *testing.T) {
 			ForceDeleteWithoutRecovery: aws.Bool(true),
 		})
 		_, _ = glueAPI.DeleteDatabase(ctx, &glue.DeleteDatabaseInput{Name: aws.String(databaseName)})
-		restAPIs, _ := apiGatewayAPI.GetRestApis(ctx, &apigateway.GetRestApisInput{})
-		for _, restAPI := range restAPIs.Items {
+		for _, restAPI := range apigwAll(t, apigateway.NewGetRestApisPaginator(apiGatewayAPI, &apigateway.GetRestApisInput{}),
+			func(o *apigateway.GetRestApisOutput) []apigwtypes.RestApi { return o.Items }) {
 			if aws.ToString(restAPI.Name) == restAPIName {
 				_, _ = apiGatewayAPI.DeleteRestApi(ctx, &apigateway.DeleteRestApiInput{RestApiId: restAPI.Id})
 			}
@@ -290,10 +291,9 @@ func TestSFN_GenericAWSSDKIntegrations_SDK(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, databaseName, aws.ToString(database.Database.Name))
 
-	restAPIs, err := apiGatewayAPI.GetRestApis(ctx, &apigateway.GetRestApisInput{})
-	require.NoError(t, err)
 	createdRestAPI := false
-	for _, restAPI := range restAPIs.Items {
+	for _, restAPI := range apigwAll(t, apigateway.NewGetRestApisPaginator(apiGatewayAPI, &apigateway.GetRestApisInput{}),
+		func(o *apigateway.GetRestApisOutput) []apigwtypes.RestApi { return o.Items }) {
 		if aws.ToString(restAPI.Name) == restAPIName {
 			createdRestAPI = true
 			assert.Equal(t, "created through AWS Step Functions", aws.ToString(restAPI.Description))

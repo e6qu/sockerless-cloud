@@ -633,8 +633,7 @@ func handleAPIGWGetDomainNameAccessAssociations(w http.ResponseWriter, r *http.R
 	if all == nil {
 		all = []APIGWDomainNameAccessAssociation{}
 	}
-	// v1 collections serialize under the singular `item` jsonName.
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(a APIGWDomainNameAccessAssociation) string { return a.DomainNameAccessAssociationArn })
 }
 
 func handleAPIGWDeleteDomainNameAccessAssociation(w http.ResponseWriter, r *http.Request) {

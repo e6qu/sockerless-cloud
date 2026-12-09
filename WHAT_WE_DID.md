@@ -5,6 +5,19 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon API Gateway REST lists page and model references resolve
+
+Every REST API list that takes `position` and `limit` pages on them: 25 items
+unless the caller asks for more, at most 500, with `position` naming where
+the next page starts and BadRequestException for a position the service never
+issued. GetApiKeys filters on the name prefix and customer and leaves out key
+values unless `includeValues` is set, as GetApiKey does without
+`includeValue`; GetUsagePlans filters on `keyId` and GetUsagePlanKeys on the
+name prefix. CreateRestApi gives each new API the default `Empty` and `Error`
+models the GetModels reference shows, CreateModel refuses a name the API
+already uses, and PutMethod, PutMethodResponse and UpdateMethodResponse refuse
+a request or response model the API does not define.
+
 ## Amazon API Gateway deployments freeze the API they deploy
 
 CreateDeployment snapshots the API's methods, integrations, models,

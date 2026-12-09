@@ -246,7 +246,7 @@ func handleAPIGWListClientCertificates(w http.ResponseWriter, r *http.Request) {
 	if all == nil {
 		all = []APIGWClientCertificate{}
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(c APIGWClientCertificate) string { return c.ClientCertificateId })
 }
 
 func handleAPIGWGetClientCertificate(w http.ResponseWriter, r *http.Request) {
@@ -354,17 +354,7 @@ func handleAPIGWCreateDocumentationPart(w http.ResponseWriter, r *http.Request) 
 }
 
 func handleAPIGWListDocumentationParts(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	out := []APIGWDocumentationPart{}
-	for _, p := range apigwDocParts.List() {
-		if p.RestApiId == restApiId {
-			out = append(out, p)
-		}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWriteApiPage(w, r, apigwDocParts, func(p APIGWDocumentationPart) string { return p.Id })
 }
 
 func handleAPIGWGetDocumentationPart(w http.ResponseWriter, r *http.Request) {
@@ -462,17 +452,7 @@ func handleAPIGWCreateDocumentationVersion(w http.ResponseWriter, r *http.Reques
 }
 
 func handleAPIGWListDocumentationVersions(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	out := []APIGWDocumentationVersion{}
-	for _, v := range apigwDocVersions.List() {
-		if v.RestApiId == restApiId {
-			out = append(out, v)
-		}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWriteApiPage(w, r, apigwDocVersions, func(v APIGWDocumentationVersion) string { return v.Version })
 }
 
 func handleAPIGWGetDocumentationVersion(w http.ResponseWriter, r *http.Request) {
@@ -560,7 +540,7 @@ func handleAPIGWListGatewayResponses(w http.ResponseWriter, r *http.Request) {
 			RestApiId:       restApiId,
 		})
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWritePage(w, r, out, func(g APIGWGatewayResponse) string { return g.ResponseType })
 }
 
 func handleAPIGWGetGatewayResponse(w http.ResponseWriter, r *http.Request) {
@@ -772,7 +752,7 @@ func apigwSdkZip(restApiId, stageName, sdkType string) []byte {
 }
 
 func handleAPIGWListSdkTypes(w http.ResponseWriter, r *http.Request) {
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": apigwSdkTypes()})
+	apigwWritePage(w, r, apigwSdkTypes(), func(t map[string]any) string { return fmt.Sprint(t["id"]) })
 }
 
 func handleAPIGWGetSdkType(w http.ResponseWriter, r *http.Request) {

@@ -2,9 +2,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -55,6 +55,17 @@ func apigwCheckMethod(m *APIGWMethod) string {
 	if m.RequestValidatorId != "" {
 		if _, ok := apigwRequestValidators.Get(m.RestApiId + "/" + m.RequestValidatorId); !ok {
 			return "Invalid Request Validator identifier specified"
+		}
+	}
+	return apigwCheckModelRefs(m.RestApiId, m.RequestModels)
+}
+
+// apigwCheckModelRefs refuses a request or response model map that names a
+// model the API does not define.
+func apigwCheckModelRefs(apiId string, models map[string]string) string {
+	for _, ct := range slices.Sorted(maps.Keys(models)) {
+		if _, ok := apigwModels.Get(apiId + "/" + models[ct]); !ok {
+			return "Invalid model identifier specified: " + models[ct]
 		}
 	}
 	return ""
@@ -200,8 +211,7 @@ func handleAPIGWListResources(w http.ResponseWriter, r *http.Request) {
 	for _, k := range apigwResources.ListPrefix(apiId + "/") {
 		out = append(out, apigwResourceView(k.Item, embed))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWritePage(w, r, out, func(res APIGWResource) string { return res.Path })
 }
 
 func handleAPIGWGetResource(w http.ResponseWriter, r *http.Request) {
@@ -643,8 +653,11 @@ func handleAPIGWUpdateIntegration(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWUpdateMethodResponse(w http.ResponseWriter, r *http.Request) {
+	check := func(mr *APIGWMethodResponse) string {
+		return apigwCheckModelRefs(sim.PathParam(r, "restApiId"), mr.ResponseModels)
+	}
 	apigwPatchHandler(apigwMethodResponses, apigwStatusResponseKey, "Invalid Response status code specified", http.StatusCreated,
-		apigwPatchMethodResponse, apigwNoCheck[APIGWMethodResponse], func(mr APIGWMethodResponse) any { return mr })(w, r)
+		apigwPatchMethodResponse, check, func(mr APIGWMethodResponse) any { return mr })(w, r)
 }
 
 func handleAPIGWUpdateIntegrationResponse(w http.ResponseWriter, r *http.Request) {

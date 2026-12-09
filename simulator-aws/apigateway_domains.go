@@ -228,7 +228,7 @@ func handleAPIGWGetDomainNames(w http.ResponseWriter, r *http.Request) {
 	if all == nil {
 		all = []APIGWv1DomainName{}
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(d APIGWv1DomainName) string { return d.DomainName + "\x00" + d.DomainNameId })
 }
 
 func handleAPIGWGetDomainName(w http.ResponseWriter, r *http.Request) {
@@ -307,7 +307,7 @@ func handleAPIGWGetVpcLinks(w http.ResponseWriter, r *http.Request) {
 	if all == nil {
 		all = []APIGWv1VpcLink{}
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(l APIGWv1VpcLink) string { return l.Id })
 }
 
 func handleAPIGWGetVpcLink(w http.ResponseWriter, r *http.Request) {

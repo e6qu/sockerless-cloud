@@ -157,6 +157,8 @@ func handleAPIGWCreateRestApi(w http.ResponseWriter, r *http.Request) {
 	apigwResources.Put(api.Id+"/"+root.Id, root)
 	if req.CloneFrom != "" {
 		apigwCloneRestApi(source, api.Id, root.Id)
+	} else {
+		apigwPutDefaultModels(api.Id)
 	}
 	apigwRestApis.Put(api.Id, api)
 	sim.WriteJSON(w, http.StatusCreated, api)
@@ -377,4 +379,18 @@ func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
 	}
 	apigwRestApis.Put(id, api)
 	sim.WriteJSON(w, http.StatusOK, api)
+}
+
+// apigwPutDefaultModels creates the Empty and Error models API Gateway gives
+// every REST API it creates.
+func apigwPutDefaultModels(apiId string) {
+	for _, m := range []APIGWModel{
+		{Name: "Empty", Description: "This is a default empty schema model",
+			Schema: "{\n  \"$schema\": \"http://json-schema.org/draft-04/schema#\",\n  \"title\" : \"Empty Schema\",\n  \"type\" : \"object\"\n}"},
+		{Name: "Error", Description: "This is a default error schema model",
+			Schema: "{\n  \"$schema\" : \"http://json-schema.org/draft-04/schema#\",\n  \"title\" : \"Error Schema\",\n  \"type\" : \"object\",\n  \"properties\" : {\n    \"message\" : { \"type\" : \"string\" }\n  }\n}"},
+	} {
+		m.Id, m.ContentType, m.RestApiId = apigwRandomLower(6), "application/json", apiId
+		apigwModels.Put(apiId+"/"+m.Name, m)
+	}
 }

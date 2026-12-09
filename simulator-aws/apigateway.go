@@ -309,7 +309,7 @@ func handleAPIGWListRestApis(w http.ResponseWriter, r *http.Request) {
 	if all == nil {
 		all = []APIGWRestApi{}
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(a APIGWRestApi) string { return a.Id })
 }
 
 func handleAPIGWGetRestApi(w http.ResponseWriter, r *http.Request) {
@@ -443,21 +443,7 @@ func handleAPIGWCreateDeployment(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWListDeployments(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	if _, ok := apigwRestApis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
-		return
-	}
-	var out []APIGWDeployment
-	for _, d := range apigwDeployments.List() {
-		if d.RestApiId == apiId {
-			out = append(out, d)
-		}
-	}
-	if out == nil {
-		out = []APIGWDeployment{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWriteApiPage(w, r, apigwDeployments, func(d APIGWDeployment) string { return d.Id })
 }
 
 func handleAPIGWGetDeployment(w http.ResponseWriter, r *http.Request) {
@@ -516,7 +502,10 @@ func apigwMethodResponseKey(restApiId, resourceId, httpMethod, statusCode string
 
 func handleAPIGWPutMethodResponse(w http.ResponseWriter, r *http.Request) {
 	apigwPutStatusResponse(w, r, apigwMethods, "Invalid Method identifier specified", apigwMethodResponses,
-		func(mr *APIGWMethodResponse, status string) { mr.StatusCode = status })
+		func(mr *APIGWMethodResponse, status string) { mr.StatusCode = status },
+		func(apiId string, mr *APIGWMethodResponse) string {
+			return apigwCheckModelRefs(apiId, mr.ResponseModels)
+		})
 }
 
 func handleAPIGWGetMethodResponse(w http.ResponseWriter, r *http.Request) {
@@ -529,7 +518,8 @@ func handleAPIGWDeleteMethodResponse(w http.ResponseWriter, r *http.Request) {
 
 func handleAPIGWPutIntegrationResponse(w http.ResponseWriter, r *http.Request) {
 	apigwPutStatusResponse(w, r, apigwIntegrations, "No integration defined for method", apigwIntegrationResponses,
-		func(ir *APIGWIntegrationResponse, status string) { ir.StatusCode = status })
+		func(ir *APIGWIntegrationResponse, status string) { ir.StatusCode = status },
+		func(string, *APIGWIntegrationResponse) string { return "" })
 }
 
 func handleAPIGWGetIntegrationResponse(w http.ResponseWriter, r *http.Request) {
@@ -546,7 +536,7 @@ func apigwStatusResponseKey(r *http.Request) string {
 
 // apigwPutStatusResponse stores a method or integration response for the path's status code, refusing one whose
 // method or integration does not exist.
-func apigwPutStatusResponse[P, T any](w http.ResponseWriter, r *http.Request, parents sim.Store[P], missingParent string, store sim.Store[T], setStatus func(*T, string)) {
+func apigwPutStatusResponse[P, T any](w http.ResponseWriter, r *http.Request, parents sim.Store[P], missingParent string, store sim.Store[T], setStatus func(*T, string), check func(string, *T) string) {
 	if _, ok := parents.Get(apigwMethodKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"))); !ok {
 		AWSError(w, "NotFoundException", missingParent, http.StatusNotFound)
 		return
@@ -557,6 +547,10 @@ func apigwPutStatusResponse[P, T any](w http.ResponseWriter, r *http.Request, pa
 		return
 	}
 	setStatus(&req, sim.PathParam(r, "statusCode"))
+	if msg := check(sim.PathParam(r, "restApiId"), &req); msg != "" {
+		AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+		return
+	}
 	store.Put(apigwStatusResponseKey(r), req)
 	sim.WriteJSON(w, http.StatusCreated, req)
 }
@@ -630,11 +624,19 @@ func handleAPIGWCreateApiKey(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWListApiKeys(w http.ResponseWriter, r *http.Request) {
-	all := apigwApiKeys.List()
-	if all == nil {
-		all = []APIGWApiKey{}
+	q := r.URL.Query()
+	name, customer, values := q.Get("name"), q.Get("customerId"), q.Get("includeValues") == "true"
+	out := []APIGWApiKey{}
+	for _, k := range apigwApiKeys.List() {
+		if !strings.HasPrefix(k.Name, name) || customer != "" && k.CustomerId != customer {
+			continue
+		}
+		if !values {
+			k.Value = ""
+		}
+		out = append(out, k)
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, out, func(k APIGWApiKey) string { return k.Id })
 }
 
 func handleAPIGWGetApiKey(w http.ResponseWriter, r *http.Request) {
@@ -642,6 +644,9 @@ func handleAPIGWGetApiKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API Key identifier specified")
 		return
+	}
+	if r.URL.Query().Get("includeValue") != "true" {
+		key.Value = ""
 	}
 	sim.WriteJSON(w, http.StatusOK, key)
 }
@@ -715,11 +720,15 @@ func handleAPIGWCreateUsagePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWListUsagePlans(w http.ResponseWriter, r *http.Request) {
-	all := apigwUsagePlans.List()
-	if all == nil {
-		all = []APIGWUsagePlan{}
+	all := []APIGWUsagePlan{}
+	keyId := r.URL.Query().Get("keyId")
+	for _, p := range apigwUsagePlans.List() {
+		if _, ok := apigwUsagePlanKeys.Get(p.Id + "/" + keyId); keyId != "" && !ok {
+			continue
+		}
+		all = append(all, p)
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(p APIGWUsagePlan) string { return p.Id })
 }
 
 func handleAPIGWGetUsagePlan(w http.ResponseWriter, r *http.Request) {
@@ -836,15 +845,16 @@ func handleAPIGWListUsagePlanKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out []APIGWUsagePlanKey
+	name := r.URL.Query().Get("name")
 	for _, k := range apigwUsagePlanKeys.List() {
-		if k.UsagePlanId == usagePlanId {
+		if k.UsagePlanId == usagePlanId && strings.HasPrefix(k.Name, name) {
 			out = append(out, k)
 		}
 	}
 	if out == nil {
 		out = []APIGWUsagePlanKey{}
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWritePage(w, r, out, func(k APIGWUsagePlanKey) string { return k.Id })
 }
 
 func handleAPIGWGetUsagePlanKey(w http.ResponseWriter, r *http.Request) {
@@ -892,26 +902,16 @@ func handleAPIGWCreateModel(w http.ResponseWriter, r *http.Request) {
 		ContentType: req.ContentType,
 		RestApiId:   restApiId,
 	}
+	if _, exists := apigwModels.Get(restApiId + "/" + m.Name); exists {
+		AWSErrorf(w, "ConflictException", http.StatusConflict, "Model name already exists for this REST API")
+		return
+	}
 	apigwModels.Put(restApiId+"/"+m.Name, m)
 	sim.WriteJSON(w, http.StatusCreated, m)
 }
 
 func handleAPIGWListModels(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if _, ok := apigwRestApis.Get(restApiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
-		return
-	}
-	var out []APIGWModel
-	for _, m := range apigwModels.List() {
-		if m.RestApiId == restApiId {
-			out = append(out, m)
-		}
-	}
-	if out == nil {
-		out = []APIGWModel{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWriteApiPage(w, r, apigwModels, func(m APIGWModel) string { return m.Name })
 }
 
 func handleAPIGWGetModel(w http.ResponseWriter, r *http.Request) {
@@ -962,21 +962,7 @@ func handleAPIGWCreateRequestValidator(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWListRequestValidators(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if _, ok := apigwRestApis.Get(restApiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
-		return
-	}
-	var out []APIGWRequestValidator
-	for _, rv := range apigwRequestValidators.List() {
-		if rv.RestApiId == restApiId {
-			out = append(out, rv)
-		}
-	}
-	if out == nil {
-		out = []APIGWRequestValidator{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWriteApiPage(w, r, apigwRequestValidators, func(v APIGWRequestValidator) string { return v.Id })
 }
 
 func handleAPIGWDeleteRequestValidator(w http.ResponseWriter, r *http.Request) {
@@ -1032,21 +1018,7 @@ func handleAPIGWCreateAuthorizer(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWListAuthorizers(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if _, ok := apigwRestApis.Get(restApiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
-		return
-	}
-	var out []APIGWAuthorizer
-	for _, a := range apigwAuthorizers.List() {
-		if a.RestApiId == restApiId {
-			out = append(out, a)
-		}
-	}
-	if out == nil {
-		out = []APIGWAuthorizer{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWriteApiPage(w, r, apigwAuthorizers, func(a APIGWAuthorizer) string { return a.Id })
 }
 
 func handleAPIGWGetAuthorizer(w http.ResponseWriter, r *http.Request) {
