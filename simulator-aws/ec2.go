@@ -113,7 +113,10 @@ type EC2ElasticIP struct {
 	AssociationId      string
 	NetworkBorderGroup string
 	PublicIpv4Pool     string
-	Tags               []EC2Tag
+	// IpamPoolAllocationId is the IPAM pool's allocation holding the address
+	// when AllocateAddress took it from an IPAM pool.
+	IpamPoolAllocationId string
+	Tags                 []EC2Tag
 }
 
 type EC2RouteTable struct {

@@ -545,3 +545,4 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `ipam-byoip-transfer-ipv4.md.gz` | `docs.aws.amazon.com` | `vpc/latest/ipam/tutorials-byoip-ipam-transfer-ipv4.md` | CC-BY-SA-4.0 | `sha2561fbc868c444193120b54ab704d2dd005e6c0a88161f695c380f9306feec4aac2` | 2026-12-09T15:57:40Z |
 | `cloudtrail-concepts.md.gz` | `docs.aws.amazon.com` | `awscloudtrail/latest/userguide/cloudtrail-concepts.md` | CC-BY-SA-4.0 | `sha256050c33aad69fab9807bdc216b167fc64a418eeae6a790cb2636e1cc990916250` | 2026-12-09T16:10:30Z |
 | `reachability-explanation-codes.md.gz` | `docs.aws.amazon.com` | `vpc/latest/reachability/explanation-codes.md` | CC-BY-SA-4.0 | `sha256345bbd5e2a3eda9749bc1b08d118497043721821d5d6f390ee46a51905dcfa18` | 2026-12-09T16:25:52Z |
+| `ipam-tutorials-eip-pool.md.gz` | `docs.aws.amazon.com` | `vpc/latest/ipam/tutorials-eip-pool.md` | CC-BY-SA-4.0 | `sha2566a4a6d0c1e009c0738dff4cf4efd3e870925b292d188fa5c2d1fcd7fba8f68fb` | 2026-12-09T16:46:24Z |

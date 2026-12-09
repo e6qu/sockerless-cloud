@@ -39,13 +39,12 @@ type EC2PublicIpv4Pool struct {
 }
 
 type EC2PublicIpv4PoolRange struct {
-	Cidr                  string
-	IpamPoolId            string
-	IpamPoolAllocationId  string
-	FirstAddress          string
-	LastAddress           string
-	AddressCount          int
-	AvailableAddressCount int
+	Cidr                 string
+	IpamPoolId           string
+	IpamPoolAllocationId string
+	FirstAddress         string
+	LastAddress          string
+	AddressCount         int
 }
 
 type EC2TrunkInterfaceAssociation struct {
@@ -272,11 +271,10 @@ func ec2Ipv4CidrRange(cidr string) (EC2PublicIpv4PoolRange, bool) {
 	last := make(net.IP, 4)
 	binary.BigEndian.PutUint32(last, binary.BigEndian.Uint32(n.IP.To4())+uint32(count-1))
 	return EC2PublicIpv4PoolRange{
-		Cidr:                  n.String(),
-		FirstAddress:          n.IP.String(),
-		LastAddress:           last.String(),
-		AddressCount:          count,
-		AvailableAddressCount: count,
+		Cidr:         n.String(),
+		FirstAddress: n.IP.String(),
+		LastAddress:  last.String(),
+		AddressCount: count,
 	}, true
 }
 
@@ -447,7 +445,7 @@ func handleProvisionPublicIpv4PoolCidr(w http.ResponseWriter, r *http.Request) {
 		p.Ranges = append(append([]EC2PublicIpv4PoolRange{}, p.Ranges...), rng)
 	})
 	ec2WriteResponse(w, "ProvisionPublicIpv4PoolCidr",
-		fmt.Sprintf("<poolId>%s</poolId><poolAddressRange>%s</poolAddressRange>", pool.PoolId, publicIpv4PoolRangeXML(rng)))
+		fmt.Sprintf("<poolId>%s</poolId><poolAddressRange>%s</poolAddressRange>", pool.PoolId, publicIpv4PoolRangeXML(rng, rng.AddressCount)))
 }
 
 // The CIDR's addresses leave the pool and its IPAM allocation is released.
@@ -489,10 +487,12 @@ func publicIpv4PoolBodyXML(p EC2PublicIpv4Pool) string {
 	b.WriteString("<poolAddressRangeSet>")
 	total := 0
 	avail := 0
+	held := ec2PublicIpv4PoolHeld(p.PoolId)
 	for _, rng := range p.Ranges {
-		b.WriteString("<item>" + publicIpv4PoolRangeXML(rng) + "</item>")
+		free := ec2PoolRangeAvailable(rng, held)
+		b.WriteString("<item>" + publicIpv4PoolRangeXML(rng, free) + "</item>")
 		total += rng.AddressCount
-		avail += rng.AvailableAddressCount
+		avail += free
 	}
 	b.WriteString("</poolAddressRangeSet>")
 	fmt.Fprintf(&b, "<totalAddressCount>%d</totalAddressCount><totalAvailableAddressCount>%d</totalAvailableAddressCount>", total, avail)
@@ -503,9 +503,9 @@ func publicIpv4PoolBodyXML(p EC2PublicIpv4Pool) string {
 	return b.String()
 }
 
-func publicIpv4PoolRangeXML(rng EC2PublicIpv4PoolRange) string {
+func publicIpv4PoolRangeXML(rng EC2PublicIpv4PoolRange, available int) string {
 	return fmt.Sprintf("<firstAddress>%s</firstAddress><lastAddress>%s</lastAddress><addressCount>%d</addressCount><availableAddressCount>%d</availableAddressCount>",
-		rng.FirstAddress, rng.LastAddress, rng.AddressCount, rng.AvailableAddressCount)
+		rng.FirstAddress, rng.LastAddress, rng.AddressCount, available)
 }
 
 func handleAssignPrivateNatGatewayAddress(w http.ResponseWriter, r *http.Request) {

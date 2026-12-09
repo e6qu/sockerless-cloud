@@ -4393,6 +4393,17 @@ fails once the row closes or the operation is served.
   in the IPAM pool and allocates it to the public IPv4 pool that holds it, as
   the vendored `ipam-byoip-transfer-ipv4.md.gz` tutorial shows; the first call
   reports `pending-transfer` and a repeat reports `complete-transfer`.
+- **Amazon EC2 Elastic IP address sources.** `AllocateAddress` takes its
+  address from the pool the request names: the lowest free address of a
+  public IPv4 pool's ranges for `PublicIpv4Pool`, the next free /32 of a
+  public IPAM pool for `IpamPoolId` (recorded there as an `eip` allocation,
+  as the vendored `ipam-tutorials-eip-pool.md.gz` tutorial shows), or
+  Amazon's pool; `Address` chooses one address of the pool, and an address
+  another allocation holds is `InvalidAddress.NotFound`. A public IPv4 pool
+  counts its available addresses from the Elastic IP addresses that hold
+  them, so a release returns the address. `ReleaseAddress` refuses an
+  unknown allocation and an associated address (`InvalidIPAddress.InUse`)
+  and releases the IPAM allocation with the address.
 - **Amazon EC2 Reachability Analyzer.** StartNetworkInsightsAnalysis traces
   the path from its source network interface through the simulator's own
   state: the source's security group egress rules, its subnet's network ACL,

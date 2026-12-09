@@ -139,27 +139,23 @@ func handleAllocateAddress(w http.ResponseWriter, r *http.Request) {
 	}
 	tags := parseTags(r)
 	id := ec2ID("eipalloc")
-	ip, err := ipam.ReserveAWSPublicIPv4(id, nil)
-	if err != nil {
-		ec2ErrorXML(w, "AddressLimitExceeded", fmt.Sprintf("failed to reserve real public IPv4 lease: %v", err), http.StatusServiceUnavailable)
+	src, refusal := ec2AllocateAddressSource(r, id)
+	if refusal != nil {
+		ec2ErrorXML(w, refusal.code, refusal.message, refusal.status)
 		return
-	}
-
-	pool := r.FormValue("PublicIpv4Pool")
-	if pool == "" {
-		pool = "amazon"
 	}
 	nbg := r.FormValue("NetworkBorderGroup")
 	if nbg == "" {
 		nbg = awsRegion()
 	}
 	eip := EC2ElasticIP{
-		AllocationId:       id,
-		PublicIp:           ip.String(),
-		Domain:             domain,
-		NetworkBorderGroup: nbg,
-		PublicIpv4Pool:     pool,
-		Tags:               tags,
+		AllocationId:         id,
+		PublicIp:             src.ip,
+		Domain:               domain,
+		NetworkBorderGroup:   nbg,
+		PublicIpv4Pool:       src.pool,
+		IpamPoolAllocationId: src.ipamPoolAllocationID,
+		Tags:                 tags,
 	}
 	ec2ElasticIPs.Put(id, eip)
 
@@ -168,7 +164,7 @@ func handleAllocateAddress(w http.ResponseWriter, r *http.Request) {
   <requestId>%s</requestId>
   <allocationId>%s</allocationId><publicIp>%s</publicIp><domain>%s</domain>
   <networkBorderGroup>%s</networkBorderGroup><publicIpv4Pool>%s</publicIpv4Pool>
-</AllocateAddressResponse>`, ec2Xmlns(), sim.NewUUID(), id, ip.String(), domain, nbg, pool)
+</AllocateAddressResponse>`, ec2Xmlns(), sim.NewUUID(), id, src.ip, domain, nbg, src.pool)
 }
 
 func handleAssociateAddress(w http.ResponseWriter, r *http.Request) {
@@ -274,8 +270,20 @@ func handleDescribeAddresses(w http.ResponseWriter, r *http.Request) {
 
 func handleReleaseAddress(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("AllocationId")
-	if eip, ok := ec2ElasticIPs.Get(id); ok {
+	eip, ok := ec2ElasticIPs.Get(id)
+	if !ok {
+		ec2ErrorXML(w, "InvalidAllocationID.NotFound", fmt.Sprintf("The allocation ID '%s' does not exist", id), http.StatusBadRequest)
+		return
+	}
+	if eip.AssociationId != "" {
+		ec2ErrorXML(w, "InvalidIPAddress.InUse", fmt.Sprintf("Address %s is in use.", eip.PublicIp), http.StatusBadRequest)
+		return
+	}
+	if eip.PublicIpv4Pool == "amazon" {
 		ipam.ReleasePublicIPv4(net.ParseIP(eip.PublicIp))
+	}
+	if eip.IpamPoolAllocationId != "" {
+		ec2IpamReleaseAllocation(eip.PublicIpv4Pool, eip.IpamPoolAllocationId)
 	}
 	ec2ElasticIPs.Delete(id)
 
