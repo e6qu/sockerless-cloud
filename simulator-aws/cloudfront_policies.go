@@ -243,18 +243,21 @@ type CFResponseHeadersPolicyList struct {
 }
 
 type cfStoredCachePolicy struct {
-	Policy CFCachePolicy
-	ETag   string
+	Managed bool
+	Policy  CFCachePolicy
+	ETag    string
 }
 
 type cfStoredOriginRequestPolicy struct {
-	Policy CFOriginRequestPolicy
-	ETag   string
+	Managed bool
+	Policy  CFOriginRequestPolicy
+	ETag    string
 }
 
 type cfStoredResponseHeadersPolicy struct {
-	Policy CFResponseHeadersPolicy
-	ETag   string
+	Managed bool
+	Policy  CFResponseHeadersPolicy
+	ETag    string
 }
 
 var (
@@ -267,6 +270,7 @@ func registerCloudFrontPolicies(srv *sim.Server) {
 	cfCachePolicies = sim.MakeStore[cfStoredCachePolicy](srv.DB(), "cloudfront_cache_policies")
 	cfOriginRequestPolicies = sim.MakeStore[cfStoredOriginRequestPolicy](srv.DB(), "cloudfront_origin_request_policies")
 	cfResponseHeadersPolicies = sim.MakeStore[cfStoredResponseHeadersPolicy](srv.DB(), "cloudfront_response_headers_policies")
+	seedCloudFrontManagedPolicies()
 
 	mux := srv
 
@@ -305,9 +309,9 @@ var handleCFUpdateCachePolicy = cfCachePolicyResource.update
 
 var handleCFDeleteCachePolicy = cfCachePolicyResource.delete
 
-var handleCFListCachePolicies = cfListHandler(&cfCachePolicies, cfCustomPolicies, func(s cfStoredCachePolicy) string { return s.Policy.Id },
+var handleCFListCachePolicies = cfListHandler(&cfCachePolicies, cfPolicyTypeFilter[cfStoredCachePolicy], func(s cfStoredCachePolicy) string { return s.Policy.Id },
 	func(stored cfStoredCachePolicy) CFCachePolicySummary {
-		return CFCachePolicySummary{Type: "custom", CachePolicy: stored.Policy}
+		return CFCachePolicySummary{Type: cfPolicyType(stored.Managed), CachePolicy: stored.Policy}
 	},
 	func(p cfListPage[CFCachePolicySummary]) any {
 		return CFCachePolicyList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
@@ -323,9 +327,9 @@ var handleCFUpdateORP = cfORPResource.update
 
 var handleCFDeleteORP = cfORPResource.delete
 
-var handleCFListORPs = cfListHandler(&cfOriginRequestPolicies, cfCustomPolicies, func(s cfStoredOriginRequestPolicy) string { return s.Policy.Id },
+var handleCFListORPs = cfListHandler(&cfOriginRequestPolicies, cfPolicyTypeFilter[cfStoredOriginRequestPolicy], func(s cfStoredOriginRequestPolicy) string { return s.Policy.Id },
 	func(stored cfStoredOriginRequestPolicy) CFOriginRequestPolicySummary {
-		return CFOriginRequestPolicySummary{Type: "custom", OriginRequestPolicy: stored.Policy}
+		return CFOriginRequestPolicySummary{Type: cfPolicyType(stored.Managed), OriginRequestPolicy: stored.Policy}
 	},
 	func(p cfListPage[CFOriginRequestPolicySummary]) any {
 		return CFOriginRequestPolicyList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
@@ -341,21 +345,34 @@ var handleCFUpdateRHP = cfRHPResource.update
 
 var handleCFDeleteRHP = cfRHPResource.delete
 
-var handleCFListRHPs = cfListHandler(&cfResponseHeadersPolicies, cfCustomPolicies, func(s cfStoredResponseHeadersPolicy) string { return s.Policy.Id },
+var handleCFListRHPs = cfListHandler(&cfResponseHeadersPolicies, cfPolicyTypeFilter[cfStoredResponseHeadersPolicy], func(s cfStoredResponseHeadersPolicy) string { return s.Policy.Id },
 	func(stored cfStoredResponseHeadersPolicy) CFResponseHeadersPolicySummary {
-		return CFResponseHeadersPolicySummary{Type: "custom", ResponseHeadersPolicy: stored.Policy}
+		return CFResponseHeadersPolicySummary{Type: cfPolicyType(stored.Managed), ResponseHeadersPolicy: stored.Policy}
 	},
 	func(p cfListPage[CFResponseHeadersPolicySummary]) any {
 		return CFResponseHeadersPolicyList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
 	})
 
-// cfCustomPolicies reads a policy list's Type filter and reports whether it
-// admits the account's own policies.
-func cfCustomPolicies(w http.ResponseWriter, r *http.Request) (bool, bool) {
+// cfPolicyTypeFilter reads a policy list's Type filter, managed or custom,
+// and answers which policies it admits.
+func cfPolicyTypeFilter[S any](w http.ResponseWriter, r *http.Request) (func(S) bool, bool) {
 	kind := r.URL.Query().Get("Type")
 	if kind != "" && kind != "managed" && kind != "custom" {
 		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "Type must be managed or custom.")
-		return false, false
+		return nil, false
 	}
-	return kind != "managed", true
+	return func(s S) bool { return kind == "" || (kind == "managed") == cfIsManaged(&s) }, true
+}
+
+func (s *cfStoredCachePolicy) isManaged() bool { return s.Managed }
+
+func (s *cfStoredOriginRequestPolicy) isManaged() bool { return s.Managed }
+
+func (s *cfStoredResponseHeadersPolicy) isManaged() bool { return s.Managed }
+
+func cfPolicyType(managed bool) string {
+	if managed {
+		return "managed"
+	}
+	return "custom"
 }

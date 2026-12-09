@@ -53,24 +53,24 @@ The extractor reads the route out of a single string literal, so a registration 
 | `POST /2020-05-31/public-key` | ✓ `simulator-aws/cloudfront_keys.go:97::handleCFCreatePublicKey` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /2020-05-31/public-key` | ✓ `simulator-aws/cloudfront_keys.go:98::handleCFListPublicKeys` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /2020-05-31/public-key/{id}` | ✓ `simulator-aws/cloudfront_keys.go:99::handleCFGetPublicKey` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /2020-05-31/cache-policy` | ✓ `simulator-aws/cloudfront_policies.go:276::handleCFCreateCachePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /2020-05-31/cache-policy` | ✓ `simulator-aws/cloudfront_policies.go:277::handleCFListCachePolicies` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /2020-05-31/cache-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:278::handleCFGetCachePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /2020-05-31/cache-policy/{id}/config` | ✓ `simulator-aws/cloudfront_policies.go:279::handleCFGetCachePolicyConfig` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `PUT /2020-05-31/cache-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:280::handleCFUpdateCachePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /2020-05-31/cache-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:281::handleCFDeleteCachePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /2020-05-31/origin-request-policy` | ✓ `simulator-aws/cloudfront_policies.go:283::handleCFCreateORP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /2020-05-31/origin-request-policy` | ✓ `simulator-aws/cloudfront_policies.go:284::handleCFListORPs` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /2020-05-31/origin-request-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:285::handleCFGetORP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /2020-05-31/origin-request-policy/{id}/config` | ✓ `simulator-aws/cloudfront_policies.go:286::handleCFGetORPConfig` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `PUT /2020-05-31/origin-request-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:287::handleCFUpdateORP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /2020-05-31/origin-request-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:288::handleCFDeleteORP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /2020-05-31/response-headers-policy` | ✓ `simulator-aws/cloudfront_policies.go:290::handleCFCreateRHP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /2020-05-31/response-headers-policy` | ✓ `simulator-aws/cloudfront_policies.go:291::handleCFListRHPs` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /2020-05-31/response-headers-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:292::handleCFGetRHP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /2020-05-31/response-headers-policy/{id}/config` | ✓ `simulator-aws/cloudfront_policies.go:293::handleCFGetRHPConfig` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `PUT /2020-05-31/response-headers-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:294::handleCFUpdateRHP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /2020-05-31/response-headers-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:295::handleCFDeleteRHP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /2020-05-31/cache-policy` | ✓ `simulator-aws/cloudfront_policies.go:280::handleCFCreateCachePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /2020-05-31/cache-policy` | ✓ `simulator-aws/cloudfront_policies.go:281::handleCFListCachePolicies` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /2020-05-31/cache-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:282::handleCFGetCachePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /2020-05-31/cache-policy/{id}/config` | ✓ `simulator-aws/cloudfront_policies.go:283::handleCFGetCachePolicyConfig` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `PUT /2020-05-31/cache-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:284::handleCFUpdateCachePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /2020-05-31/cache-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:285::handleCFDeleteCachePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /2020-05-31/origin-request-policy` | ✓ `simulator-aws/cloudfront_policies.go:287::handleCFCreateORP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /2020-05-31/origin-request-policy` | ✓ `simulator-aws/cloudfront_policies.go:288::handleCFListORPs` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /2020-05-31/origin-request-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:289::handleCFGetORP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /2020-05-31/origin-request-policy/{id}/config` | ✓ `simulator-aws/cloudfront_policies.go:290::handleCFGetORPConfig` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `PUT /2020-05-31/origin-request-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:291::handleCFUpdateORP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /2020-05-31/origin-request-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:292::handleCFDeleteORP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /2020-05-31/response-headers-policy` | ✓ `simulator-aws/cloudfront_policies.go:294::handleCFCreateRHP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /2020-05-31/response-headers-policy` | ✓ `simulator-aws/cloudfront_policies.go:295::handleCFListRHPs` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /2020-05-31/response-headers-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:296::handleCFGetRHP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /2020-05-31/response-headers-policy/{id}/config` | ✓ `simulator-aws/cloudfront_policies.go:297::handleCFGetRHPConfig` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `PUT /2020-05-31/response-headers-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:298::handleCFUpdateRHP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /2020-05-31/response-headers-policy/{id}` | ✓ `simulator-aws/cloudfront_policies.go:299::handleCFDeleteRHP` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

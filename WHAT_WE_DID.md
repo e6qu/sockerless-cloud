@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon CloudFront serves the AWS managed policies
+
+`GetCachePolicy` on a managed policy ID such as
+`658327ea-f89d-4fab-a63d-7e88639e58f6` answered NoSuchCachePolicy, and
+`Type=managed` listed nothing. So a distribution or a Terraform
+`aws_cloudfront_cache_policy` data source naming a managed policy could not
+resolve it. `cloudfront_managed_policies.go` holds the managed cache, origin
+request and response headers policies of the vendored
+`cloudfront-managed-*-policies` pages, under the IDs and settings they
+publish. They use the `Managed-` names that the vendored Terraform data source
+pages give. The simulator stores them alongside the account's own policies
+with a managed flag, so Get, Get…Config and the list operations serve them,
+and the `Type` filter separates the two. Update and Delete refuse a managed
+policy with the model's IllegalUpdate and IllegalDelete.
+
 ## AWS Glue crawlers crawl Amazon S3 and write the Data Catalog
 
 StartCrawler moved a crawler to `RUNNING` and nothing moved it on: no target

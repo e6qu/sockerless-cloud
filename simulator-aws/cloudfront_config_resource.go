@@ -36,6 +36,15 @@ type cfConfigResource[S any, PS cfStoredConfig[S, C], C any, PC cfConfigDocument
 	build   func(id string, cfg C) S
 }
 
+// cfManagedResource is a stored resource AWS may own, which no account may
+// update or delete.
+type cfManagedResource interface{ isManaged() bool }
+
+func cfIsManaged(stored any) bool {
+	m, ok := stored.(cfManagedResource)
+	return ok && m.isManaged()
+}
+
 func (d cfConfigResource[S, PS, C, PC]) accepts(w http.ResponseWriter, cfg *C) bool {
 	if d.validate != nil {
 		if msg := d.validate(cfg); msg != "" {
@@ -100,7 +109,14 @@ func (d cfConfigResource[S, PS, C, PC]) getConfig(w http.ResponseWriter, r *http
 func (d cfConfigResource[S, PS, C, PC]) update(w http.ResponseWriter, r *http.Request) {
 	id, stored, ok := d.lookup(w, r)
 	ps := PS(&stored)
-	if !ok || !cfIfMatches(w, r, *ps.etagRef()) {
+	if !ok {
+		return
+	}
+	if cfIsManaged(ps) {
+		cfWriteError(w, http.StatusBadRequest, "IllegalUpdate", "The update contains modifications that are not allowed.")
+		return
+	}
+	if !cfIfMatches(w, r, *ps.etagRef()) {
 		return
 	}
 	var cfg C
@@ -120,7 +136,14 @@ func (d cfConfigResource[S, PS, C, PC]) update(w http.ResponseWriter, r *http.Re
 
 func (d cfConfigResource[S, PS, C, PC]) delete(w http.ResponseWriter, r *http.Request) {
 	id, stored, ok := d.lookup(w, r)
-	if !ok || !cfIfMatches(w, r, *PS(&stored).etagRef()) {
+	if !ok {
+		return
+	}
+	if cfIsManaged(PS(&stored)) {
+		cfWriteError(w, http.StatusBadRequest, "IllegalDelete", "Deletion is not allowed for this entity.")
+		return
+	}
+	if !cfIfMatches(w, r, *PS(&stored).etagRef()) {
 		return
 	}
 	if d.inUse.check != nil && d.inUse.check(id) {

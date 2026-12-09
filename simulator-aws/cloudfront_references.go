@@ -157,17 +157,17 @@ type cfListPage[T any] struct {
 }
 
 // cfListHandler serves a list operation over a store one page at a time;
-// admit, when set, reads the request's filter and reports whether it admits
-// the store's rows.
-func cfListHandler[S, T any](store *sim.Store[S], admit func(http.ResponseWriter, *http.Request) (bool, bool), id func(S) string, summary func(S) T, list func(cfListPage[T]) any) http.HandlerFunc {
+// admit, when set, reads the request's filter and answers which of the
+// store's rows it keeps.
+func cfListHandler[S, T any](store *sim.Store[S], admit func(http.ResponseWriter, *http.Request) (func(S) bool, bool), id func(S) string, summary func(S) T, list func(cfListPage[T]) any) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		rows := []S{}
-		if admit == nil {
-			rows = (*store).List()
-		} else if keep, ok := admit(w, r); !ok {
-			return
-		} else if keep {
-			rows = (*store).List()
+		rows := (*store).List()
+		if admit != nil {
+			keep, ok := admit(w, r)
+			if !ok {
+				return
+			}
+			rows = slices.DeleteFunc(rows, func(s S) bool { return !keep(s) })
 		}
 		page, ok := cfReadPage(w, r)
 		if !ok {
