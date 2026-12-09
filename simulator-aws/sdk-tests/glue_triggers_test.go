@@ -170,3 +170,43 @@ func TestGlue_BatchStopJobRunStopsTheRun(t *testing.T) {
 	assert.Equal(t, gluetypes.JobRunStateStopped, run.JobRunState)
 	assert.Less(t, run.ExecutionTime, int32(600))
 }
+
+// TestGlue_ScheduledTriggerStartsItsJob activates a SCHEDULED trigger that
+// fires every minute and sees its action's run carry the trigger's name; once
+// the trigger stops, the job runs no more.
+func TestGlue_ScheduledTriggerStartsItsJob(t *testing.T) {
+	t.Parallel()
+	ensureGluePythonShellImage(t)
+	c := glueClient()
+	job := glueScriptJob(t, c, glueScriptBucket(t), uniquename.New("glue-scheduled"), "print('scheduled')\n", nil)
+
+	_, err := c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(uniquename.New("glue-rate")), Type: gluetypes.TriggerTypeScheduled,
+		Schedule: aws.String("rate(1 minute)"), Actions: []gluetypes.Action{{JobName: aws.String(job)}},
+	})
+	var invalid *gluetypes.InvalidInputException
+	require.ErrorAs(t, err, &invalid)
+
+	trigger := uniquename.New("glue-every-minute")
+	_, err = c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(trigger), Type: gluetypes.TriggerTypeScheduled, StartOnCreation: true,
+		Schedule: aws.String("cron(* * * * ? *)"), Actions: []gluetypes.Action{{JobName: aws.String(job)}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: aws.String(trigger)}) })
+
+	require.Eventually(t, func() bool {
+		runs, err := c.GetJobRuns(ctx, &glue.GetJobRunsInput{JobName: aws.String(job)})
+		require.NoError(t, err)
+		return len(runs.JobRuns) > 0
+	}, 2*time.Minute, time.Second)
+	_, err = c.StopTrigger(ctx, &glue.StopTriggerInput{Name: aws.String(trigger)})
+	require.NoError(t, err)
+
+	run := glueOnlyRun(t, c, job)
+	assert.Equal(t, gluetypes.JobRunStateSucceeded, run.JobRunState)
+	assert.Equal(t, trigger, aws.ToString(run.TriggerName))
+	got, err := c.GetTrigger(ctx, &glue.GetTriggerInput{Name: aws.String(trigger)})
+	require.NoError(t, err)
+	assert.Equal(t, gluetypes.TriggerStateDeactivated, got.Trigger.State)
+}

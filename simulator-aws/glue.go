@@ -340,6 +340,7 @@ func registerGlue(r *AWSRouter, srv *sim.Server) {
 	glueResourcePols = sim.MakeStore[GlueResourcePolicy](srv.DB(), "glue_resource_policies")
 	glueCatalogSettgs = sim.MakeStore[GlueCatalogSettings](srv.DB(), "glue_catalog_settings")
 	registerGlueCatalogExport(r, srv)
+	startGlueScheduledTriggers(srv)
 
 	r.Register("AWSGlue.CreateDatabase", handleGlueCreateDatabase)
 	r.Register("AWSGlue.GetDatabase", handleGlueGetDatabase)

@@ -2418,6 +2418,20 @@ resource "aws_glue_trigger" "tf_glue_on_demand" {
   }
 }
 
+resource "aws_glue_trigger" "tf_glue_scheduled" {
+  name     = "tf-glue-scheduled"
+  type     = "SCHEDULED"
+  schedule = "cron(15 12 * * ? *)"
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+output "glue_scheduled_trigger_state" {
+  value = aws_glue_trigger.tf_glue_scheduled.state
+}
+
 output "glue_job_timeout" {
   value = tostring(aws_glue_job.tf_glue_job.timeout)
 }

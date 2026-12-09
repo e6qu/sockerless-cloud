@@ -184,6 +184,8 @@ func TestStackProductionShape(t *testing.T) {
 		"an enabled CONDITIONAL trigger starts on creation")
 	require.Equal(t, "CREATED", outputs.must(t, "glue_on_demand_trigger_state"),
 		"an ON_DEMAND trigger stays CREATED")
+	require.Equal(t, "ACTIVATED", outputs.must(t, "glue_scheduled_trigger_state"),
+		"an enabled SCHEDULED trigger starts on creation")
 	require.JSONEq(t, `{"source":"terraform"}`, outputs.must(t, "lambda_invocation_result"),
 		"Lambda Terraform invocation must round-trip through the Runtime API handler")
 	require.Equal(t, "5", outputs.must(t, "lambda_reserved_concurrent_executions"),

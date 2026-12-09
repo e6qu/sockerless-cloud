@@ -85,3 +85,31 @@ func TestGlue_OnDemandTriggerAndBatchStop_CLI(t *testing.T) {
 	runCLI(t, awsCLI("glue", "batch-stop-job-run", "--job-name", sleeper, "--job-run-ids", started.JobRunID))
 	assert.Equal(t, "STOPPED", glueCLIOnlyRun(t, sleeper).JobRunState)
 }
+
+// TestGlue_ScheduledTrigger_CLI activates a SCHEDULED trigger with
+// --start-on-creation and sees its every-minute schedule start the job.
+func TestGlue_ScheduledTrigger_CLI(t *testing.T) {
+	t.Parallel()
+	ensureGluePythonShellImage(t)
+	bucket := uniquename.New("glue-cli-schedule-scripts")
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+
+	job := glueCLIScriptJob(t, bucket, "print('scheduled')\n")
+	trigger := uniquename.New("glue-cli-scheduled")
+	runCLI(t, awsCLI("glue", "create-trigger", "--name", trigger, "--type", "SCHEDULED",
+		"--schedule", "cron(* * * * ? *)", "--start-on-creation",
+		"--actions", `[{"JobName":"`+job+`"}]`))
+	t.Cleanup(func() { runCLI(t, awsCLI("glue", "delete-trigger", "--name", trigger)) })
+	var runs struct {
+		JobRuns []glueCLIJobRun `json:"JobRuns"`
+	}
+	require.Eventually(t, func() bool {
+		parseJSON(t, runCLI(t, awsCLI("glue", "get-job-runs", "--job-name", job)), &runs)
+		return len(runs.JobRuns) > 0
+	}, 2*time.Minute, time.Second)
+	runCLI(t, awsCLI("glue", "stop-trigger", "--name", trigger))
+
+	run := glueCLIOnlyRun(t, job)
+	assert.Equal(t, "SUCCEEDED", run.JobRunState)
+	assert.Equal(t, trigger, run.TriggerName)
+}

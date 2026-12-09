@@ -727,6 +727,12 @@ environment and the run ends `STOPPED`, where it had only relabelled the run
 states, and a run that outlives its timeout ends `TIMEOUT`. CreateTrigger
 refuses StartOnCreation on an `ON_DEMAND` trigger; the Terraform AWS provider
 calls StartTrigger itself after creating an enabled one.
+An activated standalone `SCHEDULED` trigger fires its actions on its
+`Schedule`, a six-field UTC `cron()` expression read through `sim/cron`'s AWS
+dialect; CreateTrigger and UpdateTrigger refuse any other form, and a
+`SCHEDULED` trigger without one. Stopping the trigger drops its schedule, so
+starting it again waits for the next occurrence instead of firing one it
+missed.
 
 ## Amazon ElastiCache and CloudWatch Logs scheduled queries write through PutObject
 

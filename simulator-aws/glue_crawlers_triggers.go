@@ -241,6 +241,16 @@ func handleGlueCreateTrigger(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "Type is required")
 		return
 	}
+	if req.Type == "SCHEDULED" && req.Schedule == "" {
+		glueWriteError(w, "InvalidInputException", "Schedule is required for SCHEDULED triggers")
+		return
+	}
+	if req.Schedule != "" {
+		if _, err := glueParseSchedule(req.Schedule); err != nil {
+			glueWriteError(w, "InvalidInputException", err.Error())
+			return
+		}
+	}
 
 	glueMu.Lock()
 	defer glueMu.Unlock()

@@ -880,6 +880,12 @@ func handleGlueUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "Name is required")
 		return
 	}
+	if req.TriggerUpdate.Schedule != "" {
+		if _, err := glueParseSchedule(req.TriggerUpdate.Schedule); err != nil {
+			glueWriteError(w, "InvalidInputException", err.Error())
+			return
+		}
+	}
 
 	glueMu.Lock()
 	defer glueMu.Unlock()
