@@ -56,6 +56,21 @@ func TestGcloudComputeRegions_List(t *testing.T) {
 	assert.True(t, strings.Contains(string(out), "us-central1"), "regions: %s", out)
 }
 
+func TestGcloudComputeZones_DescribeCatalogue(t *testing.T) {
+	t.Parallel()
+	out, err := gcloudCLI("compute", "zones", "describe", "europe-west1-d", "--format=value(region.basename())").CombinedOutput()
+	require.NoError(t, err, "describe: %s", out)
+	assert.Equal(t, "europe-west1", strings.TrimSpace(string(out)))
+
+	out, err = gcloudCLI("compute", "regions", "describe", "europe-west1", "--format=value(zones.map().basename().list())").CombinedOutput()
+	require.NoError(t, err, "describe: %s", out)
+	assert.ElementsMatch(t, []string{"europe-west1-b", "europe-west1-c", "europe-west1-d"}, strings.Split(strings.TrimSpace(string(out)), ","))
+
+	out, err = gcloudCLI("compute", "zones", "describe", "us-east1-a").CombinedOutput()
+	require.Error(t, err, "a zone outside the catalogue: %s", out)
+	assert.Contains(t, string(out), "was not found")
+}
+
 // TestGcloudComputeSubnetsList_EmptyRegion lists the subnetworks of a region
 // that has none. With one --regions value gcloud calls the regional route
 //

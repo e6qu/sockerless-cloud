@@ -123,6 +123,7 @@ lives.
 | `gcp-compute_reservation_hosts` | [`gcp-compute_reservation_hosts`](SIM_SURFACE_TABLES/gcp-compute_reservation_hosts.md) | [`gcp-compute_reservation_hosts`](SIM_TEST_COVERAGE_MATRIX.md) |
 | `gcp-compute_reservation_verbs` | [`gcp-compute_reservation_verbs`](SIM_SURFACE_TABLES/gcp-compute_reservation_verbs.md) | [`gcp-compute_reservation_verbs`](SIM_TEST_COVERAGE_MATRIX.md) |
 | `gcp-compute_settings` | [`gcp-compute_settings`](SIM_SURFACE_TABLES/gcp-compute_settings.md) | [`gcp-compute_settings`](SIM_TEST_COVERAGE_MATRIX.md) |
+| `gcp-compute_zones` | [`gcp-compute_zones`](SIM_SURFACE_TABLES/gcp-compute_zones.md) | [`gcp-compute_zones`](SIM_TEST_COVERAGE_MATRIX.md) |
 | `gcp-dataflow` | [`gcp-dataflow`](SIM_SURFACE_TABLES/gcp-dataflow.md) | [`gcp-dataflow`](SIM_TEST_COVERAGE_MATRIX.md) |
 | `gcp-discovery_service` | [`gcp-discovery_service`](SIM_SURFACE_TABLES/gcp-discovery_service.md) | [`gcp-discovery_service`](SIM_TEST_COVERAGE_MATRIX.md) |
 | `gcp-dns` | [`gcp-dns`](SIM_SURFACE_TABLES/gcp-dns.md) | [`gcp-dns`](SIM_TEST_COVERAGE_MATRIX.md) |

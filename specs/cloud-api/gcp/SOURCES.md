@@ -235,3 +235,4 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `cloudbuild-bash-substitutions.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/use-bash-and-bindings-in-substitutions` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T21:49:44Z |
 | `secretmanager-version-aliases.md.gz` | `docs.cloud.google.com` | `secret-manager/docs/assign-alias-to-secret-version` | CC-BY-4.0 | `modified2026-12-05` | 2026-12-07T04:07:48Z |
 | `appengine-cronref.md.gz` | `docs.cloud.google.com` | `appengine/docs/legacy/standard/python/config/cronref` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-07T20:55:08Z |
+| `compute-regions-zones.md.gz` | `docs.cloud.google.com` | `compute/docs/regions-zones` | CC-BY-4.0 | `modified2026-12-08` | 2026-12-09T15:12:51Z |

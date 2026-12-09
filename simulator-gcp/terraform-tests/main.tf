@@ -1146,6 +1146,14 @@ output "compute_instance_network_ip" {
   value = google_compute_instance.tf_vm.network_interface[0].network_ip
 }
 
+data "google_compute_zones" "europe_west1" {
+  region = "europe-west1"
+}
+
+output "compute_europe_west1_zones" {
+  value = join(",", sort(data.google_compute_zones.europe_west1.names))
+}
+
 output "compute_image_name" {
   value = data.google_compute_image.debian.name
 }

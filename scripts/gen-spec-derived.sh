@@ -20,3 +20,4 @@ go run scripts/generate-sfn-rest-integrations.go
 bash scripts/gen-aws-iam-resource-types.sh
 go run scripts/gen-gcp-audit-methods.go
 go run scripts/gen-gcp-iam-catalog.go
+go run scripts/gen-gcp-compute-zones.go

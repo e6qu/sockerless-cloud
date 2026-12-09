@@ -46,7 +46,7 @@
 - **Gaps the copy-paste cleanup surfaced.** AWS Glue crawlers that crawl
   (BUG-4096), CloudWatch alarm evaluation settings past `DatapointsToAlarm` (BUG-4101), CloudFront managed
   policies, distribution reference checks and the remaining lists' paging (BUG-4097), API Gateway's Postman export and documentation import (BUG-4116) and model delete and domain owner filters (BUG-4117),
-  Compute Engine zones and regions (BUG-4105), Reachability
+  Compute Engine disk types and zone processors (BUG-4118), Reachability
   Analyzer paths (BUG-4106), EC2 BYOIP and ID-format state (BUG-4107) and AWS
   Glue crawler conditions (BUG-4110).
 - **After M3's libraries** — every PLAN M3 item has landed; the

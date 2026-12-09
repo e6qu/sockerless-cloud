@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Compute Engine zones and regions come from the published catalogue
+
+`scripts/gen-gcp-compute-zones.go` compiles the zones of the vendored regions
+and zones page into `simulator-gcp/compute_zones_vendored.json`, and every
+zone and region read serves that one catalogue: `zones.get` and
+`regions.get` answer 404 for a name outside it, each region lists its own
+zones, and the zone, region and zonal catalogue lists and aggregated lists
+cover the same zones. The catalogue lists honour `filter` and `orderBy`, so
+the Google provider's `google_compute_zones` data source reads a region's
+zones.
+
 ## Amazon API Gateway REST lists page and model references resolve
 
 Every REST API list that takes `position` and `limit` pages on them: 25 items

@@ -50,6 +50,8 @@ func TestTerraformApplyDestroy(t *testing.T) {
 		"compute instance self_link must round-trip the zone+name; got %s", vmLink)
 	require.Equal(t, "RUNNING", outputs.must(t, "compute_instance_current_status"),
 		"the instance the asynchronous insert booted must be running once its operation is DONE")
+	require.Equal(t, "europe-west1-b,europe-west1-c,europe-west1-d", outputs.must(t, "compute_europe_west1_zones"),
+		"the zones list filtered on a region answers that region's zones from the published catalogue")
 	require.True(t, strings.HasPrefix(outputs.must(t, "compute_image_name"), "debian-12-bookworm-"),
 		"the image family resolves to a versioned image of the public catalog; got %s", outputs.must(t, "compute_image_name"))
 	require.True(t, strings.HasPrefix(outputs.must(t, "compute_instance_network_ip"), "10.42."),

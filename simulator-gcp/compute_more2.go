@@ -545,7 +545,7 @@ func registerComputeNodeTypesCatalog(srv *sim.Server) {
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/"+collection, func(w http.ResponseWriter, r *http.Request) {
 		project, zone := sim.PathParam(r, "project"), sim.PathParam(r, "zone")
-		computeWriteCatalogList(w, "compute#nodeTypeList", fmt.Sprintf("projects/%s/zones/%s/%s", project, zone, collection), names,
+		computeWriteCatalogList(w, r, "compute#nodeTypeList", fmt.Sprintf("projects/%s/zones/%s/%s", project, zone, collection), names,
 			func(name string) map[string]any { return entry(project, zone, name) })
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/"+collection, func(w http.ResponseWriter, r *http.Request) {
@@ -575,7 +575,7 @@ func registerComputeStoragePoolTypesCatalog(srv *sim.Server) {
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/"+collection, func(w http.ResponseWriter, r *http.Request) {
 		project, zone := sim.PathParam(r, "project"), sim.PathParam(r, "zone")
-		computeWriteCatalogList(w, "compute#storagePoolTypeList", fmt.Sprintf("projects/%s/zones/%s/%s", project, zone, collection), names,
+		computeWriteCatalogList(w, r, "compute#storagePoolTypeList", fmt.Sprintf("projects/%s/zones/%s/%s", project, zone, collection), names,
 			func(name string) map[string]any { return entry(project, zone, name) })
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/"+collection, func(w http.ResponseWriter, r *http.Request) {
@@ -603,7 +603,7 @@ func registerComputeNetworkProfilesCatalog(srv *sim.Server) {
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/global/"+collection, func(w http.ResponseWriter, r *http.Request) {
 		project := sim.PathParam(r, "project")
-		computeWriteCatalogList(w, "compute#networkProfileList", fmt.Sprintf("projects/%s/global/%s", project, collection), names,
+		computeWriteCatalogList(w, r, "compute#networkProfileList", fmt.Sprintf("projects/%s/global/%s", project, collection), names,
 			func(name string) map[string]any { return entry(project, name) })
 	})
 }
@@ -630,7 +630,7 @@ func registerComputeRegionDiskTypesCatalog(srv *sim.Server) {
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/regions/{region}/"+collection, func(w http.ResponseWriter, r *http.Request) {
 		project, region := sim.PathParam(r, "project"), sim.PathParam(r, "region")
-		computeWriteCatalogList(w, "compute#regionDiskTypeList", fmt.Sprintf("projects/%s/regions/%s/%s", project, region, collection), names,
+		computeWriteCatalogList(w, r, "compute#regionDiskTypeList", fmt.Sprintf("projects/%s/regions/%s/%s", project, region, collection), names,
 			func(name string) map[string]any { return entry(project, region, name) })
 	})
 }

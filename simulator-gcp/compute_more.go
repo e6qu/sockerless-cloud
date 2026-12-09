@@ -770,28 +770,9 @@ func registerComputeInstanceGroupManagers(srv *sim.Server) {
 var computeDiskTypeNames = []string{"pd-standard", "pd-balanced", "pd-ssd"}
 
 // registerComputeCatalogMore serves the read-only catalogs clients probe
-// before creating resources: regions, acceleratorTypes, and the diskTypes and
+// before creating resources: acceleratorTypes, and the diskTypes and
 // machineTypes lists and aggregated lists.
 func registerComputeCatalogMore(srv *sim.Server) {
-	regionsList := []string{"us-central1", "us-east1", "europe-west1"}
-	regionJSON := func(project, region string) map[string]any {
-		return map[string]any{
-			"kind":     "compute#region",
-			"id":       computePublishedID("projects/" + project + "/regions/" + region),
-			"name":     region,
-			"status":   "UP",
-			"selfLink": computeSelfLink(fmt.Sprintf("projects/%s/regions/%s", project, region)),
-		}
-	}
-	srv.HandleFunc("GET /compute/v1/projects/{project}/regions/{region}", func(w http.ResponseWriter, r *http.Request) {
-		sim.WriteJSON(w, http.StatusOK, regionJSON(sim.PathParam(r, "project"), sim.PathParam(r, "region")))
-	})
-	srv.HandleFunc("GET /compute/v1/projects/{project}/regions", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		computeWriteCatalogList(w, "compute#regionList", "projects/"+project+"/regions", regionsList,
-			func(region string) map[string]any { return regionJSON(project, region) })
-	})
-
 	accelJSON := func(project, zone, name string) map[string]any {
 		return map[string]any{
 			"kind":                    "compute#acceleratorType",
@@ -814,11 +795,11 @@ func registerComputeCatalogMore(srv *sim.Server) {
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/acceleratorTypes", func(w http.ResponseWriter, r *http.Request) {
 		project, zone := sim.PathParam(r, "project"), sim.PathParam(r, "zone")
-		computeWriteCatalogList(w, "compute#acceleratorTypeList", "projects/"+project+"/zones/"+zone+"/acceleratorTypes", accelNames,
+		computeWriteCatalogList(w, r, "compute#acceleratorTypeList", "projects/"+project+"/zones/"+zone+"/acceleratorTypes", accelNames,
 			func(name string) map[string]any { return accelJSON(project, zone, name) })
 	})
 
-	zones := []string{"us-central1-a", "us-central1-b", "europe-west1-b"}
+	zones := computeZones().zones
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/acceleratorTypes", func(w http.ResponseWriter, r *http.Request) {
 		computeWriteCatalogAggregate(w, sim.PathParam(r, "project"), "acceleratorTypes", "compute#acceleratorTypeAggregatedList", zones, accelNames, accelJSON)
 	})
@@ -843,7 +824,7 @@ func registerComputeCatalogMore(srv *sim.Server) {
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/diskTypes", func(w http.ResponseWriter, r *http.Request) {
 		project, zone := sim.PathParam(r, "project"), sim.PathParam(r, "zone")
-		computeWriteCatalogList(w, "compute#diskTypeList", "projects/"+project+"/zones/"+zone+"/diskTypes", diskTypeNames,
+		computeWriteCatalogList(w, r, "compute#diskTypeList", "projects/"+project+"/zones/"+zone+"/diskTypes", diskTypeNames,
 			func(name string) map[string]any { return diskTypeJSON(project, zone, name) })
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/diskTypes", func(w http.ResponseWriter, r *http.Request) {
@@ -868,10 +849,15 @@ func computeCatalogEntries(names []string, entry func(name string) map[string]an
 }
 
 // computeWriteCatalogList answers the list of a published catalogue's entries
-// in one scope, whose path is scopePath.
-func computeWriteCatalogList(w http.ResponseWriter, kind, scopePath string, names []string, entry func(name string) map[string]any) {
+// in one scope, whose path is scopePath, through the request's filter and
+// orderBy.
+func computeWriteCatalogList(w http.ResponseWriter, r *http.Request, kind, scopePath string, names []string, entry func(name string) map[string]any) {
+	items, ok := gcpApplyComputeListParams(w, r, computeCatalogEntries(names, entry))
+	if !ok {
+		return
+	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"kind": kind, "id": computePublishedID(scopePath), "items": computeCatalogEntries(names, entry), "selfLink": computeSelfLink(scopePath),
+		"kind": kind, "id": computePublishedID(scopePath), "items": items, "selfLink": computeSelfLink(scopePath),
 	})
 }
 

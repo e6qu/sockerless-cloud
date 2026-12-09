@@ -1268,38 +1268,6 @@ func gcpInstanceCPUPlatform(inst ComputeInstance) string {
 	return gcpZoneCPUPlatform
 }
 
-// registerComputeZones serves the zones list and get; gcloud probes a zone's
-// existence before disk CRUD.
-func registerComputeZones(srv *sim.Server) {
-	zoneJSON := func(project, zone string) map[string]any {
-		return map[string]any{
-			"kind":                  "compute#zone",
-			"id":                    computePublishedID("projects/" + project + "/zones/" + zone),
-			"name":                  zone,
-			"description":           zone,
-			"status":                "UP",
-			"selfLink":              fmt.Sprintf("projects/%s/zones/%s", project, zone),
-			"region":                fmt.Sprintf("projects/%s/regions/%s", project, regionFromZone(zone)),
-			"availableCpuPlatforms": []string{gcpZoneCPUPlatform},
-		}
-	}
-	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}", func(w http.ResponseWriter, r *http.Request) {
-		sim.WriteJSON(w, http.StatusOK, zoneJSON(sim.PathParam(r, "project"), sim.PathParam(r, "zone")))
-	})
-	srv.HandleFunc("GET /compute/v1/projects/{project}/zones", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		zones := []string{"us-central1-a", "us-central1-b", "us-east1-a", "europe-west1-b", "europe-west1-c"}
-		items := make([]map[string]any, 0, len(zones))
-		for _, z := range zones {
-			items = append(items, zoneJSON(project, z))
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{
-			"kind":  "compute#zoneList",
-			"items": items,
-		})
-	})
-}
-
 func regionFromZone(zone string) string {
 	if i := strings.LastIndex(zone, "-"); i > 0 {
 		return zone[:i]
