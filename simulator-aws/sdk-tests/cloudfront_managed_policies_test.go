@@ -18,7 +18,7 @@ func TestCloudFront_ManagedPolicies_SDK(t *testing.T) {
 	t.Parallel()
 	c := cfClient()
 
-	optimized, err := c.GetCachePolicy(ctx, &cloudfront.GetCachePolicyInput{Id: aws.String("658327ea-f89d-4fab-a63d-7e88639e58f6")})
+	optimized, err := c.GetCachePolicy(ctx, &cloudfront.GetCachePolicyInput{Id: aws.String(cfManagedCachingOptimized)})
 	require.NoError(t, err)
 	cfg := optimized.CachePolicy.CachePolicyConfig
 	assert.Equal(t, "Managed-CachingOptimized", aws.ToString(cfg.Name))

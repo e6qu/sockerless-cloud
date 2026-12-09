@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon CloudFront distributions refuse references to missing resources
+
+CreateDistribution and UpdateDistribution stored a cache behavior whose origin,
+cache policy, origin request policy, response headers policy, field-level
+encryption configuration, real-time log configuration or trusted key group did
+not exist, an origin whose origin access identity or origin access control did
+not exist, and a continuous deployment policy that did not exist.
+`cfDanglingReference` in `cloudfront_references.go` checks every reference
+before either operation stores the configuration. It refuses a missing one with
+the error the Smithy model lists on both operations, and with the HTTP status
+and documentation text the model gives. A behavior's target can name an origin
+or an origin group, and an origin group's members must name origins. The tests
+that had named made-up policy and key group IDs now name the AWS managed
+policies and a key group they create.
+
 ## Amazon CloudFront serves the AWS managed policies
 
 `GetCachePolicy` on a managed policy ID such as

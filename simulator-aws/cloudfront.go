@@ -663,6 +663,10 @@ func handleCFCreateDistribution(w http.ResponseWriter, r *http.Request) {
 		cfWriteError(w, http.StatusBadRequest, "InvalidViewerCertificate", err)
 		return
 	}
+	if refusal := cfDanglingReference(&cfg); refusal != nil {
+		cfWriteError(w, refusal.status, refusal.code, refusal.msg)
+		return
+	}
 	cfg.Xmlns = "" // The namespace goes on the outer Distribution element.
 	cfNormalizeConfig(&cfg)
 	id := cfRandomID("E")
@@ -726,6 +730,10 @@ func handleCFUpdateDistribution(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := cfValidateViewerCertificate(cfg.ViewerCertificate); msg != "" {
 		cfWriteError(w, http.StatusBadRequest, "InvalidViewerCertificate", msg)
+		return
+	}
+	if refusal := cfDanglingReference(&cfg); refusal != nil {
+		cfWriteError(w, refusal.status, refusal.code, refusal.msg)
 		return
 	}
 	cfg.Xmlns = ""

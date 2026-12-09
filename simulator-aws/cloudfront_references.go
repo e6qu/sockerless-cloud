@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	sim "github.com/e6qu/sockerless-cloud/sim"
 )
@@ -176,4 +177,78 @@ func cfListHandler[S, T any](store *sim.Store[S], admit func(http.ResponseWriter
 		items, next := cfPaged(rows, id, page, summary)
 		cfWriteXML(w, http.StatusOK, list(cfListPage[T]{Items: items, Next: next, MaxItems: page.MaxItems}))
 	}
+}
+
+type cfRefusal struct {
+	status    int
+	code, msg string
+}
+
+// The default cache behavior first, then the ordered ones.
+func cfConfigBehaviors(c *CFDistributionConfig) []CFCacheBehavior {
+	out := []CFCacheBehavior{c.DefaultCacheBehavior}
+	if c.CacheBehaviors != nil {
+		out = append(out, c.CacheBehaviors.Items...)
+	}
+	return out
+}
+
+func cfMissing[S any](store sim.Store[S], id string) bool {
+	_, ok := store.Get(id)
+	return id != "" && !ok
+}
+
+// cfDanglingReference names the first resource a distribution configuration
+// references that does not exist; CloudFront refuses such a configuration
+// instead of storing it.
+func cfDanglingReference(c *CFDistributionConfig) *cfRefusal {
+	targets := map[string]bool{}
+	for _, o := range c.Origins.Items {
+		targets[o.Id] = true
+		if cfMissing(cfOriginAccessControls, o.OriginAccessControlId) {
+			return &cfRefusal{http.StatusBadRequest, "InvalidOriginAccessControl", "The origin access control is not valid."}
+		}
+		if o.S3OriginConfig != nil && o.S3OriginConfig.OriginAccessIdentity != "" {
+			oai, ok := strings.CutPrefix(o.S3OriginConfig.OriginAccessIdentity, cfOAIOriginPrefix)
+			if _, exists := cfOAIs.Get(oai); !ok || !exists {
+				return &cfRefusal{http.StatusBadRequest, "InvalidOriginAccessIdentity", "The origin access identity is not valid or doesn't exist."}
+			}
+		}
+	}
+	if c.OriginGroups != nil {
+		for _, g := range c.OriginGroups.Items {
+			targets[g.Id] = true
+			if g.Members == nil {
+				continue
+			}
+			for _, m := range g.Members.Items {
+				if !slices.ContainsFunc(c.Origins.Items, func(o CFOrigin) bool { return o.Id == m.OriginId }) {
+					return &cfRefusal{http.StatusNotFound, "NoSuchOrigin", "No origin exists with the specified Origin Id."}
+				}
+			}
+		}
+	}
+	for _, b := range cfConfigBehaviors(c) {
+		switch {
+		case !targets[b.TargetOriginId]:
+			return &cfRefusal{http.StatusNotFound, "NoSuchOrigin", "No origin exists with the specified Origin Id."}
+		case cfMissing(cfCachePolicies, b.CachePolicyId):
+			return &cfRefusal{http.StatusNotFound, "NoSuchCachePolicy", "The cache policy does not exist."}
+		case cfMissing(cfOriginRequestPolicies, b.OriginRequestPolicyId):
+			return &cfRefusal{http.StatusNotFound, "NoSuchOriginRequestPolicy", "The origin request policy does not exist."}
+		case cfMissing(cfResponseHeadersPolicies, b.ResponseHeadersPolicyId):
+			return &cfRefusal{http.StatusNotFound, "NoSuchResponseHeadersPolicy", "The response headers policy does not exist."}
+		case cfMissing(cfFLEConfigs, b.FieldLevelEncryptionId):
+			return &cfRefusal{http.StatusNotFound, "NoSuchFieldLevelEncryptionConfig", "The specified configuration for field-level encryption doesn't exist."}
+		case b.RealtimeLogConfigArn != "" && !slices.ContainsFunc(cfRealtimeLogConfigs.List(), func(r CFRealtimeLogConfig) bool { return r.ARN == b.RealtimeLogConfigArn }):
+			return &cfRefusal{http.StatusNotFound, "NoSuchRealtimeLogConfig", "The real-time log configuration does not exist."}
+		}
+		if b.TrustedKeyGroups != nil && slices.ContainsFunc(b.TrustedKeyGroups.Items, func(id string) bool { return cfMissing(cfKeyGroups, id) }) {
+			return &cfRefusal{http.StatusBadRequest, "TrustedKeyGroupDoesNotExist", "The specified key group does not exist."}
+		}
+	}
+	if cfMissing(cfContinuousDeploymentPolicy, c.ContinuousDeploymentPolicyId) {
+		return &cfRefusal{http.StatusNotFound, "NoSuchContinuousDeploymentPolicy", "The continuous deployment policy doesn't exist."}
+	}
+	return nil
 }

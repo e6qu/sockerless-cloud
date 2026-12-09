@@ -1383,13 +1383,8 @@ func cfDistsByListHandler(pathParam string, match cfDistMatcher) http.HandlerFun
 	}
 }
 
-// The default cache behavior first, then the ordered ones.
 func cfBehaviors(d CFDistribution) []CFCacheBehavior {
-	out := []CFCacheBehavior{d.DistributionConfig.DefaultCacheBehavior}
-	if cb := d.DistributionConfig.CacheBehaviors; cb != nil {
-		out = append(out, cb.Items...)
-	}
-	return out
+	return cfConfigBehaviors(&d.DistributionConfig)
 }
 
 func cfDistMatchesCachePolicy(id string, d CFDistribution) bool {

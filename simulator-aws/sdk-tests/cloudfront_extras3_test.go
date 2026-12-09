@@ -347,7 +347,7 @@ func TestCloudFront_TrustStore(t *testing.T) {
 		DefaultCacheBehavior: &cftypes.DefaultCacheBehavior{
 			TargetOriginId:       aws.String("o1"),
 			ViewerProtocolPolicy: cftypes.ViewerProtocolPolicyHttpsOnly,
-			CachePolicyId:        aws.String("658327ea-f89d-4fab-a63d-7e88639e58f6"),
+			CachePolicyId:        aws.String(cfManagedCachingOptimized),
 		},
 		ViewerMtlsConfig: &cftypes.ViewerMtlsConfig{
 			Mode:             cftypes.ViewerMtlsModeRequired,
@@ -490,10 +490,10 @@ func TestCloudFront_ListDistributionsByResource(t *testing.T) {
 	defer cancel()
 
 	stamp := time.Now().Format("150405.000000000")
-	cachePolicy := "cp-" + stamp
-	originPolicy := "orp-" + stamp
-	headersPolicy := "rhp-" + stamp
-	keyGroup := "kg-" + stamp
+	cachePolicy := cfManagedCachingOptimized
+	originPolicy := cfManagedCORSS3Origin
+	headersPolicy := cfManagedSimpleCORS
+	keyGroup := cfCreateKeyGroup(t, ctx, c, "by-resource-"+stamp)
 	anycastIPList := "aipl-" + stamp
 	webACL := "arn:aws:wafv2:us-east-1:000000000000:global/webacl/sdk-" + stamp + "/1"
 
@@ -613,6 +613,37 @@ func TestCloudFront_ListDistributionsByResource(t *testing.T) {
 	for _, owner := range byOwned.DistributionList.Items {
 		assert.NotEqual(t, id, aws.ToString(owner.DistributionId))
 	}
+}
+
+// The AWS managed policies every account holds.
+const (
+	cfManagedCachingOptimized = "658327ea-f89d-4fab-a63d-7e88639e58f6"
+	cfManagedCORSS3Origin     = "88a5eaf4-2fd4-4709-b370-b4c650ea3fcf"
+	cfManagedSimpleCORS       = "60669652-455b-4ae9-85a4-c4c02393f86c"
+)
+
+// cfCreateKeyGroup creates a key group over a new public key and removes both
+// when the test ends.
+func cfCreateKeyGroup(t *testing.T, ctx context.Context, c *cloudfront.Client, name string) string {
+	t.Helper()
+	pk, err := c.CreatePublicKey(ctx, &cloudfront.CreatePublicKeyInput{PublicKeyConfig: &cftypes.PublicKeyConfig{
+		CallerReference: aws.String(name), Name: aws.String(name), EncodedKey: aws.String(cfTestPublicKeyPEM),
+	}})
+	require.NoError(t, err)
+	kg, err := c.CreateKeyGroup(ctx, &cloudfront.CreateKeyGroupInput{KeyGroupConfig: &cftypes.KeyGroupConfig{
+		Name: aws.String(name), Items: []string{aws.ToString(pk.PublicKey.Id)},
+	}})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		bg := context.Background()
+		if g, err := c.GetKeyGroup(bg, &cloudfront.GetKeyGroupInput{Id: kg.KeyGroup.Id}); err == nil {
+			_, _ = c.DeleteKeyGroup(bg, &cloudfront.DeleteKeyGroupInput{Id: kg.KeyGroup.Id, IfMatch: g.ETag})
+		}
+		if g, err := c.GetPublicKey(bg, &cloudfront.GetPublicKeyInput{Id: pk.PublicKey.Id}); err == nil {
+			_, _ = c.DeletePublicKey(bg, &cloudfront.DeletePublicKeyInput{Id: pk.PublicKey.Id, IfMatch: g.ETag})
+		}
+	})
+	return aws.ToString(kg.KeyGroup.Id)
 }
 
 // cfExtras3MakeReferencingDistribution creates a distribution carrying the

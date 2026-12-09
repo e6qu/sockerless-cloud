@@ -1,6 +1,7 @@
 package aws_cli_test
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -27,6 +28,41 @@ func cfExtras3DistConfig(caller string) string {
 // cfCreateReferencingDistributionCLI creates a distribution whose config
 // carries the given origins and extra top-level members, and registers its
 // cleanup.
+// The AWS managed policies every account holds.
+const (
+	cfManagedCachingOptimizedCLI = "658327ea-f89d-4fab-a63d-7e88639e58f6"
+	cfManagedCORSS3OriginCLI     = "88a5eaf4-2fd4-4709-b370-b4c650ea3fcf"
+	cfManagedSimpleCORSCLI       = "60669652-455b-4ae9-85a4-c4c02393f86c"
+)
+
+// cfCreateKeyGroupCLI creates a key group over a new public key and removes
+// both when the test ends.
+func cfCreateKeyGroupCLI(t *testing.T, name string) string {
+	t.Helper()
+	pem := "-----BEGIN PUBLIC KEY-----\n" + base64.StdEncoding.EncodeToString([]byte(name)) + "\n-----END PUBLIC KEY-----\n"
+	var pk struct {
+		PublicKey struct{ Id string }
+	}
+	parseJSON(t, runCLI(t, awsCLI("cloudfront", "create-public-key", "--output", "json", "--public-key-config",
+		fmt.Sprintf(`{"CallerReference":%q,"Name":%q,"EncodedKey":%q}`, name, name, pem))), &pk)
+	var kg struct {
+		KeyGroup struct{ Id string }
+	}
+	parseJSON(t, runCLI(t, awsCLI("cloudfront", "create-key-group", "--output", "json", "--key-group-config",
+		fmt.Sprintf(`{"Name":%q,"Items":[%q]}`, name, pk.PublicKey.Id))), &kg)
+	t.Cleanup(func() {
+		var etag struct{ ETag string }
+		if json.Unmarshal([]byte(runCLIIgnoreErr(awsCLI("cloudfront", "get-key-group", "--id", kg.KeyGroup.Id, "--output", "json"))), &etag) == nil && etag.ETag != "" {
+			runCLIIgnore(awsCLI("cloudfront", "delete-key-group", "--id", kg.KeyGroup.Id, "--if-match", etag.ETag))
+		}
+		etag.ETag = ""
+		if json.Unmarshal([]byte(runCLIIgnoreErr(awsCLI("cloudfront", "get-public-key", "--id", pk.PublicKey.Id, "--output", "json"))), &etag) == nil && etag.ETag != "" {
+			runCLIIgnore(awsCLI("cloudfront", "delete-public-key", "--id", pk.PublicKey.Id, "--if-match", etag.ETag))
+		}
+	})
+	return kg.KeyGroup.Id
+}
+
 func cfCreateReferencingDistributionCLI(t *testing.T, origins, extra string) string {
 	t.Helper()
 	conf := fmt.Sprintf(`{
@@ -34,7 +70,7 @@ func cfCreateReferencingDistributionCLI(t *testing.T, origins, extra string) str
 		"Comment":"cli referencing",
 		"Enabled":true,
 		"Origins":{"Quantity":1,"Items":[%s]},
-		"DefaultCacheBehavior":{"TargetOriginId":"o1","ViewerProtocolPolicy":"https-only","CachePolicyId":"658327ea-f89d-4fab-a63d-7e88639e58f6"},
+		"DefaultCacheBehavior":{"TargetOriginId":"o1","ViewerProtocolPolicy":"https-only","CachePolicyId":"`+cfManagedCachingOptimizedCLI+`"},
 		"ViewerCertificate":{"CloudFrontDefaultCertificate":true},
 		"Restrictions":{"GeoRestriction":{"RestrictionType":"none","Quantity":0}}%s
 	}`, time.Now().Format("150405.000000000"), origins, extra)
@@ -429,10 +465,10 @@ func TestCloudFrontWebACLAndAliasCLI(t *testing.T) {
 func TestCloudFrontListDistributionsByResourceCLI(t *testing.T) {
 	t.Parallel()
 	stamp := time.Now().Format("150405.000000000")
-	cachePolicy := "cp-" + stamp
-	originPolicy := "orp-" + stamp
-	headersPolicy := "rhp-" + stamp
-	keyGroup := "kg-" + stamp
+	cachePolicy := cfManagedCachingOptimizedCLI
+	originPolicy := cfManagedCORSS3OriginCLI
+	headersPolicy := cfManagedSimpleCORSCLI
+	keyGroup := cfCreateKeyGroupCLI(t, "cli-by-resource-"+stamp)
 	anycastIPList := "aipl-" + stamp
 	webACL := "arn:aws:wafv2:us-east-1:000000000000:global/webacl/cli-" + stamp + "/1"
 	distributionConf := fmt.Sprintf(`{

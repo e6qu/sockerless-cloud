@@ -113,7 +113,7 @@ func TestCloudFront_ConnectionFunction_Lifecycle(t *testing.T) {
 		DefaultCacheBehavior: &cftypes.DefaultCacheBehavior{
 			TargetOriginId:       aws.String("o1"),
 			ViewerProtocolPolicy: cftypes.ViewerProtocolPolicyHttpsOnly,
-			CachePolicyId:        aws.String("658327ea-f89d-4fab-a63d-7e88639e58f6"),
+			CachePolicyId:        aws.String(cfManagedCachingOptimized),
 		},
 		ConnectionFunctionAssociation: &cftypes.ConnectionFunctionAssociation{Id: aws.String(id)},
 	})
