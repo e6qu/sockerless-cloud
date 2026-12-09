@@ -745,6 +745,30 @@ dialect; CreateTrigger and UpdateTrigger refuse any other form, and a
 starting it again waits for the next occurrence instead of firing one it
 missed.
 
+AWS Glue workflow runs run their trigger graph. StartWorkflowRun starts the
+run `RUNNING` with the workflow's `DefaultRunProperties` under the run's
+properties and fires the workflow's triggers that have no predicate; an
+activated `SCHEDULED` trigger in a workflow starts a run on its schedule
+instead. Each job run a workflow starts receives `--WORKFLOW_NAME` and
+`--WORKFLOW_RUN_ID`, as AWS Glue passes them, and when one completes, the
+workflow's activated `CONDITIONAL` triggers whose predicates the run's job
+runs now meet fire, each once per run. The run completes when no action is
+running, and GetWorkflowRun, GetWorkflowRuns and GetWorkflow's `LastRun`
+report the run's `Statistics`. A run past `MaxConcurrentRuns` is refused
+with ConcurrentRunsExceededException, or recorded in `ERROR` with the
+message the model names when a schedule starts it. StopWorkflowRun stops the
+run's job runs and crawls and settles the run `STOPPED` once they end; it
+refuses a run that is not running with IllegalWorkflowStateException. The run
+had been recorded `COMPLETED` in the request without firing a trigger.
+
+TagResource, UntagResource and GetTags resolve a resource ARN by its AWS Glue
+resource type (database, job, crawler, trigger, workflow, registry, schema,
+ML transform, data quality ruleset, session, development endpoint,
+blueprint, custom entity type and usage profile) and refuse one that names no
+resource with EntityNotFoundException. TagResource and UntagResource had
+reached databases and jobs alone, and GetTags those and crawlers and
+triggers; any other ARN fell through to a job of the same name.
+
 ## Amazon ElastiCache and CloudWatch Logs scheduled queries write through PutObject
 
 Amazon ElastiCache had written exported snapshots straight into the bucket's

@@ -189,7 +189,8 @@ func TestGlueWorkflowRunCLI(t *testing.T) {
 	parseJSON(t, out, &resume)
 	require.NotEmpty(t, resume.RunId)
 
-	runCLI(t, awsCLI("glue", "stop-workflow-run", "--name", wf, "--run-id", start.RunId))
+	stopErr := runCLIExpectError(t, awsCLI("glue", "stop-workflow-run", "--name", wf, "--run-id", start.RunId))
+	assert.Contains(t, stopErr, "IllegalWorkflowStateException", "a workflow without triggers completes its run at once")
 
 	out = runCLI(t, awsCLI("glue", "update-workflow", "--name", wf,
 		"--description", "updated", "--default-run-properties", `{"env":"prod"}`,

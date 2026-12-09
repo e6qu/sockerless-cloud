@@ -169,12 +169,26 @@ type GlueWorkflow struct {
 }
 
 type GlueWorkflowRun struct {
-	Name                  string            `json:"Name"`
-	WorkflowRunId         string            `json:"WorkflowRunId"`
-	WorkflowRunProperties map[string]string `json:"WorkflowRunProperties,omitempty"`
-	StartedOn             float64           `json:"StartedOn"`
-	CompletedOn           float64           `json:"CompletedOn"`
-	Status                string            `json:"Status"`
+	Name                  string                     `json:"Name"`
+	WorkflowRunId         string                     `json:"WorkflowRunId"`
+	PreviousRunId         string                     `json:"PreviousRunId,omitempty"`
+	WorkflowRunProperties map[string]string          `json:"WorkflowRunProperties,omitempty"`
+	StartedOn             float64                    `json:"StartedOn"`
+	CompletedOn           float64                    `json:"CompletedOn,omitempty"`
+	Status                string                     `json:"Status"`
+	ErrorMessage          string                     `json:"ErrorMessage,omitempty"`
+	Statistics            *GlueWorkflowRunStatistics `json:"Statistics,omitempty"`
+}
+
+type GlueWorkflowRunStatistics struct {
+	TotalActions     int `json:"TotalActions"`
+	TimeoutActions   int `json:"TimeoutActions"`
+	FailedActions    int `json:"FailedActions"`
+	StoppedActions   int `json:"StoppedActions"`
+	SucceededActions int `json:"SucceededActions"`
+	RunningActions   int `json:"RunningActions"`
+	ErroredActions   int `json:"ErroredActions"`
+	WaitingActions   int `json:"WaitingActions"`
 }
 
 // Exactly one sub-object is set, as in the Classifier union; store each
@@ -332,6 +346,7 @@ func registerGlue(r *AWSRouter, srv *sim.Server) {
 	glueSecConfigs = sim.MakeStore[GlueSecurityConfiguration](srv.DB(), "glue_security_configs")
 	glueWorkflows = sim.MakeStore[GlueWorkflow](srv.DB(), "glue_workflows")
 	glueWfRuns = sim.MakeStore[GlueWorkflowRun](srv.DB(), "glue_workflow_runs")
+	glueWfRunActions = sim.MakeStore[glueWorkflowRunActions](srv.DB(), "glue_workflow_run_actions")
 	glueClassifiers = sim.MakeStore[GlueClassifier](srv.DB(), "glue_classifiers")
 	glueUDFs = sim.MakeStore[GlueUserDefinedFunction](srv.DB(), "glue_user_defined_functions")
 	glueRegistries = sim.MakeStore[GlueRegistry](srv.DB(), "glue_registries")

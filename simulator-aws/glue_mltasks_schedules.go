@@ -670,7 +670,7 @@ func handleGlueGetWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	var runs []GlueWorkflowRun
 	for _, run := range glueWfRuns.List() {
 		if run.Name == req.Name {
-			runs = append(runs, run)
+			runs = append(runs, glueWorkflowRunWire(run))
 		}
 	}
 	maxR := 0
@@ -730,31 +730,6 @@ func handleGluePutWorkflowRunProperties(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	run.WorkflowRunProperties = req.RunProperties
-	glueWfRuns.Put(key, run)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-func handleGlueStopWorkflowRun(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name  string `json:"Name"`
-		RunId string `json:"RunId"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	key := glueWfRunKey(req.Name, req.RunId)
-	run, ok := glueWfRuns.Get(key)
-	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "Workflow run not found: "+req.RunId)
-		return
-	}
-	run.Status = "STOPPED"
-	run.CompletedOn = glueEpochNow()
 	glueWfRuns.Put(key, run)
 	glueWriteJSON(w, http.StatusOK, map[string]any{})
 }

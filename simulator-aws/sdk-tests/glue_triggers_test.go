@@ -210,3 +210,166 @@ func TestGlue_ScheduledTriggerStartsItsJob(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, gluetypes.TriggerStateDeactivated, got.Trigger.State)
 }
+
+// glueSettledWorkflowRun waits for a workflow run to leave RUNNING and
+// STOPPING and answers it.
+func glueSettledWorkflowRun(t *testing.T, c *glue.Client, workflow, runID string) gluetypes.WorkflowRun {
+	t.Helper()
+	var run gluetypes.WorkflowRun
+	require.Eventually(t, func() bool {
+		got, err := c.GetWorkflowRun(ctx, &glue.GetWorkflowRunInput{Name: aws.String(workflow), RunId: aws.String(runID)})
+		require.NoError(t, err)
+		run = *got.Run
+		return run.Status != gluetypes.WorkflowRunStatusRunning && run.Status != gluetypes.WorkflowRunStatusStopping
+	}, glueJobRunCompletionBudget, 250*time.Millisecond)
+	return run
+}
+
+// TestGlue_WorkflowRunFiresItsTriggerGraph starts a workflow whose ON_DEMAND
+// trigger starts one job and whose CONDITIONAL trigger starts a second on the
+// first's success: the run completes with both actions succeeded, and each
+// job run receives the workflow's name and run ID.
+func TestGlue_WorkflowRunFiresItsTriggerGraph(t *testing.T) {
+	t.Parallel()
+	ensureGluePythonShellImage(t)
+	c := glueClient()
+	bucket := glueScriptBucket(t)
+	first := glueScriptJob(t, c, bucket, uniquename.New("glue-wf-first"), "print('first')\n", nil)
+	second := glueScriptJob(t, c, bucket, uniquename.New("glue-wf-second"), "import sys\nprint(' '.join(sys.argv[1:]))\n", nil)
+
+	workflow := uniquename.New("glue-wf")
+	_, err := c.CreateWorkflow(ctx, &glue.CreateWorkflowInput{
+		Name: aws.String(workflow), DefaultRunProperties: map[string]string{"env": "test", "k": "default"},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteWorkflow(ctx, &glue.DeleteWorkflowInput{Name: aws.String(workflow)}) })
+	start := uniquename.New("glue-wf-start")
+	_, err = c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(start), WorkflowName: aws.String(workflow), Type: gluetypes.TriggerTypeOnDemand,
+		Actions: []gluetypes.Action{{JobName: aws.String(first)}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: aws.String(start)}) })
+	then := uniquename.New("glue-wf-then")
+	_, err = c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(then), WorkflowName: aws.String(workflow), Type: gluetypes.TriggerTypeConditional,
+		StartOnCreation: true,
+		Predicate: &gluetypes.Predicate{Conditions: []gluetypes.Condition{{
+			LogicalOperator: gluetypes.LogicalOperatorEquals, JobName: aws.String(first), State: gluetypes.JobRunStateSucceeded,
+		}}},
+		Actions: []gluetypes.Action{{JobName: aws.String(second)}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: aws.String(then)}) })
+
+	started, err := c.StartWorkflowRun(ctx, &glue.StartWorkflowRunInput{
+		Name: aws.String(workflow), RunProperties: map[string]string{"k": "run"},
+	})
+	require.NoError(t, err)
+	runID := aws.ToString(started.RunId)
+	run := glueSettledWorkflowRun(t, c, workflow, runID)
+	assert.Equal(t, gluetypes.WorkflowRunStatusCompleted, run.Status)
+	assert.Equal(t, map[string]string{"env": "test", "k": "run"}, run.WorkflowRunProperties)
+	require.NotNil(t, run.Statistics)
+	assert.Equal(t, int32(2), run.Statistics.TotalActions)
+	assert.Equal(t, int32(2), run.Statistics.SucceededActions)
+	assert.NotNil(t, run.CompletedOn)
+
+	chained := glueOnlyRun(t, c, second)
+	assert.Equal(t, then, aws.ToString(chained.TriggerName))
+	assert.Equal(t, workflow, chained.Arguments["--WORKFLOW_NAME"])
+	assert.Equal(t, runID, chained.Arguments["--WORKFLOW_RUN_ID"])
+
+	got, err := c.GetWorkflow(ctx, &glue.GetWorkflowInput{Name: aws.String(workflow)})
+	require.NoError(t, err)
+	require.NotNil(t, got.Workflow.LastRun)
+	assert.Equal(t, runID, aws.ToString(got.Workflow.LastRun.WorkflowRunId))
+}
+
+// TestGlue_WorkflowRunStopsAndHonoursMaxConcurrentRuns starts a workflow whose
+// job sleeps: a second run past MaxConcurrentRuns is refused, and stopping
+// the run stops its job run and settles the run STOPPED.
+func TestGlue_WorkflowRunStopsAndHonoursMaxConcurrentRuns(t *testing.T) {
+	t.Parallel()
+	ensureGluePythonShellImage(t)
+	c := glueClient()
+	sleeper := glueScriptJob(t, c, glueScriptBucket(t), uniquename.New("glue-wf-sleeper"), "import time\ntime.sleep(600)\n", nil)
+
+	workflow := uniquename.New("glue-wf-single")
+	_, err := c.CreateWorkflow(ctx, &glue.CreateWorkflowInput{Name: aws.String(workflow), MaxConcurrentRuns: aws.Int32(1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteWorkflow(ctx, &glue.DeleteWorkflowInput{Name: aws.String(workflow)}) })
+	start := uniquename.New("glue-wf-start")
+	_, err = c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(start), WorkflowName: aws.String(workflow), Type: gluetypes.TriggerTypeOnDemand,
+		Actions: []gluetypes.Action{{JobName: aws.String(sleeper)}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: aws.String(start)}) })
+
+	started, err := c.StartWorkflowRun(ctx, &glue.StartWorkflowRunInput{Name: aws.String(workflow)})
+	require.NoError(t, err)
+	runID := aws.ToString(started.RunId)
+	_, err = c.StartWorkflowRun(ctx, &glue.StartWorkflowRunInput{Name: aws.String(workflow)})
+	var exceeded *gluetypes.ConcurrentRunsExceededException
+	require.ErrorAs(t, err, &exceeded)
+
+	running, err := c.GetWorkflowRun(ctx, &glue.GetWorkflowRunInput{Name: aws.String(workflow), RunId: aws.String(runID)})
+	require.NoError(t, err)
+	assert.Equal(t, gluetypes.WorkflowRunStatusRunning, running.Run.Status)
+	assert.Equal(t, int32(1), running.Run.Statistics.RunningActions)
+
+	_, err = c.StopWorkflowRun(ctx, &glue.StopWorkflowRunInput{Name: aws.String(workflow), RunId: aws.String(runID)})
+	require.NoError(t, err)
+	run := glueSettledWorkflowRun(t, c, workflow, runID)
+	assert.Equal(t, gluetypes.WorkflowRunStatusStopped, run.Status)
+	assert.Equal(t, int32(1), run.Statistics.StoppedActions)
+	assert.Equal(t, gluetypes.JobRunStateStopped, glueOnlyRun(t, c, sleeper).JobRunState)
+}
+
+// TestGlue_TagsReachWorkflowsTriggersAndCrawlers tags, reads and untags a
+// workflow, a trigger and a crawler by ARN, and refuses an ARN that names no
+// resource.
+func TestGlue_TagsReachWorkflowsTriggersAndCrawlers(t *testing.T) {
+	t.Parallel()
+	c := glueClient()
+	workflow := uniquename.New("glue-tagged-wf")
+	_, err := c.CreateWorkflow(ctx, &glue.CreateWorkflowInput{Name: aws.String(workflow), Tags: map[string]string{"team": "data"}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteWorkflow(ctx, &glue.DeleteWorkflowInput{Name: aws.String(workflow)}) })
+	trigger := uniquename.New("glue-tagged-trigger")
+	_, err = c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(trigger), Type: gluetypes.TriggerTypeOnDemand,
+		Actions: []gluetypes.Action{{JobName: aws.String("any")}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: aws.String(trigger)}) })
+	crawler := uniquename.New("glue-tagged-crawler")
+	_, err = c.CreateCrawler(ctx, &glue.CreateCrawlerInput{
+		Name: aws.String(crawler), Role: aws.String(serviceRole(t, "glue.amazonaws.com")),
+		Targets: &gluetypes.CrawlerTargets{S3Targets: []gluetypes.S3Target{{Path: aws.String("s3://bucket/data/")}}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteCrawler(ctx, &glue.DeleteCrawlerInput{Name: aws.String(crawler)}) })
+
+	for kind, name := range map[string]string{"workflow": workflow, "trigger": trigger, "crawler": crawler} {
+		arn := "arn:aws:glue:us-east-1:123456789012:" + kind + "/" + name
+		_, err = c.TagResource(ctx, &glue.TagResourceInput{ResourceArn: aws.String(arn), TagsToAdd: map[string]string{"tier": "gold"}})
+		require.NoError(t, err, kind)
+		got, err := c.GetTags(ctx, &glue.GetTagsInput{ResourceArn: aws.String(arn)})
+		require.NoError(t, err, kind)
+		assert.Equal(t, "gold", got.Tags["tier"], kind)
+		_, err = c.UntagResource(ctx, &glue.UntagResourceInput{ResourceArn: aws.String(arn), TagsToRemove: []string{"tier"}})
+		require.NoError(t, err, kind)
+		got, err = c.GetTags(ctx, &glue.GetTagsInput{ResourceArn: aws.String(arn)})
+		require.NoError(t, err, kind)
+		assert.NotContains(t, got.Tags, "tier", kind)
+	}
+	got, err := c.GetTags(ctx, &glue.GetTagsInput{ResourceArn: aws.String("arn:aws:glue:us-east-1:123456789012:workflow/" + workflow)})
+	require.NoError(t, err)
+	assert.Equal(t, "data", got.Tags["team"])
+
+	_, err = c.GetTags(ctx, &glue.GetTagsInput{ResourceArn: aws.String("arn:aws:glue:us-east-1:123456789012:workflow/" + uniquename.New("absent"))})
+	var missing *gluetypes.EntityNotFoundException
+	require.ErrorAs(t, err, &missing)
+}

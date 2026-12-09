@@ -2428,6 +2428,51 @@ resource "aws_glue_trigger" "tf_glue_scheduled" {
   }
 }
 
+resource "aws_glue_workflow" "tf_glue_workflow" {
+  name                = "tf-glue-workflow"
+  max_concurrent_runs = 1
+
+  default_run_properties = {
+    env = "terraform"
+  }
+}
+
+resource "aws_glue_trigger" "tf_glue_workflow_start" {
+  name          = "tf-glue-workflow-start"
+  workflow_name = aws_glue_workflow.tf_glue_workflow.name
+  type          = "ON_DEMAND"
+  enabled       = false
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+resource "aws_glue_trigger" "tf_glue_workflow_then" {
+  name          = "tf-glue-workflow-then"
+  workflow_name = aws_glue_workflow.tf_glue_workflow.name
+  type          = "CONDITIONAL"
+
+  predicate {
+    conditions {
+      job_name = aws_glue_job.tf_glue_job.name
+      state    = "SUCCEEDED"
+    }
+  }
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+output "glue_workflow_max_concurrent_runs" {
+  value = tostring(aws_glue_workflow.tf_glue_workflow.max_concurrent_runs)
+}
+
+output "glue_workflow_then_state" {
+  value = aws_glue_trigger.tf_glue_workflow_then.state
+}
+
 output "glue_scheduled_trigger_state" {
   value = aws_glue_trigger.tf_glue_scheduled.state
 }

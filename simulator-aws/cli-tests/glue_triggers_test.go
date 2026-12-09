@@ -113,3 +113,73 @@ func TestGlue_ScheduledTrigger_CLI(t *testing.T) {
 	assert.Equal(t, "SUCCEEDED", run.JobRunState)
 	assert.Equal(t, trigger, run.TriggerName)
 }
+
+// TestGlue_WorkflowRun_CLI starts a workflow whose ON_DEMAND trigger starts a
+// job: the run completes with its one action succeeded, and the job run
+// carries the workflow's run ID.
+func TestGlue_WorkflowRun_CLI(t *testing.T) {
+	t.Parallel()
+	ensureGluePythonShellImage(t)
+	bucket := uniquename.New("glue-cli-wf-scripts")
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+
+	job := glueCLIScriptJob(t, bucket, "print('in a workflow')\n")
+	workflow := uniquename.New("glue-cli-wf")
+	runCLI(t, awsCLI("glue", "create-workflow", "--name", workflow))
+	t.Cleanup(func() { runCLI(t, awsCLI("glue", "delete-workflow", "--name", workflow)) })
+	trigger := uniquename.New("glue-cli-wf-start")
+	runCLI(t, awsCLI("glue", "create-trigger", "--name", trigger, "--workflow-name", workflow,
+		"--type", "ON_DEMAND", "--actions", `[{"JobName":"`+job+`"}]`))
+	t.Cleanup(func() { runCLI(t, awsCLI("glue", "delete-trigger", "--name", trigger)) })
+
+	var started struct {
+		RunId string `json:"RunId"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("glue", "start-workflow-run", "--name", workflow)), &started)
+	var got struct {
+		Run struct {
+			Status     string `json:"Status"`
+			Statistics struct {
+				TotalActions     int `json:"TotalActions"`
+				SucceededActions int `json:"SucceededActions"`
+			} `json:"Statistics"`
+		} `json:"Run"`
+	}
+	require.Eventually(t, func() bool {
+		parseJSON(t, runCLI(t, awsCLI("glue", "get-workflow-run", "--name", workflow, "--run-id", started.RunId)), &got)
+		return got.Run.Status != "RUNNING"
+	}, glueJobRunCompletionBudget, 250*time.Millisecond)
+	assert.Equal(t, "COMPLETED", got.Run.Status)
+	assert.Equal(t, 1, got.Run.Statistics.TotalActions)
+	assert.Equal(t, 1, got.Run.Statistics.SucceededActions)
+
+	var runs struct {
+		JobRuns []struct {
+			TriggerName string            `json:"TriggerName"`
+			Arguments   map[string]string `json:"Arguments"`
+		} `json:"JobRuns"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("glue", "get-job-runs", "--job-name", job)), &runs)
+	require.Len(t, runs.JobRuns, 1)
+	assert.Equal(t, trigger, runs.JobRuns[0].TriggerName)
+	assert.Equal(t, started.RunId, runs.JobRuns[0].Arguments["--WORKFLOW_RUN_ID"])
+}
+
+// TestGlue_WorkflowTags_CLI tags, reads and untags a workflow by ARN.
+func TestGlue_WorkflowTags_CLI(t *testing.T) {
+	t.Parallel()
+	workflow := uniquename.New("glue-cli-tagged-wf")
+	runCLI(t, awsCLI("glue", "create-workflow", "--name", workflow, "--tags", "team=data"))
+	t.Cleanup(func() { runCLI(t, awsCLI("glue", "delete-workflow", "--name", workflow)) })
+	arn := "arn:aws:glue:us-east-1:123456789012:workflow/" + workflow
+	runCLI(t, awsCLI("glue", "tag-resource", "--resource-arn", arn, "--tags-to-add", "tier=gold"))
+	var got struct {
+		Tags map[string]string `json:"Tags"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("glue", "get-tags", "--resource-arn", arn)), &got)
+	assert.Equal(t, map[string]string{"team": "data", "tier": "gold"}, got.Tags)
+	runCLI(t, awsCLI("glue", "untag-resource", "--resource-arn", arn, "--tags-to-remove", "tier"))
+	got.Tags = nil
+	parseJSON(t, runCLI(t, awsCLI("glue", "get-tags", "--resource-arn", arn)), &got)
+	assert.Equal(t, map[string]string{"team": "data"}, got.Tags)
+}

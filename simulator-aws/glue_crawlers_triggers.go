@@ -401,7 +401,7 @@ func handleGlueStartTrigger(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, a := range actions {
-		glueStartTriggerAction(trigger.Name, a)
+		glueStartTriggerAction(trigger.Name, a, nil)
 	}
 	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
 }
@@ -460,21 +460,32 @@ func glueCheckTriggerAction(a glueTriggerAction) (string, string) {
 	return "", ""
 }
 
-// glueStartTriggerAction starts an action's job run or crawl as the trigger's.
-// The caller holds glueMu.
-func glueStartTriggerAction(trigger string, a glueTriggerAction) {
+// glueStartTriggerAction starts an action's job run or crawl as the trigger's,
+// with extra laid over the action's arguments, and answers the job run's key
+// or the crawler's name; it answers false for an action it skips. The caller
+// holds glueMu.
+func glueStartTriggerAction(trigger string, a glueTriggerAction, extra map[string]string) (string, bool) {
 	if code, message := glueCheckTriggerAction(a); code != "" {
 		log.Printf("glue: trigger %s skips an action: %s: %s", trigger, code, message)
-		return
+		return "", false
 	}
 	if a.JobName != "" {
-		glueStartJobRunLocked(a.JobName, a.Arguments, a.Timeout, trigger)
-		return
+		args := a.Arguments
+		if len(extra) > 0 {
+			args = glueRunArguments(a.Arguments, extra)
+		}
+		runID, code, message := glueStartJobRunLocked(a.JobName, args, a.Timeout, trigger)
+		if code != "" {
+			log.Printf("glue: trigger %s skips an action: %s: %s", trigger, code, message)
+			return "", false
+		}
+		return a.JobName + "/" + runID, true
 	}
 	crawler, _ := glueCrawlers.Get(a.CrawlerName)
 	crawler.State = "RUNNING"
 	crawler.LastUpdated = glueEpochNow()
 	glueCrawlers.Put(a.CrawlerName, crawler)
+	return a.CrawlerName, true
 }
 
 // glueFireConditionalTriggersLocked fires each activated CONDITIONAL trigger
@@ -509,7 +520,7 @@ func glueFireConditionalTriggersLocked(jobName, state string) {
 			continue
 		}
 		for _, a := range actions {
-			glueStartTriggerAction(trigger.Name, a)
+			glueStartTriggerAction(trigger.Name, a, nil)
 		}
 	}
 }

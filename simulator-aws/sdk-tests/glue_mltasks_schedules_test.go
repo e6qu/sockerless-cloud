@@ -239,7 +239,8 @@ func TestGlue_WorkflowRunProperties_SDK(t *testing.T) {
 		Name:  aws.String(wf),
 		RunId: aws.String(runID),
 	})
-	require.NoError(t, err)
+	var illegal *gluetypes.IllegalWorkflowStateException
+	require.ErrorAs(t, err, &illegal, "a workflow without triggers completes its run at once")
 
 	upd, err := c.UpdateWorkflow(ctx, &glue.UpdateWorkflowInput{
 		Name:                 aws.String(wf),

@@ -29,13 +29,13 @@ func glueParseSchedule(expr string) (cron.Schedule, error) {
 	return schedule, nil
 }
 
-// glueScheduledTriggerEntries schedules each activated SCHEDULED trigger
-// outside a workflow. A deactivated trigger drops out, so activating it again
-// starts from its next occurrence rather than firing one it missed.
+// glueScheduledTriggerEntries schedules each activated SCHEDULED trigger. A
+// deactivated trigger drops out, so activating it again starts from its next
+// occurrence rather than firing one it missed.
 func glueScheduledTriggerEntries() []cron.Entry {
 	var entries []cron.Entry
 	for _, trigger := range glueTriggers.List() {
-		if trigger.Type != "SCHEDULED" || trigger.State != "ACTIVATED" || trigger.WorkflowName != "" {
+		if trigger.Type != "SCHEDULED" || trigger.State != "ACTIVATED" {
 			continue
 		}
 		schedule, err := glueParseSchedule(trigger.Schedule)
@@ -53,11 +53,19 @@ func glueScheduledTriggerEntries() []cron.Entry {
 	return entries
 }
 
+// glueFireScheduledTrigger starts the trigger's actions, or a run of its
+// workflow that the trigger starts.
 func glueFireScheduledTrigger(name string) {
 	glueMu.Lock()
 	defer glueMu.Unlock()
 	trigger, ok := glueTriggers.Get(name)
 	if !ok || trigger.State != "ACTIVATED" {
+		return
+	}
+	if trigger.WorkflowName != "" {
+		if _, code, message := glueStartWorkflowRunLocked(trigger.WorkflowName, nil, name, false); code != "" {
+			log.Printf("glue: trigger %s starts no run of workflow %s: %s: %s", name, trigger.WorkflowName, code, message)
+		}
 		return
 	}
 	actions, err := glueTriggerActions(trigger)
@@ -66,6 +74,6 @@ func glueFireScheduledTrigger(name string) {
 		return
 	}
 	for _, a := range actions {
-		glueStartTriggerAction(name, a)
+		glueStartTriggerAction(name, a, nil)
 	}
 }

@@ -186,6 +186,10 @@ func TestStackProductionShape(t *testing.T) {
 		"an ON_DEMAND trigger stays CREATED")
 	require.Equal(t, "ACTIVATED", outputs.must(t, "glue_scheduled_trigger_state"),
 		"an enabled SCHEDULED trigger starts on creation")
+	require.Equal(t, "1", outputs.must(t, "glue_workflow_max_concurrent_runs"),
+		"a Glue workflow keeps its MaxConcurrentRuns")
+	require.Equal(t, "ACTIVATED", outputs.must(t, "glue_workflow_then_state"),
+		"an enabled CONDITIONAL trigger in a workflow starts on creation")
 	require.JSONEq(t, `{"source":"terraform"}`, outputs.must(t, "lambda_invocation_result"),
 		"Lambda Terraform invocation must round-trip through the Runtime API handler")
 	require.Equal(t, "5", outputs.must(t, "lambda_reserved_concurrent_executions"),

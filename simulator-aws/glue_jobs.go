@@ -461,7 +461,9 @@ func glueCompleteRun(jobName, runID, status string, executionTime int, reason st
 	run.ExecutionTime = executionTime
 	run.ErrorMessage = reason
 	glueJobRuns.Put(key, run)
-	glueFireConditionalTriggersLocked(jobName, status)
+	if !glueWorkflowJobRunCompletedLocked(run) {
+		glueFireConditionalTriggersLocked(jobName, status)
+	}
 }
 
 func handleGlueGetJobRun(w http.ResponseWriter, r *http.Request) {

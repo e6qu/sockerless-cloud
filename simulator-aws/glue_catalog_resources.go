@@ -3,10 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
-	"github.com/google/uuid"
 )
 
 func handleGlueCreateConnection(w http.ResponseWriter, r *http.Request) {
@@ -238,7 +236,16 @@ func handleGlueGetWorkflow(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Workflow not found: "+req.Name)
 		return
 	}
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Workflow": wf})
+	var resp map[string]any
+	if err := glueRecode(wf, &resp); err != nil {
+		glueWriteError(w, "InternalServiceException", err.Error())
+		return
+	}
+	delete(resp, "Tags")
+	if last, ok := glueLatestWorkflowRun(wf.Name); ok {
+		resp["LastRun"] = glueWorkflowRunWire(last)
+	}
+	glueWriteJSON(w, http.StatusOK, map[string]any{"Workflow": resp})
 }
 
 func handleGlueListWorkflows(w http.ResponseWriter, r *http.Request) {
@@ -256,37 +263,6 @@ func handleGlueDeleteWorkflow(w http.ResponseWriter, r *http.Request) {
 	glueDeleteEntity(w, glueWorkflows, req.Name, "Workflow", "Name")
 }
 
-func handleGlueStartWorkflowRun(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name          string            `json:"Name"`
-		RunProperties map[string]string `json:"RunProperties"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueWorkflows.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Workflow not found: "+req.Name)
-		return
-	}
-	runID := "wr_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	now := glueEpochNow()
-	// Settle the run synchronously: the simulator runs no workflow graph.
-	glueWfRuns.Put(req.Name+"\x00"+runID, GlueWorkflowRun{
-		Name:                  req.Name,
-		WorkflowRunId:         runID,
-		WorkflowRunProperties: req.RunProperties,
-		StartedOn:             now,
-		CompletedOn:           now,
-		Status:                "COMPLETED",
-	})
-	glueWriteJSON(w, http.StatusOK, map[string]any{"RunId": runID})
-}
-
 func handleGlueGetWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name  string `json:"Name"`
@@ -301,7 +277,7 @@ func handleGlueGetWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Workflow run not found: "+req.RunId)
 		return
 	}
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Run": run})
+	glueWriteJSON(w, http.StatusOK, map[string]any{"Run": glueWorkflowRunWire(run)})
 }
 
 func glueClassifierName(c GlueClassifier) string {
