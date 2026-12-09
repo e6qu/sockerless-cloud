@@ -24,12 +24,19 @@ func apigwNewRestAPIWithStage(t *testing.T, c *apigateway.Client, name string) (
 	t.Cleanup(func() {
 		_, _ = c.DeleteRestApi(ctx, &apigateway.DeleteRestApiInput{RestApiId: aws.String(apiID)})
 	})
-	// A GET method on the root gives the export a path.
+	// A GET method with a mock integration on the root gives the deployment a method.
 	_, err = c.PutMethod(ctx, &apigateway.PutMethodInput{
 		RestApiId:         aws.String(apiID),
 		ResourceId:        api.RootResourceId,
 		HttpMethod:        aws.String("GET"),
 		AuthorizationType: aws.String("NONE"),
+	})
+	require.NoError(t, err)
+	_, err = c.PutIntegration(ctx, &apigateway.PutIntegrationInput{
+		RestApiId:  aws.String(apiID),
+		ResourceId: api.RootResourceId,
+		HttpMethod: aws.String("GET"),
+		Type:       apigwtypes.IntegrationTypeMock,
 	})
 	require.NoError(t, err)
 	dep, err := c.CreateDeployment(ctx, &apigateway.CreateDeploymentInput{

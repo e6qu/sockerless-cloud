@@ -919,6 +919,25 @@ data "aws_api_gateway_resource" "tf_openapi_widget" {
   path        = "/widgets/{id}"
 }
 
+resource "aws_api_gateway_deployment" "tf_openapi_deployment" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  triggers    = { body = sha1(aws_api_gateway_rest_api.tf_rest_api_openapi.body) }
+}
+
+resource "aws_api_gateway_stage" "tf_openapi_stage" {
+  rest_api_id   = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  deployment_id = aws_api_gateway_deployment.tf_openapi_deployment.id
+  stage_name    = "v1"
+}
+
+data "aws_api_gateway_export" "tf_openapi_export" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  stage_name  = aws_api_gateway_stage.tf_openapi_stage.stage_name
+  export_type = "oas30"
+  accepts     = "application/json"
+  parameters  = { extensions = "integrations" }
+}
+
 resource "aws_api_gateway_resource" "tf_rest_resource" {
   rest_api_id = aws_api_gateway_rest_api.tf_rest_api.id
   parent_id   = aws_api_gateway_rest_api.tf_rest_api.root_resource_id
@@ -2977,6 +2996,15 @@ output "apigw_item_method" {
     aws_api_gateway_integration.tf_rest_item_get.connection_type,
     aws_api_gateway_integration.tf_rest_item_get.passthrough_behavior,
     tostring(aws_api_gateway_integration.tf_rest_item_get.timeout_milliseconds),
+  ])
+}
+
+output "apigw_openapi_export" {
+  value = join(",", [
+    data.aws_api_gateway_export.tf_openapi_export.content_type,
+    jsondecode(data.aws_api_gateway_export.tf_openapi_export.body).paths["/widgets/{id}"].get.operationId,
+    jsondecode(data.aws_api_gateway_export.tf_openapi_export.body).paths["/widgets/{id}"].get["x-amazon-apigateway-integration"].type,
+    jsondecode(data.aws_api_gateway_export.tf_openapi_export.body).servers[0].variables.basePath.default,
   ])
 }
 

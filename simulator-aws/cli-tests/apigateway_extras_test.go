@@ -32,6 +32,12 @@ func apigwCLINewAPIWithStage(t *testing.T, name string) (string, string) {
 		"--http-method", "GET",
 		"--authorization-type", "NONE",
 	))
+	runCLI(t, awsCLI("apigateway", "put-integration",
+		"--rest-api-id", created.ID,
+		"--resource-id", created.RootResourceID,
+		"--http-method", "GET",
+		"--type", "MOCK",
+	))
 	depOut := runCLI(t, awsCLI("apigateway", "create-deployment", "--rest-api-id", created.ID))
 	var dep struct {
 		ID string `json:"id"`

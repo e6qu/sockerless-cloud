@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -740,77 +739,6 @@ func handleAPIGWUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	apigwAccount.Put("account", acct)
 	sim.WriteJSON(w, http.StatusOK, acct)
-}
-
-func handleAPIGWGetExport(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	stageName := sim.PathParam(r, "stageName")
-	exportType := sim.PathParam(r, "exportType")
-	api, ok := apigwRestApis.Get(restApiId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid REST API identifier specified")
-		return
-	}
-	if _, ok := apigwStages.Get(restApiId + "/" + stageName); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid stage identifier specified")
-		return
-	}
-	if exportType != "oas30" && exportType != "swagger" {
-		AWSError(w, "BadRequestException", "No export type called "+exportType+" exists", http.StatusBadRequest)
-		return
-	}
-	body := apigwOpenAPIExport(api, stageName, exportType)
-	accepts := r.URL.Query().Get("accepts")
-	if accepts == "" {
-		accepts = "application/json"
-	}
-	w.Header().Set("Content-Type", accepts)
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s_%s_%s.json", restApiId, stageName, exportType))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
-}
-
-func apigwOpenAPIExport(api APIGWRestApi, stageName, exportType string) []byte {
-	version := "3.0.1"
-	if exportType == "swagger" {
-		version = "2.0"
-	}
-	doc := map[string]any{
-		"openapi": version,
-		"info": map[string]any{
-			"title":   api.Name,
-			"version": time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-		},
-		"paths": apigwExportPaths(api.Id),
-	}
-	if exportType == "swagger" {
-		delete(doc, "openapi")
-		doc["swagger"] = "2.0"
-		doc["basePath"] = "/" + stageName
-	}
-	out, _ := json.Marshal(doc)
-	return out
-}
-
-func apigwExportPaths(restApiId string) map[string]any {
-	paths := map[string]any{}
-	for _, res := range apigwResources.List() {
-		if res.RestApiId != restApiId || res.Path == "" {
-			continue
-		}
-		methods := map[string]any{}
-		for _, m := range apigwMethods.List() {
-			if m.RestApiId == restApiId && m.ResourceId == res.Id {
-				methods[strings.ToLower(m.HttpMethod)] = map[string]any{
-					"responses": map[string]any{"200": map[string]any{"description": "200 response"}},
-				}
-			}
-		}
-		if len(methods) > 0 {
-			paths[res.Path] = methods
-		}
-	}
-	return paths
 }
 
 func handleAPIGWGetSdk(w http.ResponseWriter, r *http.Request) {

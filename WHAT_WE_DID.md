@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon API Gateway deployments freeze the API they deploy
+
+CreateDeployment snapshots the API's methods, integrations, models,
+authorizers, request validators and gateway responses, and refuses an API
+without methods or a method without an integration, as the service does.
+GetDeployment answers `embed=apisummary` from the snapshot, and DeleteDeployment
+and DeleteRestApi drop it. GetExport writes the stage's snapshot, not the API
+as it stands now, as OpenAPI 3.0 or Swagger 2.0 in JSON or YAML per `Accept`,
+with operation IDs, parameters, request and response models, security schemes
+and the `integrations`, `authorizers` and `apigateway` extensions the request
+names, and a `Content-Disposition` naming the file. A stage without a
+deployment snapshot answers NotFoundException. The AWS SDK for Go always sends
+`Accept: application/json`, so the CLI test covers the YAML export.
+
 ## Amazon API Gateway imports OpenAPI documents whole
 
 ImportRestApi and PutRestApi read OpenAPI 2.0 and 3.0 in JSON or YAML and

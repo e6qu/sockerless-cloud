@@ -198,6 +198,8 @@ func TestStackProductionShape(t *testing.T) {
 		"a method keeps its operation name and validator, and its integration takes the documented defaults")
 	require.Equal(t, "{id},nested,under-root", outputs.must(t, "apigw_openapi_widget"),
 		"a REST API body builds its resource tree one path segment at a time")
+	require.Equal(t, "application/json,GetWidget,mock,v1", outputs.must(t, "apigw_openapi_export"),
+		"a stage exports the API its deployment froze, with its integrations")
 	require.Equal(t, "3", outputs.must(t, "glue_event_trigger_batch_size"),
 		"a Glue EVENT trigger keeps its EventBatchingCondition")
 	require.Equal(t, "true", outputs.must(t, "glue_event_target_is_workflow"),

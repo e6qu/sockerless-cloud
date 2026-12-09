@@ -761,7 +761,7 @@ func apigwDefinitionStores() []apigwPerApiStore {
 
 func apigwAllApiStores() []apigwPerApiStore {
 	return append(apigwDefinitionStores(), apigwStoreOf(&apigwDocParts), apigwStoreOf(&apigwDocVersions),
-		apigwStoreOf(&apigwDeployments), apigwStoreOf(&apigwStages))
+		apigwStoreOf(&apigwDeployments), apigwStoreOf(&apigwDeployedApis), apigwStoreOf(&apigwStages))
 }
 
 // apigwRunImport applies the document to the API and answers the result: the

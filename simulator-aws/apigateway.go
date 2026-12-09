@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -112,6 +113,8 @@ type APIGWDeployment struct {
 	RestApiId   string `json:"-"`
 	Description string `json:"description,omitempty"`
 	CreatedDate int64  `json:"createdDate"`
+	// GetDeployment fills this under embed=apisummary; the store never holds it.
+	ApiSummary map[string]map[string]APIGWMethodSnapshot `json:"apiSummary,omitempty"`
 }
 
 type APIGWApiKey struct {
@@ -220,6 +223,7 @@ func registerAPIGateway(srv *sim.Server) {
 	apigwMethods = sim.MakeStore[APIGWMethod](srv.DB(), "apigw_methods")
 	apigwIntegrations = sim.MakeStore[APIGWIntegration](srv.DB(), "apigw_integrations")
 	apigwDeployments = sim.MakeStore[APIGWDeployment](srv.DB(), "apigw_deployments")
+	apigwDeployedApis = sim.MakeStore[apigwDeployedApi](srv.DB(), "apigw_deployed_apis")
 	apigwStages = sim.MakeStore[APIGWStage](srv.DB(), "apigw_stages")
 	apigwMethodResponses = sim.MakeStore[APIGWMethodResponse](srv.DB(), "apigw_method_responses")
 	apigwIntegrationResponses = sim.MakeStore[APIGWIntegrationResponse](srv.DB(), "apigw_integration_responses")
@@ -382,6 +386,12 @@ func handleAPIGWCreateDeployment(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "BadRequestException", "Invalid stage identifier specified: a canary deployment requires an existing stage", http.StatusBadRequest)
 		return
 	}
+	api, _ := apigwRestApis.Get(apiId)
+	snap, refusal := apigwSnapshot(api)
+	if refusal != "" {
+		AWSError(w, "BadRequestException", refusal, http.StatusBadRequest)
+		return
+	}
 	now := time.Now().Unix()
 	d := APIGWDeployment{
 		Id:          apigwRandomLower(10),
@@ -390,6 +400,7 @@ func handleAPIGWCreateDeployment(w http.ResponseWriter, r *http.Request) {
 		CreatedDate: now,
 	}
 	apigwDeployments.Put(apigwDeploymentKey(apiId, d.Id), d)
+	apigwDeployedApis.Put(apigwDeploymentKey(apiId, d.Id), snap)
 	if req.StageName != "" {
 		if !stageExists {
 			stage = APIGWStage{StageName: req.StageName, RestApiId: apiId, CreatedDate: now}
@@ -457,6 +468,11 @@ func handleAPIGWGetDeployment(w http.ResponseWriter, r *http.Request) {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Deployment identifier specified")
 		return
 	}
+	if slices.ContainsFunc(r.URL.Query()["embed"], func(v string) bool { return slices.Contains(strings.Split(v, ","), "apisummary") }) {
+		if snap, ok := apigwDeployedApis.Get(apigwDeploymentKey(apiId, deploymentId)); ok {
+			d.ApiSummary = apigwApiSummary(snap)
+		}
+	}
 	sim.WriteJSON(w, http.StatusOK, d)
 }
 
@@ -474,6 +490,7 @@ func handleAPIGWDeleteDeployment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	apigwDeployments.Delete(apigwDeploymentKey(apiId, deploymentId))
+	apigwDeployedApis.Delete(apigwDeploymentKey(apiId, deploymentId))
 	w.WriteHeader(http.StatusAccepted)
 }
 
