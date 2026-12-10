@@ -96,6 +96,11 @@ type CloudTrailEvent struct {
 	// SharedEventID ties the copies of an event CloudTrail delivers to more
 	// than one account.
 	SharedEventID string `json:",omitempty"`
+	// Elements says the recorder read the call's RequestParameters and
+	// ResponseElements, either of which stays empty for a null.
+	Elements          bool            `json:",omitempty"`
+	RequestParameters json.RawMessage `json:",omitempty"`
+	ResponseElements  json.RawMessage `json:",omitempty"`
 	// Seq breaks ties among events sharing a second-granularity EventTime so
 	// LookupEvents pages newest-first deterministically. It never reaches the
 	// wire.
@@ -1081,7 +1086,11 @@ func cloudTrailRecordAPICall(srv *sim.Server, r *http.Request, reqBody []byte, s
 	if !cloudTrailShouldRecord(r, source, eventName) {
 		return
 	}
+	request, response, elements := cloudTrailJSONElements(r, eventName, reqBody, status, respBody)
 	cloudTrailRecordInAccounts(CloudTrailEvent{
+		Elements:           elements,
+		RequestParameters:  request,
+		ResponseElements:   response,
 		EventName:          eventName,
 		EventSource:        source,
 		AccessKeyId:        cloudTrailAccessKeyID(r),
@@ -1677,6 +1686,10 @@ func cloudTrailEventRecord(ev CloudTrailEvent) map[string]any {
 	if ev.SharedEventID != "" {
 		rec["sharedEventID"] = ev.SharedEventID
 	}
+	if ev.Elements {
+		rec["requestParameters"] = cloudTrailRawOrNull(ev.RequestParameters)
+		rec["responseElements"] = cloudTrailRawOrNull(ev.ResponseElements)
+	}
 	if ev.InvokedBy != "" {
 		rec["sourceIPAddress"] = ev.InvokedBy
 	}
@@ -1698,6 +1711,13 @@ func cloudTrailEventRecord(ev CloudTrailEvent) map[string]any {
 		rec["errorMessage"] = ev.ErrorMessage
 	}
 	return rec
+}
+
+func cloudTrailRawOrNull(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	return raw
 }
 
 func cloudTrailEpochSeconds(value string) float64 {

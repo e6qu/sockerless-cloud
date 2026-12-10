@@ -22,6 +22,7 @@ func TestSpecDerivedTablesMatchTheVendoredModels(t *testing.T) {
 		{"scripts/gen-cloudwatch-cbor-shapes.go", "codebuild_cbor_shapes_gen.go", []string{"codebuild", "com.amazonaws.codebuild", "codeBuild"}},
 		{"scripts/gen-cloudwatch-cbor-shapes.go", "cloudmap_cbor_shapes_gen.go", []string{"servicediscovery", "com.amazonaws.servicediscovery", "cloudMap"}},
 		{"scripts/gen-aws-error-message-members.go", "aws_error_members_gen.go", nil},
+		{"scripts/gen-aws-cloudtrail-elements.go", "cloudtrail_elements_gen.go", nil},
 		{"scripts/generate-sfn-rest-integrations.go", "stepfunctions_rest_integrations_gen.go", nil},
 		{"scripts/gen-aws-service-quotas.go", "servicequotas_catalog_gen.go", nil},
 	} {

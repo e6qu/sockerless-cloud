@@ -1565,7 +1565,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws AWS Systems Manager Automation
             cloud: aws
-            tf_packages: "./ssm-automation"
+            tf_packages: "./ssm-automation ./cloudtrail-request-parameters"
             timeout_minutes: 12
           - suite: gcp
             cloud: gcp

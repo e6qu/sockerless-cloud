@@ -26,6 +26,21 @@ so the model's periods still fall on clock boundaries.
 terraform-provider-aws's `evaluation_window` takes only `wall_clock_window`,
 so its sliding alarm leaves the block out, which slides by default.
 
+## AWS CloudTrail records carry the call's parameters
+
+A CloudTrail record of an API call named its event, caller and resources, but
+not what the call asked for or got back. A call over awsJson1_0 or awsJson1_1
+now records its request body as `requestParameters` and, when it succeeds,
+its response body as `responseElements`, which the cloudtrail-log-file-examples
+records carry. Member names take a lowercase first letter. Map keys and
+documents pass through verbatim, because they are data rather than member names.
+A member the Smithy model marks `@sensitive` arrives as `****`, the mask the
+organizations-cloudtrail page shows. `scripts/gen-aws-cloudtrail-elements.go`
+reads the vendored models and writes the paths of every operation's sensitive
+members, maps and documents into `cloudtrail_elements_gen.go`. The
+spec-derived freshness test regenerates the file and compares the result
+against the checked-in copy.
+
 ## Amazon EC2 IPAM pools take their CIDRs from their source
 
 `ProvisionIpamPoolCidr` with only `NetmaskLength` recorded a CIDR with no
