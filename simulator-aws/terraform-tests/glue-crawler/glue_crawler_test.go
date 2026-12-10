@@ -14,9 +14,12 @@ import (
 // policy, a recrawl policy, lineage and a grouping configuration, plans no
 // drift, changes the delete behavior in place, and sees AWS Glue refuse a
 // crawler that crawls new folders only under the default schema change
-// policy.
+// policy. The provider knows the account, so it reads the bucket's tags
+// through Amazon S3 Control, whose host carries the account ID.
 func TestGlueCrawlerTerraform(t *testing.T) {
+	tfsim.WithoutHTTPSGateway(t)
 	env := tfsim.Start(t, ".")
+	env.RouteHostPrefixedRequests()
 	env.Terraform(t, "init")
 
 	for _, behavior := range []string{"DEPRECATE_IN_DATABASE", "DELETE_FROM_DATABASE"} {

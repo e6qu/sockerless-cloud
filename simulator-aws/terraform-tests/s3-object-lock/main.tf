@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "force_destroy" {
   type    = bool
   default = false
@@ -22,10 +18,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    s3 = var.endpoint
-  }
 }
 
 # Object Lock at creation turns versioning on with it. force_destroy deletes

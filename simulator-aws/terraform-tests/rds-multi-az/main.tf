@@ -7,20 +7,12 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 provider "aws" {
   region                      = "us-east-1"
   access_key                  = "test"
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    rds = var.endpoint
-  }
 }
 
 resource "aws_db_instance" "multi_az" {

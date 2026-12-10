@@ -283,7 +283,7 @@ func terraformCmd(args ...string) *exec.Cmd {
 	// with one kill(-pgid).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = append(os.Environ(),
-		fmt.Sprintf("TF_VAR_endpoint=%s", tfEndpoint),
+		"AWS_ENDPOINT_URL="+tfEndpoint,
 		"TF_VAR_lambda_architecture="+nativeLambdaArchitecture(),
 	)
 	if caCertFile != "" {

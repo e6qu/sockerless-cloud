@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "enabled_features" {
   type = list(string)
 }
@@ -21,12 +17,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    iam           = var.endpoint
-    organizations = var.endpoint
-    sts           = var.endpoint
-  }
 }
 
 data "aws_organizations_organization" "current" {}

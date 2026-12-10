@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "tags" {
   type = map(string)
 }
@@ -21,10 +17,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    acm = var.endpoint
-  }
 }
 
 resource "aws_acm_certificate" "tagged" {

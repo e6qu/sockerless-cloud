@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "enable_logging" {
   type    = bool
   default = true
@@ -22,15 +18,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    cloudtrail = var.endpoint
-    iam        = var.endpoint
-    logs       = var.endpoint
-    s3         = var.endpoint
-    sns        = var.endpoint
-    sqs        = var.endpoint
-  }
 }
 
 locals {

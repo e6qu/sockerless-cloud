@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "warm_up_minutes" {
   type = number
 }
@@ -30,10 +26,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    cloudwatch = var.endpoint
-  }
 }
 
 resource "aws_cloudwatch_metric_alarm" "settings" {

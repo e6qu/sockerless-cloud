@@ -174,24 +174,22 @@ provider "aws" {
   skip_credentials_validation = true
   skip_metadata_api_check     = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    s3  = "http://localhost:4566"
-    sqs = "http://localhost:4566"
-    sts = "http://localhost:4566"
-    # one line per service the configuration uses
-  }
 }
 ```
 
-The `skip_*` flags keep the provider from probing the instance metadata
-service and AWS STS before each run. Leave `skip_requesting_account_id` unset
+Run Terraform with `AWS_ENDPOINT_URL=http://localhost:4566` in its
+environment, as the AWS CLI section above sets it. The `skip_*` flags keep the
+provider from probing the instance metadata service and AWS STS before each
+run. Leave `skip_requesting_account_id` unset
 where a resource is addressed by account ID, as Amazon S3 Control's are.
-[`terraform-tests/main.tf`](terraform-tests/main.tf) carries the full block
-the suite uses; `tfsim.Start` in
+The provider reads `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_<SERVICE>` as the
+AWS CLI does, so a configuration needs no `endpoints` block. Leave the block
+out: hashicorp/aws 6.75.0 spends about two seconds of CPU validating it in
+every provider process, whichever services it lists. `tfsim.Start` in
 [`terraform-tests/internal/tfsim`](terraform-tests/internal/tfsim/tfsim.go)
-passes it the endpoint as `TF_VAR_endpoint`. Without `SIM_PERSIST=true`, a
-restart leaves Terraform state describing resources that no longer exist.
+passes the suite's configurations the endpoint as `AWS_ENDPOINT_URL`. Without
+`SIM_PERSIST=true`, a restart leaves Terraform state describing resources that
+no longer exist.
 
 ### boto3
 

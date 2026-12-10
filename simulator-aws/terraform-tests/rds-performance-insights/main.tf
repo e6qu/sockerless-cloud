@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "retention" {
   type = number
 }
@@ -21,12 +17,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    kms = var.endpoint
-    rds = var.endpoint
-    sts = var.endpoint
-  }
 }
 
 resource "aws_kms_key" "insights" {

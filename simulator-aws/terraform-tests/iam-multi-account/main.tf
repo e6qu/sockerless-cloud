@@ -7,22 +7,12 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 provider "aws" {
   region                      = "us-east-1"
   access_key                  = "test"
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    iam           = var.endpoint
-    organizations = var.endpoint
-    sts           = var.endpoint
-  }
 }
 
 # CreateAccount puts OrganizationAccountAccessRole in the new member account.

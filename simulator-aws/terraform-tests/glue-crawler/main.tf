@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "delete_behavior" {
   type = string
 }
@@ -25,13 +21,6 @@ provider "aws" {
   access_key                  = "test"
   secret_key                  = "test"
   skip_credentials_validation = true
-
-  endpoints {
-    glue = var.endpoint
-    iam  = var.endpoint
-    s3   = var.endpoint
-    sts  = var.endpoint
-  }
 }
 
 resource "aws_s3_bucket" "data" {

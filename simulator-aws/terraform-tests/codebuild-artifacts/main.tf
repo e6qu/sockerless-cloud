@@ -7,24 +7,12 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 provider "aws" {
   region                      = "us-east-1"
   access_key                  = "test"
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    codebuild = var.endpoint
-    iam       = var.endpoint
-    kms       = var.endpoint
-    s3        = var.endpoint
-    sts       = var.endpoint
-  }
 }
 
 # force_destroy empties the bucket of the build's artifact before deleting it.

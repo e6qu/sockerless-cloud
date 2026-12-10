@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 # 1 runs the source cluster, 2 destroys it and so takes its final snapshot,
 # and 3 restores the snapshot into a cluster, a replication group and a
 # serverless cache.
@@ -29,10 +25,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    elasticache = var.endpoint
-  }
 }
 
 resource "aws_elasticache_cluster" "source" {

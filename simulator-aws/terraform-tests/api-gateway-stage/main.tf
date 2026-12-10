@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "quota_limit" {
   type    = number
   default = 5000
@@ -27,12 +23,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    apigateway = var.endpoint
-    iam        = var.endpoint
-    logs       = var.endpoint
-  }
 }
 
 resource "aws_iam_role" "tf_cloudwatch" {

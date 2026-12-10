@@ -1,7 +1,7 @@
 # The tutorial's AWS stack (docs/tutorial.md): a VPC with a NAT gateway, an
 # EC2 instance, an Amazon ECS service on AWS Fargate, an S3 bucket, a DynamoDB
 # table, an SQS queue that triggers a Lambda function, and CloudWatch logs and
-# an alarm. The same file applies to AWS itself once the endpoints go.
+# an alarm. It applies to AWS itself unchanged, given AWS credentials.
 
 terraform {
   required_providers {
@@ -16,31 +16,12 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  description = "The AWS simulator's address."
-  type        = string
-  default     = "http://localhost:4566"
-}
-
 provider "aws" {
   region                      = "us-east-1"
   access_key                  = "test"
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    cloudwatch     = var.endpoint
-    cloudwatchlogs = var.endpoint
-    dynamodb       = var.endpoint
-    ec2            = var.endpoint
-    ecs            = var.endpoint
-    iam            = var.endpoint
-    lambda         = var.endpoint
-    s3             = var.endpoint
-    sqs            = var.endpoint
-    sts            = var.endpoint
-  }
 }
 
 # Network: a VPC with a public subnet that reaches the internet through an

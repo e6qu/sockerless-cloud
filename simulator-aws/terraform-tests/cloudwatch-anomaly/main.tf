@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "band_width" {
   type = number
 }
@@ -20,12 +16,6 @@ provider "aws" {
   access_key                  = "test"
   secret_key                  = "test"
   skip_credentials_validation = true
-
-  endpoints {
-    cloudwatch     = var.endpoint
-    cloudwatchlogs = var.endpoint
-    sts            = var.endpoint
-  }
 }
 
 resource "aws_cloudwatch_log_group" "app" {

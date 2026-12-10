@@ -5,6 +5,29 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## The AWS Terraform suite passes its endpoint through the environment
+
+Every AWS Terraform command cost a near-constant 7 to 13 seconds whatever the
+configuration held, and the `tf (aws IAM multi-account)` shard ran past its
+fifteen-minute ceiling. The simulator answered each request in under a
+millisecond; the time was CPU in the provider. hashicorp/aws 6.75.0 declares
+`endpoints` as a set-nested block of 329 attributes, and
+terraform-plugin-framework renders each attribute's path for logging while it
+validates the provider configuration. A set element's path step renders the
+whole element, and `ObjectValue.String` copies the attribute map once per
+key, so each validation costs about two seconds, in every provider process,
+however few services the block names: a `plan` paid it twice and an `apply`
+three times. The configurations now carry no `endpoints` block and no
+`endpoint` variable; `tfsim` and the root suite set `AWS_ENDPOINT_URL`, which
+the provider reads as the AWS CLI does. A configuration is now the one a
+real-cloud user applies, and `plan` dropped from about 8 to about 4 seconds.
+A per-service `s3` endpoint had also kept the provider on S3's own tagging
+API; without it, a configuration that requests its account ID reads a
+bucket's tags through Amazon S3 Control as it does on AWS, so the AWS Glue
+crawler fixture routes host-prefixed requests as the S3 Control fixtures do.
+The Google Cloud and Azure providers take endpoints as plain attributes and
+keep `TF_VAR_endpoint`.
+
 ## CloudWatch periods run from the query's start
 
 GetMetricData, GetMetricStatistics and Metrics Insights grouped datapoints

@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "lambda_architecture" {
   type = string
 }
@@ -25,17 +21,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    cloudwatchlogs = var.endpoint
-    firehose       = var.endpoint
-    iam            = var.endpoint
-    kinesis        = var.endpoint
-    lambda         = var.endpoint
-    s3             = var.endpoint
-    sqs            = var.endpoint
-    sts            = var.endpoint
-  }
 }
 
 resource "aws_cloudwatch_log_group" "app" {

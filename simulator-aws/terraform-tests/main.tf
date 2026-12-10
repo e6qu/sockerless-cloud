@@ -17,47 +17,6 @@ provider "aws" {
   skip_metadata_api_check     = true
   skip_requesting_account_id  = true
 
-
-  endpoints {
-    ec2              = var.endpoint
-    ecs              = var.endpoint
-    sts              = var.endpoint
-    ecr              = var.endpoint
-    apigateway       = var.endpoint
-    apigatewayv2     = var.endpoint
-    servicediscovery = var.endpoint
-    cloudfront       = var.endpoint
-    acm              = var.endpoint
-    acmpca           = var.endpoint
-    route53          = var.endpoint
-    wafv2            = var.endpoint
-    amplify          = var.endpoint
-    iam              = var.endpoint
-    s3               = var.endpoint
-    dynamodb         = var.endpoint
-    efs              = var.endpoint
-    events           = var.endpoint
-    firehose         = var.endpoint
-    kinesis          = var.endpoint
-    kms              = var.endpoint
-    lambda           = var.endpoint
-    cloudwatchlogs   = var.endpoint
-    cloudwatch       = var.endpoint
-    elbv2            = var.endpoint
-    autoscaling      = var.endpoint
-    cloudtrail       = var.endpoint
-    secretsmanager   = var.endpoint
-    sqs              = var.endpoint
-    ssm              = var.endpoint
-    sfn              = var.endpoint
-    codebuild        = var.endpoint
-    glue             = var.endpoint
-    batch            = var.endpoint
-    appautoscaling   = var.endpoint
-    scheduler        = var.endpoint
-    budgets          = var.endpoint
-    organizations    = var.endpoint
-  }
 }
 
 data "aws_organizations_organization" "current" {}

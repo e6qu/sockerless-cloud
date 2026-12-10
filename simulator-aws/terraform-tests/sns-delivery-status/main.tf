@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "success_sample_rate" {
   type = number
 }
@@ -21,12 +17,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    iam = var.endpoint
-    sns = var.endpoint
-    sts = var.endpoint
-  }
 }
 
 resource "aws_iam_role" "feedback" {

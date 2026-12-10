@@ -198,7 +198,7 @@ func (e *Env) run(t *testing.T, args ...string) ([]byte, error) {
 	// Own process group, so one kill(-pgid) reaps a stuck terraform and its
 	// provider plugins.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Env = append(os.Environ(), "TF_VAR_endpoint="+e.Endpoint)
+	cmd.Env = append(os.Environ(), "AWS_ENDPOINT_URL="+e.Endpoint)
 	cmd.Env = append(cmd.Env, e.extraEnv...)
 	if e.CACertFile != "" {
 		cmd.Env = append(cmd.Env, "SSL_CERT_FILE="+e.CACertFile)

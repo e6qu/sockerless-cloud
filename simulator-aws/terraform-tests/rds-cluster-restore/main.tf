@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "source_cluster_identifier" {
   type = string
 }
@@ -29,10 +25,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    rds = var.endpoint
-  }
 }
 
 resource "aws_rds_cluster" "point_in_time" {

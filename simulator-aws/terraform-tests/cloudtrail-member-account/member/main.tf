@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "member_account_id" {
   type = string
 }
@@ -25,11 +21,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    cloudtrail = var.endpoint
-    sts        = var.endpoint
-  }
 
   # The provider works in the member account as the management account's
   # administrator.

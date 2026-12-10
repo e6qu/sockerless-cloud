@@ -549,7 +549,8 @@ into a cache the other jobs restore, and every suite
 takes base images through `testutil/baseimage.Ensure`; Docker's official
 images come from `mirror.gcr.io`. The Terraform suites share a provider
 plugin cache per cloud and take `testutil/tfplugincache`'s lock for each
-`terraform init`. A push to `main` whose tree already passed
+`terraform init`. The AWS configurations carry no `endpoints` block; the
+harness passes the simulator's address as `AWS_ENDPOINT_URL`. A push to `main` whose tree already passed
 on its pull request skips the suites (`scripts/ci-verified-on-pr.sh`).
 Separate workflows refresh the vendored specifications daily, check
 dependency freshness, publish per-commit container images and prune them.

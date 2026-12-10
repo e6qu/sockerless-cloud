@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "ca_bundle" {
   type = string
 }
@@ -25,11 +21,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    s3    = var.endpoint
-    elbv2 = var.endpoint
-  }
 }
 
 resource "aws_s3_bucket" "ca" {

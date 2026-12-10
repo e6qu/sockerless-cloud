@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "cache_policy_id" {
   type    = string
   default = ""
@@ -22,10 +18,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    cloudfront = var.endpoint
-  }
 }
 
 data "aws_cloudfront_cache_policy" "optimized" {

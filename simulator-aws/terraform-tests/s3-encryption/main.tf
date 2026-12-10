@@ -7,23 +7,12 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 provider "aws" {
   region                      = "us-east-1"
   access_key                  = "test"
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    firehose = var.endpoint
-    iam      = var.endpoint
-    kms      = var.endpoint
-    s3       = var.endpoint
-  }
 }
 
 # CreateKey runs the policy lockout safety check on this policy, which leaves

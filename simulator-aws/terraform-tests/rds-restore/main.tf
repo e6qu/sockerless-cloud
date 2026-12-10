@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "mariadb_restore_time" {
   type = string
 }
@@ -21,10 +17,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    rds = var.endpoint
-  }
 }
 
 resource "aws_db_instance" "tf_rds_restored" {

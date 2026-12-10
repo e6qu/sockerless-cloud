@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "parameter_name" {
   type = string
 }
@@ -21,12 +17,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    iam = var.endpoint
-    ssm = var.endpoint
-    sts = var.endpoint
-  }
 }
 
 resource "aws_ssm_document" "runbook" {

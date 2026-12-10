@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 # The management account's root user signs every request.
 provider "aws" {
   region                      = "us-east-1"
@@ -18,11 +14,6 @@ provider "aws" {
   secret_key                  = "root"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    iam = var.endpoint
-    sts = var.endpoint
-  }
 }
 
 data "aws_caller_identity" "root" {}

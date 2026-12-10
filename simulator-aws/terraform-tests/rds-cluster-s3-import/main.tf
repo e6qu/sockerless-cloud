@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "bucket" {
   type = string
 }
@@ -25,10 +21,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    rds = var.endpoint
-  }
 }
 
 resource "aws_rds_cluster" "imported" {

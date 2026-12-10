@@ -7,10 +7,6 @@ terraform {
   }
 }
 
-variable "endpoint" {
-  type = string
-}
-
 variable "retention_days" {
   type    = number
   default = 7
@@ -21,11 +17,6 @@ provider "aws" {
   access_key                  = "test"
   secret_key                  = "test"
   skip_credentials_validation = true
-
-  endpoints {
-    rbin = var.endpoint
-    sts  = var.endpoint
-  }
 }
 
 # The provider composes the rule's ARN from the caller's account, so it asks
