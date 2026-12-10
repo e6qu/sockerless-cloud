@@ -116,7 +116,7 @@ func TestEC2_PublicIpv4PoolLifecycleSDK(t *testing.T) {
 	require.NotEmpty(t, poolID)
 	defer func() { _, _ = c.DeletePublicIpv4Pool(ctx, &ec2.DeletePublicIpv4PoolInput{PoolId: aws.String(poolID)}) }()
 
-	ipamPool, _ := ipamPublicFixturePool(t, c)
+	ipamPool, _ := ipamPublicFixturePool(t, c, types.IpamPoolPublicIpSourceByoip)
 	_, err = c.ProvisionIpamPoolCidr(ctx, &ec2.ProvisionIpamPoolCidrInput{IpamPoolId: aws.String(ipamPool), Cidr: aws.String("198.18.4.0/24")})
 	require.NoError(t, err)
 

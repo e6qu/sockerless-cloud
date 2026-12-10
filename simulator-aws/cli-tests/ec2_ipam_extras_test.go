@@ -71,15 +71,16 @@ func TestEC2CLI_IpamByoasn(t *testing.T) {
 	}
 }
 
-// ec2cliPublicIpamPool creates an IPAM and a BYOIP pool in its public scope.
-func ec2cliPublicIpamPool(t *testing.T) string {
+// ec2cliPublicIpamPool creates an IPAM and a pool in its public scope whose
+// addresses come from source: byoip or amazon.
+func ec2cliPublicIpamPool(t *testing.T, source string) string {
 	t.Helper()
 	ipamID, _ := ec2cliIpamExtrasFixture(t)
 	scopeID := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-ipams", "--ipam-ids", ipamID,
 		"--query", "Ipams[0].PublicDefaultScopeId", "--output", "text")))
 	poolID := strings.TrimSpace(runCLI(t, awsCLI("ec2", "create-ipam-pool",
 		"--ipam-scope-id", scopeID, "--address-family", "ipv4", "--locale", "us-east-1",
-		"--aws-service", "ec2", "--public-ip-source", "byoip",
+		"--aws-service", "ec2", "--public-ip-source", source,
 		"--query", "IpamPool.IpamPoolId", "--output", "text")))
 	if poolID == "" {
 		t.Fatal("no public pool id")
@@ -97,7 +98,7 @@ func TestEC2CLI_MoveByoipCidrToIpam(t *testing.T) {
 	t.Cleanup(func() { _ = awsCLI("ec2", "deprovision-byoip-cidr", "--cidr", cidr).Run() })
 	publicPool := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-public-ipv4-pools",
 		"--query", "PublicIpv4Pools[?PoolAddressRanges[?FirstAddress=='203.0.113.0']] | [0].PoolId", "--output", "text")))
-	poolID := ec2cliPublicIpamPool(t)
+	poolID := ec2cliPublicIpamPool(t, "byoip")
 	owner := strings.TrimSpace(runCLI(t, awsCLI("sts", "get-caller-identity", "--query", "Account", "--output", "text")))
 
 	move := []string{"ec2", "move-byoip-cidr-to-ipam", "--cidr", cidr, "--ipam-pool-id", poolID,

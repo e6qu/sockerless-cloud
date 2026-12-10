@@ -95,7 +95,7 @@ func TestEC2CLI_PublicIpv4PoolLifecycle(t *testing.T) {
 	}
 	defer func() { _ = awsCLI("ec2", "delete-public-ipv4-pool", "--pool-id", poolID).Run() }()
 
-	ipamPool := ec2cliPublicIpamPool(t)
+	ipamPool := ec2cliPublicIpamPool(t, "byoip")
 	runCLI(t, awsCLI("ec2", "provision-ipam-pool-cidr", "--ipam-pool-id", ipamPool, "--cidr", "198.18.4.0/24"))
 
 	rng := strings.TrimSpace(runCLI(t, awsCLI("ec2", "provision-public-ipv4-pool-cidr",

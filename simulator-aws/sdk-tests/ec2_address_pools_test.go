@@ -1,6 +1,8 @@
 package aws_sdk_test
 
 import (
+	"encoding/binary"
+	"net"
 	"testing"
 	"time"
 
@@ -66,7 +68,7 @@ func TestEC2_AllocateAddressFromPublicIpv4Pool(t *testing.T) {
 func TestEC2_AllocateAddressFromIpamPool(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
-	poolID, _ := ipamPublicFixturePool(t, c)
+	poolID, _ := ipamPublicFixturePool(t, c, types.IpamPoolPublicIpSourceByoip)
 	_, err := c.ProvisionIpamPoolCidr(ctx, &ec2.ProvisionIpamPoolCidrInput{IpamPoolId: aws.String(poolID), Cidr: aws.String("198.18.41.0/29")})
 	require.NoError(t, err)
 
@@ -98,6 +100,103 @@ func TestEC2_AllocateAddressFromIpamPool(t *testing.T) {
 
 	_, err = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId})
 	assert.Equal(t, "InvalidAllocationID.NotFound", awsErrCode(err))
+}
+
+// TestEC2_AmazonOwnedIpamPoolCidr follows the sequential Elastic IP address
+// tutorial: a pool whose public IP source is amazon takes a contiguous block of
+// Amazon's public addresses by netmask, and AllocateAddress hands the block's
+// addresses out in order.
+func TestEC2_AmazonOwnedIpamPoolCidr(t *testing.T) {
+	t.Parallel()
+	c := ec2Client()
+	poolID, _ := ipamPublicFixturePool(t, c, types.IpamPoolPublicIpSourceAmazon)
+	prov, err := c.ProvisionIpamPoolCidr(ctx, &ec2.ProvisionIpamPoolCidrInput{IpamPoolId: aws.String(poolID), NetmaskLength: aws.Int32(30)})
+	require.NoError(t, err)
+	assert.Equal(t, types.IpamPoolCidrStatePendingProvision, prov.IpamPoolCidr.State)
+	assert.Nil(t, prov.IpamPoolCidr.Cidr, "the provisioning process fills the CIDR in")
+	assert.Equal(t, int32(30), aws.ToInt32(prov.IpamPoolCidr.NetmaskLength))
+
+	cidrs, err := c.GetIpamPoolCidrs(ctx, &ec2.GetIpamPoolCidrsInput{IpamPoolId: aws.String(poolID)})
+	require.NoError(t, err)
+	require.Len(t, cidrs.IpamPoolCidrs, 1)
+	got := cidrs.IpamPoolCidrs[0]
+	assert.Equal(t, types.IpamPoolCidrStateProvisioned, got.State)
+	assert.Equal(t, aws.ToString(prov.IpamPoolCidr.IpamPoolCidrId), aws.ToString(got.IpamPoolCidrId))
+	_, block, err := net.ParseCIDR(aws.ToString(got.Cidr))
+	require.NoError(t, err)
+	assert.Equal(t, block.String(), aws.ToString(got.Cidr), "the block starts on a multiple of its size")
+	ones, _ := block.Mask.Size()
+	assert.Equal(t, 30, ones)
+
+	start := binary.BigEndian.Uint32(block.IP.To4())
+	for i := uint32(0); i < 4; i++ {
+		eip, err := c.AllocateAddress(ctx, &ec2.AllocateAddressInput{IpamPoolId: aws.String(poolID)})
+		require.NoError(t, err)
+		t.Cleanup(func() { _, _ = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: eip.AllocationId}) })
+		want := make(net.IP, 4)
+		binary.BigEndian.PutUint32(want, start+i)
+		assert.Equal(t, want.String(), aws.ToString(eip.PublicIp), "the pool hands its addresses out in order")
+	}
+	_, err = c.AllocateAddress(ctx, &ec2.AllocateAddressInput{IpamPoolId: aws.String(poolID)})
+	assert.Equal(t, "InsufficientAddressCapacity", awsErrCode(err), "a /30 holds four addresses")
+
+	amazon, err := c.AllocateAddress(ctx, &ec2.AllocateAddressInput{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.ReleaseAddress(ctx, &ec2.ReleaseAddressInput{AllocationId: amazon.AllocationId}) })
+	assert.False(t, block.Contains(net.ParseIP(aws.ToString(amazon.PublicIp))), "Amazon's pool lends none of the block's addresses again")
+}
+
+// TestEC2_IpamChildPoolCidrComesFromItsSource expects a pool with a source
+// pool to take its CIDR from that pool, as an allocation of resource type
+// ipam-pool, and to fail provisioning a CIDR the source cannot give.
+func TestEC2_IpamChildPoolCidrComesFromItsSource(t *testing.T) {
+	t.Parallel()
+	c := ec2Client()
+	_, scopeID := ipamExtrasFixtureIpam(t, c)
+	create := func(in *ec2.CreateIpamPoolInput) string {
+		t.Helper()
+		out, err := c.CreateIpamPool(ctx, in)
+		require.NoError(t, err)
+		id := aws.ToString(out.IpamPool.IpamPoolId)
+		t.Cleanup(func() {
+			_, _ = c.DeleteIpamPool(ctx, &ec2.DeleteIpamPoolInput{IpamPoolId: aws.String(id), Cascade: aws.Bool(true)})
+		})
+		return id
+	}
+	parent := create(&ec2.CreateIpamPoolInput{IpamScopeId: aws.String(scopeID), AddressFamily: types.AddressFamilyIpv4})
+	_, err := c.ProvisionIpamPoolCidr(ctx, &ec2.ProvisionIpamPoolCidrInput{IpamPoolId: aws.String(parent), Cidr: aws.String("10.90.0.0/16")})
+	require.NoError(t, err)
+	child := create(&ec2.CreateIpamPoolInput{IpamScopeId: aws.String(scopeID), AddressFamily: types.AddressFamilyIpv4,
+		SourceIpamPoolId: aws.String(parent), Locale: aws.String("us-east-1")})
+
+	prov, err := c.ProvisionIpamPoolCidr(ctx, &ec2.ProvisionIpamPoolCidrInput{IpamPoolId: aws.String(child), NetmaskLength: aws.Int32(20)})
+	require.NoError(t, err)
+	assert.Equal(t, types.IpamPoolCidrStatePendingProvision, prov.IpamPoolCidr.State)
+	_, err = c.ProvisionIpamPoolCidr(ctx, &ec2.ProvisionIpamPoolCidrInput{IpamPoolId: aws.String(child), Cidr: aws.String("10.91.0.0/24")})
+	require.NoError(t, err)
+
+	cidrs, err := c.GetIpamPoolCidrs(ctx, &ec2.GetIpamPoolCidrsInput{IpamPoolId: aws.String(child)})
+	require.NoError(t, err)
+	require.Len(t, cidrs.IpamPoolCidrs, 2)
+	carved, outside := cidrs.IpamPoolCidrs[0], cidrs.IpamPoolCidrs[1]
+	assert.Equal(t, types.IpamPoolCidrStateProvisioned, carved.State)
+	assert.Equal(t, "10.90.0.0/20", aws.ToString(carved.Cidr))
+	assert.Equal(t, types.IpamPoolCidrStateFailedProvision, outside.State)
+	require.NotNil(t, outside.FailureReason)
+	assert.Equal(t, types.IpamPoolCidrFailureCodeCidrNotAvailable, outside.FailureReason.Code)
+
+	allocations, err := c.GetIpamPoolAllocations(ctx, &ec2.GetIpamPoolAllocationsInput{IpamPoolId: aws.String(parent)})
+	require.NoError(t, err)
+	require.Len(t, allocations.IpamPoolAllocations, 1)
+	assert.Equal(t, types.IpamPoolAllocationResourceTypeIpamPool, allocations.IpamPoolAllocations[0].ResourceType)
+	assert.Equal(t, child, aws.ToString(allocations.IpamPoolAllocations[0].ResourceId))
+	assert.Equal(t, "10.90.0.0/20", aws.ToString(allocations.IpamPoolAllocations[0].Cidr))
+
+	_, err = c.DeprovisionIpamPoolCidr(ctx, &ec2.DeprovisionIpamPoolCidrInput{IpamPoolId: aws.String(child), Cidr: aws.String("10.90.0.0/20")})
+	require.NoError(t, err)
+	allocations, err = c.GetIpamPoolAllocations(ctx, &ec2.GetIpamPoolAllocationsInput{IpamPoolId: aws.String(parent)})
+	require.NoError(t, err)
+	assert.Empty(t, allocations.IpamPoolAllocations, "deprovisioning gives the space back to the source pool")
 }
 
 // TestEC2_ReleaseAssociatedAddress expects ReleaseAddress to refuse an

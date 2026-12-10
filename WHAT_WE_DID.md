@@ -26,6 +26,24 @@ so the model's periods still fall on clock boundaries.
 terraform-provider-aws's `evaluation_window` takes only `wall_clock_window`,
 so its sliding alarm leaves the block out, which slides by default.
 
+## Amazon EC2 IPAM pools take their CIDRs from their source
+
+`ProvisionIpamPoolCidr` with only `NetmaskLength` recorded a CIDR with no
+address in it. It now follows the vendored sequential Elastic IP address
+tutorial and the Smithy model, which says the provisioning process fills the
+CIDR in. The call answers `pending-provision` without a CIDR, and
+`GetIpamPoolCidrs` shows the provisioned block. A public IPv4 pool whose
+`PublicIpSource` is `amazon` takes a block aligned on its size from the
+simulator's AWS public range. `sim/ipam`'s `ReserveBlock` leases every address
+of the block, so Amazon's own pool lends none of them again, and a persistent
+simulator leases them again on restart. A pool with a source pool takes its
+CIDR, by netmask or by `Cidr`, as an allocation of resource type `ipam-pool`
+in the source. A CIDR the source cannot give ends in `failed-provision` with
+the `cidr-not-available` failure reason. Deprovisioning the CIDR, or deleting
+its pool, gives the space back. The failure reason now goes on the wire as the
+model's `code` and `message` structure, and `GetIpamPoolCidrs` honours the
+`ipam-pool-cidr-id` filter the Terraform provider looks CIDRs up by.
+
 ## Reachability Analyzer traces the reply and honours its filters
 
 An analysis that found a path reported only its forward components and

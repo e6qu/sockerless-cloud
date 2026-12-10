@@ -42,6 +42,48 @@ resource "aws_vpc_ipam_pool_cidr" "public" {
   cidr         = "198.18.44.0/29"
 }
 
+resource "aws_vpc_ipam_pool" "amazon" {
+  address_family   = "ipv4"
+  ipam_scope_id    = aws_vpc_ipam.main.public_default_scope_id
+  locale           = "us-east-1"
+  aws_service      = "ec2"
+  public_ip_source = "amazon"
+}
+
+resource "aws_vpc_ipam_pool_cidr" "amazon" {
+  ipam_pool_id   = aws_vpc_ipam_pool.amazon.id
+  netmask_length = 30
+}
+
+resource "aws_eip" "amazon_owned" {
+  domain       = "vpc"
+  ipam_pool_id = aws_vpc_ipam_pool.amazon.id
+  depends_on   = [aws_vpc_ipam_pool_cidr.amazon]
+}
+
+resource "aws_vpc_ipam_pool" "parent" {
+  address_family = "ipv4"
+  ipam_scope_id  = aws_vpc_ipam.main.private_default_scope_id
+}
+
+resource "aws_vpc_ipam_pool_cidr" "parent" {
+  ipam_pool_id = aws_vpc_ipam_pool.parent.id
+  cidr         = "10.92.0.0/16"
+}
+
+resource "aws_vpc_ipam_pool" "child" {
+  address_family      = "ipv4"
+  ipam_scope_id       = aws_vpc_ipam.main.private_default_scope_id
+  locale              = "us-east-1"
+  source_ipam_pool_id = aws_vpc_ipam_pool.parent.id
+}
+
+resource "aws_vpc_ipam_pool_cidr" "child" {
+  ipam_pool_id   = aws_vpc_ipam_pool.child.id
+  netmask_length = 20
+  depends_on     = [aws_vpc_ipam_pool_cidr.parent]
+}
+
 resource "aws_eip" "sequential" {
   domain       = "vpc"
   ipam_pool_id = aws_vpc_ipam_pool.public.id
@@ -113,4 +155,16 @@ output "chosen_ip" {
 
 output "pool_id" {
   value = aws_vpc_ipam_pool.public.id
+}
+
+output "amazon_cidr" {
+  value = aws_vpc_ipam_pool_cidr.amazon.cidr
+}
+
+output "amazon_owned_ip" {
+  value = aws_eip.amazon_owned.public_ip
+}
+
+output "child_cidr" {
+  value = aws_vpc_ipam_pool_cidr.child.cidr
 }

@@ -190,7 +190,7 @@ func TestEC2_IpamByoasnLifecycleSDK(t *testing.T) {
 }
 
 // ipamPublicFixturePool creates an IPAM and a BYOIP pool in its public scope.
-func ipamPublicFixturePool(t *testing.T, c *ec2.Client) (poolID, ownerID string) {
+func ipamPublicFixturePool(t *testing.T, c *ec2.Client, source types.IpamPoolPublicIpSource) (poolID, ownerID string) {
 	t.Helper()
 	ipamID, _ := ipamExtrasFixtureIpam(t, c)
 	ipam, err := c.DescribeIpams(ctx, &ec2.DescribeIpamsInput{IpamIds: []string{ipamID}})
@@ -201,7 +201,7 @@ func ipamPublicFixturePool(t *testing.T, c *ec2.Client) (poolID, ownerID string)
 		AddressFamily:  types.AddressFamilyIpv4,
 		Locale:         aws.String("us-east-1"),
 		AwsService:     types.IpamPoolAwsServiceEc2,
-		PublicIpSource: types.IpamPoolPublicIpSourceByoip,
+		PublicIpSource: source,
 	})
 	require.NoError(t, err)
 	poolID = aws.ToString(pool.IpamPool.IpamPoolId)
@@ -220,7 +220,7 @@ func TestEC2_MoveByoipCidrToIpamSDK(t *testing.T) {
 	t.Cleanup(func() { _, _ = c.DeprovisionByoipCidr(ctx, &ec2.DeprovisionByoipCidrInput{Cidr: aws.String(cidr)}) })
 	publicPool := publicIpv4PoolHolding(t, c, "198.51.100.0")
 
-	poolID, owner := ipamPublicFixturePool(t, c)
+	poolID, owner := ipamPublicFixturePool(t, c, types.IpamPoolPublicIpSourceByoip)
 	move := &ec2.MoveByoipCidrToIpamInput{Cidr: aws.String(cidr), IpamPoolId: aws.String(poolID), IpamPoolOwner: aws.String(owner)}
 	moved, err := c.MoveByoipCidrToIpam(ctx, move)
 	require.NoError(t, err)

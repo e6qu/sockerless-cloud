@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/ipam"
 )
 
 // An IPAM comes with public and private default scopes and a default resource
@@ -85,9 +86,12 @@ type EC2IpamPool struct {
 type EC2IpamPoolCidr struct {
 	Cidr           string
 	State          string
-	FailureReason  string
+	FailureCode    string
+	FailureMessage string
 	IpamPoolCidrId string
 	NetmaskLength  int
+	// AmazonOwned marks a block the CIDR leases from Amazon's public range.
+	AmazonOwned bool
 }
 
 type EC2IpamPoolAllocation struct {
@@ -739,6 +743,9 @@ func handleDeleteIpamPool(w http.ResponseWriter, r *http.Request) {
 			s.PoolCount--
 		}
 	})
+	for _, c := range p.Cidrs {
+		ec2IpamReturnToSource(p, c)
+	}
 	p.State = "delete-complete"
 	ec2IpamPools.Delete(id)
 	w.Header().Set("Content-Type", "text/xml")
@@ -750,9 +757,12 @@ func handleDeleteIpamPool(w http.ResponseWriter, r *http.Request) {
 
 func ipamPoolCidrBodyXML(c EC2IpamPoolCidr) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<cidr>%s</cidr><state>%s</state>", c.Cidr, c.State)
-	if c.FailureReason != "" {
-		fmt.Fprintf(&b, "<failureReason>%s</failureReason>", c.FailureReason)
+	if c.Cidr != "" {
+		fmt.Fprintf(&b, "<cidr>%s</cidr>", c.Cidr)
+	}
+	fmt.Fprintf(&b, "<state>%s</state>", c.State)
+	if c.FailureCode != "" {
+		fmt.Fprintf(&b, "<failureReason><code>%s</code><message>%s</message></failureReason>", c.FailureCode, c.FailureMessage)
 	}
 	if c.IpamPoolCidrId != "" {
 		fmt.Fprintf(&b, "<ipamPoolCidrId>%s</ipamPoolCidrId>", c.IpamPoolCidrId)
@@ -765,7 +775,8 @@ func ipamPoolCidrBodyXML(c EC2IpamPoolCidr) string {
 
 func handleProvisionIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
 	poolID := r.FormValue("IpamPoolId")
-	if _, ok := ec2IpamPools.Get(poolID); !ok {
+	pool, ok := ec2IpamPools.Get(poolID)
+	if !ok {
 		ec2ErrorXML(w, "InvalidIpamPoolId.NotFound", fmt.Sprintf("The ipam pool ID '%s' does not exist", poolID), http.StatusBadRequest)
 		return
 	}
@@ -787,16 +798,105 @@ func handleProvisionIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
 		IpamPoolCidrId: ec2ID("ipam-pool-cidr"),
 		NetmaskLength:  netmask,
 	}
+	ec2IpamProvisionFromSource(pool, &c)
 	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
 		next := append([]EC2IpamPoolCidr{}, p.Cidrs...)
 		next = append(next, c)
 		p.Cidrs = next
 	})
+	reply := c
+	if cidr == "" {
+		// The provisioning process fills the CIDR in; GetIpamPoolCidrs reads it.
+		reply = EC2IpamPoolCidr{State: "pending-provision", IpamPoolCidrId: c.IpamPoolCidrId, NetmaskLength: netmask}
+	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<ProvisionIpamPoolCidrResponse %s>
   <requestId>%s</requestId>
   <ipamPoolCidr>%s</ipamPoolCidr>
-</ProvisionIpamPoolCidrResponse>`, ec2Xmlns(), sim.NewUUID(), ipamPoolCidrBodyXML(c))
+</ProvisionIpamPoolCidrResponse>`, ec2Xmlns(), sim.NewUUID(), ipamPoolCidrBodyXML(reply))
+}
+
+// ec2IpamProvisionFromSource takes the space a CIDR of pool needs from where
+// the pool draws it: an allocation in its source pool, or, for a public IPv4
+// pool whose PublicIpSource is amazon, a contiguous block of Amazon's public
+// range. A CIDR whose space is not free fails provisioning with
+// cidr-not-available.
+func ec2IpamProvisionFromSource(pool EC2IpamPool, c *EC2IpamPoolCidr) {
+	ec2PoolAddressMu.Lock()
+	defer ec2PoolAddressMu.Unlock()
+	fail := func() {
+		c.State, c.Cidr = "failed-provision", ""
+		c.FailureCode, c.FailureMessage = "cidr-not-available", "The requested CIDR is not available."
+	}
+	switch {
+	case pool.SourceIpamPoolId != "":
+		source, ok := ec2IpamPools.Get(pool.SourceIpamPoolId)
+		if !ok {
+			fail()
+			return
+		}
+		if c.Cidr == "" {
+			c.Cidr = ipamCarveCidr(source, c.NetmaskLength)
+		} else if !ec2IpamPoolProvisionsCidr(source, c.Cidr) || ipamCidrTaken(source, c.Cidr) {
+			c.Cidr = ""
+		}
+		if c.Cidr == "" {
+			fail()
+			return
+		}
+		ec2IpamAllocateTo(source.IpamPoolId, c.Cidr, "ipam-pool", pool.IpamPoolId)
+	case pool.PublicIpSource == "amazon" && pool.AddressFamily == "ipv4" && c.Cidr == "":
+		block, err := ipam.ReserveAWSPublicIPv4Block(c.IpamPoolCidrId, c.NetmaskLength)
+		if err != nil {
+			fail()
+			return
+		}
+		c.Cidr, c.AmazonOwned = block.String(), true
+	}
+	if c.Cidr != "" && c.NetmaskLength == 0 {
+		_, n, _ := net.ParseCIDR(c.Cidr)
+		c.NetmaskLength, _ = n.Mask.Size()
+	}
+}
+
+func ec2IpamPoolProvisionsCidr(pool EC2IpamPool, cidr string) bool {
+	_, want, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return false
+	}
+	wantLen, _ := want.Mask.Size()
+	for _, c := range pool.Cidrs {
+		if _, n, err := net.ParseCIDR(c.Cidr); err == nil && n.Contains(want.IP) {
+			if nLen, _ := n.Mask.Size(); nLen <= wantLen {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ec2IpamReturnToSource gives a deprovisioned CIDR's space back to where the
+// pool drew it.
+func ec2IpamReturnToSource(pool EC2IpamPool, c EC2IpamPoolCidr) {
+	if c.Cidr == "" || c.State != "provisioned" {
+		return
+	}
+	if pool.SourceIpamPoolId != "" {
+		if source, ok := ec2IpamPools.Get(pool.SourceIpamPoolId); ok {
+			for _, a := range source.Allocations {
+				if a.ResourceType == "ipam-pool" && a.ResourceId == pool.IpamPoolId && a.Cidr == c.Cidr {
+					ec2IpamReleaseAllocation(source.IpamPoolId, a.IpamPoolAllocationId)
+				}
+			}
+		}
+		return
+	}
+	if !c.AmazonOwned {
+		return
+	}
+	for _, ip := range ec2IPv4CidrAddresses(c.Cidr) {
+		ipam.ReleasePublicIPv4(ip)
+	}
 }
 
 func handleDeprovisionIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
@@ -820,6 +920,11 @@ func handleDeprovisionIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
 	if found == nil {
 		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("CIDR %s is not provisioned in pool %s", cidr, poolID), http.StatusBadRequest)
 		return
+	}
+	for _, c := range pool.Cidrs {
+		if cidr == "" || c.Cidr == cidr {
+			ec2IpamReturnToSource(pool, c)
+		}
 	}
 	found.State = "deprovisioned"
 	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
@@ -869,6 +974,10 @@ func ipamPoolCidrMatchesFilters(c EC2IpamPoolCidr, filters map[string][]string) 
 			}
 		case "state":
 			if !ec2StrInValues(c.State, vals) {
+				return false
+			}
+		case "ipam-pool-cidr-id":
+			if !ec2StrInValues(c.IpamPoolCidrId, vals) {
 				return false
 			}
 		}

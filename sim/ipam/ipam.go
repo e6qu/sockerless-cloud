@@ -117,6 +117,38 @@ func (i *IPAM) reserveFree(owner string, usable func(net.IP) bool) (net.IP, erro
 	return nil, ErrNoAvailableIP
 }
 
+// ReserveBlock leases every address of the lowest free block of prefixLen
+// bits that starts on a multiple of its size, so the block is a CIDR of its
+// own.
+func (i *IPAM) ReserveBlock(owner string, prefixLen int) (*net.IPNet, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	ones, _ := i.network.Mask.Size()
+	if prefixLen < ones || prefixLen > 32 {
+		return nil, fmt.Errorf("a /%d block does not fit in %s", prefixLen, i.network)
+	}
+	size := new(big.Int).Lsh(big.NewInt(1), uint(32-prefixLen))
+	end := new(big.Int).Add(broadcastBig(i.network), big.NewInt(1))
+	for start := ipToBig(i.network.IP); start.Cmp(end) < 0; start = new(big.Int).Add(start, size) {
+		if i.blockFree(start, size) {
+			for k := new(big.Int).Set(start); k.Cmp(new(big.Int).Add(start, size)) < 0; k.Add(k, big.NewInt(1)) {
+				i.reserved[bigToIPv4(k).String()] = owner
+			}
+			return &net.IPNet{IP: bigToIPv4(start), Mask: net.CIDRMask(prefixLen, 32)}, nil
+		}
+	}
+	return nil, ErrNoAvailableIP
+}
+
+func (i *IPAM) blockFree(start, size *big.Int) bool {
+	for k := new(big.Int).Set(start); k.Cmp(new(big.Int).Add(start, size)) < 0; k.Add(k, big.NewInt(1)) {
+		if _, held := i.reserved[bigToIPv4(k).String()]; held || i.hostReserved(k) {
+			return false
+		}
+	}
+	return true
+}
+
 func (i *IPAM) restore(owner string, ip net.IP) {
 	i.mu.Lock()
 	defer i.mu.Unlock()

@@ -28,6 +28,14 @@ func ReserveAzurePublicIPv4(owner string, requested net.IP) (net.IP, error) {
 	return reservePublicIPv4("azure", owner, requested)
 }
 
+// ReserveAWSPublicIPv4Block leases an aligned block of the AWS public range,
+// as Amazon provides a contiguous public IPv4 CIDR to an IPAM pool.
+func ReserveAWSPublicIPv4Block(owner string, prefixLen int) (*net.IPNet, error) {
+	publicIPv4Pool.Lock()
+	defer publicIPv4Pool.Unlock()
+	return publicIPv4Pool.ipams["aws"].ReserveBlock(owner, prefixLen)
+}
+
 // The pools live in memory, so a simulator that reloads its resources leases
 // their addresses again before it allocates: otherwise it hands one out twice.
 // An address outside the pool, or one a resource sharing it leased already,

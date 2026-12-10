@@ -1,6 +1,8 @@
 package aws_cli_test
 
 import (
+	"encoding/binary"
+	"net"
 	"strings"
 	"testing"
 )
@@ -43,7 +45,7 @@ func TestEC2CLI_AllocateAddressFromPools(t *testing.T) {
 		t.Fatalf("available addresses: got %s, want 254", available)
 	}
 
-	ipamPool := ec2cliPublicIpamPool(t)
+	ipamPool := ec2cliPublicIpamPool(t, "byoip")
 	runCLI(t, awsCLI("ec2", "provision-ipam-pool-cidr", "--ipam-pool-id", ipamPool, "--cidr", "198.18.43.0/29"))
 	fromIpam := allocate("--ipam-pool-id", ipamPool)
 	if fromIpam[1] != "198.18.43.0" || fromIpam[2] != ipamPool {
@@ -62,6 +64,43 @@ func TestEC2CLI_AllocateAddressFromPools(t *testing.T) {
 	}
 	if out := runCLIExpectError(t, awsCLI("ec2", "release-address", "--allocation-id", fromIpam[0])); !strings.Contains(out, "InvalidAllocationID.NotFound") {
 		t.Fatalf("releasing a released address: %s", out)
+	}
+}
+
+// TestEC2CLI_AmazonOwnedIpamPoolCidr runs the sequential Elastic IP address
+// tutorial's commands: provision-ipam-pool-cidr with --netmask-length answers
+// pending-provision, get-ipam-pool-cidrs shows the Amazon-owned block, and
+// allocate-address hands its addresses out in order.
+func TestEC2CLI_AmazonOwnedIpamPoolCidr(t *testing.T) {
+	t.Parallel()
+	pool := ec2cliPublicIpamPool(t, "amazon")
+	pending := strings.Fields(runCLI(t, awsCLI("ec2", "provision-ipam-pool-cidr", "--ipam-pool-id", pool, "--netmask-length", "29",
+		"--query", "IpamPoolCidr.[State,NetmaskLength,Cidr]", "--output", "text")))
+	if len(pending) != 3 || pending[0] != "pending-provision" || pending[1] != "29" || pending[2] != "None" {
+		t.Fatalf("provision-ipam-pool-cidr: got %q, want pending-provision 29 None", pending)
+	}
+	provisioned := strings.Fields(runCLI(t, awsCLI("ec2", "get-ipam-pool-cidrs", "--ipam-pool-id", pool,
+		"--query", "IpamPoolCidrs[0].[State,Cidr]", "--output", "text")))
+	if len(provisioned) != 2 || provisioned[0] != "provisioned" {
+		t.Fatalf("get-ipam-pool-cidrs: got %q", provisioned)
+	}
+	_, block, err := net.ParseCIDR(provisioned[1])
+	if err != nil || block.String() != provisioned[1] {
+		t.Fatalf("the Amazon-owned CIDR %q is not a block of its own: %v", provisioned[1], err)
+	}
+	start := binary.BigEndian.Uint32(block.IP.To4())
+	for i := uint32(0); i < 2; i++ {
+		out := strings.Fields(runCLI(t, awsCLI("ec2", "allocate-address", "--ipam-pool-id", pool,
+			"--query", "[AllocationId,PublicIp]", "--output", "text")))
+		if len(out) != 2 {
+			t.Fatalf("allocate-address: got %q", out)
+		}
+		t.Cleanup(func() { _ = awsCLI("ec2", "release-address", "--allocation-id", out[0]).Run() })
+		want := make(net.IP, 4)
+		binary.BigEndian.PutUint32(want, start+i)
+		if out[1] != want.String() {
+			t.Fatalf("address %d: got %s, want %s", i, out[1], want)
+		}
 	}
 }
 
