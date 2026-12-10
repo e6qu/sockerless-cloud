@@ -216,6 +216,18 @@ func cwRoundQueryStart(start time.Time, period int64, now time.Time) time.Time {
 	}
 }
 
+// cwRoundingPeriod answers the period a GetMetricData request's start rounds
+// by: its shortest metric period, when that is under a minute.
+func cwRoundingPeriod(queries []CWMetricDataQuery) int64 {
+	period := int64(60)
+	for _, q := range queries {
+		if q.MetricStat != nil && q.MetricStat.Period > 0 && int64(q.MetricStat.Period) < period {
+			period = int64(q.MetricStat.Period)
+		}
+	}
+	return period
+}
+
 // cwPeriodReachesStart reports whether a period returns data from a start of
 // that age: beyond three hours it must be a multiple of a minute, beyond 15
 // days of five minutes, beyond 63 days of an hour.

@@ -26,6 +26,15 @@ so the model's periods still fall on clock boundaries.
 terraform-provider-aws's `evaluation_window` takes only `wall_clock_window`,
 so its sliding alarm leaves the block out, which slides by default.
 
+## CloudWatch metric widget images round their start as GetMetricData does
+
+`GetMetricWidgetImage` read its data from the unrounded start of the graph,
+so its period buckets began at whatever second the request arrived. Whether
+the minute still being aggregated was held back without `liveData` then
+depended on the wall clock. The graph reads its data through GetMetricData,
+so the image now rounds the start the same way, by the shortest period of its
+metrics, and a period appears a minute after it ends whenever the image is drawn.
+
 ## AWS CloudTrail records carry the call's parameters
 
 A CloudTrail record of an API call named its event, caller and resources, but
