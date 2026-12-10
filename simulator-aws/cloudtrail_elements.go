@@ -60,6 +60,16 @@ func (m cloudTrailQueryMember) wire() string {
 type cloudTrailQueryModel struct {
 	Operations map[string][2]string
 	Shapes     map[string][]cloudTrailQueryMember
+	// Withheld replaces a sensitive value where the service's records show
+	// other than cloudTrailWithheld.
+	Withheld string
+}
+
+func (m cloudTrailQueryModel) withheld() string {
+	if m.Withheld != "" {
+		return m.Withheld
+	}
+	return cloudTrailWithheld
 }
 
 type cloudTrailRESTBinding byte
@@ -94,6 +104,13 @@ var cloudTrailRESTModelBySource = map[string]string{
 	"lambda.amazonaws.com":            "lambda",
 	"elasticfilesystem.amazonaws.com": "efs",
 	"route53.amazonaws.com":           "route-53",
+	"cloudfront.amazonaws.com":        "cloudfront",
+}
+
+// cloudTrailWithheldBySource is what cloudfront-logging-using-cloudtrail shows
+// in place of a sensitive value, such as a distribution's comment.
+var cloudTrailWithheldBySource = map[string]string{
+	"cloudfront.amazonaws.com": "HIDDEN_DUE_TO_SECURITY_REASONS",
 }
 
 // cloudTrailRESTOmitted lists, per event source and operation, the members
@@ -255,6 +272,7 @@ func cloudTrailRESTElements(r *http.Request, source, operation string, reqBody [
 		}
 	}
 	xmlModel, isXML := cloudTrailRESTXMLModels[model]
+	xmlModel.Withheld = cloudTrailWithheldBySource[source]
 	shapes := xmlModel.Operations[operation]
 	if !isXML {
 		cloudTrailRESTBody(in, op.In, reqBody)
@@ -262,7 +280,7 @@ func cloudTrailRESTElements(r *http.Request, source, operation string, reqBody [
 	for _, path := range cloudTrailRESTOmitted[source][operation] {
 		cloudTrailOmit(in, strings.Split(path, "."))
 	}
-	request = cloudTrailMarshalElements(cloudTrailRESTXMLBody(cloudTrailElement(in, "", op.InPaths), reqBody, shapes[0], xmlModel))
+	request = cloudTrailMarshalElements(cloudTrailRESTXMLBody(cloudTrailElement(in, "", op.InPaths), op.In, reqBody, shapes[0], xmlModel))
 	if status < 300 {
 		out := map[string]any{}
 		for _, m := range op.Out {
@@ -273,14 +291,16 @@ func cloudTrailRESTElements(r *http.Request, source, operation string, reqBody [
 		if !isXML {
 			cloudTrailRESTBody(out, op.Out, respBody)
 		}
-		response = cloudTrailMarshalElements(cloudTrailRESTXMLBody(cloudTrailElement(out, "", op.OutPaths), respBody, shapes[1], xmlModel))
+		response = cloudTrailMarshalElements(cloudTrailRESTXMLBody(cloudTrailElement(out, "", op.OutPaths), op.Out, respBody, shapes[1], xmlModel))
 	}
 	return request, response, true
 }
 
 // cloudTrailRESTXMLBody adds to members, already under their CloudTrail names,
-// the members of an XML body whose root element carries structure shape.
-func cloudTrailRESTXMLBody(members any, body []byte, shape string, model cloudTrailQueryModel) any {
+// the XML body whose root element carries structure shape: under the payload
+// member's name when bound names one, as cloudfront-logging-using-cloudtrail
+// records distributionConfig, otherwise member by member.
+func cloudTrailRESTXMLBody(members any, bound []cloudTrailRESTMember, body []byte, shape string, model cloudTrailQueryModel) any {
 	object, isObject := members.(map[string]any)
 	if shape == "" || !isObject {
 		return members
@@ -290,6 +310,12 @@ func cloudTrailRESTXMLBody(members any, body []byte, shape string, model cloudTr
 		return members
 	}
 	read, _ := cloudTrailQueryXML(root, cloudTrailQueryMember{Kind: ctqStructure, Shape: shape}, model).(map[string]any)
+	for _, m := range bound {
+		if m.Binding == ctrPayload {
+			object[cloudTrailMemberName(m.Name)] = read
+			return object
+		}
+	}
 	for name, value := range read {
 		object[name] = value
 	}
@@ -534,7 +560,7 @@ func cloudTrailXMLRoot(body []byte) *cloudTrailXMLNode {
 // named for the element, a map's are its entry children.
 func cloudTrailQueryXML(node *cloudTrailXMLNode, m cloudTrailQueryMember, model cloudTrailQueryModel) any {
 	if m.Sensitive {
-		return cloudTrailWithheld
+		return model.withheld()
 	}
 	switch m.Kind {
 	case ctqStructure:

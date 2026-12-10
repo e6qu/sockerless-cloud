@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cloudfront"
+	cftypes "github.com/aws/aws-sdk-go-v2/service/cloudfront/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	cttypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
@@ -271,6 +273,67 @@ func TestCloudTrailRecordsRESTXMLParametersSDK(t *testing.T) {
 	refused := ctRecordWith(t, ct, "DeleteHostedZone", "id", zoneID)
 	assert.Equal(t, "HostedZoneNotEmpty", refused["errorCode"])
 	assert.Nil(t, refused["responseElements"])
+}
+
+// TestCloudTrailRecordsCloudFrontPayloadSDK expects an Amazon CloudFront call
+// whose XML body is its payload to record that payload under the member's
+// name, as cloudfront-logging-using-cloudtrail shows distributionConfig: a
+// wrapped list beside its quantity, the comment hidden, and the ETag and
+// Location headers in responseElements.
+func TestCloudTrailRecordsCloudFrontPayloadSDK(t *testing.T) {
+	t.Parallel()
+	ct := cloudTrailClient()
+	c := cfClient()
+	reference := uniquename.New("ct-cf")
+	config := &cftypes.DistributionConfig{
+		CallerReference: aws.String(reference),
+		Comment:         aws.String("kept out of the trail"),
+		Enabled:         aws.Bool(true),
+		Origins: &cftypes.Origins{Quantity: aws.Int32(1), Items: []cftypes.Origin{{
+			Id: aws.String("o1"), DomainName: aws.String("example.com"),
+			CustomOriginConfig: &cftypes.CustomOriginConfig{
+				HTTPPort: aws.Int32(80), HTTPSPort: aws.Int32(443), OriginProtocolPolicy: cftypes.OriginProtocolPolicyHttpOnly,
+			},
+		}}},
+		DefaultCacheBehavior: &cftypes.DefaultCacheBehavior{
+			TargetOriginId: aws.String("o1"), ViewerProtocolPolicy: cftypes.ViewerProtocolPolicyAllowAll,
+			ForwardedValues: &cftypes.ForwardedValues{QueryString: aws.Bool(false), Cookies: &cftypes.CookiePreference{Forward: cftypes.ItemSelectionNone}},
+			MinTTL:          aws.Int64(0),
+		},
+	}
+	created, err := c.CreateDistribution(ctx, &cloudfront.CreateDistributionInput{DistributionConfig: config})
+	require.NoError(t, err)
+	id := aws.ToString(created.Distribution.Id)
+	config.Comment = aws.String("still kept out")
+	_, err = c.UpdateDistribution(ctx, &cloudfront.UpdateDistributionInput{Id: aws.String(id), IfMatch: created.ETag, DistributionConfig: config})
+	require.NoError(t, err)
+
+	var create map[string]any
+	for _, e := range ctLookup(t, ct, cttypes.LookupAttributeKeyEventName, "CreateDistribution") {
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(aws.ToString(e.CloudTrailEvent)), &record))
+		params, _ := record["requestParameters"].(map[string]any)
+		if sent, _ := params["distributionConfig"].(map[string]any); sent["callerReference"] == reference {
+			create = record
+		}
+	}
+	require.NotNil(t, create, "no CreateDistribution event for %s", reference)
+	sent := create["requestParameters"].(map[string]any)["distributionConfig"].(map[string]any)
+	assert.Equal(t, "HIDDEN_DUE_TO_SECURITY_REASONS", sent["comment"])
+	origins := sent["origins"].(map[string]any)
+	assert.Equal(t, float64(1), origins["quantity"])
+	assert.Equal(t, "o1", origins["items"].([]any)[0].(map[string]any)["id"])
+	answered := create["responseElements"].(map[string]any)
+	assert.Equal(t, aws.ToString(created.ETag), answered["eTag"])
+	assert.Equal(t, aws.ToString(created.Location), answered["location"])
+	distribution := answered["distribution"].(map[string]any)
+	assert.Equal(t, aws.ToString(created.Distribution.ARN), distribution["aRN"])
+	assert.Equal(t, "HIDDEN_DUE_TO_SECURITY_REASONS", distribution["distributionConfig"].(map[string]any)["comment"])
+
+	update := ctRecordWith(t, ct, "UpdateDistribution", "id", id)
+	assert.Equal(t, aws.ToString(created.ETag), update["requestParameters"].(map[string]any)["ifMatch"])
+	assert.Equal(t, "HIDDEN_DUE_TO_SECURITY_REASONS",
+		update["requestParameters"].(map[string]any)["distributionConfig"].(map[string]any)["comment"])
 }
 
 // TestCloudTrailRecordsRefusedCallSDK expects a call IAM refuses to be

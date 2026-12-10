@@ -85,8 +85,13 @@ route53-logging-using-cloudtrail shows: ChangeResourceRecordSets records the
 `Location` header as `location` in `responseElements`. The generator writes a
 restXml model's structure shapes in the awsQuery shape table's form, so the
 recorder reads the request's and the response's root element with the reader
-that reads an awsQuery result; it refuses a model that flattens a list, binds
-an XML attribute or carries an XML payload, none of which Route 53 does.
+that reads an awsQuery result; it refuses a model that flattens a list or
+binds an XML attribute, neither of which Route 53 or Amazon CloudFront does.
+Amazon CloudFront's records, as cloudfront-logging-using-cloudtrail shows them,
+put an XML payload under its member's name (`distributionConfig`,
+`distribution`), keep a wrapped list beside its `quantity`, spell `ARN` and
+`ETag` `aRN` and `eTag`, and hide a sensitive value such as a distribution's
+comment as `HIDDEN_DUE_TO_SECURITY_REASONS` rather than `****`.
 
 The recorder writes a call IAM refused on any front end under its `errorCode`
 with null parameters, as the AccessDenied record of

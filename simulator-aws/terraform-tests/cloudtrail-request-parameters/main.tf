@@ -19,12 +19,13 @@ provider "aws" {
   skip_requesting_account_id  = true
 
   endpoints {
-    efs     = var.endpoint
-    iam     = var.endpoint
-    logs    = var.endpoint
-    route53 = var.endpoint
-    ssm     = var.endpoint
-    sts     = var.endpoint
+    cloudfront = var.endpoint
+    efs        = var.endpoint
+    iam        = var.endpoint
+    logs       = var.endpoint
+    route53    = var.endpoint
+    ssm        = var.endpoint
+    sts        = var.endpoint
   }
 }
 
@@ -99,4 +100,53 @@ resource "aws_route53_record" "trail" {
 
 output "zone_id" {
   value = aws_route53_zone.trail.zone_id
+}
+
+resource "aws_cloudfront_distribution" "trail" {
+  enabled = false # CloudFront deletes only a disabled distribution.
+  comment = "kept out of the trail"
+
+  origin {
+    domain_name = "tf-cloudtrail.example.com"
+    origin_id   = "tf-cloudtrail-origin"
+
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
+  default_cache_behavior {
+    target_origin_id       = "tf-cloudtrail-origin"
+    viewer_protocol_policy = "redirect-to-https"
+    allowed_methods        = ["GET", "HEAD"]
+    cached_methods         = ["GET", "HEAD"]
+
+    forwarded_values {
+      query_string = false
+      cookies {
+        forward = "none"
+      }
+    }
+  }
+
+  restrictions {
+    geo_restriction {
+      restriction_type = "none"
+    }
+  }
+
+  viewer_certificate {
+    cloudfront_default_certificate = true
+  }
+}
+
+output "distribution_id" {
+  value = aws_cloudfront_distribution.trail.id
+}
+
+output "distribution_arn" {
+  value = aws_cloudfront_distribution.trail.arn
 }

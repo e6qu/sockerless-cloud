@@ -70,7 +70,35 @@ func TestCloudTrailRequestParametersTerraform(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"value": "192.0.1.1"}}, set["resourceRecords"])
 	assert.NotEmpty(t, records.ResponseElements["changeInfo"].(map[string]any)["status"])
 
+	distribution := lookupCreateDistribution(t, ct, outputs["distribution_arn"].Value)
+	sent := distribution.RequestParameters["distributionConfigWithTags"].(map[string]any)["distributionConfig"].(map[string]any)
+	assert.Equal(t, "HIDDEN_DUE_TO_SECURITY_REASONS", sent["comment"])
+	assert.Equal(t, "tf-cloudtrail-origin", sent["defaultCacheBehavior"].(map[string]any)["targetOriginId"])
+	assert.NotEmpty(t, distribution.ResponseElements["eTag"])
+
 	env.Terraform(t, "destroy", "-auto-approve")
+}
+
+// lookupCreateDistribution finds the CreateDistributionWithTags record, the
+// call the provider makes, whose responseElements name the distribution: the
+// provider's caller reference is its own.
+func lookupCreateDistribution(t *testing.T, ct *cloudtrail.Client, arn string) trailRecord {
+	t.Helper()
+	out, err := ct.LookupEvents(context.Background(), &cloudtrail.LookupEventsInput{
+		LookupAttributes: []types.LookupAttribute{{AttributeKey: types.LookupAttributeKeyEventName, AttributeValue: aws.String("CreateDistributionWithTags")}},
+	})
+	require.NoError(t, err)
+	var seen []map[string]any
+	for _, event := range out.Events {
+		var record trailRecord
+		require.NoError(t, json.Unmarshal([]byte(aws.ToString(event.CloudTrailEvent)), &record))
+		if created, _ := record.ResponseElements["distribution"].(map[string]any); created["aRN"] == arn {
+			return record
+		}
+		seen = append(seen, record.ResponseElements)
+	}
+	require.Failf(t, "no CloudTrail event", "CreateDistributionWithTags for %s among %v", arn, seen)
+	return trailRecord{}
 }
 
 func lookupRecord(t *testing.T, ct *cloudtrail.Client, eventName, resource string) trailRecord {

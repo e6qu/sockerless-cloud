@@ -212,3 +212,44 @@ func TestCloudTrailRecordsRESTXMLParametersCLI(t *testing.T) {
 		t.Fatalf("ChangeResourceRecordSets responseElements: got %v", record["responseElements"])
 	}
 }
+
+// TestCloudTrailRecordsCloudFrontPayloadCLI expects the distribution
+// configuration the AWS CLI sends as CreateDistribution's payload to be
+// recorded under distributionConfig with its comment hidden, as
+// cloudfront-logging-using-cloudtrail shows.
+func TestCloudTrailRecordsCloudFrontPayloadCLI(t *testing.T) {
+	t.Parallel()
+	const reference = "cli-ct-cf-distribution"
+	config := `{"CallerReference":"` + reference + `","Comment":"kept out of the trail","Enabled":true,` +
+		`"Origins":{"Quantity":1,"Items":[{"Id":"o1","DomainName":"example.com","CustomOriginConfig":{"HTTPPort":80,"HTTPSPort":443,"OriginProtocolPolicy":"http-only"}}]},` +
+		`"DefaultCacheBehavior":{"TargetOriginId":"o1","ViewerProtocolPolicy":"allow-all","MinTTL":0,` +
+		`"ForwardedValues":{"QueryString":false,"Cookies":{"Forward":"none"}}}}`
+	runCLI(t, awsCLI("cloudfront", "create-distribution", "--distribution-config", config))
+
+	var records []string
+	out := runCLI(t, awsCLI("cloudtrail", "lookup-events", "--lookup-attributes",
+		"AttributeKey=EventName,AttributeValue=CreateDistribution", "--query", "Events[].CloudTrailEvent"))
+	if err := json.Unmarshal([]byte(out), &records); err != nil {
+		t.Fatalf("lookup-events output: %v", err)
+	}
+	for _, raw := range records {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(raw), &record); err != nil {
+			t.Fatalf("CloudTrailEvent: %v", err)
+		}
+		params, _ := record["requestParameters"].(map[string]any)
+		sent, _ := params["distributionConfig"].(map[string]any)
+		if sent["callerReference"] != reference {
+			continue
+		}
+		if sent["comment"] != "HIDDEN_DUE_TO_SECURITY_REASONS" {
+			t.Fatalf("distributionConfig.comment: got %v", sent["comment"])
+		}
+		answered, _ := record["responseElements"].(map[string]any)
+		if answered["eTag"] == nil || answered["location"] == nil {
+			t.Fatalf("CreateDistribution responseElements: got %v", answered)
+		}
+		return
+	}
+	t.Fatalf("no CreateDistribution event for %s", reference)
+}

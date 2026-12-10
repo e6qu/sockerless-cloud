@@ -72,9 +72,10 @@ type model struct {
 
 // restModels are the restJson1 and restXml models whose services' vendored
 // CloudTrail pages (lambda-logging-using-cloudtrail,
-// efs-logging-using-cloudtrail, route53-logging-using-cloudtrail) show their
+// efs-logging-using-cloudtrail, route53-logging-using-cloudtrail,
+// cloudfront-logging-using-cloudtrail) show their
 // records spelling each member under its lower camel case name.
-var restModels = map[string]bool{"lambda": true, "efs": true, "route-53": true}
+var restModels = map[string]bool{"lambda": true, "efs": true, "route-53": true, "cloudfront": true}
 
 func main() {
 	paths, err := filepath.Glob(filepath.Join("specs", "cloud-api", "aws", "*.smithy.json.gz"))
@@ -284,6 +285,9 @@ func writeQueryModel(body *strings.Builder, m model, key string) {
 		if s.Output != nil && s.Output.Target != "smithy.api#Unit" {
 			out = queryReach(m, s.Output.Target, reached)
 		}
+		if m.restXML {
+			in, out = xmlRoot(m, s.Input, in), xmlRoot(m, s.Output, out)
+		}
 		fmt.Fprintf(&ops, "\t\t\t%q: {%q, %q},\n", localName(id), in, out)
 	}
 	names := make([]string, 0, len(reached))
@@ -297,6 +301,25 @@ func writeQueryModel(body *strings.Builder, m model, key string) {
 	}
 	fmt.Fprintf(body, "\t%q: {\n\t\tOperations: map[string][2]string{\n%s\t\t},\n\t\tShapes: map[string][]cloudTrailQueryMember{\n%s\t\t},\n\t},\n",
 		key, ops.String(), shapes.String())
+}
+
+// xmlRoot is the shape of a restXml body's root element: the structure an
+// httpPayload member names, none for a payload of raw data, otherwise the
+// input or output structure itself.
+func xmlRoot(m model, r *ref, name string) string {
+	if r == nil || name == "" {
+		return name
+	}
+	for _, member := range m.shapes[r.Target].Members {
+		if _, payload := member.Traits["smithy.api#httpPayload"]; !payload {
+			continue
+		}
+		if target, ok := m.shapes[member.Target]; ok && (target.Type == "structure" || target.Type == "union") {
+			return localName(member.Target)
+		}
+		return ""
+	}
+	return name
 }
 
 // queryReach records the aggregate shape id, and every aggregate it reaches,
@@ -441,9 +464,6 @@ func restMembers(m model, id string) []string {
 				continue
 			}
 			binding = b
-			if b == "ctrPayload" && m.restXML {
-				fail("%s: member %s is an XML payload, which the recorder does not read", m.name, name)
-			}
 			if b == "ctrQuery" || b == "ctrHeader" {
 				if err := json.Unmarshal(raw, &wire); err != nil {
 					fail("%s: %s of %s: %v", m.name, trait, name, err)
