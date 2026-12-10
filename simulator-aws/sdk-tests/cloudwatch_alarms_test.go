@@ -25,7 +25,7 @@ func TestCloudWatch_MetricAlarms(t *testing.T) {
 	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("Errors"), Value: aws.Float64(5), Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("Errors"), Value: aws.Float64(5), Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -139,7 +139,7 @@ func TestCloudWatch_MOutOfNAlarm(t *testing.T) {
 	for i, v := range []float64{5, 0, 5} {
 		data = append(data, cwtypes.MetricDatum{
 			MetricName: aws.String("Errors"), Value: aws.Float64(v),
-			Timestamp: aws.Time(now.Add(time.Duration(i-2) * time.Minute)),
+			Timestamp: aws.Time(now.Add(time.Duration(i-3) * time.Minute)),
 		})
 	}
 	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: data})

@@ -544,7 +544,7 @@ func TestRoute53DNSFailoverFollowsACloudWatchAlarm(t *testing.T) {
 	put := func(value float64) {
 		_, err := cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 			Namespace:  aws.String(namespace),
-			MetricData: []cwtypes.MetricDatum{{MetricName: aws.String("Errors"), Value: aws.Float64(value)}},
+			MetricData: []cwtypes.MetricDatum{{MetricName: aws.String("Errors"), Value: aws.Float64(value), Timestamp: aws.Time(completedMinute())}},
 		})
 		require.NoError(t, err)
 	}

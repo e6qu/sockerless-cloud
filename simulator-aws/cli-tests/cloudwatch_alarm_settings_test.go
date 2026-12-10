@@ -55,9 +55,10 @@ func TestCloudWatchCLI_AlarmEvaluationSettings(t *testing.T) {
 	}
 }
 
-// TestCloudWatchCLI_SlidingWindowEndsAtEvaluation sums two datapoints 28
-// seconds apart under a 60-second period into ALARM, and reads five-minute
-// periods that start at get-metric-data's start time.
+// TestCloudWatchCLI_SlidingWindowEndsAtEvaluation sums a five-minute period
+// over datapoints one and four minutes before the current minute into ALARM,
+// as the sliding window ends at the last completed minute, and reads
+// five-minute periods that start at get-metric-data's start time.
 func TestCloudWatchCLI_SlidingWindowEndsAtEvaluation(t *testing.T) {
 	t.Parallel()
 	ns := "Custom/SlidingWindowCLI"
@@ -67,13 +68,13 @@ func TestCloudWatchCLI_SlidingWindowEndsAtEvaluation(t *testing.T) {
 		return fmt.Sprintf(`{"MetricName":%q,"Value":%d,"Timestamp":%q}`, metric, v, at.Format(time.RFC3339))
 	}
 	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns, "--metric-data", "["+strings.Join([]string{
-		datum("Bursts", 10, now.Add(-30*time.Second)), datum("Bursts", 10, now.Add(-2*time.Second)),
+		datum("Bursts", 10, now.Truncate(time.Minute).Add(-4*time.Minute)), datum("Bursts", 10, now.Truncate(time.Minute).Add(-time.Minute)),
 		datum("Hits", 1, start.Add(time.Minute)), datum("Hits", 2, start.Add(4*time.Minute)),
 	}, ",")+"]"))
 
 	runCLI(t, awsCLI("cloudwatch", "put-metric-alarm", "--alarm-name", "cli-sliding-sum", "--namespace", ns,
 		"--metric-name", "Bursts", "--comparison-operator", "GreaterThanThreshold", "--evaluation-periods", "1",
-		"--period", "60", "--threshold", "15", "--statistic", "Sum", "--evaluation-window", `{"SlidingWindow":{}}`))
+		"--period", "300", "--threshold", "15", "--statistic", "Sum", "--evaluation-window", `{"SlidingWindow":{}}`))
 	t.Cleanup(func() { runCLIIgnoreErr(awsCLI("cloudwatch", "delete-alarms", "--alarm-names", "cli-sliding-sum")) })
 	runCLI(t, awsCLI("cloudwatch", "wait", "alarm-exists", "--alarm-names", "cli-sliding-sum", "--state-value", "ALARM"))
 
@@ -88,4 +89,31 @@ func TestCloudWatchCLI_SlidingWindowEndsAtEvaluation(t *testing.T) {
 	if ts, err := time.Parse(time.RFC3339, fields[0]); err != nil || !ts.Equal(start) {
 		t.Fatalf("period timestamp %q, want the start time %s", fields[0], start.Format(time.RFC3339))
 	}
+}
+
+// TestCloudWatchCLI_MetricMathWallClockWindow watches the minimum of an hour
+// in a +05:MM time zone whose hours start off UTC's: a breaching datapoint
+// ends the completed local hour and a quiet one starts the hour in progress,
+// so only a window aligned to the zone reads the breach alone.
+func TestCloudWatchCLI_MetricMathWallClockWindow(t *testing.T) {
+	t.Parallel()
+	ns := "Custom/MathWallClockCLI"
+	now := time.Now().UTC()
+	mm := 5
+	for (now.Minute()+mm)%60 < 20 || (now.Minute()+mm)%60 > 40 {
+		mm += 5
+	}
+	offset := time.Duration(5*60+mm) * time.Minute
+	hour := now.Add(offset).Truncate(time.Hour).Add(-offset)
+	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns, "--metric-data", fmt.Sprintf(
+		`[{"MetricName":"Load","Value":5,"Timestamp":%q},{"MetricName":"Load","Value":0,"Timestamp":%q}]`,
+		hour.Add(-time.Minute).Format(time.RFC3339), hour.Format(time.RFC3339))))
+
+	runCLI(t, awsCLI("cloudwatch", "put-metric-alarm", "--alarm-name", "cli-math-wall-clock",
+		"--comparison-operator", "GreaterThanThreshold", "--evaluation-periods", "1", "--threshold", "1",
+		"--treat-missing-data", "notBreaching",
+		"--evaluation-window", fmt.Sprintf(`{"WallClockWindow":{"Timezone":"+05:%02d"}}`, mm),
+		"--metrics", fmt.Sprintf(`[{"Id":"m1","ReturnData":false,"MetricStat":{"Metric":{"Namespace":%q,"MetricName":"Load"},"Period":3600,"Stat":"Minimum"}},{"Id":"e1","Expression":"m1 * 1","ReturnData":true}]`, ns)))
+	t.Cleanup(func() { runCLIIgnoreErr(awsCLI("cloudwatch", "delete-alarms", "--alarm-names", "cli-math-wall-clock")) })
+	runCLI(t, awsCLI("cloudwatch", "wait", "alarm-exists", "--alarm-names", "cli-math-wall-clock", "--state-value", "ALARM"))
 }

@@ -230,7 +230,7 @@ func TestECS_ServiceDeploymentCloudWatchAlarmRollsBack(t *testing.T) {
 	_, err = cloudWatch.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String("Sockerless/ECSDeployment"),
 		MetricData: []cwtypes.MetricDatum{{
-			MetricName: aws.String("DeploymentFailure"), Value: aws.Float64(1), Timestamp: aws.Time(time.Now().UTC()),
+			MetricName: aws.String("DeploymentFailure"), Value: aws.Float64(1), Timestamp: aws.Time(completedMinute()),
 		}},
 	})
 	require.NoError(t, err)

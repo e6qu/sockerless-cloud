@@ -11,14 +11,20 @@ GetMetricData, GetMetricStatistics and Metrics Insights grouped datapoints
 into periods aligned to the Unix epoch, and an alarm's sliding window
 counted the period in progress from its epoch boundary. The GetMetricData
 reference's examples return timestamps StartTime, StartTime+Period and
-onward, and `cloudwatch-alarm-evaluation-window` slides the window with each
-evaluation: 13:07–14:07, then 13:08–14:08. `cwPeriodOf` starts every period
-at the query's rounded start, the alarm evaluator ends a sliding window at
-the evaluation time, and the Application Auto Scaling step reader takes the
-same window. Anomaly detection trains from the hour, so the model's periods
-still fall on clock boundaries. terraform-provider-aws's `evaluation_window`
-takes only `wall_clock_window`, so its sliding alarm leaves the block out,
-which slides by default.
+onward. `cloudwatch-alarm-evaluation` evaluates an alarm of a minute or longer
+at the end of every minute on the data up to that minute's end, and one of 10,
+20 or 30 seconds every 10 seconds; `cloudwatch-alarm-evaluation-window` slides
+the window with each evaluation: 13:07–14:07, then 13:08–14:08. `cwPeriodOf`
+starts every period at the query's rounded start, `cwLatestEvaluation` ends a
+sliding window at the alarm's latest evaluation, and the Application Auto
+Scaling step reader takes the same window. Standard-resolution datapoints sit
+on their minute, so a datapoint in the minute in progress counts once that
+minute ends. A metric math alarm's wall clock window queries its series from
+the start of the oldest local period, so time zones off whole hours and weekly
+periods read the span the zone sets. Anomaly detection trains from the hour,
+so the model's periods still fall on clock boundaries.
+terraform-provider-aws's `evaluation_window` takes only `wall_clock_window`,
+so its sliding alarm leaves the block out, which slides by default.
 
 ## Reachability Analyzer traces the reply and honours its filters
 

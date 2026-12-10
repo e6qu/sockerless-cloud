@@ -491,13 +491,8 @@ func cwMetricsAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 	}
 	period := int64(cwQueryPeriod(watched, a.Metrics))
 	n := int(max(a.EvaluationPeriods, 1))
-	now := at.UTC().Unix()
-	end := now + 1
-	if _, ok := a.wallClock(); ok {
-		end = now / period * period
-	}
-	aligned := end - period
-	start := aligned - int64(cwEvaluationRange(n)-1)*period
+	starts, ends := cwAlarmWindow(a, at, period, cwEvaluationRange(n))
+	start, end := starts[len(starts)-1], ends[0]
 	queries := make([]CWMetricDataQuery, 0, len(a.Metrics))
 	yes := true
 	for _, q := range a.Metrics {
@@ -522,7 +517,10 @@ func cwMetricsAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 			}
 		}
 	}
-	slots := cwAlarmSlots(n, aligned, period, func(t int64) (bool, bool) {
+	// A daylight saving change moves a wall clock day off the series' fixed
+	// periods; the slot then reads the period that holds its start.
+	slots := cwAlarmSlots(starts, func(slot int64) (bool, bool) {
+		t := cwPeriodOf(slot, start, period)
 		v, ok := series.Points[t]
 		if !ok {
 			return false, false
@@ -543,7 +541,7 @@ func cwMetricsAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 			earliest, any = t, true
 		}
 	}
-	if cwWarmingUp(a, at, any && slots[0].present && earliest <= now-int64(n)*period) {
+	if cwWarmingUp(a, at, any && slots[0].present && earliest <= starts[n-1]) {
 		return cwWarmUpOutcome()
 	}
 	what := fmt.Sprintf("the threshold (%g)", a.Threshold)

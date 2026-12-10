@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // cwSlot is one period of an alarm's evaluation range: missing, or a datapoint
 // that breaches or does not.
@@ -94,16 +97,42 @@ func cwPrematureAlarm(slots []cwSlot, n, m int) bool {
 	return oldest >= 0 && oldest+1 >= m
 }
 
-// cwAlarmSlots reads an alarm's evaluation range, newest period first: the
-// period starting at aligned, then each earlier one. value answers a period's
-// datapoint and whether it breaches, or ok false when the period has none.
-func cwAlarmSlots(n int, aligned, period int64, value func(start int64) (breaches, ok bool)) []cwSlot {
-	slots := make([]cwSlot, cwEvaluationRange(n))
-	for i := range slots {
-		breaches, ok := value(aligned - int64(i)*period)
+// cwLatestEvaluation answers when an alarm of the given period last
+// evaluated at or before at: cloudwatch-alarm-evaluation evaluates an alarm
+// of a minute or longer at the end of every minute, on the data up to that
+// minute's end, and one of 10, 20 or 30 seconds every 10 seconds.
+func cwLatestEvaluation(at time.Time, period int64) int64 {
+	cadence := int64(60)
+	if period < 60 {
+		cadence = 10
+	}
+	return at.Unix() / cadence * cadence
+}
+
+// cwAlarmSlots reads an alarm's evaluation range from the periods starting at
+// starts, newest first. value answers a period's datapoint and whether it
+// breaches, or ok false when the period has none.
+func cwAlarmSlots(starts []int64, value func(start int64) (breaches, ok bool)) []cwSlot {
+	slots := make([]cwSlot, len(starts))
+	for i, start := range starts {
+		breaches, ok := value(start)
 		slots[i] = cwSlot{present: ok, breaches: breaches}
 	}
 	return slots
+}
+
+// cwAlarmWindow answers the starts and ends of an alarm's evaluation range,
+// newest first: the completed periods aligned to its time zone under a wall
+// clock window, otherwise periods that end at the alarm's latest evaluation.
+func cwAlarmWindow(a CWAlarm, at time.Time, period int64, count int) (starts, ends []int64) {
+	if loc, ok := a.wallClock(); ok {
+		return cwWallClockSlots(at, loc, period, count)
+	}
+	end := cwLatestEvaluation(at, period)
+	for i := range count {
+		starts, ends = append(starts, end-int64(i+1)*period), append(ends, end-int64(i)*period)
+	}
+	return starts, ends
 }
 
 // cwAlarmDecision answers the state cwEvaluateSlots reaches, with CloudWatch's

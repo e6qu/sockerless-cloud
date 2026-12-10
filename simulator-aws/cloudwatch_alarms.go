@@ -130,15 +130,7 @@ func cwAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 	}
 	n := int(max(a.EvaluationPeriods, 1))
 	count := cwEvaluationRange(n)
-	var starts, ends []int64
-	if loc, ok := a.wallClock(); ok {
-		starts, ends = cwWallClockSlots(at, loc, period, count)
-	} else {
-		end := at.Unix() + 1
-		for i := range count {
-			starts, ends = append(starts, end-int64(i+1)*period), append(ends, end-int64(i)*period)
-		}
-	}
+	starts, ends := cwAlarmWindow(a, at, period, count)
 	data, _ := cwMetrics.Get(metricsKey(a.Namespace, a.MetricName, a.Dimensions))
 	periods, earliest, any := cwSlotPeriods(data, starts, ends, at)
 	stat := cwAlarmStatistic(a)
@@ -155,7 +147,7 @@ func cwAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 			slots[i] = cwSlot{present: true, breaches: cwAlarmBreaches(v, a.Threshold, a.ComparisonOperator)}
 		}
 	}
-	windowFull := any && slots[0].present && earliest <= at.Unix()-int64(n)*period
+	windowFull := any && slots[0].present && earliest <= starts[n-1]
 	if cwWarmingUp(a, at, windowFull) {
 		return cwWarmUpOutcome()
 	}

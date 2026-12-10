@@ -95,7 +95,7 @@ func TestBehavioralGate_CloudWatchAlarmSNSActionToSQS(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -224,11 +224,11 @@ func TestBehavioralGate_AppAutoScaling_AdjustsECSDesiredCount(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// putCPU records a datapoint for each of the last three minutes, as the Amazon
-	// ECS agent reports one a minute, so the AlarmHigh alarm sees its three
-	// breaching periods.
+	// putCPU records a datapoint for each of the last three completed minutes,
+	// as the Amazon ECS agent reports one a minute, so the AlarmHigh alarm sees
+	// its three breaching periods.
 	putCPU := func(value float64) {
-		now := time.Now()
+		now := completedMinute()
 		var data []cwtypes.MetricDatum
 		for minute := range 3 {
 			data = append(data, cwtypes.MetricDatum{

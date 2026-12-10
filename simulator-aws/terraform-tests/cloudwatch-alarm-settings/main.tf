@@ -15,6 +15,10 @@ variable "warm_up_minutes" {
   type = number
 }
 
+variable "math_timezone" {
+  type = string
+}
+
 variable "with_refused" {
   type    = bool
   default = false
@@ -61,9 +65,39 @@ resource "aws_cloudwatch_metric_alarm" "sliding" {
   metric_name         = "Bursts"
   comparison_operator = "GreaterThanThreshold"
   evaluation_periods  = 1
-  period              = 60
+  period              = 300
   threshold           = 15
   statistic           = "Sum"
+}
+
+resource "aws_cloudwatch_metric_alarm" "math_wall_clock" {
+  alarm_name          = "tf-alarm-math-wall-clock"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  threshold           = 1
+  treat_missing_data  = "notBreaching"
+
+  metric_query {
+    id = "m1"
+    metric {
+      namespace   = "Custom/MathWallClockTerraform"
+      metric_name = "Load"
+      period      = 3600
+      stat        = "Minimum"
+    }
+  }
+
+  metric_query {
+    id          = "e1"
+    expression  = "m1 * 1"
+    return_data = true
+  }
+
+  evaluation_window {
+    wall_clock_window {
+      timezone = var.math_timezone
+    }
+  }
 }
 
 resource "aws_cloudwatch_metric_alarm" "refused" {

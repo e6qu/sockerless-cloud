@@ -14,7 +14,7 @@ func TestCloudWatchCLI_MetricAlarms(t *testing.T) {
 	t.Parallel()
 	ns := "Custom/AlarmsCLI"
 	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns,
-		"--metric-data", `[{"MetricName":"Latency","Value":5,"Unit":"Milliseconds"}]`))
+		"--metric-data", `[{"MetricName":"Latency","Value":5,"Unit":"Milliseconds","Timestamp":"`+time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)+`"}]`))
 
 	runCLI(t, awsCLI("cloudwatch", "put-metric-alarm",
 		"--alarm-name", "cli-alarm", "--namespace", ns, "--metric-name", "Latency",
@@ -83,7 +83,7 @@ func TestCloudWatchCLI_MOutOfNAlarm(t *testing.T) {
 	var data []string
 	for i, v := range []int{5, 0, 5} {
 		data = append(data, fmt.Sprintf(`{"MetricName":"Errors","Value":%d,"Timestamp":%q}`,
-			v, now.Add(time.Duration(i-2)*time.Minute).Format(time.RFC3339)))
+			v, now.Add(time.Duration(i-3)*time.Minute).Format(time.RFC3339)))
 	}
 	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns,
 		"--metric-data", "["+strings.Join(data, ",")+"]"))

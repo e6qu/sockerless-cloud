@@ -44,7 +44,7 @@
   gaps (BUG-3835, BUG-3840 and BUG-3845).
 - **M4: the remaining cleanups.** Placement for the sites BUG-3609 names.
 - **Gaps the copy-paste cleanup surfaced.** AWS Glue crawler targets other than Amazon S3,
-  the remaining built-in classifiers and custom classifiers (BUG-4096), CloudWatch PromQL alarms, evaluation intervals and metric math wall clock windows (BUG-4101), CloudFront public key
+  the remaining built-in classifiers and custom classifiers (BUG-4096), CloudWatch PromQL alarms and evaluation intervals (BUG-4101), CloudFront public key
   validation and the remaining distribution references (BUG-4097), API Gateway's Postman export and documentation propagation (BUG-4116) and the model delete message, domain owner filters and usage quota periods (BUG-4117),
   Compute Engine instance CPU platforms by machine series (BUG-4118), Reachability
   Analyzer's remaining components (BUG-4120), Amazon-owned EC2 IPAM blocks and BYOIP deprovision refusals

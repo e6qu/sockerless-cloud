@@ -143,7 +143,7 @@ func TestCloudWatch_AnomalyBandAlarm(t *testing.T) {
 	// The alarm generates the model behind its band.
 	waitDetectorState(t, client, ns, "Requests", cwtypes.AnomalyDetectorStateValueTrained)
 
-	_, err = client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{{MetricName: aws.String("Requests"), Value: aws.Float64(100)}}})
+	_, err = client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{{MetricName: aws.String("Requests"), Value: aws.Float64(100), Timestamp: aws.Time(completedMinute())}}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		out, err := client.DescribeAlarms(ctx, &cloudwatch.DescribeAlarmsInput{AlarmNames: []string{name}})

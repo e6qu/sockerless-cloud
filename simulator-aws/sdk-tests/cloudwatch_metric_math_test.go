@@ -682,7 +682,8 @@ func TestCloudWatch_MetricMathAnomalyAlarm(t *testing.T) {
 	}, 30*time.Second, 250*time.Millisecond, "the alarm generates the metric math model")
 
 	_, err = client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{
-		{MetricName: aws.String("Errors"), Value: aws.Float64(60)}, {MetricName: aws.String("Requests"), Value: aws.Float64(100)},
+		{MetricName: aws.String("Errors"), Value: aws.Float64(60), Timestamp: aws.Time(completedMinute())},
+		{MetricName: aws.String("Requests"), Value: aws.Float64(100), Timestamp: aws.Time(completedMinute())},
 	}})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {

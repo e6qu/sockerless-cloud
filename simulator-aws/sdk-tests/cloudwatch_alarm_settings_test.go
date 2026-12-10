@@ -115,7 +115,7 @@ func TestCloudWatch_WallClockWindow(t *testing.T) {
 	offset := 12 - now.Hour()
 	tz := fmt.Sprintf("%+03d:00", offset)
 	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{
-		{MetricName: aws.String("Today"), Value: aws.Float64(5), Timestamp: aws.Time(now)},
+		{MetricName: aws.String("Today"), Value: aws.Float64(5), Timestamp: aws.Time(now.Add(-time.Minute))},
 		{MetricName: aws.String("Yesterday"), Value: aws.Float64(5), Timestamp: aws.Time(now.Add(-24 * time.Hour))},
 	}})
 	require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestCloudWatch_PercentileLowSampleCount(t *testing.T) {
 	client := cloudwatchClient()
 	ns := "Custom/LowSampleSDK"
 	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{
-		{MetricName: aws.String("Latency"), Value: aws.Float64(500), Timestamp: aws.Time(time.Now().UTC())},
+		{MetricName: aws.String("Latency"), Value: aws.Float64(500), Timestamp: aws.Time(completedMinute())},
 	}})
 	require.NoError(t, err)
 	p99 := func(name, lowSample string) {
@@ -163,7 +163,7 @@ func TestCloudWatch_PercentileLowSampleCount(t *testing.T) {
 		"ignore keeps the state on fewer than 10/(1-0.99) samples")
 
 	_, err = client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{
-		{MetricName: aws.String("Latency"), Values: []float64{500}, Counts: []float64{1000}, Timestamp: aws.Time(time.Now().UTC())},
+		{MetricName: aws.String("Latency"), Values: []float64{500}, Counts: []float64{1000}, Timestamp: aws.Time(completedMinute())},
 	}})
 	require.NoError(t, err)
 	awaitAlarmState(ctx, t, client, "sdk-p99-ignore", cwtypes.StateValueAlarm, "1,000 samples are enough for p99")
@@ -176,7 +176,7 @@ func TestCloudWatch_AlarmWarmUp(t *testing.T) {
 	t.Parallel()
 	client := cloudwatchClient()
 	ns := "Custom/WarmUpSDK"
-	now := time.Now().UTC()
+	now := completedMinute()
 	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{
 		{MetricName: aws.String("Errors"), Value: aws.Float64(5), Timestamp: aws.Time(now.Add(-2 * time.Minute))},
 		{MetricName: aws.String("Errors"), Value: aws.Float64(5), Timestamp: aws.Time(now)},
@@ -210,25 +210,26 @@ func TestCloudWatch_AlarmWarmUp(t *testing.T) {
 	assert.Equal(t, cwtypes.StateValueAlarm, later.StateValue)
 }
 
-// TestCloudWatch_SlidingWindowEndsAtEvaluation sums two datapoints 28 seconds
-// apart under a 60-second period: the sliding window ends at the evaluation
-// time, so one period holds both wherever the minute boundary falls.
+// TestCloudWatch_SlidingWindowEndsAtEvaluation sums a five-minute period over
+// datapoints one and four minutes before the current minute: the sliding
+// window ends at the alarm's latest evaluation, the end of the last completed
+// minute, so one period holds both wherever the five-minute marks fall.
 func TestCloudWatch_SlidingWindowEndsAtEvaluation(t *testing.T) {
 	t.Parallel()
 	client := cloudwatchClient()
 	ns := "Custom/SlidingWindowSDK"
-	now := time.Now().UTC()
+	minute := time.Now().UTC().Truncate(time.Minute)
 	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{
-		{MetricName: aws.String("Bursts"), Value: aws.Float64(10), Timestamp: aws.Time(now.Add(-30 * time.Second))},
-		{MetricName: aws.String("Bursts"), Value: aws.Float64(10), Timestamp: aws.Time(now.Add(-2 * time.Second))},
+		{MetricName: aws.String("Bursts"), Value: aws.Float64(10), Timestamp: aws.Time(minute.Add(-4 * time.Minute))},
+		{MetricName: aws.String("Bursts"), Value: aws.Float64(10), Timestamp: aws.Time(minute.Add(-time.Minute))},
 	}})
 	require.NoError(t, err)
 	putSettingsAlarm(t, client, &cloudwatch.PutMetricAlarmInput{
 		AlarmName: aws.String("sdk-sliding-sum"), Namespace: aws.String(ns), MetricName: aws.String("Bursts"),
-		Period: aws.Int32(60), Statistic: cwtypes.StatisticSum, Threshold: aws.Float64(15),
+		Period: aws.Int32(300), Statistic: cwtypes.StatisticSum, Threshold: aws.Float64(15),
 		EvaluationWindow: &cwtypes.EvaluationWindowMemberSlidingWindow{},
 	})
-	awaitAlarmState(ctx, t, client, "sdk-sliding-sum", cwtypes.StateValueAlarm, "the last 60 seconds sum to 20")
+	awaitAlarmState(ctx, t, client, "sdk-sliding-sum", cwtypes.StateValueAlarm, "the last five completed minutes sum to 20")
 }
 
 // TestCloudWatch_GetMetricDataPeriodsRunFromStart asks for five-minute periods
@@ -265,4 +266,48 @@ func TestCloudWatch_GetMetricDataPeriodsRunFromStart(t *testing.T) {
 	require.Len(t, stats.Datapoints, 1)
 	assert.Equal(t, 3.0, aws.ToFloat64(stats.Datapoints[0].Sum))
 	assert.True(t, start.Equal(aws.ToTime(stats.Datapoints[0].Timestamp)))
+}
+
+// localHourSplit picks a +05:MM time zone whose hours start MM minutes off
+// UTC's and leave now 20 to 40 minutes into the local hour, and answers it
+// with the start of that hour.
+func localHourSplit(now time.Time) (tz string, hour time.Time) {
+	mm := 5
+	for (now.Minute()+mm)%60 < 20 || (now.Minute()+mm)%60 > 40 {
+		mm += 5
+	}
+	offset := time.Duration(5*60+mm) * time.Minute
+	return fmt.Sprintf("+05:%02d", mm), now.Add(offset).Truncate(time.Hour).Add(-offset)
+}
+
+// TestCloudWatch_MetricMathWallClockWindow watches the minimum of an hour in
+// a time zone off UTC's hours: a breaching datapoint ends the completed local
+// hour and a quiet one starts the hour in progress, so only a window aligned
+// to the zone reads the breach alone.
+func TestCloudWatch_MetricMathWallClockWindow(t *testing.T) {
+	t.Parallel()
+	client := cloudwatchClient()
+	ns := "Custom/MathWallClockSDK"
+	tz, hour := localHourSplit(time.Now().UTC())
+	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{
+		{MetricName: aws.String("Load"), Value: aws.Float64(5), Timestamp: aws.Time(hour.Add(-time.Minute))},
+		{MetricName: aws.String("Load"), Value: aws.Float64(0), Timestamp: aws.Time(hour)},
+	}})
+	require.NoError(t, err)
+	_, err = client.PutMetricAlarm(ctx, &cloudwatch.PutMetricAlarmInput{
+		AlarmName: aws.String("sdk-math-wall-clock"), ComparisonOperator: cwtypes.ComparisonOperatorGreaterThanThreshold,
+		EvaluationPeriods: aws.Int32(1), Threshold: aws.Float64(1), TreatMissingData: aws.String("notBreaching"),
+		EvaluationWindow: &cwtypes.EvaluationWindowMemberWallClockWindow{Value: cwtypes.WallClockWindow{Timezone: aws.String(tz)}},
+		Metrics: []cwtypes.MetricDataQuery{
+			{Id: aws.String("m1"), ReturnData: aws.Bool(false), MetricStat: &cwtypes.MetricStat{
+				Metric: &cwtypes.Metric{Namespace: aws.String(ns), MetricName: aws.String("Load")}, Period: aws.Int32(3600), Stat: aws.String("Minimum"),
+			}},
+			{Id: aws.String("e1"), Expression: aws.String("m1 * 1"), ReturnData: aws.Bool(true)},
+		},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = client.DeleteAlarms(ctx, &cloudwatch.DeleteAlarmsInput{AlarmNames: []string{"sdk-math-wall-clock"}})
+	})
+	awaitAlarmState(ctx, t, client, "sdk-math-wall-clock", cwtypes.StateValueAlarm, "the completed local hour holds only the breach")
 }

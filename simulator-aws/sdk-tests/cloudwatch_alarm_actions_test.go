@@ -72,7 +72,7 @@ func TestCloudWatch_AlarmActionsDispatchedToSNS(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(95), Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(95), Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -202,7 +202,7 @@ func TestCloudWatch_OKActionsDispatchedToSNS(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("Latency"), Value: aws.Float64(1), Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("Latency"), Value: aws.Float64(1), Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -294,7 +294,7 @@ func TestCloudWatch_ActionsDisabledSkipsDispatch(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("Errors"), Value: aws.Float64(10), Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("Errors"), Value: aws.Float64(10), Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
