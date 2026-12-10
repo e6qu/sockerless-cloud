@@ -5,6 +5,22 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Terraform installs cached providers from a filesystem mirror
+
+The `install-terraform` action restored the providers into Terraform's plugin
+cache, but `terraform init` still asked registry.terraform.io for each
+provider's version list before it read the cache, so a registry timeout failed
+Terraform shards whose providers sat on disk. `scripts/terraform-provider-mirror.sh`
+reads every pinned `required_providers` entry in the repository's `.tf`
+files, hard-links each provider whose pinned version the cache holds into a
+filesystem mirror beside it, and writes the CLI configuration the action
+exports as `TF_CLI_CONFIG_FILE`: the mirror serves those providers and the
+direct installation method excludes them. A provider bump the cache lacks, or
+a version constraint that is not one release, installs from the registry and
+lands in the plugin cache for the next run. The mirror is a separate
+directory because Terraform's plugin cache must not also be a filesystem
+mirror.
+
 ## AWS Glue conditional triggers follow only trigger-started runs
 
 A CONDITIONAL trigger fired when any watched job run or crawl ended,
