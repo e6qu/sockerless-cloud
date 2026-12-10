@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A Redis node's readiness PING takes the command deadline
+
+Once a Redis node logged that it accepts connections, `sim/cacheengine`
+confirmed it with one AUTH and PING under a half-second deadline and dropped
+the error. On a loaded CI runner the exchange outlasted that deadline, and
+`az redis create` failed with an engine that was up. The PING now runs under
+the command deadline, which bounds only a broken node, and the refusal
+carries the dial or reply error.
+
 ## Amazon API Gateway keeps a model a method still names
 
 DeleteModel removed a model that a method request's `requestModels` or a

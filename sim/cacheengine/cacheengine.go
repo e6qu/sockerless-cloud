@@ -660,8 +660,8 @@ func (p *Plane) awaitNode(index int) error {
 		}
 		return fmt.Errorf("node %d of the Redis engine did not become ready within %s", index, readyBudget)
 	}
-	if !p.answers(address) {
-		return fmt.Errorf("node %d of the Redis engine logged that it accepts connections but does not answer PING at %s", index, address)
+	if err := p.ping(address); err != nil {
+		return fmt.Errorf("node %d of the Redis engine logged that it accepts connections but does not answer PING at %s: %w", index, address, err)
 	}
 	return nil
 }
@@ -826,14 +826,23 @@ func (p *Plane) cliAuth() ([]string, []string) {
 	return options, []string{"REDISCLI_AUTH=" + password}
 }
 
-func (p *Plane) answers(address string) bool {
-	conn, err := p.dial(address, 500*time.Millisecond)
+// ping confirms that a node which logged it accepts connections answers them.
+// The node listens by then, so the command deadline bounds only a broken one:
+// a loaded host can take over half a second to carry the dial, AUTH and PING.
+func (p *Plane) ping(address string) error {
+	conn, err := p.dial(address, commandDeadline)
 	if err != nil {
-		return false
+		return err
 	}
 	defer conn.Close()
 	reply, err := conn.Do("PING")
-	return err == nil && reply == "PONG"
+	if err != nil {
+		return err
+	}
+	if reply != "PONG" {
+		return fmt.Errorf("PING answered %v", reply)
+	}
+	return nil
 }
 
 // settle puts the topology in place on a freshly started or adopted engine:
