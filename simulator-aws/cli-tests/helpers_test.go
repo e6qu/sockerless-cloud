@@ -572,10 +572,25 @@ func awsCLIHasOperation(awsPath, service, operation string) bool {
 	return cmd.Run() == nil
 }
 
+// missingAWSCLIOperations probes the operations concurrently: each probe
+// starts the CLI's Python runtime, about a second apiece.
 func missingAWSCLIOperations(awsPath string) []string {
+	present := make([]bool, len(requiredAWSCLIOperations))
+	slots := make(chan struct{}, runtime.NumCPU())
+	var wg sync.WaitGroup
+	for i, op := range requiredAWSCLIOperations {
+		wg.Add(1)
+		slots <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			present[i] = awsCLIHasOperation(awsPath, op[0], op[1])
+		}()
+	}
+	wg.Wait()
 	var missing []string
-	for _, op := range requiredAWSCLIOperations {
-		if !awsCLIHasOperation(awsPath, op[0], op[1]) {
+	for i, op := range requiredAWSCLIOperations {
+		if !present[i] {
 			missing = append(missing, op[0]+" "+op[1])
 		}
 	}

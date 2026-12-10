@@ -4580,6 +4580,15 @@ fails once the row closes or the operation is served.
   simulator and its SDK and CLI suites; the shared toolchain entry held
   whatever the first job to save it built, and the contributing tutorial
   downloaded and compiled the AWS SDK suites cold inside its 13 minutes.
+  `make sdk-test` and `make cli-test` hand the binary `build-api` built to
+  the AWS suites through `SOCKERLESS_AWS_SIMULATOR_BINARY`, as
+  `terraform-test` does: each suite's `TestMain` had built the simulator a
+  second time, about 100 seconds apiece, which had taken the contributing
+  tutorial past its 13 minutes. The AWS CLI suite probes the CLI for the
+  operations it drives concurrently, since each probe starts the CLI's
+  Python runtime for about a second. The Google Cloud and Azure suites build
+  their own simulator, so their `sdk-test` and `cli-test` no longer build
+  one nothing runs.
   A background block that exits before its ready line fails at once: its
   exit closes a channel rather than filling one, because the failed test's
   cleanup waits on the same exit, and a drained channel had held the README

@@ -43,10 +43,10 @@ race-test: ## go test the simulator module's own tests under the race detector
 SDK_TEST_ARGS ?= ./...
 CLI_TEST_ARGS ?= ./...
 
-sdk-test: build-api ## go test the SDK-driven sim tests
+sdk-test: ## go test the SDK-driven sim tests
 	cd sdk-tests && $(GO_ENV) bash ../../scripts/go-test-summary.sh -count=1 $(SDK_TEST_ARGS)
 
-cli-test: build-api ## go test the CLI-driven sim tests
+cli-test: ## go test the CLI-driven sim tests
 	cd cli-tests && $(GO_ENV) bash ../../scripts/go-test-summary.sh -count=1 -timeout 900s $(CLI_TEST_ARGS)
 
 TERRAFORM_TEST_TIMEOUT ?= 300s
