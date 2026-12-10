@@ -37,12 +37,15 @@ func cwEvaluateLogAlarm(name string, now time.Time) {
 	if interval := cwScheduleIntervalSeconds(current.ScheduleExpression); current.LastEvaluated > 0 && interval > 0 && now.Unix()-current.LastEvaluated < interval {
 		return
 	}
-	newState, reason, _ := cwEvaluateLogAlarmState(current)
+	newState, reason, evaluationState := cwEvaluateLogAlarmState(current)
 	var prev string
 	var before CWLogAlarm
 	transitioned := false
 	cwLogAlarms.Update(name, func(x *CWLogAlarm) {
 		x.LastEvaluated = now.Unix()
+		if evaluationState != "IN_WARM_UP" && x.WarmUpConfiguration != nil {
+			x.WarmUpEnded = true
+		}
 		x.ManualState, x.ManualStateReason = "", ""
 		prev = cwStateOrInsufficient(x.StateValue)
 		if prev == newState {

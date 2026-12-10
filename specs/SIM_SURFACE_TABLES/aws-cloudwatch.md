@@ -113,7 +113,7 @@ The extractor reads the route out of a single string literal, so a registration 
 | `Action Logs_20140328.GetQueryResults` | ✓ `simulator-aws/cloudwatch_insights.go:36::handleCWGetQueryResults` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action Logs_20140328.StopQuery` | ✓ `simulator-aws/cloudwatch_insights.go:37::handleCWStopQuery` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action Logs_20140328.DescribeQueries` | ✓ `simulator-aws/cloudwatch_insights.go:38::handleCWDescribeQueries` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action GraniteServiceVersion20100801.PutLogAlarm` | ✓ `simulator-aws/cloudwatch_log_alarms.go:68::handleCWJSONPutLogAlarm` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action GraniteServiceVersion20100801.PutLogAlarm` | ✓ `simulator-aws/cloudwatch_log_alarms.go:71::handleCWJSONPutLogAlarm` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action Logs_20140328.PutAccountPolicy` | ✓ `simulator-aws/cloudwatch_logs_extra2.go:150::handleCWPutAccountPolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action Logs_20140328.DescribeAccountPolicies` | ○ `simulator-aws/cloudwatch_logs_extra2.go:151::handleCWDescribeAccountPolicies` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `Action Logs_20140328.DeleteAccountPolicy` | ✓ `simulator-aws/cloudwatch_logs_extra2.go:152::handleCWDeleteAccountPolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |

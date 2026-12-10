@@ -367,8 +367,12 @@ warm-up. DescribeAlarms returns the settings, the metric's `Unit` and
 `AlarmConfigurationUpdatedTimestamp`. It reports the times the alarm stored for
 `StateUpdatedTimestamp` and `StateTransitionedTimestamp`, not the time of the
 read. terraform-provider-aws sends no evaluation window for a
-`wall_clock_window` block without a `timezone`. BUG-4101 keeps PromQL alarms
-and evaluation intervals.
+`wall_clock_window` block without a `timezone`. Log alarms take the same
+warm-up, as the page says they do: PutLogAlarm stores `WarmUpConfiguration`,
+the alarm holds INSUFFICIENT_DATA with `IN_WARM_UP` until its newest query
+returns a result and its log groups hold events from its oldest window on, and
+DescribeAlarms reports the times a log alarm stored for its state. BUG-4101
+keeps PromQL alarms and evaluation intervals.
 
 ## The Amazon SNS delivery status Terraform shard splits in two
 

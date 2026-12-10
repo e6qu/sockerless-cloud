@@ -224,11 +224,16 @@ func cwLowSampleCount(a CWAlarm, samples float64) bool {
 // passes or, unless the alarm waits the whole duration, until its evaluation
 // window fills.
 func cwWarmingUp(a CWAlarm, at time.Time, windowFull bool) bool {
-	w := a.WarmUpConfiguration
-	if w == nil || a.WarmUpEnded || w.WarmUpPeriodDurationInMinutes == nil {
+	return cwInWarmUp(a.WarmUpConfiguration, a.WarmUpEnded, a.CreatedTimestamp, at, windowFull)
+}
+
+// cwInWarmUp is cwWarmingUp for any alarm with a warm-up: metric and log
+// alarms take one alike.
+func cwInWarmUp(w *cwWarmUpConfiguration, ended bool, created int64, at time.Time, windowFull bool) bool {
+	if w == nil || ended || w.WarmUpPeriodDurationInMinutes == nil {
 		return false
 	}
-	ends := time.Unix(a.CreatedTimestamp, 0).Add(time.Duration(*w.WarmUpPeriodDurationInMinutes) * time.Minute)
+	ends := time.Unix(created, 0).Add(time.Duration(*w.WarmUpPeriodDurationInMinutes) * time.Minute)
 	if !at.Before(ends) {
 		return false
 	}
@@ -264,19 +269,26 @@ func cwEvaluationSettingsXML(a CWAlarm, evaluationState string) string {
 		}
 		b.WriteString("</EvaluationWindow>")
 	}
-	if c := a.WarmUpConfiguration; c != nil {
-		b.WriteString("<WarmUpConfiguration>")
-		if c.WarmUpPeriodDurationInMinutes != nil {
-			fmt.Fprintf(&b, "<WarmUpPeriodDurationInMinutes>%d</WarmUpPeriodDurationInMinutes>", *c.WarmUpPeriodDurationInMinutes)
-		}
-		if c.OnlyStartEvaluatingAfterWarmUpPeriodEnds != nil {
-			fmt.Fprintf(&b, "<OnlyStartEvaluatingAfterWarmUpPeriodEnds>%t</OnlyStartEvaluatingAfterWarmUpPeriodEnds>", *c.OnlyStartEvaluatingAfterWarmUpPeriodEnds)
-		}
-		b.WriteString("</WarmUpConfiguration>")
-	}
+	b.WriteString(cwWarmUpXML(a.WarmUpConfiguration))
 	if evaluationState != "" {
 		fmt.Fprintf(&b, "<EvaluationState>%s</EvaluationState>", evaluationState)
 	}
+	return b.String()
+}
+
+func cwWarmUpXML(c *cwWarmUpConfiguration) string {
+	if c == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<WarmUpConfiguration>")
+	if c.WarmUpPeriodDurationInMinutes != nil {
+		fmt.Fprintf(&b, "<WarmUpPeriodDurationInMinutes>%d</WarmUpPeriodDurationInMinutes>", *c.WarmUpPeriodDurationInMinutes)
+	}
+	if c.OnlyStartEvaluatingAfterWarmUpPeriodEnds != nil {
+		fmt.Fprintf(&b, "<OnlyStartEvaluatingAfterWarmUpPeriodEnds>%t</OnlyStartEvaluatingAfterWarmUpPeriodEnds>", *c.OnlyStartEvaluatingAfterWarmUpPeriodEnds)
+	}
+	b.WriteString("</WarmUpConfiguration>")
 	return b.String()
 }
 

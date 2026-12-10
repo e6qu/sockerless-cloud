@@ -1139,11 +1139,13 @@ func handleCWQueryDescribeAlarms(w http.ResponseWriter, r *http.Request) {
 			logAlarms.WriteString(cwQueryMemberList("OKActions", la.OKActions))
 			logAlarms.WriteString(cwQueryMemberList("InsufficientDataActions", la.InsufficientDataActions))
 			logAlarms.WriteString(cwActionConfigurationXML(la.ActionConfiguration))
+			logAlarms.WriteString(cwWarmUpXML(la.WarmUpConfiguration))
 			if evalState != "" {
 				fmt.Fprintf(&logAlarms, "<EvaluationState>%s</EvaluationState>", xmlEscape(evalState))
 			}
-			fmt.Fprintf(&logAlarms, "<StateValue>%s</StateValue><StateReason>%s</StateReason><StateUpdatedTimestamp>%s</StateUpdatedTimestamp>",
-				state, xmlEscape(reason), now.Format(time.RFC3339))
+			stateUpdated := cwLogAlarmStateUpdated(la, now).Format(time.RFC3339)
+			fmt.Fprintf(&logAlarms, "<StateValue>%s</StateValue><StateReason>%s</StateReason><StateUpdatedTimestamp>%s</StateUpdatedTimestamp><StateTransitionedTimestamp>%s</StateTransitionedTimestamp>",
+				state, xmlEscape(reason), stateUpdated, stateUpdated)
 			logAlarms.WriteString("</member>")
 		}
 	}

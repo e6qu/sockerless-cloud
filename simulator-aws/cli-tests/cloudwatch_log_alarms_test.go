@@ -89,6 +89,32 @@ func TestCloudWatchCLI_LogAlarms(t *testing.T) {
 		t.Fatalf("scheduled query scheduleExpression = %q", schedule)
 	}
 
+	// A log alarm created with a warm-up holds INSUFFICIENT_DATA while its
+	// query already breaches, and reports the time its state last changed.
+	warmUp := name + "-warm-up"
+	runCLI(t, awsCLI("cloudwatch", "put-log-alarm",
+		"--alarm-name", warmUp,
+		"--scheduled-query-configuration", "file://"+configFile,
+		"--query-results-to-evaluate", "1",
+		"--query-results-to-alarm", "1",
+		"--threshold", "1",
+		"--comparison-operator", "GreaterThanThreshold",
+		"--warm-up-configuration", "WarmUpPeriodDurationInMinutes=30,OnlyStartEvaluatingAfterWarmUpPeriodEnds=true"))
+	defer func() { _ = awsCLI("cloudwatch", "delete-alarms", "--alarm-names", warmUp).Run() }()
+	warming := strings.Fields(runCLI(t, awsCLI("cloudwatch", "describe-alarms",
+		"--alarm-names", warmUp, "--alarm-types", "LogAlarm",
+		"--query", "LogAlarms[0].[StateValue,EvaluationState,WarmUpConfiguration.WarmUpPeriodDurationInMinutes,StateUpdatedTimestamp]",
+		"--output", "text")))
+	if len(warming) != 4 || warming[0] != "INSUFFICIENT_DATA" || warming[1] != "IN_WARM_UP" || warming[2] != "30" {
+		t.Fatalf("warm-up log alarm [StateValue EvaluationState WarmUpPeriodDurationInMinutes StateUpdatedTimestamp] = %q", warming)
+	}
+	again := strings.TrimSpace(runCLI(t, awsCLI("cloudwatch", "describe-alarms",
+		"--alarm-names", warmUp, "--alarm-types", "LogAlarm",
+		"--query", "LogAlarms[0].StateUpdatedTimestamp", "--output", "text")))
+	if again != warming[3] {
+		t.Fatalf("StateUpdatedTimestamp moved between reads: %s, then %s", warming[3], again)
+	}
+
 	// An empty AlarmTypes filter means metric alarms only.
 	metricOnly := strings.TrimSpace(runCLI(t, awsCLI("cloudwatch", "describe-alarms",
 		"--alarm-names", name, "--query", "length(MetricAlarms)", "--output", "text")))

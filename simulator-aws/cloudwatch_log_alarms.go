@@ -43,6 +43,9 @@ type CWLogAlarm struct {
 	ActionLogLineCount      *int32                 `json:"ActionLogLineCount,omitempty"`
 	ActionLogLineRoleArn    string                 `json:"ActionLogLineRoleArn,omitempty"`
 	ActionConfiguration     *cwActionConfiguration `json:"ActionConfiguration,omitempty"`
+	WarmUpConfiguration     *cwWarmUpConfiguration `json:"WarmUpConfiguration,omitempty"`
+	CreatedTimestamp        int64                  `json:"CreatedTimestamp,omitempty"`
+	WarmUpEnded             bool                   `json:"WarmUpEnded,omitempty"`
 
 	ConfigurationUpdated int64             `json:"-"`
 	Tags                 map[string]string `json:"-"`
@@ -102,6 +105,7 @@ type cwPutLogAlarmInput struct {
 	TreatMissingData        string                 `json:"TreatMissingData" cbor:"TreatMissingData"`
 	Tags                    []cwTagKV              `json:"Tags" cbor:"Tags"`
 	ActionConfiguration     *cwActionConfiguration `json:"ActionConfiguration" cbor:"ActionConfiguration"`
+	WarmUpConfiguration     *cwWarmUpConfiguration `json:"WarmUpConfiguration" cbor:"WarmUpConfiguration"`
 }
 
 // ok=false means the request is rejected with code, msg and status.
@@ -147,6 +151,9 @@ func cwValidateLogAlarm(req *cwPutLogAlarmInput) (code, msg string, status int, 
 		return "ResourceConflict", "A composite alarm named " + req.AlarmName + " already exists.", http.StatusConflict, false
 	}
 	if code, msg, ok := cwValidateActionConfiguration(req.ActionConfiguration); !ok {
+		return code, msg, http.StatusBadRequest, false
+	}
+	if code, msg, ok := cwValidateEvaluationSettings("", nil, req.WarmUpConfiguration, nil); !ok {
 		return code, msg, http.StatusBadRequest, false
 	}
 	return "", "", 0, true
@@ -207,8 +214,10 @@ func cwApplyPutLogAlarm(req *cwPutLogAlarmInput) CWLogAlarm {
 		ActionLogLineCount:      req.ActionLogLineCount,
 		ActionLogLineRoleArn:    req.ActionLogLineRoleArn,
 		ActionConfiguration:     req.ActionConfiguration,
+		WarmUpConfiguration:     req.WarmUpConfiguration,
 		ConfigurationUpdated:    time.Now().UTC().Unix(),
 	}
+	alarm.CreatedTimestamp, alarm.StateUpdatedTimestamp = alarm.ConfigurationUpdated, alarm.ConfigurationUpdated
 	tags := req.Tags
 	if len(tags) == 0 {
 		tags = sq.Tags
@@ -226,6 +235,10 @@ func cwApplyPutLogAlarm(req *cwPutLogAlarmInput) CWLogAlarm {
 		}
 		alarm.StateValue, alarm.StateReason, alarm.StateUpdatedTimestamp = existing.StateValue, existing.StateReason, existing.StateUpdatedTimestamp
 		alarm.ManualState, alarm.ManualStateReason = existing.ManualState, existing.ManualStateReason
+		alarm.CreatedTimestamp = existing.CreatedTimestamp
+		// As for metric alarms, an update changes a running warm-up but never
+		// starts one.
+		alarm.WarmUpEnded = existing.WarmUpEnded || existing.WarmUpConfiguration == nil || alarm.WarmUpConfiguration == nil
 	}
 	cwLogAlarms.Put(req.AlarmName, alarm)
 	now := time.Now().UTC()
@@ -347,19 +360,26 @@ func cwEvaluateLogAlarmState(a CWLogAlarm) (state, reason, evaluationState strin
 	}
 	now := time.Now().UTC().Unix()
 	evaluated, breaching, missing := 0, 0, 0
+	newestPresent, oldestStart := false, now
 	for i := int64(0); i < int64(a.QueryResultsToEvaluate); i++ {
 		runAt := now - i*interval
 		start := runAt - a.StartTimeOffset
 		end := runAt - a.EndTimeOffset
+		oldestStart = start
 		v, ok := cwLogAlarmWindowValue(a, start, end)
 		if !ok {
 			missing++
 			continue
 		}
+		newestPresent = newestPresent || i == 0
 		evaluated++
 		if cwAlarmBreaches(v, a.Threshold, a.ComparisonOperator) {
 			breaching++
 		}
+	}
+	if cwInWarmUp(a.WarmUpConfiguration, a.WarmUpEnded, a.CreatedTimestamp, time.Unix(now, 0), newestPresent && cwLogDataSince(a.LogGroupIdentifiers, oldestStart)) {
+		o := cwWarmUpOutcome()
+		return o.state, o.reason, o.evaluationState
 	}
 
 	if evaluated == 0 {
@@ -379,6 +399,22 @@ func cwEvaluateLogAlarmState(a CWLogAlarm) (state, reason, evaluationState strin
 			cwLogAlarmPartial(missing)
 	}
 	return "OK", "Threshold not crossed", cwLogAlarmPartial(missing)
+}
+
+// cwLogDataSince reports whether the log groups hold an event at or before
+// start, so the alarm's evaluation window is full from its oldest query on.
+func cwLogDataSince(groups []string, start int64) bool {
+	records, _ := cwGatherRecords(groups, 0, start+1)
+	return len(records) > 0
+}
+
+// cwLogAlarmStateUpdated is when the alarm's state last changed; a record
+// stored before the simulator kept it reads as now.
+func cwLogAlarmStateUpdated(a CWLogAlarm, now time.Time) time.Time {
+	if a.StateUpdatedTimestamp > 0 {
+		return time.Unix(a.StateUpdatedTimestamp, 0).UTC()
+	}
+	return now
 }
 
 // PARTIAL_DATA when some evaluated windows produced no result.
@@ -421,8 +457,8 @@ func cwJSONLogAlarm(a CWLogAlarm, now time.Time) map[string]any {
 		"InsufficientDataActions":            a.InsufficientDataActions,
 		"StateValue":                         state,
 		"StateReason":                        reason,
-		"StateUpdatedTimestamp":              float64(now.Unix()),
-		"StateTransitionedTimestamp":         float64(now.Unix()),
+		"StateUpdatedTimestamp":              float64(cwLogAlarmStateUpdated(a, now).Unix()),
+		"StateTransitionedTimestamp":         float64(cwLogAlarmStateUpdated(a, now).Unix()),
 		"ScheduledQueryConfiguration":        cwLogAlarmScheduledQueryConfig(a),
 		"QueryResultsToEvaluate":             a.QueryResultsToEvaluate,
 		"QueryResultsToAlarm":                a.QueryResultsToAlarm,
@@ -443,6 +479,9 @@ func cwJSONLogAlarm(a CWLogAlarm, now time.Time) map[string]any {
 	}
 	if a.ActionConfiguration != nil {
 		out["ActionConfiguration"] = a.ActionConfiguration
+	}
+	if a.WarmUpConfiguration != nil {
+		out["WarmUpConfiguration"] = a.WarmUpConfiguration
 	}
 	return out
 }
@@ -471,6 +510,7 @@ type cborLogAlarm struct {
 	ActionLogLineCount                 *int32                 `cbor:"ActionLogLineCount,omitempty"`
 	ActionLogLineRoleArn               string                 `cbor:"ActionLogLineRoleArn,omitempty"`
 	ActionConfiguration                *cwActionConfiguration `cbor:"ActionConfiguration,omitempty"`
+	WarmUpConfiguration                *cwWarmUpConfiguration `cbor:"WarmUpConfiguration,omitempty"`
 }
 
 func cborLogAlarmOf(a CWLogAlarm, now time.Time) cborLogAlarm {
@@ -486,8 +526,8 @@ func cborLogAlarmOf(a CWLogAlarm, now time.Time) cborLogAlarm {
 		InsufficientDataActions:            a.InsufficientDataActions,
 		StateValue:                         state,
 		StateReason:                        reason,
-		StateUpdatedTimestamp:              now,
-		StateTransitionedTimestamp:         now,
+		StateUpdatedTimestamp:              cwLogAlarmStateUpdated(a, now),
+		StateTransitionedTimestamp:         cwLogAlarmStateUpdated(a, now),
 		ScheduledQueryConfiguration:        cwLogAlarmScheduledQueryConfig(a),
 		QueryResultsToEvaluate:             a.QueryResultsToEvaluate,
 		QueryResultsToAlarm:                a.QueryResultsToAlarm,
@@ -498,6 +538,7 @@ func cborLogAlarmOf(a CWLogAlarm, now time.Time) cborLogAlarm {
 		ActionLogLineCount:                 a.ActionLogLineCount,
 		ActionLogLineRoleArn:               a.ActionLogLineRoleArn,
 		ActionConfiguration:                a.ActionConfiguration,
+		WarmUpConfiguration:                a.WarmUpConfiguration,
 	}
 }
 
