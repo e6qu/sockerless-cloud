@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon API Gateway documentation import and export
+
+ImportDocumentationParts read its request as a JSON object with `body` and
+`mode` members, where the Smithy model sends the OpenAPI document as the raw
+payload and `mode` in the query string, and stored the whole document as one
+API-level part. `apigateway_documentation.go` now reads the parts from the
+document's `x-amazon-apigateway-documentation` object, as the vendored import
+page and extension page give it. Merge mode adds new parts and lays an
+imported part's attributes over the part already at its location; overwrite
+mode replaces the collection. Each location is checked against the fields its
+type takes and filled with the defaults the vendored representation page
+lists: path `/`, method and status code `*`. ImportRestApi and PutRestApi
+import the same object unless `ignore=documentation`, and a failed import
+restores the parts. CreateDocumentationPart refuses a second part at one
+location with ConflictException. CreateDocumentationVersion snapshots the
+parts, refuses a taken version and associates a named stage with it, and
+GetExport writes the stage's version back under
+`x-amazon-apigateway-documentation`. The AWS SDK for Go, AWS CLI and Terraform
+tests import, version and export documentation.
+
 ## Amazon CloudFront lists page through Marker and MaxItems
 
 The lists of streaming distributions, key value stores, invalidations,

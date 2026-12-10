@@ -68,6 +68,24 @@ resource "aws_api_gateway_deployment" "tf_deployment" {
   depends_on  = [aws_api_gateway_integration.tf_get]
 }
 
+resource "aws_api_gateway_documentation_part" "tf_get" {
+  rest_api_id = aws_api_gateway_rest_api.tf_api.id
+  properties  = jsonencode({ description = "Lists the orders." })
+
+  location {
+    type   = "METHOD"
+    path   = "/"
+    method = "GET"
+  }
+}
+
+resource "aws_api_gateway_documentation_version" "tf_v1" {
+  rest_api_id = aws_api_gateway_rest_api.tf_api.id
+  version     = "v1"
+  description = "first release"
+  depends_on  = [aws_api_gateway_documentation_part.tf_get]
+}
+
 resource "aws_api_gateway_client_certificate" "tf_backend" {
   description = "orders backend"
 }
@@ -78,6 +96,7 @@ resource "aws_api_gateway_stage" "tf_prod" {
   stage_name            = "prod"
   client_certificate_id = aws_api_gateway_client_certificate.tf_backend.id
   description           = "production"
+  documentation_version = aws_api_gateway_documentation_version.tf_v1.version
   xray_tracing_enabled  = true
   cache_cluster_enabled = true
   cache_cluster_size    = "0.5"

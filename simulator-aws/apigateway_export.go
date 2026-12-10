@@ -476,6 +476,9 @@ func handleAPIGWGetExport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	doc := e.document(d, stageName)
+	if documentation, ok := apigwExportDocumentation(stage); ok {
+		doc["x-amazon-apigateway-documentation"] = documentation
+	}
 	var body []byte
 	var err error
 	if format == "yaml" {

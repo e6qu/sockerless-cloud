@@ -13,7 +13,8 @@ import (
 
 // TestAPIGatewayStageTerraform applies a REST API stage with stage variables,
 // X-Ray tracing, a cache cluster, CloudWatch Logs access logging and tags,
-// a client certificate, plus method settings for every method, then checks a second plan is empty
+// a client certificate, a documentation part and the documentation version
+// the stage publishes, plus method settings for every method, then checks a second plan is empty
 // and destroys the stack.
 func TestAPIGatewayStageTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")

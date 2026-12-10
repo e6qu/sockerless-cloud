@@ -126,7 +126,7 @@ func TestAPIGatewayCLI_ClientCertificates(t *testing.T) {
 
 func TestAPIGatewayCLI_Documentation(t *testing.T) {
 	t.Parallel()
-	apiID, _ := apigwCLINewAPIWithStage(t, "cli-doc-api")
+	apiID, stage := apigwCLINewAPIWithStage(t, "cli-doc-api")
 
 	partOut := runCLI(t, awsCLI("apigateway", "create-documentation-part",
 		"--rest-api-id", apiID,
@@ -148,18 +148,47 @@ func TestAPIGatewayCLI_Documentation(t *testing.T) {
 	// --body is a blob: a file makes the CLI pass the OpenAPI document verbatim
 	// rather than base64-decoding the argument.
 	bodyFile := filepath.Join(t.TempDir(), "doc.json")
-	require.NoError(t, os.WriteFile(bodyFile, []byte(`{"openapi":"3.0.1","info":{"title":"x"}}`), 0o644))
-	runCLI(t, awsCLI("apigateway", "import-documentation-parts",
-		"--rest-api-id", apiID,
+	require.NoError(t, os.WriteFile(bodyFile, []byte(`{"openapi":"3.0.1","info":{"title":"x"},"x-amazon-apigateway-documentation":{"documentationParts":[`+
+		`{"location":{"type":"METHOD","method":"GET"},"properties":{"description":"Method description."}}]}}`), 0o644))
+	impOut := runCLI(t, awsCLI("apigateway", "import-documentation-parts",
+		"--rest-api-id", apiID, "--mode", "merge",
 		"--body", "fileb://"+bodyFile,
 	))
+	var imp struct {
+		IDs []string `json:"ids"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(impOut), &imp))
+	require.Len(t, imp.IDs, 1)
+	var method struct {
+		Location struct{ Path, Method string } `json:"location"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("apigateway", "get-documentation-part", "--rest-api-id", apiID, "--documentation-part-id", imp.IDs[0])), &method)
+	assert.Equal(t, "/", method.Location.Path, "an omitted path defaults to the root resource")
+	assert.Equal(t, "GET", method.Location.Method)
 
 	verOut := runCLI(t, awsCLI("apigateway", "create-documentation-version",
 		"--rest-api-id", apiID,
 		"--documentation-version", "1.0.0",
+		"--stage-name", stage,
 		"--description", "first cut",
 	))
 	assert.Contains(t, verOut, "1.0.0")
+	exportFile := filepath.Join(t.TempDir(), "export.json")
+	runCLI(t, awsCLI("apigateway", "get-export",
+		"--rest-api-id", apiID, "--stage-name", stage, "--export-type", "swagger", exportFile))
+	var exported struct {
+		Documentation struct {
+			Version            string `json:"version"`
+			DocumentationParts []struct {
+				Location struct{ Type string } `json:"location"`
+			} `json:"documentationParts"`
+		} `json:"x-amazon-apigateway-documentation"`
+	}
+	exportBody, err := os.ReadFile(exportFile)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(exportBody, &exported))
+	assert.Equal(t, "1.0.0", exported.Documentation.Version, "the stage's export carries its documentation version")
+	assert.Len(t, exported.Documentation.DocumentationParts, 2)
 	runCLI(t, awsCLI("apigateway", "get-documentation-versions", "--rest-api-id", apiID))
 	runCLI(t, awsCLI("apigateway", "get-documentation-version", "--rest-api-id", apiID, "--documentation-version", "1.0.0"))
 	runCLI(t, awsCLI("apigateway", "update-documentation-version",

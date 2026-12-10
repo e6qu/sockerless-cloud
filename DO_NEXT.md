@@ -45,7 +45,7 @@
 - **M4: the remaining cleanups.** Placement for the sites BUG-3609 names.
 - **Gaps the copy-paste cleanup surfaced.** AWS Glue crawler targets other than Amazon S3,
   the remaining built-in classifiers and custom classifiers (BUG-4096), CloudWatch PromQL alarms, evaluation intervals and sliding windows that end at the evaluation time (BUG-4101), CloudFront public key
-  validation and the remaining distribution references (BUG-4097), API Gateway's Postman export and documentation import (BUG-4116) and model delete, domain owner filters and usage quota periods (BUG-4117),
+  validation and the remaining distribution references (BUG-4097), API Gateway's Postman export and documentation propagation (BUG-4116) and model delete, domain owner filters and usage quota periods (BUG-4117),
   Compute Engine disk types and zone processors (BUG-4118), Reachability
   Analyzer return paths and remaining components (BUG-4120), IPv6 and Amazon-owned EC2 address pools
   (BUG-4119), requester-managed network interface refusals (BUG-4121) and AWS Glue job runs across a persistent restart (BUG-4110).

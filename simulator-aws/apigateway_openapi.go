@@ -63,7 +63,8 @@ type oasDoc struct {
 		ValidateRequestBody       bool `json:"validateRequestBody"`
 		ValidateRequestParameters bool `json:"validateRequestParameters"`
 	} `json:"x-amazon-apigateway-request-validators"`
-	RequestValidator string `json:"x-amazon-apigateway-request-validator"`
+	RequestValidator string            `json:"x-amazon-apigateway-request-validator"`
+	Documentation    *oasDocumentation `json:"x-amazon-apigateway-documentation"`
 }
 
 type oasSchemaRef struct {
@@ -783,7 +784,7 @@ func apigwRunImport(w http.ResponseWriter, r *http.Request, api APIGWRestApi, bo
 		return
 	}
 	var restores []func()
-	for _, s := range apigwDefinitionStores() {
+	for _, s := range append(apigwDefinitionStores(), apigwStoreOf(&apigwDocParts)) {
 		restores = append(restores, s.snapshot(api.Id))
 	}
 	if overwrite {
@@ -798,6 +799,10 @@ func apigwRunImport(w http.ResponseWriter, r *http.Request, api APIGWRestApi, bo
 	if len(im.errors) == 0 {
 		im.apigwImportComponents()
 		im.apigwImportPaths(basepath)
+	}
+	if doc.Documentation != nil && q.Get("ignore") != "documentation" {
+		_, errs := apigwImportDocParts(api.Id, doc.Documentation, overwrite)
+		im.errors = append(im.errors, errs...)
 	}
 	failOnWarnings := strings.EqualFold(q.Get("failonwarnings"), "true")
 	if len(im.errors) > 0 || (failOnWarnings && len(im.warnings) > 0) {

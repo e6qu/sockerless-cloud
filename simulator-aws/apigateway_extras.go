@@ -43,10 +43,11 @@ type APIGWDocumentationPart struct {
 
 // Keyed by `<restApiId>/<version>`.
 type APIGWDocumentationVersion struct {
-	Version     string `json:"version"`
-	CreatedDate int64  `json:"createdDate,omitempty"`
-	Description string `json:"description,omitempty"`
-	RestApiId   string `json:"-"`
+	Version     string                   `json:"version"`
+	CreatedDate int64                    `json:"createdDate,omitempty"`
+	Description string                   `json:"description,omitempty"`
+	RestApiId   string                   `json:"-"`
+	Parts       []APIGWDocumentationPart `json:"-"`
 }
 
 // Keyed by `<restApiId>/<responseType>`.
@@ -330,29 +331,6 @@ func apigwRequireRestAPI(w http.ResponseWriter, id string) bool {
 	return true
 }
 
-func handleAPIGWCreateDocumentationPart(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	var req struct {
-		Location   APIGWDocumentationPartLocation `json:"location"`
-		Properties string                         `json:"properties"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	p := APIGWDocumentationPart{
-		Id:         apigwRandomLower(10),
-		Location:   req.Location,
-		Properties: req.Properties,
-		RestApiId:  restApiId,
-	}
-	apigwDocParts.Put(restApiId+"/"+p.Id, p)
-	sim.WriteJSON(w, http.StatusCreated, p)
-}
-
 func handleAPIGWListDocumentationParts(w http.ResponseWriter, r *http.Request) {
 	apigwWriteApiPage(w, r, apigwDocParts, func(p APIGWDocumentationPart) string { return p.Id })
 }
@@ -389,66 +367,6 @@ func handleAPIGWDeleteDocumentationPart(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
-}
-
-func handleAPIGWImportDocumentationParts(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	var req struct {
-		Body string `json:"body"`
-		Mode string `json:"mode"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	// Mode overwrite replaces the API's existing parts.
-	if strings.EqualFold(req.Mode, "overwrite") {
-		for _, p := range apigwDocParts.List() {
-			if p.RestApiId == restApiId {
-				apigwDocParts.Delete(restApiId + "/" + p.Id)
-			}
-		}
-	}
-	// Record the imported OpenAPI document as one API-level documentation part.
-	p := APIGWDocumentationPart{
-		Id:         apigwRandomLower(10),
-		Location:   APIGWDocumentationPartLocation{Type: "API"},
-		Properties: req.Body,
-		RestApiId:  restApiId,
-	}
-	apigwDocParts.Put(restApiId+"/"+p.Id, p)
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"ids": []string{p.Id}})
-}
-
-func handleAPIGWCreateDocumentationVersion(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	var req struct {
-		DocumentationVersion string `json:"documentationVersion"`
-		StageName            string `json:"stageName"`
-		Description          string `json:"description"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.DocumentationVersion == "" {
-		AWSError(w, "BadRequestException", "Documentation version identifier must be specified", http.StatusBadRequest)
-		return
-	}
-	v := APIGWDocumentationVersion{
-		Version:     req.DocumentationVersion,
-		CreatedDate: time.Now().Unix(),
-		Description: req.Description,
-		RestApiId:   restApiId,
-	}
-	apigwDocVersions.Put(restApiId+"/"+v.Version, v)
-	sim.WriteJSON(w, http.StatusCreated, v)
 }
 
 func handleAPIGWListDocumentationVersions(w http.ResponseWriter, r *http.Request) {

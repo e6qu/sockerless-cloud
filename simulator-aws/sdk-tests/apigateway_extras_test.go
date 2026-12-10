@@ -197,10 +197,10 @@ func TestAPIGateway_Documentation(t *testing.T) {
 
 	imp, err := c.ImportDocumentationParts(ctx, &apigateway.ImportDocumentationPartsInput{
 		RestApiId: aws.String(apiID),
-		Body:      []byte(`{"openapi":"3.0.1","info":{"title":"x"}}`),
+		Body:      []byte(`{"openapi":"3.0.1","info":{"title":"x"},"x-amazon-apigateway-documentation":{"documentationParts":[{"location":{"type":"API"},"properties":{"summary":"S"}}]}}`),
 	})
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(imp.Ids), 1)
+	assert.Equal(t, []string{partID}, imp.Ids, "the import merges into the part already at the API location")
 
 	ver, err := c.CreateDocumentationVersion(ctx, &apigateway.CreateDocumentationVersionInput{
 		RestApiId:            aws.String(apiID),
