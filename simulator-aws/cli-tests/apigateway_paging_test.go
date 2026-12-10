@@ -45,6 +45,11 @@ func TestAPIGateway_ListPagingFiltersAndModelRefs_CLI(t *testing.T) {
 	runCLI(t, awsCLI("apigateway", "put-method", "--rest-api-id", api.ID,
 		"--resource-id", api.RootResourceID, "--http-method", "POST", "--authorization-type", "NONE",
 		"--request-models", "application/json=Empty"))
+	assert.Contains(t, runCLIExpectError(t, awsCLI("apigateway", "delete-model", "--rest-api-id", api.ID,
+		"--model-name", "Empty")), "ConflictException")
+	runCLI(t, awsCLI("apigateway", "delete-method", "--rest-api-id", api.ID,
+		"--resource-id", api.RootResourceID, "--http-method", "POST"))
+	runCLI(t, awsCLI("apigateway", "delete-model", "--rest-api-id", api.ID, "--model-name", "Empty"))
 
 	name := uniquename.New("cli-filter-key")
 	keyOut := runCLI(t, awsCLI("apigateway", "create-api-key", "--name", name, "--customer-id", "cli-customer", "--enabled"))

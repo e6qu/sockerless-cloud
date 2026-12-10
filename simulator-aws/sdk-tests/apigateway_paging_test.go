@@ -144,4 +144,21 @@ func TestAPIGateway_ModelReferencesNameDefinedModels(t *testing.T) {
 		HttpMethod: aws.String("POST"), StatusCode: aws.String("400"),
 		PatchOperations: []apigwtypes.PatchOperation{apigwPatchOp(apigwtypes.OpAdd, "/responseModels/application~1xml", "Nope")}})
 	requireAPIGWError[*apigwtypes.BadRequestException](t, err)
+
+	// A model a method request or method response names stays until the
+	// reference goes.
+	_, err = c.DeleteModel(ctx, &apigateway.DeleteModelInput{RestApiId: api.Id, ModelName: aws.String("Empty")})
+	requireAPIGWError[*apigwtypes.ConflictException](t, err)
+	_, err = c.DeleteModel(ctx, &apigateway.DeleteModelInput{RestApiId: api.Id, ModelName: aws.String("Error")})
+	requireAPIGWError[*apigwtypes.ConflictException](t, err)
+	_, err = c.DeleteMethodResponse(ctx, &apigateway.DeleteMethodResponseInput{RestApiId: api.Id,
+		ResourceId: api.RootResourceId, HttpMethod: aws.String("POST"), StatusCode: aws.String("400")})
+	require.NoError(t, err)
+	_, err = c.DeleteModel(ctx, &apigateway.DeleteModelInput{RestApiId: api.Id, ModelName: aws.String("Error")})
+	require.NoError(t, err)
+	_, err = c.DeleteMethod(ctx, &apigateway.DeleteMethodInput{RestApiId: api.Id,
+		ResourceId: api.RootResourceId, HttpMethod: aws.String("POST")})
+	require.NoError(t, err)
+	_, err = c.DeleteModel(ctx, &apigateway.DeleteModelInput{RestApiId: api.Id, ModelName: aws.String("Empty")})
+	require.NoError(t, err)
 }

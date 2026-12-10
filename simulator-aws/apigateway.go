@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -937,11 +939,38 @@ func handleAPIGWGetModel(w http.ResponseWriter, r *http.Request) {
 func handleAPIGWDeleteModel(w http.ResponseWriter, r *http.Request) {
 	restApiId := sim.PathParam(r, "restApiId")
 	modelName := sim.PathParam(r, "modelName")
-	if !apigwModels.Delete(restApiId + "/" + modelName) {
+	if _, ok := apigwModels.Get(restApiId + "/" + modelName); !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Model Name specified")
 		return
 	}
+	if ref := apigwModelReference(restApiId, modelName); ref != "" {
+		AWSErrorf(w, "ConflictException", http.StatusConflict, "Cannot delete model '%s', is referenced in %s", modelName, ref)
+		return
+	}
+	apigwModels.Delete(restApiId + "/" + modelName)
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// apigwModelReference names the first method request or method response that
+// uses the model, or returns "".
+func apigwModelReference(apiId, modelName string) string {
+	path := func(resourceId string) string {
+		res, _ := apigwResources.Get(apiId + "/" + resourceId)
+		return res.Path
+	}
+	for _, k := range apigwMethods.ListPrefix(apiId + "/") {
+		if slices.Contains(slices.Collect(maps.Values(k.Item.RequestModels)), modelName) {
+			return fmt.Sprintf("method request: %s %s", k.Item.HttpMethod, path(k.Item.ResourceId))
+		}
+	}
+	for _, k := range apigwMethodResponses.ListPrefix(apiId + "/") {
+		if slices.Contains(slices.Collect(maps.Values(k.Item.ResponseModels)), modelName) {
+			// The key reads <restApiId>/<resourceId>/<httpMethod>/<statusCode>.
+			parts := strings.Split(k.ID, "/")
+			return fmt.Sprintf("method response: %s %s %s", parts[2], path(parts[1]), parts[3])
+		}
+	}
+	return ""
 }
 
 func handleAPIGWCreateRequestValidator(w http.ResponseWriter, r *http.Request) {

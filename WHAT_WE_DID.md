@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon API Gateway keeps a model a method still names
+
+DeleteModel removed a model that a method request's `requestModels` or a
+method response's `responseModels` still named, so the method pointed at
+nothing. It now answers the ConflictException the Smithy model lists for the
+operation until the reference goes, naming the method that holds it. The
+`api-gateway-stage` Terraform stack names its model from a method response,
+so `terraform destroy` removes the method response before the model.
+
 ## Terraform installs cached providers from a filesystem mirror
 
 The `install-terraform` action restored the providers into Terraform's plugin
