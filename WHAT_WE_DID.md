@@ -51,6 +51,17 @@ members, maps, documents and timestamps into `cloudtrail_elements_gen.go`. The
 spec-derived freshness test regenerates the file and compares the result
 against the checked-in copy.
 
+A call over awsQuery, such as IAM's and AWS STS's, records the same fields.
+The generator also writes each awsQuery model's operation shapes, keyed by the
+`Version` the request carries. The recorder reads the form's
+`Member.member.N` and `Member.entry.N.key` keys and the members of the
+response's `<Operation>Result` element. IAM's CreateUser then records
+`userName` and the created `user`, and AddUserToGroup records its two names
+with null `responseElements`, as cloudtrail-log-file-examples shows. The
+vendored cloudtrail-event-reference-record-contents page fixes two more rules,
+which the recorder applies to every protocol: a read-only call's
+`responseElements` is null, and a field past 100 KB is omitted.
+
 ## Amazon EC2 IPAM pools take their CIDRs from their source
 
 `ProvisionIpamPoolCidr` with only `NetmaskLength` recorded a CIDR with no

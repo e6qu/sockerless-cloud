@@ -1087,6 +1087,14 @@ func cloudTrailRecordAPICall(srv *sim.Server, r *http.Request, reqBody []byte, s
 		return
 	}
 	request, response, elements := cloudTrailJSONElements(r, eventName, reqBody, status, respBody)
+	if !elements {
+		request, response, elements = cloudTrailQueryElements(r, eventName, reqBody, status, respBody)
+	}
+	readOnly := cloudTrailReadOnly(eventName)
+	if readOnly {
+		response = nil
+	}
+	request, response = cloudTrailElementLimit(request), cloudTrailElementLimit(response)
 	cloudTrailRecordInAccounts(CloudTrailEvent{
 		Elements:           elements,
 		RequestParameters:  request,
@@ -1095,7 +1103,7 @@ func cloudTrailRecordAPICall(srv *sim.Server, r *http.Request, reqBody []byte, s
 		EventSource:        source,
 		AccessKeyId:        cloudTrailAccessKeyID(r),
 		InvokedBy:          cloudTrailInvokedBy(r),
-		ReadOnly:           cloudTrailReadOnly(eventName),
+		ReadOnly:           readOnly,
 		Resources:          cloudTrailResources(source, eventName, reqBody, r),
 		ErrorCode:          errorCode,
 		ErrorMessage:       errorMessage,

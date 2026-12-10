@@ -48,6 +48,11 @@ func TestCloudTrailRecordsRequestParametersCLI(t *testing.T) {
 	if elements, _ := put["responseElements"].(map[string]any); elements["version"] != float64(1) {
 		t.Fatalf("PutParameter responseElements: got %v, want version 1", put["responseElements"])
 	}
+	runCLI(t, awsCLI("ssm", "get-parameter", "--name", parameter))
+	read := cliCloudTrailRecordWith(t, "GetParameter", "name", parameter)
+	if elements, present := read["responseElements"]; !present || elements != nil {
+		t.Fatalf("GetParameter responseElements: got %v (present %v), want null for a read-only call", elements, present)
+	}
 
 	const trail = "cli-ct-elements-missing-trail"
 	runCLIExpectError(t, awsCLI("cloudtrail", "update-trail", "--name", trail, "--is-multi-region-trail"))
@@ -99,4 +104,39 @@ func TestCloudTrailRecordsCreateAccountCLI(t *testing.T) {
 		return
 	}
 	t.Fatalf("no CreateAccount event for %s", requestID)
+}
+
+// TestCloudTrailRecordsQueryParametersCLI expects the records of `aws iam
+// create-user` and `aws iam add-user-to-group` that cloudtrail-log-file-examples
+// shows.
+func TestCloudTrailRecordsQueryParametersCLI(t *testing.T) {
+	t.Parallel()
+	const user, group = "cli-ct-query-user", "cli-ct-query-group"
+	runCLI(t, awsCLI("iam", "create-user", "--user-name", user))
+	t.Cleanup(func() { runCLIIgnore(awsCLI("iam", "delete-user", "--user-name", user)) })
+	runCLI(t, awsCLI("iam", "create-group", "--group-name", group))
+	t.Cleanup(func() { runCLIIgnore(awsCLI("iam", "delete-group", "--group-name", group)) })
+	runCLI(t, awsCLI("iam", "add-user-to-group", "--group-name", group, "--user-name", user))
+	t.Cleanup(func() {
+		runCLIIgnore(awsCLI("iam", "remove-user-from-group", "--group-name", group, "--user-name", user))
+	})
+
+	created := cliCloudTrailRecordWith(t, "CreateUser", "userName", user)
+	response, _ := created["responseElements"].(map[string]any)
+	got, _ := response["user"].(map[string]any)
+	if got["userName"] != user || got["path"] != "/" {
+		t.Fatalf("CreateUser responseElements: got %v, want the created user", created["responseElements"])
+	}
+	createDate, _ := got["createDate"].(string)
+	if !regexp.MustCompile(`^[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}:\d{2} [AP]M$`).MatchString(createDate) {
+		t.Fatalf("createDate: got %q, want the form Jul 19, 2023 9:25:09 PM", createDate)
+	}
+
+	added := cliCloudTrailRecordWith(t, "AddUserToGroup", "userName", user)
+	if params := added["requestParameters"].(map[string]any); params["groupName"] != group {
+		t.Fatalf("AddUserToGroup requestParameters: got %v", params)
+	}
+	if elements, present := added["responseElements"]; !present || elements != nil {
+		t.Fatalf("AddUserToGroup responseElements: got %v (present %v), want null", elements, present)
+	}
 }

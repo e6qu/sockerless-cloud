@@ -49,7 +49,7 @@
   Compute Engine instance CPU platforms by machine series (BUG-4118), Reachability
   Analyzer's remaining components (BUG-4120), EC2 IPAM's Amazon-owned IPv6 blocks and BYOIP deprovision refusals
   (BUG-4119), requester-managed network interface refusals (BUG-4121), AWS Glue's batched event IDs (BUG-4110) and
-  CloudTrail's parameters for the awsQuery, ec2Query and REST protocols (BUG-4093).
+  CloudTrail's parameters for the ec2Query and REST protocols (BUG-4093).
 - **After M3's libraries** — every PLAN M3 item has landed; the
   CloudWatch metric details BUG-4053 lists; the AWS Secrets Manager rotation details still open
   (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key

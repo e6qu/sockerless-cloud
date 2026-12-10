@@ -20,9 +20,10 @@ type trailRecord struct {
 }
 
 // TestCloudTrailRequestParametersTerraform creates an AWS Systems Manager
-// parameter and a tagged CloudWatch Logs log group through
-// terraform-provider-aws and reads the calls' CloudTrail events back: the
-// parameter's value arrives withheld, the tag map keeps its keys verbatim.
+// parameter, a tagged CloudWatch Logs log group and an IAM user in a group
+// through terraform-provider-aws and reads the calls' CloudTrail events back:
+// the parameter's value arrives withheld, the tag map keeps its keys verbatim,
+// and IAM's awsQuery calls record their parameters and the created user.
 func TestCloudTrailRequestParametersTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	ct := cloudtrail.New(cloudtrail.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client,
@@ -39,9 +40,20 @@ func TestCloudTrailRequestParametersTerraform(t *testing.T) {
 	assert.Equal(t, "****", put.RequestParameters["value"])
 	assert.Equal(t, "String", put.RequestParameters["type"])
 	assert.EqualValues(t, 1, put.ResponseElements["version"])
+	assert.Nil(t, lookupRecord(t, ct, "GetParameter", outputs["parameter_name"].Value).ResponseElements,
+		"a read-only call records null responseElements")
 
 	group := lookupRecord(t, ct, "CreateLogGroup", outputs["log_group"].Value)
 	assert.Equal(t, map[string]any{"Cost-Center": "trail"}, group.RequestParameters["tags"])
+
+	user := lookupRecord(t, ct, "CreateUser", outputs["user_name"].Value)
+	created := user.ResponseElements["user"].(map[string]any)
+	assert.Equal(t, outputs["user_name"].Value, created["userName"])
+	assert.Regexp(t, `^[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}:\d{2} [AP]M$`, created["createDate"])
+
+	membership := lookupRecord(t, ct, "AddUserToGroup", outputs["user_name"].Value)
+	assert.Equal(t, outputs["group_name"].Value, membership.RequestParameters["groupName"])
+	assert.Nil(t, membership.ResponseElements)
 
 	env.Terraform(t, "destroy", "-auto-approve")
 }
@@ -55,7 +67,8 @@ func lookupRecord(t *testing.T, ct *cloudtrail.Client, eventName, resource strin
 	for _, event := range out.Events {
 		var record trailRecord
 		require.NoError(t, json.Unmarshal([]byte(aws.ToString(event.CloudTrailEvent)), &record))
-		if record.RequestParameters["name"] == resource || record.RequestParameters["logGroupName"] == resource {
+		params := record.RequestParameters
+		if params["name"] == resource || params["logGroupName"] == resource || params["userName"] == resource {
 			return record
 		}
 	}

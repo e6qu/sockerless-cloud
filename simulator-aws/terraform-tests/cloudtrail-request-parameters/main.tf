@@ -19,6 +19,7 @@ provider "aws" {
   skip_requesting_account_id  = true
 
   endpoints {
+    iam  = var.endpoint
     logs = var.endpoint
     ssm  = var.endpoint
     sts  = var.endpoint
@@ -36,6 +37,27 @@ resource "aws_cloudwatch_log_group" "tagged" {
   tags = {
     "Cost-Center" = "trail"
   }
+}
+
+resource "aws_iam_user" "auditor" {
+  name = "tf-cloudtrail-auditor"
+}
+
+resource "aws_iam_group" "auditors" {
+  name = "tf-cloudtrail-auditors"
+}
+
+resource "aws_iam_user_group_membership" "auditor" {
+  user   = aws_iam_user.auditor.name
+  groups = [aws_iam_group.auditors.name]
+}
+
+output "user_name" {
+  value = aws_iam_user.auditor.name
+}
+
+output "group_name" {
+  value = aws_iam_group.auditors.name
 }
 
 output "parameter_name" {

@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	cttypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
@@ -50,6 +51,11 @@ func TestCloudTrailRecordsRequestParametersSDK(t *testing.T) {
 	assert.Equal(t, map[string]any{"name": parameter, "value": "****", "type": "String", "description": "database password"},
 		put["requestParameters"], "the model marks a parameter's value sensitive")
 	assert.Equal(t, map[string]any{"version": float64(1), "tier": "Standard"}, put["responseElements"])
+	_, err = sm.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(parameter)})
+	require.NoError(t, err)
+	read := ctRecordWith(t, ct, "GetParameter", "name", parameter)
+	assert.Contains(t, read, "responseElements")
+	assert.Nil(t, read["responseElements"], "a read-only call records null responseElements")
 
 	const group = "/ct-elements/app"
 	logs := cwLogsClient()
@@ -107,4 +113,41 @@ func TestCloudTrailRecordsCreateAccountSDK(t *testing.T) {
 	status := record["responseElements"].(map[string]any)["createAccountStatus"].(map[string]any)
 	assert.Equal(t, "****", status["accountName"])
 	assert.Regexp(t, `^[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}:\d{2} [AP]M$`, status["requestedTimestamp"])
+}
+
+// TestCloudTrailRecordsQueryParametersSDK expects the records of IAM's
+// awsQuery calls that cloudtrail-log-file-examples shows: CreateUser's
+// userName parameter and the created user as its response, its createDate
+// written "Jul 19, 2023 9:25:09 PM", and AddUserToGroup's two names with null
+// responseElements.
+func TestCloudTrailRecordsQueryParametersSDK(t *testing.T) {
+	t.Parallel()
+	ct := cloudTrailClient()
+	identities := iamClient()
+	user, group := uniquename.New("ct-query-user"), uniquename.New("ct-query-group")
+	created, err := identities.CreateUser(ctx, &iam.CreateUserInput{UserName: aws.String(user)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = identities.DeleteUser(ctx, &iam.DeleteUserInput{UserName: aws.String(user)}) })
+	_, err = identities.CreateGroup(ctx, &iam.CreateGroupInput{GroupName: aws.String(group)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = identities.DeleteGroup(ctx, &iam.DeleteGroupInput{GroupName: aws.String(group)}) })
+	_, err = identities.AddUserToGroup(ctx, &iam.AddUserToGroupInput{GroupName: aws.String(group), UserName: aws.String(user)})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = identities.RemoveUserFromGroup(ctx, &iam.RemoveUserFromGroupInput{GroupName: aws.String(group), UserName: aws.String(user)})
+	})
+
+	createUser := ctRecordWith(t, ct, "CreateUser", "userName", user)
+	assert.Equal(t, map[string]any{"userName": user}, createUser["requestParameters"])
+	got := createUser["responseElements"].(map[string]any)["user"].(map[string]any)
+	assert.Equal(t, user, got["userName"])
+	assert.Equal(t, aws.ToString(created.User.Arn), got["arn"])
+	assert.Equal(t, aws.ToString(created.User.UserId), got["userId"])
+	assert.Equal(t, "/", got["path"])
+	assert.Equal(t, created.User.CreateDate.UTC().Format("Jan 2, 2006 3:04:05 PM"), got["createDate"])
+
+	added := ctRecordWith(t, ct, "AddUserToGroup", "userName", user)
+	assert.Equal(t, map[string]any{"groupName": group, "userName": user}, added["requestParameters"])
+	assert.Contains(t, added, "responseElements")
+	assert.Nil(t, added["responseElements"], "AddUserToGroup answers no result")
 }
