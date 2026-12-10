@@ -1,0 +1,30 @@
+{
+  "_about": [
+    "Corrections to the vendored Amazon CloudWatch Smithy model, for enum",
+    "shapes that omit a value CloudWatch answers with. A corrected enum keeps",
+    "the member validated against what CloudWatch really returns; the",
+    "alternative, listing the field as an accepted violation, would stop",
+    "checking the value at all.",
+    "",
+    "Each correction pins the exact value set it extends. If a re-vendor",
+    "changes that set, the loader fails rather than applying a correction to",
+    "a model it was never written against."
+  ],
+  "shapes": {
+    "com.amazonaws.cloudwatch#EvaluationState": {
+      "_evidence": [
+        "The vendored cloudwatch-alarm-evaluation page lists IN_WARM_UP among",
+        "an alarm's evaluation states, which DescribeAlarms reports, and the",
+        "vendored cloudwatch-alarm-warm-up page says the evaluation state is",
+        "IN_WARM_UP while an alarm's warm-up period runs. MetricAlarm and",
+        "LogAlarm both carry the member, and both accept a",
+        "WarmUpConfiguration. The enum lists only PARTIAL_DATA,",
+        "EVALUATION_FAILURE and EVALUATION_ERROR."
+      ],
+      "enum": {
+        "replaces": ["EVALUATION_ERROR", "EVALUATION_FAILURE", "PARTIAL_DATA"],
+        "adds": ["IN_WARM_UP"]
+      }
+    }
+  }
+}

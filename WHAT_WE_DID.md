@@ -3078,7 +3078,12 @@ handler is held to.
   evidence beside it.
 - **The simulator is never stricter than the service.** Corrections to a
   model live in `specs/cloud-api/<cloud>/<document>.supplement.json`, each
-  pinning the value it replaces and its evidence.
+  pinning the value it replaces and its evidence. An AWS enum that omits a
+  value the service documents takes an `enum` correction pinned to the full
+  value set it extends: `cloudwatch.supplement.json` adds the `IN_WARM_UP`
+  evaluation state the alarm evaluation and warm-up pages list, which both
+  `MetricAlarms` and `LogAlarms` report, instead of an allowlist line per
+  alarm kind.
 - **The validators judge three dimensions**: unknown fields, an omitted
   required member, and a value outside a declared enum (Azure's
   `modelAsString` enums permit others). Discovery expresses required-ness only

@@ -63,8 +63,10 @@ A model is sometimes wrong about what the cloud sends. For example, Amazon S3's
 correction goes in `specs/cloud-api/<cloud>/<document>.supplement.json`, with
 its evidence. Each correction pins the exact upstream value it replaces, so a
 re-vendor that changes that value fails the loader instead of silently
-applying a stale correction. The supplements are:
-- AWS: `acm`, `cloudwatch-logs`, `eventbridge` and `s3`;
+applying a stale correction. An AWS correction widens a pattern, adds an enum
+value or replaces a success status. The supplements are:
+- AWS: `acm`, `cloudwatch`, `cloudwatch-logs`, `dynamodb`, `eventbridge`,
+  `lambda`, `s3` and `ssm`;
 - Google Cloud: `cloudrun-v2` and `discovery-v1`.
 
 ## What is generated, and what isn't
@@ -126,7 +128,7 @@ then fails on any violation not listed in
 - A member the cloud sends but the specification omits goes in a supplement,
   with evidence, rather than on the allowlist, where its value would stop
   being checked.
-- The AWS and Google Cloud allowlists are empty; Azure's has four lines.
+- The Google Cloud allowlist is empty; AWS's has six lines and Azure's seven.
 
 ## How a slice is chosen
 

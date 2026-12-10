@@ -11,8 +11,8 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim"
 )
 
-// A supplement corrects a shape whose declared pattern is stricter than the
-// service it describes. It exists so the member stays validated: listing it as
+// A supplement corrects a shape whose declared pattern or enum is stricter
+// than the service it describes. It exists so the member stays validated: listing it as
 // an accepted violation instead would stop the value being checked at all.
 // These tests hold the two properties that make the mechanism safe — the
 // corrected pattern is applied and still enforced, and a correction written
@@ -22,15 +22,19 @@ const supplementModelPattern = `^[\w-_]*$`
 
 func writeSupplementedModel(t *testing.T, declaredPattern, supplement string) (map[string]smithyShapeDef, error) {
 	t.Helper()
-	dir := t.TempDir()
-	model := filepath.Join(dir, "sample.smithy.json.gz")
-
-	shapes := map[string]any{
+	return writeSupplementedShapes(t, map[string]any{
 		"com.amazonaws.sample#ResourceType": map[string]any{
 			"type":   "string",
 			"traits": map[string]any{"smithy.api#pattern": declaredPattern},
 		},
-	}
+	}, supplement)
+}
+
+func writeSupplementedShapes(t *testing.T, shapes map[string]any, supplement string) (map[string]smithyShapeDef, error) {
+	t.Helper()
+	dir := t.TempDir()
+	model := filepath.Join(dir, "sample.smithy.json.gz")
+
 	f, err := os.Create(model)
 	if err != nil {
 		t.Fatal(err)
@@ -122,4 +126,81 @@ func TestSmithySupplement_RefusesACorrectionForTextTheModelNoLongerDeclares(t *t
 	if err == nil || !strings.Contains(err.Error(), "does not define") {
 		t.Fatalf("correcting an undefined shape must fail, got %v", err)
 	}
+}
+
+func sampleEnumModel(values ...string) map[string]any {
+	members := map[string]any{}
+	for _, v := range values {
+		members[v] = map[string]any{
+			"target": "smithy.api#Unit",
+			"traits": map[string]any{"smithy.api#enumValue": v},
+		}
+	}
+	return map[string]any{"com.amazonaws.sample#State": map[string]any{"type": "enum", "members": members}}
+}
+
+func sampleEnumCorrection(replaces []string, adds ...string) string {
+	body, err := json.Marshal(map[string]any{
+		"shapes": map[string]any{
+			"com.amazonaws.sample#State": map[string]any{
+				"enum": map[string]any{"replaces": replaces, "adds": adds},
+			},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(body)
+}
+
+func TestSmithySupplement_AddsAnEnumValueAndKeepsEnforcingTheEnum(t *testing.T) {
+	shapes, err := writeSupplementedShapes(t, sampleEnumModel("PARTIAL_DATA", "EVALUATION_ERROR"),
+		sampleEnumCorrection([]string{"PARTIAL_DATA", "EVALUATION_ERROR"}, "IN_WARM_UP"))
+	if err != nil {
+		t.Fatalf("applying the correction: %v", err)
+	}
+	idx := &smithyModelIndex{shapes: shapes}
+	validate := func(value string) []sim.SpecViolation {
+		var out []sim.SpecViolation
+		validateSmithyValue(idx, "Sample.Op", "com.amazonaws.sample#State", "$.state", value, &out)
+		return out
+	}
+	for _, value := range []string{"IN_WARM_UP", "PARTIAL_DATA", "EVALUATION_ERROR"} {
+		if got := validate(value); len(got) != 0 {
+			t.Fatalf("the corrected enum must admit %q, got %+v", value, got)
+		}
+	}
+	if bad := validate("WARMING"); len(bad) != 1 || bad[0].Kind != "enum-mismatch" {
+		t.Fatalf("a corrected enum must still reject a value neither form declares, got %+v", bad)
+	}
+}
+
+func TestSmithySupplement_RefusesAnEnumCorrectionForValuesTheModelNoLongerDeclares(t *testing.T) {
+	// Upstream added the value: the correction is pinned to the old set.
+	_, err := writeSupplementedShapes(t, sampleEnumModel("PARTIAL_DATA", "IN_WARM_UP"),
+		sampleEnumCorrection([]string{"PARTIAL_DATA"}, "IN_WARM_UP"))
+	if err == nil || !strings.Contains(err.Error(), "recheck whether it is still needed") {
+		t.Fatalf("an enum correction pinned to a value set the model no longer declares must fail, got %v", err)
+	}
+
+	_, err = writeSupplementedShapes(t, sampleEnumModel("PARTIAL_DATA"),
+		sampleEnumCorrection([]string{"PARTIAL_DATA"}, "PARTIAL_DATA"))
+	if err == nil || !strings.Contains(err.Error(), "already declares") {
+		t.Fatalf("adding a value the model declares must fail, got %v", err)
+	}
+
+	_, err = writeSupplementedModel(t, supplementModelPattern,
+		`{"shapes":{"com.amazonaws.sample#ResourceType":{"enum":{"replaces":[],"adds":["X"]}}}}`)
+	if err == nil || !strings.Contains(err.Error(), "not an enum") {
+		t.Fatalf("an enum correction on a non-enum shape must fail, got %v", err)
+	}
+}
+
+func TestSmithySupplement_CloudWatchAdmitsTheWarmUpEvaluationState(t *testing.T) {
+	st := testSpecState(t)
+	assertViolations(t, st.validateJSONTarget("GraniteServiceVersion20100801.DescribeAlarms", 200, nil,
+		[]byte(`{"MetricAlarms":[{"AlarmName":"m","EvaluationState":"IN_WARM_UP"}],"LogAlarms":[{"AlarmName":"l","EvaluationState":"IN_WARM_UP"}]}`)), nil)
+	assertViolations(t, st.validateJSONTarget("GraniteServiceVersion20100801.DescribeAlarms", 200, nil,
+		[]byte(`{"LogAlarms":[{"AlarmName":"l","EvaluationState":"WARMING_UP"}]}`)),
+		[]string{"enum-mismatch $.LogAlarms[0].EvaluationState"})
 }
