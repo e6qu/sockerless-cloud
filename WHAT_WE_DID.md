@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Glue conditional triggers follow only trigger-started runs
+
+A CONDITIONAL trigger fired when any watched job run or crawl ended,
+including one StartJobRun or StartCrawler began. The vendored
+`glue-about-triggers` page says AWS Glue starts dependent jobs and crawlers
+only when the job or crawler that completes was started by a trigger, so
+that every chain descends from a scheduled or on-demand trigger. A crawl now
+records the trigger that started it, as a job run already did, and a run or
+crawl no trigger started fires no conditional trigger. The AWS SDK for Go
+test sees a crawl StartCrawler began leave the watching trigger's crawler
+idle, and the same crawl started through an ON_DEMAND trigger start it.
+
 ## Amazon API Gateway documentation import and export
 
 ImportDocumentationParts read its request as a JSON object with `body` and

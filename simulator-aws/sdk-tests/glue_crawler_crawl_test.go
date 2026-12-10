@@ -78,8 +78,9 @@ func glueTableColumns(table *gluetypes.Table) map[string]string {
 // TestGlue_CrawlerCrawlsS3_SDK crawls partitioned JSON and a headed CSV file
 // as the crawler's role, reads back the tables, partitions, crawl history,
 // metrics and log stream, and recrawls after the CSV file goes, so the
-// DELETE_FROM_DATABASE policy drops its table and the crawl's success starts
-// the crawler a CONDITIONAL trigger watches.
+// DELETE_FROM_DATABASE policy drops its table. A crawl an ON_DEMAND trigger
+// starts then starts, on success, the crawler a CONDITIONAL trigger watches;
+// a crawl StartCrawler began does not.
 func TestGlue_CrawlerCrawlsS3_SDK(t *testing.T) {
 	t.Parallel()
 	c := glueClient()
@@ -193,6 +194,21 @@ func TestGlue_CrawlerCrawlsS3_SDK(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, crawls.Crawls, 2)
 	assert.Contains(t, aws.ToString(crawls.Crawls[0].Summary), `"DELETE":{"Count":1}`)
+	followCrawls, err := c.ListCrawls(ctx, &glue.ListCrawlsInput{CrawlerName: aws.String(follow)})
+	require.NoError(t, err)
+	assert.Empty(t, followCrawls.Crawls, "a crawl StartCrawler began starts no dependent crawler")
+
+	onDemand := uniquename.New("glue-crawl-start")
+	_, err = c.CreateTrigger(ctx, &glue.CreateTriggerInput{
+		Name: aws.String(onDemand), Type: gluetypes.TriggerTypeOnDemand,
+		Actions: []gluetypes.Action{{CrawlerName: aws.String(crawler)}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeleteTrigger(ctx, &glue.DeleteTriggerInput{Name: aws.String(onDemand)}) })
+	_, err = c.StartTrigger(ctx, &glue.StartTriggerInput{Name: aws.String(onDemand)})
+	require.NoError(t, err)
+	done = awaitGlueCrawl(t, c, crawler)
+	require.Equal(t, gluetypes.LastCrawlStatusSucceeded, done.LastCrawl.Status, aws.ToString(done.LastCrawl.ErrorMessage))
 
 	followed := awaitGlueCrawl(t, c, follow)
 	require.Equal(t, gluetypes.LastCrawlStatusSucceeded, followed.LastCrawl.Status, aws.ToString(followed.LastCrawl.ErrorMessage))

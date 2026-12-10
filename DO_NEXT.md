@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Terraform suites independent of the Terraform Registry** (BUG-4124): install
+  the cached providers from a `filesystem_mirror` so a registry outage cannot
+  fail a Terraform shard.
+
 - Scaleway deployed the Google Cloud Logging fix from v3.9.2 and verified its
   existing rows. Qualify the indexed CloudWatch metric writes with retained
   SQLite data under sustained NAT and signed API traffic before pinning the

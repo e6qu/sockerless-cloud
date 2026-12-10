@@ -45,6 +45,7 @@ type GlueCrawlRecord struct {
 	TablesDeleted   int      `json:"tablesDeleted"`
 	PartitionsAdded int      `json:"partitionsAdded"`
 	Folders         []string `json:"folders,omitempty"`
+	Trigger         string   `json:"-"`
 	// Seq orders a crawler's crawls: two crawls can start within one
 	// millisecond.
 	Seq int `json:"seq"`
@@ -279,7 +280,7 @@ func glueFinishCrawlLocked(name, crawlID, state, message string, rec GlueCrawlRe
 		StartTime:     rec.StartTime,
 	}
 	glueCrawlers.Put(name, crawler)
-	if !glueWorkflowCrawlEndedLocked(name, crawlID) {
+	if !glueWorkflowCrawlEndedLocked(name, crawlID) && rec.Trigger != "" {
 		glueFireConditionalTriggersLocked(glueCondition{CrawlerName: name, CrawlState: glueCrawlState(rec)})
 	}
 }

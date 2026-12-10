@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/e6qu/sockerless-cloud/sim/bg"
@@ -171,11 +172,12 @@ func TestGlueStopCrawl(t *testing.T) {
 		Predicate: map[string]any{"Conditions": []any{map[string]any{"LogicalOperator": "EQUALS", "CrawlerName": "held", "CrawlState": "CANCELLED"}}},
 		Actions:   []map[string]any{{"CrawlerName": "next"}},
 	})
-	id, code, message := glueStartCrawlLocked("held")
+	key, started := glueStartTriggerAction("start-held", glueTriggerAction{CrawlerName: "held"}, nil)
 	glueMu.Unlock()
-	if code != "" {
-		t.Fatalf("start: %s: %s", code, message)
+	if !started {
+		t.Fatal("the on-demand action did not start held")
 	}
+	id := strings.TrimPrefix(key, "held/")
 	if got := <-began; got != "held" {
 		t.Fatalf("hook saw crawler %s, want held", got)
 	}

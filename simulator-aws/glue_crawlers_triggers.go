@@ -282,7 +282,12 @@ func glueStartTriggerAction(trigger string, a glueTriggerAction, extra map[strin
 		log.Printf("glue: trigger %s skips an action: %s: %s", trigger, code, message)
 		return "", false
 	}
-	return glueCrawlKey(a.CrawlerName, crawlID), true
+	key := glueCrawlKey(a.CrawlerName, crawlID)
+	if rec, ok := glueCrawls.Get(key); ok {
+		rec.Trigger = trigger
+		glueCrawls.Put(key, rec)
+	}
+	return key, true
 }
 
 // glueCondition is a job run's or a crawl's end, or a trigger condition
@@ -302,7 +307,9 @@ func (c glueCondition) matches(ended glueCondition) bool {
 }
 
 // glueFireConditionalTriggersLocked fires each activated CONDITIONAL trigger
-// outside a workflow that watches the job run or crawl that ended. An ANY
+// outside a workflow that watches the job run or crawl that ended. The
+// caller passes only a run or crawl a trigger started: AWS Glue starts
+// dependent jobs and crawlers only for those. An ANY
 // predicate fires on one met condition; an AND predicate fires when the
 // latest completed run of every watched job, and the latest completed crawl
 // of every watched crawler, is in its condition's state. The caller holds
