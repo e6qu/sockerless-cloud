@@ -875,10 +875,8 @@ func orgCompleteClosure(id string) {
 	})
 }
 
-// orgServiceEventTime formats a time as Organizations' service events carry
-// it: "Mar 18, 2022 6:16:58 PM".
 func orgServiceEventTime(t time.Time) string {
-	return t.UTC().Format("Jan 2, 2006 3:04:05 PM")
+	return t.UTC().Format(cloudTrailTimeLayout)
 }
 
 func orgParentExists(id string) bool {

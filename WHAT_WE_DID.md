@@ -35,9 +35,10 @@ its response body as `responseElements`, which the cloudtrail-log-file-examples
 records carry. Member names take a lowercase first letter. Map keys and
 documents pass through verbatim, because they are data rather than member names.
 A member the Smithy model marks `@sensitive` arrives as `****`, the mask the
-organizations-cloudtrail page shows. `scripts/gen-aws-cloudtrail-elements.go`
+organizations-cloudtrail page shows. A timestamp is written `Sep 16, 2020 9:20:50 PM`,
+as that page's CreateAccount record writes `requestedTimestamp`. `scripts/gen-aws-cloudtrail-elements.go`
 reads the vendored models and writes the paths of every operation's sensitive
-members, maps and documents into `cloudtrail_elements_gen.go`. The
+members, maps, documents and timestamps into `cloudtrail_elements_gen.go`. The
 spec-derived freshness test regenerates the file and compares the result
 against the checked-in copy.
 

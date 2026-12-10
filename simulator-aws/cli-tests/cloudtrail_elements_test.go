@@ -2,6 +2,8 @@ package aws_cli_test
 
 import (
 	"encoding/json"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -56,4 +58,45 @@ func TestCloudTrailRecordsRequestParametersCLI(t *testing.T) {
 	if elements, present := failed["responseElements"]; !present || elements != nil {
 		t.Fatalf("UpdateTrail responseElements: got %v (present %v), want null", elements, present)
 	}
+}
+
+// TestCloudTrailRecordsCreateAccountCLI expects the record of `aws
+// organizations create-account` to withhold the account's name and email and
+// to write the request time as organizations-cloudtrail shows it.
+func TestCloudTrailRecordsCreateAccountCLI(t *testing.T) {
+	t.Parallel()
+	requestID := strings.TrimSpace(runCLI(t, awsCLI("organizations", "create-account", "--account-name", "cli-ct-elements",
+		"--email", "cli-ct-elements@sim.invalid", "--query", "CreateAccountStatus.Id", "--output", "text")))
+	account := strings.TrimSpace(runCLI(t, awsCLI("organizations", "describe-create-account-status",
+		"--create-account-request-id", requestID, "--query", "CreateAccountStatus.AccountId", "--output", "text")))
+	t.Cleanup(func() {
+		runCLIIgnore(awsCLI("organizations", "remove-account-from-organization", "--account-id", account))
+	})
+
+	var records []string
+	parseJSON(t, runCLI(t, awsCLI("cloudtrail", "lookup-events",
+		"--lookup-attributes", "AttributeKey=EventName,AttributeValue=CreateAccount",
+		"--query", "Events[].CloudTrailEvent", "--output", "json")), &records)
+	for _, raw := range records {
+		var record struct {
+			RequestParameters map[string]any `json:"requestParameters"`
+			ResponseElements  struct {
+				CreateAccountStatus map[string]any `json:"createAccountStatus"`
+			} `json:"responseElements"`
+		}
+		parseJSON(t, raw, &record)
+		status := record.ResponseElements.CreateAccountStatus
+		if status["id"] != requestID {
+			continue
+		}
+		if record.RequestParameters["accountName"] != "****" || record.RequestParameters["email"] != "****" || status["accountName"] != "****" {
+			t.Fatalf("CreateAccount record: got %v and %v, want the account name and email withheld", record.RequestParameters, status)
+		}
+		requested, _ := status["requestedTimestamp"].(string)
+		if !regexp.MustCompile(`^[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}:\d{2} [AP]M$`).MatchString(requested) {
+			t.Fatalf("requestedTimestamp: got %q, want the form Sep 16, 2020 9:20:50 PM", requested)
+		}
+		return
+	}
+	t.Fatalf("no CreateAccount event for %s", requestID)
 }

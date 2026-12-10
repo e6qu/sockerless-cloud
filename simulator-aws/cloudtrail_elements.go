@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"net/http"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -14,6 +16,7 @@ const (
 	ctSensitive cloudTrailElementKind = iota + 1
 	ctMap
 	ctDocument
+	ctTimestamp
 )
 
 type cloudTrailElementPaths struct {
@@ -23,6 +26,10 @@ type cloudTrailElementPaths struct {
 // cloudTrailWithheld is what organizations-cloudtrail.md.gz shows in place of a
 // sensitive value.
 const cloudTrailWithheld = "****"
+
+// cloudTrailTimeLayout is how the examples write a timestamp inside an event's
+// parameters and details: "Mar 18, 2022 6:16:58 PM".
+const cloudTrailTimeLayout = "Jan 2, 2006 3:04:05 PM"
 
 // cloudTrailJSONElements returns an awsJson call's requestParameters and
 // responseElements as cloudtrail-log-file-examples shows them: the members
@@ -67,6 +74,8 @@ func cloudTrailElement(value any, path string, paths map[string]cloudTrailElemen
 		return cloudTrailWithheld
 	case ctDocument:
 		return value
+	case ctTimestamp:
+		return cloudTrailTimestamp(value)
 	case ctMap:
 		entries, isMap := value.(map[string]any)
 		if !isMap {
@@ -97,6 +106,32 @@ func cloudTrailElement(value any, path string, paths map[string]cloudTrailElemen
 		return out
 	}
 	return value
+}
+
+// cloudTrailTimestamp writes an epoch-seconds or date-time timestamp under
+// cloudTrailTimeLayout.
+func cloudTrailTimestamp(value any) any {
+	var at time.Time
+	switch v := value.(type) {
+	case json.Number:
+		seconds, err := v.Float64()
+		if err != nil {
+			return value
+		}
+		whole := math.Floor(seconds)
+		at = time.Unix(int64(whole), int64((seconds-whole)*1e9))
+	case string:
+		parsed, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			if parsed, err = http.ParseTime(v); err != nil {
+				return value
+			}
+		}
+		at = parsed
+	default:
+		return value
+	}
+	return at.UTC().Format(cloudTrailTimeLayout)
 }
 
 // cloudTrailMemberName lowers a member name's first letter, as the examples

@@ -8,8 +8,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	cttypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
+	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,4 +73,38 @@ func TestCloudTrailRecordsRequestParametersSDK(t *testing.T) {
 	assert.Equal(t, map[string]any{"name": trail, "isMultiRegionTrail": true}, failed["requestParameters"])
 	assert.Contains(t, failed, "responseElements")
 	assert.Nil(t, failed["responseElements"], "a failed call answers no elements")
+}
+
+// TestCloudTrailRecordsCreateAccountSDK expects the CreateAccount record
+// organizations-cloudtrail shows: the account's name and email withheld in
+// both the parameters and the response, and the request time written
+// "Sep 16, 2020 9:20:50 PM".
+func TestCloudTrailRecordsCreateAccountSDK(t *testing.T) {
+	t.Parallel()
+	ct := cloudTrailClient()
+	org := orgClient()
+	name := uniquename.New("ct-elements")
+	created, err := org.CreateAccount(ctx, &organizations.CreateAccountInput{AccountName: aws.String(name), Email: aws.String(name + "@sim.invalid")})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = org.RemoveAccountFromOrganization(ctx, &organizations.RemoveAccountFromOrganizationInput{AccountId: created.CreateAccountStatus.AccountId})
+	})
+	requestID := aws.ToString(created.CreateAccountStatus.Id)
+
+	var record map[string]any
+	for _, e := range ctLookup(t, ct, cttypes.LookupAttributeKeyEventName, "CreateAccount") {
+		var candidate map[string]any
+		require.NoError(t, json.Unmarshal([]byte(aws.ToString(e.CloudTrailEvent)), &candidate))
+		response, _ := candidate["responseElements"].(map[string]any)
+		if status, _ := response["createAccountStatus"].(map[string]any); status["id"] == requestID {
+			record = candidate
+		}
+	}
+	require.NotNil(t, record, "no CreateAccount event for %s", requestID)
+	params := record["requestParameters"].(map[string]any)
+	assert.Equal(t, "****", params["accountName"])
+	assert.Equal(t, "****", params["email"])
+	status := record["responseElements"].(map[string]any)["createAccountStatus"].(map[string]any)
+	assert.Equal(t, "****", status["accountName"])
+	assert.Regexp(t, `^[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}:\d{2} [AP]M$`, status["requestedTimestamp"])
 }

@@ -4,7 +4,8 @@
 // for every operation of every vendored awsJson AWS Smithy model, the paths in
 // its input and output that CloudTrail does not copy into requestParameters and
 // responseElements by renaming members alone — members the model marks
-// sensitive, maps whose keys are data rather than member names, and documents.
+// sensitive, maps whose keys are data rather than member names, documents, and
+// timestamps.
 //
 // A path joins member names with dots; [] steps into a list's element and {}
 // into a map's value.
@@ -45,6 +46,7 @@ const (
 	kindSensitive = "ctSensitive"
 	kindMap       = "ctMap"
 	kindDocument  = "ctDocument"
+	kindTimestamp = "ctTimestamp"
 )
 
 func main() {
@@ -161,8 +163,12 @@ func readModel(path string) (map[string][2]map[string]string, error) {
 }
 
 func walk(shapes map[string]shape, id, path string, visiting map[string]bool, paths map[string]string) {
-	if id == "smithy.api#Document" {
+	switch id {
+	case "smithy.api#Document":
 		paths[path] = kindDocument
+		return
+	case "smithy.api#Timestamp":
+		paths[path] = kindTimestamp
 		return
 	}
 	s, ok := shapes[id]
@@ -178,6 +184,8 @@ func walk(shapes map[string]shape, id, path string, visiting map[string]bool, pa
 	switch s.Type {
 	case "document":
 		paths[path] = kindDocument
+	case "timestamp":
+		paths[path] = kindTimestamp
 	case "structure", "union":
 		for name, m := range s.Members {
 			child := name
