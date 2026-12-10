@@ -124,7 +124,9 @@ func cwTrainAnomalyDetector(ctx context.Context, key string, now time.Time) {
 	if !ok {
 		return
 	}
-	from := now.Add(-cwAnomalyTrainingWindow).Unix()
+	// Start on the hour so the model's periods fall on clock boundaries,
+	// as GetMetricData's periods run from the query's start.
+	from := now.Add(-cwAnomalyTrainingWindow).Truncate(time.Hour).Unix()
 	to := now.Unix() + 1
 	points := 0
 	var newest int64
@@ -490,12 +492,11 @@ func cwMetricsAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 	period := int64(cwQueryPeriod(watched, a.Metrics))
 	n := int(max(a.EvaluationPeriods, 1))
 	now := at.UTC().Unix()
-	aligned := now / period * period
 	end := now + 1
 	if _, ok := a.wallClock(); ok {
-		end = aligned
-		aligned -= period
+		end = now / period * period
 	}
+	aligned := end - period
 	start := aligned - int64(cwEvaluationRange(n)-1)*period
 	queries := make([]CWMetricDataQuery, 0, len(a.Metrics))
 	yes := true

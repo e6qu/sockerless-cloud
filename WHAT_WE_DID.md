@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## CloudWatch periods run from the query's start
+
+GetMetricData, GetMetricStatistics and Metrics Insights grouped datapoints
+into periods aligned to the Unix epoch, and an alarm's sliding window
+counted the period in progress from its epoch boundary. The GetMetricData
+reference's examples return timestamps StartTime, StartTime+Period and
+onward, and `cloudwatch-alarm-evaluation-window` slides the window with each
+evaluation: 13:07–14:07, then 13:08–14:08. `cwPeriodOf` starts every period
+at the query's rounded start, the alarm evaluator ends a sliding window at
+the evaluation time, and the Application Auto Scaling step reader takes the
+same window. Anomaly detection trains from the hour, so the model's periods
+still fall on clock boundaries. terraform-provider-aws's `evaluation_window`
+takes only `wall_clock_window`, so its sliding alarm leaves the block out,
+which slides by default.
+
 ## Reachability Analyzer traces the reply and honours its filters
 
 An analysis that found a path reported only its forward components and
@@ -254,8 +269,8 @@ warm-up. DescribeAlarms returns the settings, the metric's `Unit` and
 `AlarmConfigurationUpdatedTimestamp`. It reports the times the alarm stored for
 `StateUpdatedTimestamp` and `StateTransitionedTimestamp`, not the time of the
 read. terraform-provider-aws sends no evaluation window for a
-`wall_clock_window` block without a `timezone`. BUG-4101 keeps PromQL alarms,
-evaluation intervals and the sliding window's end.
+`wall_clock_window` block without a `timezone`. BUG-4101 keeps PromQL alarms
+and evaluation intervals.
 
 ## The Amazon SNS delivery status Terraform shard splits in two
 

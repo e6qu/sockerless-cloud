@@ -173,6 +173,13 @@ func cwStoredStamp(ts int64, now time.Time) (int64, bool) {
 	return ts, true
 }
 
+// cwPeriodOf answers the start of the period that holds ts: periods run from
+// the query's start, as GetMetricData's examples return timestamps StartTime,
+// StartTime+Period and onward.
+func cwPeriodOf(ts, start, period int64) int64 {
+	return start + (ts-start)/period*period
+}
+
 // cwPeriods groups a metric's datapoints in [start, end) into periods keyed by
 // their start, in seconds since the epoch, as CloudWatch stores them at now.
 func cwPeriods(data []CWMetricDatum, start, end, period int64, now time.Time) map[int64]*metricstat.Period {
@@ -182,7 +189,7 @@ func cwPeriods(data []CWMetricDatum, start, end, period int64, now time.Time) ma
 		if !ok || ts < start || ts >= end {
 			continue
 		}
-		b := ts / period * period
+		b := cwPeriodOf(ts, start, period)
 		if out[b] == nil {
 			out[b] = &metricstat.Period{}
 		}
@@ -444,7 +451,7 @@ func cwMetricStatistics(req cwStatsRequest) ([]cwStatsDatapoint, *cwPutError) {
 		}
 		kept = append(kept, d)
 		if ts, ok := cwStoredStamp(int64(d.Timestamp), now); ok {
-			units[ts/period*period] = unit
+			units[cwPeriodOf(ts, start.Unix(), period)] = unit
 		}
 	}
 	periods := cwPeriods(kept, start.Unix(), end, period, now)

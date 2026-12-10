@@ -381,7 +381,7 @@ func appScalingAlarmMetricValue(alarm CWAlarm, now time.Time) (float64, bool) {
 	if period <= 0 {
 		period = appScalingAlarmPeriod
 	}
-	windowStart := now.Unix() - int64(alarm.EvaluationPeriods)*period
+	windowStart := now.Unix() + 1 - int64(alarm.EvaluationPeriods)*period
 	data, _ := cwMetrics.Get(metricsKey(alarm.Namespace, alarm.MetricName, alarm.Dimensions))
 	newest, found := int64(-1), false
 	var value float64

@@ -1,6 +1,7 @@
 package aws_cli_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -51,5 +52,40 @@ func TestCloudWatchCLI_AlarmEvaluationSettings(t *testing.T) {
 		"--evaluation-window", `{"WallClockWindow":{}}`))
 	if !strings.Contains(out, "InvalidParameterValue") {
 		t.Fatalf("wall clock window over 120 seconds: %s, want InvalidParameterValue", out)
+	}
+}
+
+// TestCloudWatchCLI_SlidingWindowEndsAtEvaluation sums two datapoints 28
+// seconds apart under a 60-second period into ALARM, and reads five-minute
+// periods that start at get-metric-data's start time.
+func TestCloudWatchCLI_SlidingWindowEndsAtEvaluation(t *testing.T) {
+	t.Parallel()
+	ns := "Custom/SlidingWindowCLI"
+	now := time.Now().UTC()
+	start := now.Truncate(5 * time.Minute).Add(-18 * time.Minute)
+	datum := func(metric string, v int, at time.Time) string {
+		return fmt.Sprintf(`{"MetricName":%q,"Value":%d,"Timestamp":%q}`, metric, v, at.Format(time.RFC3339))
+	}
+	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns, "--metric-data", "["+strings.Join([]string{
+		datum("Bursts", 10, now.Add(-30*time.Second)), datum("Bursts", 10, now.Add(-2*time.Second)),
+		datum("Hits", 1, start.Add(time.Minute)), datum("Hits", 2, start.Add(4*time.Minute)),
+	}, ",")+"]"))
+
+	runCLI(t, awsCLI("cloudwatch", "put-metric-alarm", "--alarm-name", "cli-sliding-sum", "--namespace", ns,
+		"--metric-name", "Bursts", "--comparison-operator", "GreaterThanThreshold", "--evaluation-periods", "1",
+		"--period", "60", "--threshold", "15", "--statistic", "Sum", "--evaluation-window", `{"SlidingWindow":{}}`))
+	t.Cleanup(func() { runCLIIgnoreErr(awsCLI("cloudwatch", "delete-alarms", "--alarm-names", "cli-sliding-sum")) })
+	runCLI(t, awsCLI("cloudwatch", "wait", "alarm-exists", "--alarm-names", "cli-sliding-sum", "--state-value", "ALARM"))
+
+	got := strings.TrimSpace(runCLI(t, awsCLI("cloudwatch", "get-metric-data",
+		"--start-time", start.Format(time.RFC3339), "--end-time", start.Add(10*time.Minute).Format(time.RFC3339),
+		"--metric-data-queries", fmt.Sprintf(`[{"Id":"m1","MetricStat":{"Metric":{"Namespace":%q,"MetricName":"Hits"},"Period":300,"Stat":"Sum"}}]`, ns),
+		"--query", "MetricDataResults[0].[Timestamps[0], Values[0], length(Values)]", "--output", "text")))
+	fields := strings.Fields(got)
+	if len(fields) != 3 || fields[1] != "3.0" || fields[2] != "1" {
+		t.Fatalf("get-metric-data = %q, want one period summing to 3.0", got)
+	}
+	if ts, err := time.Parse(time.RFC3339, fields[0]); err != nil || !ts.Equal(start) {
+		t.Fatalf("period timestamp %q, want the start time %s", fields[0], start.Format(time.RFC3339))
 	}
 }

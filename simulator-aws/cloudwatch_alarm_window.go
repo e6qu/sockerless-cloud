@@ -95,7 +95,7 @@ func cwPrematureAlarm(slots []cwSlot, n, m int) bool {
 }
 
 // cwAlarmSlots reads an alarm's evaluation range, newest period first: the
-// period that holds at, then each earlier one. value answers a period's
+// period starting at aligned, then each earlier one. value answers a period's
 // datapoint and whether it breaches, or ok false when the period has none.
 func cwAlarmSlots(n int, aligned, period int64, value func(start int64) (breaches, ok bool)) []cwSlot {
 	slots := make([]cwSlot, cwEvaluationRange(n))

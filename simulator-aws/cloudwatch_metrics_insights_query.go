@@ -414,7 +414,7 @@ func (ev *cwMetricEvaluator) metricsInsights(q CWMetricDataQuery) (cwMathValue, 
 			if ts < start || ts >= ev.end {
 				continue
 			}
-			b := ts / p * p
+			b := cwPeriodOf(ts, ev.start, p)
 			if g.buckets[b] == nil {
 				g.buckets[b] = &metricstat.Period{}
 			}

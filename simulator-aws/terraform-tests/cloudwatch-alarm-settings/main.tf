@@ -55,6 +55,17 @@ resource "aws_cloudwatch_metric_alarm" "settings" {
   }
 }
 
+resource "aws_cloudwatch_metric_alarm" "sliding" {
+  alarm_name          = "tf-alarm-sliding-sum"
+  namespace           = "Custom/SlidingWindowTerraform"
+  metric_name         = "Bursts"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  period              = 60
+  threshold           = 15
+  statistic           = "Sum"
+}
+
 resource "aws_cloudwatch_metric_alarm" "refused" {
   count               = var.with_refused ? 1 : 0
   alarm_name          = "tf-alarm-settings-refused"

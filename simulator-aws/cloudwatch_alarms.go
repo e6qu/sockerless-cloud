@@ -134,11 +134,9 @@ func cwAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 	if loc, ok := a.wallClock(); ok {
 		starts, ends = cwWallClockSlots(at, loc, period, count)
 	} else {
-		now := at.UTC().Unix()
-		aligned := now / period * period
+		end := at.Unix() + 1
 		for i := range count {
-			start := aligned - int64(i)*period
-			starts, ends = append(starts, start), append(ends, min(start+period, now+1))
+			starts, ends = append(starts, end-int64(i+1)*period), append(ends, end-int64(i)*period)
 		}
 	}
 	data, _ := cwMetrics.Get(metricsKey(a.Namespace, a.MetricName, a.Dimensions))

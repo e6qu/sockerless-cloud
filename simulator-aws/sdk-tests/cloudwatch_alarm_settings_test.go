@@ -209,3 +209,60 @@ func TestCloudWatch_AlarmWarmUp(t *testing.T) {
 	assert.Empty(t, later.EvaluationState, "an update does not start a warm-up")
 	assert.Equal(t, cwtypes.StateValueAlarm, later.StateValue)
 }
+
+// TestCloudWatch_SlidingWindowEndsAtEvaluation sums two datapoints 28 seconds
+// apart under a 60-second period: the sliding window ends at the evaluation
+// time, so one period holds both wherever the minute boundary falls.
+func TestCloudWatch_SlidingWindowEndsAtEvaluation(t *testing.T) {
+	t.Parallel()
+	client := cloudwatchClient()
+	ns := "Custom/SlidingWindowSDK"
+	now := time.Now().UTC()
+	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{
+		{MetricName: aws.String("Bursts"), Value: aws.Float64(10), Timestamp: aws.Time(now.Add(-30 * time.Second))},
+		{MetricName: aws.String("Bursts"), Value: aws.Float64(10), Timestamp: aws.Time(now.Add(-2 * time.Second))},
+	}})
+	require.NoError(t, err)
+	putSettingsAlarm(t, client, &cloudwatch.PutMetricAlarmInput{
+		AlarmName: aws.String("sdk-sliding-sum"), Namespace: aws.String(ns), MetricName: aws.String("Bursts"),
+		Period: aws.Int32(60), Statistic: cwtypes.StatisticSum, Threshold: aws.Float64(15),
+		EvaluationWindow: &cwtypes.EvaluationWindowMemberSlidingWindow{},
+	})
+	awaitAlarmState(ctx, t, client, "sdk-sliding-sum", cwtypes.StateValueAlarm, "the last 60 seconds sum to 20")
+}
+
+// TestCloudWatch_GetMetricDataPeriodsRunFromStart asks for five-minute periods
+// from a start two minutes past a five-minute boundary: the datapoints one and
+// four minutes after the start share the period that starts at StartTime, as
+// GetMetricData's examples return timestamps StartTime, StartTime+Period.
+func TestCloudWatch_GetMetricDataPeriodsRunFromStart(t *testing.T) {
+	t.Parallel()
+	client := cloudwatchClient()
+	ns := "Custom/PeriodStartSDK"
+	start := time.Now().UTC().Truncate(5 * time.Minute).Add(-18 * time.Minute)
+	_, err := client.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{Namespace: aws.String(ns), MetricData: []cwtypes.MetricDatum{
+		{MetricName: aws.String("Hits"), Value: aws.Float64(1), Timestamp: aws.Time(start.Add(time.Minute))},
+		{MetricName: aws.String("Hits"), Value: aws.Float64(2), Timestamp: aws.Time(start.Add(4 * time.Minute))},
+	}})
+	require.NoError(t, err)
+	out, err := client.GetMetricData(ctx, &cloudwatch.GetMetricDataInput{
+		StartTime: aws.Time(start), EndTime: aws.Time(start.Add(10 * time.Minute)),
+		MetricDataQueries: []cwtypes.MetricDataQuery{{Id: aws.String("m1"), MetricStat: &cwtypes.MetricStat{
+			Metric: &cwtypes.Metric{Namespace: aws.String(ns), MetricName: aws.String("Hits")}, Period: aws.Int32(300), Stat: aws.String("Sum"),
+		}}},
+	})
+	require.NoError(t, err)
+	require.Len(t, out.MetricDataResults, 1)
+	assert.Equal(t, []float64{3}, out.MetricDataResults[0].Values)
+	require.Len(t, out.MetricDataResults[0].Timestamps, 1)
+	assert.True(t, start.Equal(out.MetricDataResults[0].Timestamps[0]), "timestamp %v, want the start %v", out.MetricDataResults[0].Timestamps[0], start)
+
+	stats, err := client.GetMetricStatistics(ctx, &cloudwatch.GetMetricStatisticsInput{
+		Namespace: aws.String(ns), MetricName: aws.String("Hits"), Period: aws.Int32(300),
+		StartTime: aws.Time(start), EndTime: aws.Time(start.Add(10 * time.Minute)), Statistics: []cwtypes.Statistic{cwtypes.StatisticSum},
+	})
+	require.NoError(t, err)
+	require.Len(t, stats.Datapoints, 1)
+	assert.Equal(t, 3.0, aws.ToFloat64(stats.Datapoints[0].Sum))
+	assert.True(t, start.Equal(aws.ToTime(stats.Datapoints[0].Timestamp)))
+}
