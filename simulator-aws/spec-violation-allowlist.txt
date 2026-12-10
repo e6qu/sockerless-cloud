@@ -20,6 +20,11 @@ Amplify.GetBranch	enum-mismatch	$.branch.stage	# BUG-3885
 Amplify.ListBranches	enum-mismatch	$.branches[].stage	# BUG-3885
 Amplify.UpdateBranch	enum-mismatch	$.branch.stage	# BUG-3885
 
+# BUG-4123: an alarm in its warm-up period reports EvaluationState IN_WARM_UP,
+# which the CloudWatch user guide documents and the vendored Smithy
+# EvaluationState enum omits.
+GraniteServiceVersion20100801.DescribeAlarms	enum-mismatch	$.MetricAlarms[].EvaluationState	# BUG-4123
+
 # BUG-3886: a job that has not reached RUNNING has no start time to report,
 # although the model and batch-api-job-detail mark startedAt required.
 AWSBatchV20160810.DescribeJobs	missing-required	$.jobs[].startedAt	# BUG-3886
