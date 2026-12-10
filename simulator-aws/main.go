@@ -209,17 +209,18 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 		// registered credential lacks the action. Runs after authentication,
 		// so the resolved principal is one the caller proved possession of.
 		if !iamEnforce(rec, r) {
+			cloudTrailRecordAPICall(srv, r, false, body, rec.Status(), rec.Header(), rec.Body())
 			return
 		}
 		r, afterRecord := cloudTrailRecording(r)
 		defer afterRecord()
 		if r.Header.Get("X-Amz-Target") != "" {
 			awsRouter.ServeHTTP(rec, r)
-			cloudTrailRecordAPICall(srv, r, body, rec.Status(), rec.Header(), rec.Body())
+			cloudTrailRecordAPICall(srv, r, true, body, rec.Status(), rec.Header(), rec.Body())
 			return
 		}
 		queryRouter.ServeHTTP(rec, r)
-		cloudTrailRecordAPICall(srv, r, body, rec.Status(), rec.Header(), rec.Body())
+		cloudTrailRecordAPICall(srv, r, true, body, rec.Status(), rec.Header(), rec.Body())
 	})
 
 	registerCloudWatchMetrics(srv, options.startBackgroundEvaluators)

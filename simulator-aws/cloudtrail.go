@@ -1053,8 +1053,10 @@ func cloudTrailAfterRecord(r *http.Request, f func()) {
 }
 
 // The handler has consumed r.Body, so reqBody carries the buffered payload
-// for extracting resources[].
-func cloudTrailRecordAPICall(srv *sim.Server, r *http.Request, reqBody []byte, status int, respHeaders http.Header, respBody []byte) {
+// for extracting resources[]. A call IAM refused (permitted false) records its
+// errorCode with null parameters, as the AccessDenied record of
+// lambda-logging-using-cloudtrail shows.
+func cloudTrailRecordAPICall(srv *sim.Server, r *http.Request, permitted bool, reqBody []byte, status int, respHeaders http.Header, respBody []byte) {
 	if cloudTrailEvents == nil || status >= 500 {
 		return
 	}
@@ -1093,6 +1095,9 @@ func cloudTrailRecordAPICall(srv *sim.Server, r *http.Request, reqBody []byte, s
 	readOnly := cloudTrailReadOnly(eventName)
 	if readOnly {
 		response = nil
+	}
+	if !permitted {
+		request, response = nil, nil
 	}
 	request, response = cloudTrailElementLimit(request), cloudTrailElementLimit(response)
 	cloudTrailRecordInAccounts(CloudTrailEvent{
@@ -1174,7 +1179,8 @@ func cloudTrailRecordedRESTDynamic(eventName cloudTrailRESTEventNameFunc, source
 			}
 		}
 		rec := &audit.Recorder{ResponseWriter: w, KeepBody: true}
-		if iamEnforceRESTRoute(rec, r, source) {
+		permitted := iamEnforceRESTRoute(rec, r, source)
+		if permitted {
 			handler(rec, r)
 		}
 		if cloudTrailEvents == nil || rec.Status() >= 500 {
@@ -1186,6 +1192,8 @@ func cloudTrailRecordedRESTDynamic(eventName cloudTrailRESTEventNameFunc, source
 		}
 		errorCode, errorMessage := cloudTrailErrorFields(rec.Status(), rec.Header(), rec.Body())
 		awsUsageRecordCall(source, name, errorCode, cloudTrailAccessKeyID(r) != "")
+		operation := name
+		name = cloudTrailEventName(source, operation)
 		if !cloudTrailShouldRecord(r, source, name) {
 			return
 		}
@@ -1198,6 +1206,18 @@ func cloudTrailRecordedRESTDynamic(eventName cloudTrailRESTEventNameFunc, source
 			ErrorCode:          errorCode,
 			ErrorMessage:       errorMessage,
 			RecipientAccountId: iamRequestAccount(r),
+		}
+		// The AccessDenied record of lambda-logging-using-cloudtrail carries
+		// null parameters: a call IAM refused never reached the service.
+		if _, read := cloudTrailRESTModelBySource[source]; read && !permitted {
+			ev.Elements = true
+		} else if read {
+			var request, response json.RawMessage
+			request, response, ev.Elements = cloudTrailRESTElements(r, source, operation, body, rec.Status(), rec.Header(), rec.Body())
+			if ev.ReadOnly {
+				response = nil
+			}
+			ev.RequestParameters, ev.ResponseElements = cloudTrailElementLimit(request), cloudTrailElementLimit(response)
 		}
 		if resources != nil {
 			ev.Resources = resources(r, body)

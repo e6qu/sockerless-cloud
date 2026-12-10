@@ -37,12 +37,14 @@ func signedAWSJSONCBOR(srv *sim.Server, model awsCBORModel, operation string, ha
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		record := &audit.Recorder{ResponseWriter: w, KeepBody: true}
-		if iamEnforce(record, r) {
-			r, afterRecord := cloudTrailRecording(r)
-			defer afterRecord()
-			handler(record, r)
-			cloudTrailRecordAPICall(srv, r, body, record.Status(), record.Header(), record.Body())
+		if !iamEnforce(record, r) {
+			cloudTrailRecordAPICall(srv, r, false, body, record.Status(), record.Header(), record.Body())
+			return
 		}
+		r, afterRecord := cloudTrailRecording(r)
+		defer afterRecord()
+		handler(record, r)
+		cloudTrailRecordAPICall(srv, r, true, body, record.Status(), record.Header(), record.Body())
 	})
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Smithy-Protocol") != "rpc-v2-cbor" ||

@@ -140,3 +140,40 @@ func TestCloudTrailRecordsQueryParametersCLI(t *testing.T) {
 		t.Fatalf("AddUserToGroup responseElements: got %v (present %v), want null", elements, present)
 	}
 }
+
+// TestCloudTrailRecordsRESTParametersCLI expects the records of `aws efs
+// tag-resource` and `aws lambda create-function` and `delete-function` to carry
+// their path and body members in lower camel case under the event names
+// efs-logging-using-cloudtrail and lambda-logging-using-cloudtrail give, with
+// CreateFunction's Environment left out.
+func TestCloudTrailRecordsRESTParametersCLI(t *testing.T) {
+	t.Parallel()
+	fileSystem := strings.TrimSpace(runCLI(t, awsCLI("efs", "create-file-system", "--creation-token", "cli-ct-rest-fs",
+		"--query", "FileSystemId", "--output", "text")))
+	t.Cleanup(func() { runCLIIgnore(awsCLI("efs", "delete-file-system", "--file-system-id", fileSystem)) })
+	runCLI(t, awsCLI("efs", "tag-resource", "--resource-id", fileSystem, "--tags", "Key=team,Value=storage"))
+	tagged := cliCloudTrailRecordWith(t, "TagResource", "resourceId", fileSystem)
+	tags, _ := tagged["requestParameters"].(map[string]any)["tags"].([]any)
+	if len(tags) != 1 || tags[0].(map[string]any)["key"] != "team" || tags[0].(map[string]any)["value"] != "storage" {
+		t.Fatalf("TagResource requestParameters: got %v", tagged["requestParameters"])
+	}
+
+	const function = "cli-ct-rest-fn"
+	runCLI(t, awsCLI("lambda", "create-function", "--function-name", function,
+		"--role", cliServiceRole(t, "lambda.amazonaws.com"), "--package-type", "Image",
+		"--code", "ImageUri=123456789012.dkr.ecr.us-east-1.amazonaws.com/x:latest",
+		"--environment", "Variables={STAGE=test}"))
+	runCLI(t, awsCLI("lambda", "delete-function", "--function-name", function))
+	created := cliCloudTrailRecordWith(t, "CreateFunction20150331", "functionName", function)
+	params := created["requestParameters"].(map[string]any)
+	if _, present := params["environment"]; present {
+		t.Fatalf("CreateFunction requestParameters carry environment: %v", params)
+	}
+	if code, _ := params["code"].(map[string]any); code["imageUri"] != "123456789012.dkr.ecr.us-east-1.amazonaws.com/x:latest" {
+		t.Fatalf("CreateFunction requestParameters.code: got %v", params["code"])
+	}
+	deleted := cliCloudTrailRecordWith(t, "DeleteFunction20150331", "functionName", function)
+	if elements, present := deleted["responseElements"]; !present || elements != nil {
+		t.Fatalf("DeleteFunction responseElements: got %v (present %v), want null", elements, present)
+	}
+}

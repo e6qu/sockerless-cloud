@@ -19,6 +19,7 @@ provider "aws" {
   skip_requesting_account_id  = true
 
   endpoints {
+    efs  = var.endpoint
     iam  = var.endpoint
     logs = var.endpoint
     ssm  = var.endpoint
@@ -50,6 +51,21 @@ resource "aws_iam_group" "auditors" {
 resource "aws_iam_user_group_membership" "auditor" {
   user   = aws_iam_user.auditor.name
   groups = [aws_iam_group.auditors.name]
+}
+
+resource "aws_efs_file_system" "trail" {
+  creation_token = "tf-cloudtrail-request-parameters"
+  tags = {
+    Team = "storage"
+  }
+}
+
+output "file_system_token" {
+  value = aws_efs_file_system.trail.creation_token
+}
+
+output "file_system_id" {
+  value = aws_efs_file_system.trail.id
 }
 
 output "user_name" {

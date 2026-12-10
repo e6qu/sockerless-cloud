@@ -62,6 +62,26 @@ vendored cloudtrail-event-reference-record-contents page fixes two more rules,
 which the recorder applies to every protocol: a read-only call's
 `responseElements` is null, and a field past 100 KB is omitted.
 
+A restJson1 call to AWS Lambda or Amazon EFS records the same fields, which
+lambda-logging-using-cloudtrail and efs-logging-using-cloudtrail show: the
+members travelling in the path, the query string and the headers sit beside
+the body's, so DeleteFunction records `functionName` and EFS's TagResource its
+`resourceId` with the tags. The generator writes each operation's URI pattern
+and member bindings for those two models; the recorder matches the request's
+escaped path against the pattern, so it reads the labels without the
+simulator's route names. The examples' `aWSServiceName` confirms that a name
+starting with an acronym loses only its first capital. AWS Lambda's records
+leave out `Environment` and `ZipFile` and use the versioned event names its
+page lists (`CreateFunction20150331`, `TagResource20170331v2`), while IAM
+actions, usage metrics and the conformance gate keep the operation names. The
+records of the other REST services keep no parameters: API Gateway's example
+records a `template` member its model lacks, so its spelling departs from the
+model, and no vendored page shows the others'.
+
+A call IAM refused had gone unrecorded on the JSON and query front ends. It now
+records its `errorCode` with null parameters, as the AccessDenied record of
+lambda-logging-using-cloudtrail does.
+
 ## Amazon EC2 IPAM pools take their CIDRs from their source
 
 `ProvisionIpamPoolCidr` with only `NetmaskLength` recorded a CIDR with no

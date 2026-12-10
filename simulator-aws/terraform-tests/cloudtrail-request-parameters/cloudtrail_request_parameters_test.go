@@ -23,7 +23,9 @@ type trailRecord struct {
 // parameter, a tagged CloudWatch Logs log group and an IAM user in a group
 // through terraform-provider-aws and reads the calls' CloudTrail events back:
 // the parameter's value arrives withheld, the tag map keeps its keys verbatim,
-// and IAM's awsQuery calls record their parameters and the created user.
+// IAM's awsQuery calls record their parameters and the created user, and
+// Amazon EFS's restJson1 CreateFileSystem records its body members and the
+// created file system.
 func TestCloudTrailRequestParametersTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	ct := cloudtrail.New(cloudtrail.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), HTTPClient: env.Client,
@@ -55,6 +57,10 @@ func TestCloudTrailRequestParametersTerraform(t *testing.T) {
 	assert.Equal(t, outputs["group_name"].Value, membership.RequestParameters["groupName"])
 	assert.Nil(t, membership.ResponseElements)
 
+	fileSystem := lookupRecord(t, ct, "CreateFileSystem", outputs["file_system_token"].Value)
+	assert.Equal(t, []any{map[string]any{"key": "Team", "value": "storage"}}, fileSystem.RequestParameters["tags"])
+	assert.Equal(t, outputs["file_system_id"].Value, fileSystem.ResponseElements["fileSystemId"])
+
 	env.Terraform(t, "destroy", "-auto-approve")
 }
 
@@ -68,7 +74,7 @@ func lookupRecord(t *testing.T, ct *cloudtrail.Client, eventName, resource strin
 		var record trailRecord
 		require.NoError(t, json.Unmarshal([]byte(aws.ToString(event.CloudTrailEvent)), &record))
 		params := record.RequestParameters
-		if params["name"] == resource || params["logGroupName"] == resource || params["userName"] == resource {
+		if params["name"] == resource || params["logGroupName"] == resource || params["userName"] == resource || params["creationToken"] == resource {
 			return record
 		}
 	}

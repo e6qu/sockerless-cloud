@@ -8,7 +8,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cloudtrail"
 	cttypes "github.com/aws/aws-sdk-go-v2/service/cloudtrail/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/efs"
+	efstypes "github.com/aws/aws-sdk-go-v2/service/efs/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
+	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
@@ -150,4 +154,84 @@ func TestCloudTrailRecordsQueryParametersSDK(t *testing.T) {
 	assert.Equal(t, map[string]any{"groupName": group, "userName": user}, added["requestParameters"])
 	assert.Contains(t, added, "responseElements")
 	assert.Nil(t, added["responseElements"], "AddUserToGroup answers no result")
+}
+
+// TestCloudTrailRecordsRESTParametersSDK expects a restJson1 call's record to
+// carry its members, from the path, the query string and the body alike,
+// under lower camel case names, as efs-logging-using-cloudtrail and
+// lambda-logging-using-cloudtrail show: the file system's id from the
+// TagResource path beside its tags, and Lambda's versioned event names with
+// CreateFunction's Environment left out.
+func TestCloudTrailRecordsRESTParametersSDK(t *testing.T) {
+	t.Parallel()
+	ct := cloudTrailClient()
+	files := efsClient()
+	token := uniquename.New("ct-rest-fs")
+	fs, err := files.CreateFileSystem(ctx, &efs.CreateFileSystemInput{CreationToken: aws.String(token)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = files.DeleteFileSystem(ctx, &efs.DeleteFileSystemInput{FileSystemId: fs.FileSystemId}) })
+	_, err = files.TagResource(ctx, &efs.TagResourceInput{
+		ResourceId: fs.FileSystemId, Tags: []efstypes.Tag{{Key: aws.String("team"), Value: aws.String("storage")}},
+	})
+	require.NoError(t, err)
+
+	created := ctRecordWith(t, ct, "CreateFileSystem", "creationToken", token)
+	assert.Equal(t, aws.ToString(fs.FileSystemId), created["responseElements"].(map[string]any)["fileSystemId"])
+	assert.Equal(t, fs.CreationTime.UTC().Format("Jan 2, 2006 3:04:05 PM"), created["responseElements"].(map[string]any)["creationTime"])
+	tagged := ctRecordWith(t, ct, "TagResource", "resourceId", aws.ToString(fs.FileSystemId))
+	assert.Equal(t, []any{map[string]any{"key": "team", "value": "storage"}}, tagged["requestParameters"].(map[string]any)["tags"])
+
+	functions := lambdaClient()
+	name := uniquename.New("ct-rest-fn")
+	fn, err := functions.CreateFunction(ctx, &lambda.CreateFunctionInput{
+		FunctionName: aws.String(name),
+		Role:         aws.String(serviceRole(t, "lambda.amazonaws.com")),
+		PackageType:  lambdatypes.PackageTypeImage,
+		Code:         &lambdatypes.FunctionCode{ImageUri: aws.String("123456789012.dkr.ecr.us-east-1.amazonaws.com/x:latest")},
+		Environment:  &lambdatypes.Environment{Variables: map[string]string{"STAGE": "test"}},
+	})
+	require.NoError(t, err)
+	_, err = functions.TagResource(ctx, &lambda.TagResourceInput{Resource: fn.FunctionArn, Tags: map[string]string{"Team": "compute"}})
+	require.NoError(t, err)
+	_, err = functions.DeleteFunction(ctx, &lambda.DeleteFunctionInput{FunctionName: aws.String(name)})
+	require.NoError(t, err)
+
+	create := ctRecordWith(t, ct, "CreateFunction20150331", "functionName", name)
+	params := create["requestParameters"].(map[string]any)
+	assert.NotContains(t, params, "environment")
+	assert.Equal(t, map[string]any{"imageUri": "123456789012.dkr.ecr.us-east-1.amazonaws.com/x:latest"}, params["code"])
+	assert.Equal(t, aws.ToString(fn.FunctionArn), create["responseElements"].(map[string]any)["functionArn"])
+	tag := ctRecordWith(t, ct, "TagResource20170331v2", "resource", aws.ToString(fn.FunctionArn))
+	assert.Equal(t, map[string]any{"Team": "compute"}, tag["requestParameters"].(map[string]any)["tags"])
+	deleted := ctRecordWith(t, ct, "DeleteFunction20150331", "functionName", name)
+	assert.Equal(t, map[string]any{"functionName": name}, deleted["requestParameters"])
+	assert.Nil(t, deleted["responseElements"])
+}
+
+// TestCloudTrailRecordsRefusedCallSDK expects a call IAM refuses to be
+// recorded under its errorCode with null parameters, as the AccessDenied
+// record of lambda-logging-using-cloudtrail shows.
+func TestCloudTrailRecordsRefusedCallSDK(t *testing.T) {
+	t.Parallel()
+	akid, secret := restrictedCredential(t, "ct-refused",
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"ssm:GetParameter","Resource":"*"}]}`)
+	restricted := ssm.NewFromConfig(keyConfig(akid, secret), func(o *ssm.Options) { o.BaseEndpoint = aws.String(baseURL) })
+	_, err := restricted.PutParameter(ctx, &ssm.PutParameterInput{
+		Name: aws.String("/" + uniquename.New("ct-refused")), Value: aws.String("v"), Type: ssmtypes.ParameterTypeString,
+	})
+	require.Error(t, err)
+
+	for _, e := range ctLookup(t, cloudTrailClient(), cttypes.LookupAttributeKeyAccessKeyId, akid) {
+		var record map[string]any
+		require.NoError(t, json.Unmarshal([]byte(aws.ToString(e.CloudTrailEvent)), &record))
+		if record["eventName"] != "PutParameter" {
+			continue
+		}
+		assert.Equal(t, "AccessDeniedException", record["errorCode"])
+		assert.Contains(t, record, "requestParameters")
+		assert.Nil(t, record["requestParameters"])
+		assert.Nil(t, record["responseElements"])
+		return
+	}
+	t.Fatal("no PutParameter event for the refused call")
 }

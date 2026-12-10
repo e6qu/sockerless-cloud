@@ -62,6 +62,84 @@ type cloudTrailQueryModel struct {
 	Shapes     map[string][]cloudTrailQueryMember
 }
 
+type cloudTrailRESTBinding byte
+
+const (
+	ctrBody cloudTrailRESTBinding = iota + 1
+	ctrLabel
+	ctrQuery
+	ctrHeader
+	ctrPayload
+)
+
+// cloudTrailRESTMember is a member of a restJson1 operation's input or output:
+// where it travels, its query parameter or header name, and the kind of its
+// value or, for a list, of its elements.
+type cloudTrailRESTMember struct {
+	Name, Wire string
+	Binding    cloudTrailRESTBinding
+	Kind       cloudTrailQueryKind
+	List       bool
+}
+
+type cloudTrailRESTOperation struct {
+	Path              string
+	In, Out           []cloudTrailRESTMember
+	InPaths, OutPaths map[string]cloudTrailElementKind
+}
+
+// cloudTrailRESTModelBySource names the restJson1 model the recorder reads for
+// an event source.
+var cloudTrailRESTModelBySource = map[string]string{
+	"lambda.amazonaws.com":            "lambda",
+	"elasticfilesystem.amazonaws.com": "efs",
+}
+
+// cloudTrailRESTOmitted lists, per event source and operation, the members
+// lambda-logging-using-cloudtrail says CloudTrail leaves out of
+// requestParameters; a dot steps into a structure.
+var cloudTrailRESTOmitted = map[string]map[string][]string{
+	"lambda.amazonaws.com": {
+		"CreateFunction":              {"Environment", "Code.ZipFile"},
+		"PublishLayerVersion":         {"Content.ZipFile"},
+		"UpdateFunctionCode":          {"ZipFile"},
+		"UpdateFunctionConfiguration": {"Environment"},
+	},
+}
+
+// cloudTrailEventNames is, per event source, the eventName CloudTrail records
+// for an operation where the two differ (lambda-logging-using-cloudtrail).
+var cloudTrailEventNames = map[string]map[string]string{
+	"lambda.amazonaws.com": {
+		"AddPermission":               "AddPermission20150331v2",
+		"CreateAlias":                 "CreateAlias20150331",
+		"CreateEventSourceMapping":    "CreateEventSourceMapping20150331",
+		"CreateFunction":              "CreateFunction20150331",
+		"DeleteAlias":                 "DeleteAlias20150331",
+		"DeleteEventSourceMapping":    "DeleteEventSourceMapping20150331",
+		"DeleteFunction":              "DeleteFunction20150331",
+		"DeleteFunctionConcurrency":   "DeleteFunctionConcurrency20171031",
+		"GetAlias":                    "GetAlias20150331",
+		"PublishLayerVersion":         "PublishLayerVersion20181031",
+		"PublishVersion":              "PublishVersion20150331",
+		"PutFunctionConcurrency":      "PutFunctionConcurrency20171031",
+		"RemovePermission":            "RemovePermission20150331v2",
+		"TagResource":                 "TagResource20170331v2",
+		"UntagResource":               "UntagResource20170331v2",
+		"UpdateAlias":                 "UpdateAlias20150331",
+		"UpdateEventSourceMapping":    "UpdateEventSourceMapping20150331",
+		"UpdateFunctionCode":          "UpdateFunctionCode20150331v2",
+		"UpdateFunctionConfiguration": "UpdateFunctionConfiguration20150331v2",
+	},
+}
+
+func cloudTrailEventName(source, operation string) string {
+	if name, renamed := cloudTrailEventNames[source][operation]; renamed {
+		return name
+	}
+	return operation
+}
+
 // cloudTrailWithheld is what organizations-cloudtrail.md.gz shows in place of a
 // sensitive value.
 const cloudTrailWithheld = "****"
@@ -139,6 +217,130 @@ func cloudTrailQueryElements(r *http.Request, eventName string, reqBody []byte, 
 		}
 	}
 	return request, response, true
+}
+
+// cloudTrailRESTElements returns a restJson1 call's requestParameters and
+// responseElements as lambda-logging-using-cloudtrail and
+// efs-logging-using-cloudtrail show them: every member, whether it travels in
+// the path, the query string, a header or the body, under its lower camel case
+// name. ok is false for a source whose model the recorder does not read.
+func cloudTrailRESTElements(r *http.Request, source, operation string, reqBody []byte, status int, respHeader http.Header, respBody []byte) (request, response json.RawMessage, ok bool) {
+	model, known := cloudTrailRESTModelBySource[source]
+	if !known {
+		return nil, nil, false
+	}
+	op, known := cloudTrailRESTOperations[model][operation]
+	if !known {
+		return nil, nil, false
+	}
+	labels := cloudTrailRESTLabels(op.Path, r.URL.EscapedPath())
+	query := r.URL.Query()
+	in := map[string]any{}
+	for _, m := range op.In {
+		switch m.Binding {
+		case ctrLabel:
+			if value, found := labels[m.Name]; found {
+				in[m.Name] = cloudTrailQueryScalar(value, cloudTrailQueryMember{Kind: m.Kind})
+			}
+		case ctrQuery:
+			if values, found := query[m.Wire]; found {
+				in[m.Name] = cloudTrailRESTValues(values, m)
+			}
+		case ctrHeader:
+			if value := r.Header.Get(m.Wire); value != "" {
+				in[m.Name] = cloudTrailRESTValues(strings.Split(value, ","), m)
+			}
+		}
+	}
+	cloudTrailRESTBody(in, op.In, reqBody)
+	for _, path := range cloudTrailRESTOmitted[source][operation] {
+		cloudTrailOmit(in, strings.Split(path, "."))
+	}
+	request = cloudTrailMarshalElements(cloudTrailElement(in, "", op.InPaths))
+	if status < 300 {
+		out := map[string]any{}
+		for _, m := range op.Out {
+			if value := respHeader.Get(m.Wire); m.Binding == ctrHeader && value != "" {
+				out[m.Name] = cloudTrailRESTValues(strings.Split(value, ","), m)
+			}
+		}
+		cloudTrailRESTBody(out, op.Out, respBody)
+		response = cloudTrailMarshalElements(cloudTrailElement(out, "", op.OutPaths))
+	}
+	return request, response, true
+}
+
+// cloudTrailRESTLabels matches path, as the request escaped it, against an
+// operation's URI pattern and returns each label's value; a greedy label
+// ({Name+}) takes the rest of the path.
+func cloudTrailRESTLabels(pattern, path string) map[string]string {
+	want := strings.Split(strings.Trim(pattern, "/"), "/")
+	have := strings.Split(strings.Trim(path, "/"), "/")
+	labels := map[string]string{}
+	for i, segment := range want {
+		if i >= len(have) {
+			break
+		}
+		if !strings.HasPrefix(segment, "{") || !strings.HasSuffix(segment, "}") {
+			continue
+		}
+		name := strings.Trim(segment, "{}")
+		value := have[i]
+		if greedy := strings.TrimSuffix(name, "+"); greedy != name {
+			name, value = greedy, strings.Join(have[i:], "/")
+		}
+		if unescaped, err := url.PathUnescape(value); err == nil {
+			labels[name] = unescaped
+		}
+	}
+	return labels
+}
+
+func cloudTrailRESTValues(values []string, m cloudTrailRESTMember) any {
+	member := cloudTrailQueryMember{Kind: m.Kind}
+	if !m.List {
+		return cloudTrailQueryScalar(strings.TrimSpace(values[0]), member)
+	}
+	out := make([]any, len(values))
+	for i, value := range values {
+		out[i] = cloudTrailQueryScalar(strings.TrimSpace(value), member)
+	}
+	return out
+}
+
+// cloudTrailRESTBody adds to members the body members of a JSON body and a
+// structure payload; a payload of raw bytes is data CloudTrail does not copy.
+func cloudTrailRESTBody(members map[string]any, bound []cloudTrailRESTMember, body []byte) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return
+	}
+	object, _ := value.(map[string]any)
+	for _, m := range bound {
+		switch {
+		case m.Binding == ctrPayload && m.Kind == ctqStructure:
+			members[m.Name] = value
+		case m.Binding == ctrBody && object != nil:
+			if member, found := object[m.Name]; found {
+				members[m.Name] = member
+			}
+		}
+	}
+}
+
+func cloudTrailOmit(members map[string]any, path []string) {
+	if len(path) == 1 {
+		delete(members, path[0])
+		return
+	}
+	if inner, isObject := members[path[0]].(map[string]any); isObject {
+		cloudTrailOmit(inner, path[1:])
+	}
 }
 
 func cloudTrailMarshalElements(members any) json.RawMessage {
