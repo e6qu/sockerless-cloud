@@ -424,42 +424,46 @@ while IFS= read -r mod_file; do
 done < <(git ls-files 'go.mod' '*/go.mod' | sort)
 
 # 2. Terraform providers.
-# The public registry publishes per-version metadata at
-# /v1/providers/<namespace>/<type>/<version>, whose `published_at` is the
-# moment that provider build became downloadable. The index at
-# /v1/providers/<namespace>/<type> lists every version to walk.
+# The public registry's /v2/providers/<namespace>/<type>?include=provider-versions
+# lists every version to walk, each with the `published-at` moment that build
+# became downloadable.
 tf_registry_value() {
-  local endpoint=$1 query=$2 version=${3:-}
-  local cache_file="$work/terraform/$endpoint.value" response value attempt
-  if ! [[ "$endpoint" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(/[0-9]+[.][0-9]+[.][0-9]+)?$ ]]; then
-    printf '  ..    Invalid Terraform registry endpoint %s\n' "$endpoint" >&3
+  local source=$1 query=$2 version=${3:-}
+  local dir="$work/terraform/$source" response value attempt
+  local cache_file="$dir/${version:-index}.value"
+  if ! [[ "$source" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$ ]]; then
+    printf '  ..    Invalid Terraform provider source %s\n' "$source" >&3
     return 1
   fi
   if [[ -s "$cache_file" ]]; then
     cat "$cache_file"
     return
   fi
-  # A provider many files pin asks the registry once: an endpoint that already
+  # A provider many files pin asks the registry once: a question that already
   # failed its three attempts fails again at once, so an outage reports every
   # file instead of spending the job's deadline asking the same question.
   if [[ -e "$cache_file.failed" ]]; then
-    printf '  ..    Terraform registry %s already failed three attempts\n' "$endpoint" >&3
+    printf '  ..    Terraform registry %s already failed three attempts\n' "$source${version:+ $version}" >&3
     return 1
   fi
-  mkdir -p "$(dirname "$cache_file")" || return
+  mkdir -p "$dir" || return
+  response="$dir/provider.json"
   for attempt in 1 2 3; do
-    # The registry answers 502 in bursts that outlast a few seconds of
-    # retries, and a version of unknown age is never adopted.
-    if response=$(curl -fsSL --connect-timeout 8 --max-time 15 \
-        --retry 4 --retry-delay 5 --retry-all-errors --retry-max-time 60 \
-        "$terraform_registry/v1/providers/$endpoint" 2>"$cache_file.err") &&
-        value=$(jq -er --arg version "$version" "$query" <<<"$response" 2>>"$cache_file.err") &&
+    # Every question about a provider reads one document; a question that
+    # finds nothing usable in it fetches it again, since the registry can list
+    # a version before its publication time.
+    if { [[ "$attempt" -eq 1 && -s "$response" ]] ||
+        { curl -fsSL --connect-timeout 8 --max-time 30 \
+            --retry 4 --retry-delay 5 --retry-all-errors --retry-max-time 60 \
+            -o "$response.tmp" "$terraform_registry/v2/providers/$source?include=provider-versions" 2>"$cache_file.err" &&
+          mv "$response.tmp" "$response"; }; } &&
+        value=$(jq -er --arg version "$version" "$query" <"$response" 2>>"$cache_file.err") &&
         [[ -n "$value" ]]; then
       printf '%s\n' "$value" >"$cache_file" || return
       printf '%s\n' "$value"
       return
     fi
-    printf '  ..    Terraform registry %s returned no usable metadata (attempt %s of 3)\n' "$endpoint" "$attempt" >&3
+    printf '  ..    Terraform registry %s returned no usable metadata (attempt %s of 3)\n' "$source${version:+ $version}" "$attempt" >&3
     cat "$cache_file.err" >&3
     if [[ "$attempt" -lt 3 ]]; then
       sleep "$attempt"
@@ -470,8 +474,9 @@ tf_registry_value() {
 }
 
 tf_provider_publish_time() {
-  tf_registry_value "$LOOKUP_SUBJECT/$1" \
-    "select(.version == \$version) | .published_at | strings |
+  tf_registry_value "$LOOKUP_SUBJECT" \
+    "first(.included[]? | select(.type == \"provider-versions\" and .attributes.version == \$version)) |
+     .attributes[\"published-at\"] | strings |
      select(test(\"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?([Zz]|[+]00:00)$\"))" "$1"
 }
 
@@ -521,7 +526,8 @@ while IFS= read -r tf; do
       continue
     fi
     if ! versions=$(tf_registry_value "$source" \
-        '.versions[]? | strings | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))'); then
+        '.included[]? | select(.type == "provider-versions") | .attributes.version | strings |
+         select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))'); then
       echo "  FAIL  $tf: $name ($source) has no usable Terraform registry version index after three attempts"
       fail=$((fail + 1))
       continue

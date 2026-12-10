@@ -114,6 +114,7 @@ var ec2TagStores = []ec2TagStore{
 	ec2TagStoreOf("ipam-resource-discovery-association", &ec2IpamResourceDiscoAsns, func(v *EC2IpamResourceDiscoveryAssociation) string { return v.IpamResourceDiscoveryAssociationId }, func(v *EC2IpamResourceDiscoveryAssociation) *[]EC2Tag { return &v.Tags }),
 	ec2TagStoreOf("ipam-scope", &ec2IpamScopes, func(v *EC2IpamScope) string { return v.IpamScopeId }, func(v *EC2IpamScope) *[]EC2Tag { return &v.Tags }),
 	ec2TagStoreOf("ipv4pool-ec2", &ec2PublicIpv4Pools, func(v *EC2PublicIpv4Pool) string { return v.PoolId }, func(v *EC2PublicIpv4Pool) *[]EC2Tag { return &v.Tags }),
+	ec2TagStoreOf("ipv6pool-ec2", &ec2Ipv6Pools, func(v *EC2Ipv6Pool) string { return v.PoolId }, func(v *EC2Ipv6Pool) *[]EC2Tag { return &v.Tags }),
 	ec2TagStoreOf("launch-template", &ec2LaunchTemplates, func(v *EC2LaunchTemplate) string { return v.LaunchTemplateId }, func(v *EC2LaunchTemplate) *[]EC2Tag { return &v.Tags }),
 	ec2TagStoreOf("local-gateway", &ec2LocalGateways, func(v *EC2LocalGateway) string { return v.LocalGatewayId }, func(v *EC2LocalGateway) *[]EC2Tag { return &v.Tags }),
 	ec2TagStoreOf("local-gateway-route-table", &ec2LocalGatewayRouteTables, func(v *EC2LocalGatewayRouteTable) string { return v.LocalGatewayRouteTableId }, func(v *EC2LocalGatewayRouteTable) *[]EC2Tag { return &v.Tags }),

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -28,6 +29,7 @@ type EC2ByoipCidr struct {
 	NetworkBorderGroup string
 	AdvertisementType  string
 	PublicIpv4PoolId   string
+	Ipv6PoolId         string
 }
 
 type EC2PublicIpv4Pool struct {
@@ -109,6 +111,7 @@ func registerEC2NetworkingMisc(r *AWSQueryRouter, srv *sim.Server) {
 	ec2AddressTransfers = sim.MakeStore[EC2AddressTransfer](srv.DB(), "ec2_address_transfers")
 	ec2ByoipCidrs = sim.MakeStore[EC2ByoipCidr](srv.DB(), "ec2_byoip_cidrs")
 	ec2PublicIpv4Pools = sim.MakeStore[EC2PublicIpv4Pool](srv.DB(), "ec2_public_ipv4_pools")
+	ec2Ipv6Pools = sim.MakeStore[EC2Ipv6Pool](srv.DB(), "ec2_ipv6_pools")
 	ec2TrunkAssociations = sim.MakeStore[EC2TrunkInterfaceAssociation](srv.DB(), "ec2_trunk_associations")
 	ec2CarrierGateways = sim.MakeStore[EC2CarrierGateway](srv.DB(), "ec2_carrier_gateways")
 	ec2CoipPools = sim.MakeStore[EC2CoipPool](srv.DB(), "ec2_coip_pools")
@@ -278,16 +281,33 @@ func ec2Ipv4CidrRange(cidr string) (EC2PublicIpv4PoolRange, bool) {
 	}, true
 }
 
-// Provisioning a BYOIP IPv4 CIDR places its addresses in a public IPv4 pool of
-// the account, as DescribePublicIpv4Pools lists and AllocateAddress draws from.
+// Provisioning a BYOIP CIDR creates the address pool that holds it: a public
+// IPv4 pool, as DescribePublicIpv4Pools lists and AllocateAddress draws from,
+// or an IPv6 pool, as DescribeIpv6Pools lists and CreateVpc and
+// AssociateVpcCidrBlock take VPC blocks from. "The most specific IPv4 prefix
+// that you can specify is /24. The most specific IPv6 address range that you
+// can bring is /48 for CIDRs that are publicly advertisable and /56 for CIDRs
+// that are not publicly advertisable."
 func handleProvisionByoipCidr(w http.ResponseWriter, r *http.Request) {
 	cidr := r.FormValue("Cidr")
 	if cidr == "" {
 		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter cidr", http.StatusBadRequest)
 		return
 	}
-	if _, _, err := net.ParseCIDR(cidr); err != nil {
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
 		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Invalid CIDR: %s", cidr), http.StatusBadRequest)
+		return
+	}
+	mostSpecific := 24
+	if prefix.Addr().Is6() {
+		mostSpecific = 48
+		if r.FormValue("PubliclyAdvertisable") == "false" {
+			mostSpecific = 56
+		}
+	}
+	if prefix.Bits() > mostSpecific {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("The CIDR %s is more specific than /%d, the most specific range you can bring.", cidr, mostSpecific), http.StatusBadRequest)
 		return
 	}
 	byoip := EC2ByoipCidr{
@@ -297,6 +317,7 @@ func handleProvisionByoipCidr(w http.ResponseWriter, r *http.Request) {
 		NetworkBorderGroup: r.FormValue("NetworkBorderGroup"),
 		AdvertisementType:  "bgp",
 	}
+	poolTags := ec2TagSpecificationTags(r, "PoolTagSpecification")
 	if rng, ok := ec2Ipv4CidrRange(cidr); ok {
 		byoip.PublicIpv4PoolId = ec2ID("ipv4pool-ec2")
 		nbg := byoip.NetworkBorderGroup
@@ -308,8 +329,18 @@ func handleProvisionByoipCidr(w http.ResponseWriter, r *http.Request) {
 			Description:        byoip.Description,
 			NetworkBorderGroup: nbg,
 			Ranges:             []EC2PublicIpv4PoolRange{rng},
+			Tags:               poolTags,
+		})
+	} else {
+		byoip.Ipv6PoolId = ec2ID("ipv6pool-ec2")
+		ec2Ipv6Pools.Put(byoip.Ipv6PoolId, EC2Ipv6Pool{
+			PoolId:         byoip.Ipv6PoolId,
+			Description:    byoip.Description,
+			PoolCidrBlocks: []string{prefix.Masked().String()},
+			Tags:           poolTags,
 		})
 	}
+	byoip.StatusMessage = byoip.PublicIpv4PoolId + byoip.Ipv6PoolId
 	ec2ByoipCidrs.Put(cidr, byoip)
 	ec2WriteResponse(w, "ProvisionByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")
 }
@@ -325,6 +356,9 @@ func handleDeprovisionByoipCidr(w http.ResponseWriter, r *http.Request) {
 	ec2ByoipCidrs.Delete(cidr)
 	if byoip.PublicIpv4PoolId != "" {
 		ec2PublicIpv4Pools.Delete(byoip.PublicIpv4PoolId)
+	}
+	if byoip.Ipv6PoolId != "" {
+		ec2Ipv6Pools.Delete(byoip.Ipv6PoolId)
 	}
 	ec2ByoipIpamTransfers.Delete(cidr)
 	ec2WriteResponse(w, "DeprovisionByoipCidr", "<byoipCidr>"+byoipCidrBodyXML(byoip)+"</byoipCidr>")

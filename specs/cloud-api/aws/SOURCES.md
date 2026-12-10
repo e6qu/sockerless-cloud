@@ -575,3 +575,5 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `cloudtrail-concepts.md.gz` | `docs.aws.amazon.com` | `awscloudtrail/latest/userguide/cloudtrail-concepts.md` | CC-BY-SA-4.0 | `sha256747a467c7b2f866bdd0db5996622d68475500cac0878bdda5ba7a88f0c849ccc` | 2026-12-10T00:16:08Z |
 | `glue-about-triggers.md.gz` | `docs.aws.amazon.com` | `glue/latest/dg/about-triggers.md` | CC-BY-SA-4.0 | `sha2565d9a2da2713e6c5d83a1d46142053810037f910b8a870bb3282534975d3ba98d` | 2026-12-10T00:21:08Z |
 | `glue-trigger-job.md.gz` | `docs.aws.amazon.com` | `glue/latest/dg/trigger-job.md` | CC-BY-SA-4.0 | `sha2563362129ab71e010d4b557731c47855ac5d326e12c6d0c91c94556c4be3701b93` | 2026-12-10T00:21:08Z |
+| `ec2-byoip-onboard.md.gz` | `docs.aws.amazon.com` | `AWSEC2/latest/UserGuide/byoip-onboard.md` | CC-BY-SA-4.0 | `sha25686611f1e09436980d064e330af6c91f9854ccc1a9075d858fd98b6b85654f609` | 2026-12-10T02:26:27Z |
+| `ec2-byoip-working-with.md.gz` | `docs.aws.amazon.com` | `AWSEC2/latest/UserGuide/byoip-working-with.md` | CC-BY-SA-4.0 | `sha256d13e835a0b0466788e6cc3083f2b1276de295352502bb2579f85855dbe9f8ae7` | 2026-12-10T02:26:32Z |

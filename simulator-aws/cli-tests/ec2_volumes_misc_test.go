@@ -247,7 +247,7 @@ func TestEC2CLI_Ipv6Credit(t *testing.T) {
 	runCLI(t, awsCLI("ec2", "unassign-private-ip-addresses", "--network-interface-id", eni,
 		"--private-ip-addresses", "10.224.1.55"))
 
-	if pools := q("ec2", "describe-ipv6-pools", "--query", "Ipv6Pools", "--output", "json"); pools != "[]" {
+	if pools := q("ec2", "describe-ipv6-pools", "--pool-ids", "ipv6pool-ec2-0123456789abcdef0", "--query", "Ipv6Pools", "--output", "json"); pools != "[]" {
 		t.Fatalf("describe-ipv6-pools: got %q, want []", pools)
 	}
 	if cidrs := q("ec2", "get-associated-ipv6-pool-cidrs", "--pool-id", "ipv6pool-ec2-0123456789abcdef0",

@@ -750,13 +750,19 @@ func registerEC2(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func parseTags(r *http.Request) []EC2Tag {
+	return ec2TagSpecificationTags(r, "TagSpecification")
+}
+
+// ec2TagSpecificationTags reads the tags of the first tag specification the
+// request sends under param, as TagSpecification or PoolTagSpecification.
+func ec2TagSpecificationTags(r *http.Request, param string) []EC2Tag {
 	var tags []EC2Tag
 	for i := 1; ; i++ {
-		key := r.FormValue(fmt.Sprintf("TagSpecification.1.Tag.%d.Key", i))
+		key := r.FormValue(fmt.Sprintf("%s.1.Tag.%d.Key", param, i))
 		if key == "" {
 			break
 		}
-		value := r.FormValue(fmt.Sprintf("TagSpecification.1.Tag.%d.Value", i))
+		value := r.FormValue(fmt.Sprintf("%s.1.Tag.%d.Value", param, i))
 		tags = append(tags, EC2Tag{Key: key, Value: value})
 	}
 	return tags

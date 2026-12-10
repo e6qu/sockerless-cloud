@@ -5,6 +5,22 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon EC2 IPv6 BYOIP ranges become IPv6 pools
+
+`ProvisionByoipCidr` made a public IPv4 pool for an IPv4 range and nothing for
+an IPv6 one, so `DescribeIpv6Pools` always answered empty and `CreateVpc` and
+`AssociateVpcCidrBlock` ignored `Ipv6Pool`. An IPv6 range now becomes an IPv6
+pool carrying the request's `PoolTagSpecifications`, and its ID travels in the
+`ByoipCidr`'s `StatusMessage`, which the Smithy model documents as holding the
+pool ID on success. A VPC request that names the pool takes the block it names
+when that block lies in the pool and no other VPC holds it, or else the
+pool's first free /56, the size Amazon gives a VPC from its own range; the
+handlers settle the block before they write anything. `GetAssociatedIpv6PoolCidrs`
+lists the blocks VPCs hold, and disassociating a block or deleting its VPC
+returns it. Provisioning refuses a range more specific than the vendored
+onboarding page allows: /24 for IPv4, /48 for IPv6 and /56 for IPv6 that is
+not publicly advertisable.
+
 ## Compute Engine disk types carry their sizes, and zones their processors
 
 The zonal and regional disk type catalogues held `pd-standard`, `pd-balanced`
@@ -28,7 +44,12 @@ page's syntax table, so `availableCpuPlatforms` differs zone by zone.
 The dependency freshness check asked the Terraform registry about a provider
 once per file that pins it; during a registry outage it spent its fifteen
 minutes retrying the same provider and was cancelled. A provider whose three
-attempts failed now fails at once for every later file.
+attempts failed now fails at once for every later file. The registry's v1
+provider documents then answered 502 to every request while its v2 API kept
+answering, so the check reads each provider's versions and their
+`published-at` times from `/v2/providers/<namespace>/<type>?include=provider-versions`,
+one document per provider, and fetches it again only when a version it lists
+carries no publication time yet.
 
 ## AWS Glue job runs survive a persistent restart, and adopted logs resume
 

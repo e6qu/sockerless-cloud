@@ -578,6 +578,16 @@ func handleAssociateVpcCidrBlock(w http.ResponseWriter, r *http.Request) {
 	cidr := r.FormValue("CidrBlock")
 	ipv6 := r.FormValue("Ipv6CidrBlock")
 	amazonIpv6 := r.FormValue("AmazonProvidedIpv6CidrBlock") == "true"
+	pool := r.FormValue("Ipv6Pool")
+	var poolBlock string
+	if pool != "" {
+		block, problem := ec2Ipv6PoolBlock(pool, ipv6)
+		if problem != nil {
+			ec2ErrorXML(w, problem.code, problem.message, http.StatusBadRequest)
+			return
+		}
+		poolBlock = block
+	}
 
 	var cidrXML, ipv6XML string
 	if cidr != "" {
@@ -587,11 +597,14 @@ func handleAssociateVpcCidrBlock(w http.ResponseWriter, r *http.Request) {
 		})
 		cidrXML = fmt.Sprintf("<cidrBlockAssociation><associationId>%s</associationId><cidrBlock>%s</cidrBlock><cidrBlockState><state>associated</state></cidrBlockState></cidrBlockAssociation>", assocID, cidr)
 	}
-	if ipv6 != "" || amazonIpv6 {
+	if pool != "" {
+		assoc := ec2AssociateVpcIpv6Block(vpcId, poolBlock, pool)
+		ipv6XML = "<ipv6CidrBlockAssociation>" + ec2VpcIpv6AssocBodyXML(assoc) + "</ipv6CidrBlockAssociation>"
+	} else if ipv6 != "" || amazonIpv6 {
 		if ipv6 == "" {
 			ipv6 = ec2AmazonProvidedIpv6Block()
 		}
-		assoc := ec2AssociateVpcIpv6Block(vpcId, ipv6)
+		assoc := ec2AssociateVpcIpv6Block(vpcId, ipv6, "Amazon")
 		ipv6XML = "<ipv6CidrBlockAssociation>" + ec2VpcIpv6AssocBodyXML(assoc) + "</ipv6CidrBlockAssociation>"
 	}
 

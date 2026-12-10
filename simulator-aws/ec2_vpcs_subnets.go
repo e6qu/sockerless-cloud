@@ -24,6 +24,15 @@ func handleCreateVpc(w http.ResponseWriter, r *http.Request) {
 		tenancy = "default"
 	}
 	tags := parseTags(r)
+	var poolBlock string
+	if pool := r.FormValue("Ipv6Pool"); pool != "" {
+		block, problem := ec2Ipv6PoolBlock(pool, r.FormValue("Ipv6CidrBlock"))
+		if problem != nil {
+			ec2ErrorXML(w, problem.code, problem.message, http.StatusBadRequest)
+			return
+		}
+		poolBlock = block
+	}
 	id := ec2ID("vpc")
 
 	vpc := EC2Vpc{
@@ -38,8 +47,11 @@ func handleCreateVpc(w http.ResponseWriter, r *http.Request) {
 		EnableDnsHostnames: false,
 	}
 	ec2Vpcs.Put(id, vpc)
-	if r.FormValue("AmazonProvidedIpv6CidrBlock") == "true" {
-		ec2AssociateVpcIpv6Block(id, ec2AmazonProvidedIpv6Block())
+	switch {
+	case poolBlock != "":
+		ec2AssociateVpcIpv6Block(id, poolBlock, r.FormValue("Ipv6Pool"))
+	case r.FormValue("AmazonProvidedIpv6CidrBlock") == "true":
+		ec2AssociateVpcIpv6Block(id, ec2AmazonProvidedIpv6Block(), "Amazon")
 	}
 	ec2CreateDefaultSecurityGroup(id)
 	ec2EnsureDefaultNetworkAcl(id)

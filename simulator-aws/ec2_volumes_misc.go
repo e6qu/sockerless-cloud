@@ -1204,24 +1204,6 @@ func handleUnassignPrivateIpAddresses(w http.ResponseWriter, r *http.Request) {
 		ec2Xmlns(), sim.NewUUID())
 }
 
-func handleDescribeIpv6Pools(w http.ResponseWriter, r *http.Request) {
-	// The simulator provisions no BYOIP IPv6 pool.
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpv6PoolsResponse %s><requestId>%s</requestId><ipv6PoolSet/></DescribeIpv6PoolsResponse>`,
-		ec2Xmlns(), sim.NewUUID())
-}
-
-func handleGetAssociatedIpv6PoolCidrs(w http.ResponseWriter, r *http.Request) {
-	poolID := r.FormValue("PoolId")
-	if poolID == "" {
-		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter PoolId", http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<GetAssociatedIpv6PoolCidrsResponse %s><requestId>%s</requestId><ipv6CidrAssociationSet/></GetAssociatedIpv6PoolCidrsResponse>`,
-		ec2Xmlns(), sim.NewUUID())
-}
-
 func handleModifyAvailabilityZoneGroup(w http.ResponseWriter, r *http.Request) {
 	group := r.FormValue("GroupName")
 	optIn := r.FormValue("OptInStatus")
