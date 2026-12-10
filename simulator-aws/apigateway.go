@@ -5,7 +5,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -144,8 +143,9 @@ type APIGWQuotaSettings struct {
 }
 
 type APIGWApiStage struct {
-	ApiId string `json:"apiId,omitempty"`
-	Stage string `json:"stage,omitempty"`
+	ApiId    string                           `json:"apiId,omitempty"`
+	Stage    string                           `json:"stage,omitempty"`
+	Throttle map[string]APIGWThrottleSettings `json:"throttle,omitempty"`
 }
 
 type APIGWUsagePlan struct {
@@ -157,6 +157,8 @@ type APIGWUsagePlan struct {
 	Quota       *APIGWQuotaSettings    `json:"quota,omitempty"`
 	ProductCode string                 `json:"productCode,omitempty"`
 	Tags        map[string]string      `json:"tags,omitempty"`
+	// Created marks the quota's initial period, the one its offset reduces.
+	Created int64 `json:"-"`
 }
 
 // Keyed by `<usagePlanId>/<keyId>`.
@@ -723,6 +725,7 @@ func handleAPIGWCreateUsagePlan(w http.ResponseWriter, r *http.Request) {
 		Throttle:    req.Throttle,
 		Quota:       req.Quota,
 		Tags:        req.Tags,
+		Created:     time.Now().Unix(),
 	}
 	apigwUsagePlans.Put(up.Id, up)
 	sim.WriteJSON(w, http.StatusCreated, up)
@@ -750,55 +753,9 @@ func handleAPIGWGetUsagePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWUpdateUsagePlan(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "usagePlanId")
-	up, ok := apigwUsagePlans.Get(id)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Usage Plan ID specified")
-		return
-	}
-	var req struct {
-		PatchOperations []apigwPatchOp `json:"patchOperations"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	for _, op := range req.PatchOperations {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "name":
-			up.Name = op.Value
-		case "description":
-			up.Description = op.Value
-		case "productCode":
-			up.ProductCode = op.Value
-		case "throttle/rateLimit":
-			if up.Throttle == nil {
-				up.Throttle = &APIGWThrottleSettings{}
-			}
-			if f, err := strconv.ParseFloat(op.Value, 64); err == nil {
-				up.Throttle.RateLimit = f
-			}
-		case "throttle/burstLimit":
-			if up.Throttle == nil {
-				up.Throttle = &APIGWThrottleSettings{}
-			}
-			if n, err := strconv.Atoi(op.Value); err == nil {
-				up.Throttle.BurstLimit = n
-			}
-		case "quota/limit":
-			if up.Quota == nil {
-				up.Quota = &APIGWQuotaSettings{}
-			}
-			if n, err := strconv.Atoi(op.Value); err == nil {
-				up.Quota.Limit = n
-			}
-		}
-	}
-	apigwUsagePlans.Put(id, up)
-	sim.WriteJSON(w, http.StatusOK, up)
+	apigwPatchHandler(apigwUsagePlans, func(r *http.Request) string { return sim.PathParam(r, "usagePlanId") },
+		"Invalid Usage Plan ID specified", http.StatusOK, apigwPatchUsagePlan, apigwNoCheck[APIGWUsagePlan],
+		func(up APIGWUsagePlan) any { return up })(w, r)
 }
 
 func handleAPIGWDeleteUsagePlan(w http.ResponseWriter, r *http.Request) {

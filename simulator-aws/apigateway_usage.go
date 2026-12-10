@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,12 +39,13 @@ func apigwQuotaPeriodStart(period string, day time.Time) time.Time {
 // start to end. Nothing answers at the execute-api hosts, so no request
 // counts against a quota and every day's use is zero.
 func apigwDailyUsage(up APIGWUsagePlan, keyID string, start, end time.Time) [][]int64 {
-	var limit int64
+	var limit, offset int64
 	period := ""
 	if up.Quota != nil {
-		limit = int64(up.Quota.Limit)
+		limit, offset = int64(up.Quota.Limit), int64(up.Quota.Offset)
 		period = up.Quota.Period
 	}
+	initial := apigwQuotaPeriodStart(period, time.Unix(up.Created, 0).UTC().Truncate(24*time.Hour))
 	ext, extended := apigwUsageExtensions.Get(up.Id + "/" + keyID)
 	var extDay time.Time
 	if extended {
@@ -50,6 +54,9 @@ func apigwDailyUsage(up APIGWUsagePlan, keyID string, start, end time.Time) [][]
 	var out [][]int64
 	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
 		remaining := limit
+		if up.Created != 0 && apigwQuotaPeriodStart(period, day).Equal(initial) {
+			remaining = max(0, limit-offset)
+		}
 		if extended && !day.Before(extDay) && apigwQuotaPeriodStart(period, day).Equal(apigwQuotaPeriodStart(period, extDay)) {
 			remaining = ext.Remaining
 		}
@@ -169,4 +176,188 @@ func handleAPIGWUpdateUsage(w http.ResponseWriter, r *http.Request) {
 		"endDate":     day,
 		"values":      map[string][][]int64{keyId: apigwDailyUsage(up, keyId, today, today)},
 	})
+}
+
+// apigwPatchUsagePlan applies one UpdateUsagePlan patch operation as the API
+// Gateway patch-operations table admits it. An API stage's segment keeps its
+// `~1` escapes until the stage is found, because a method throttle's resource
+// path is itself a slash-separated segment.
+func apigwPatchUsagePlan(up *APIGWUsagePlan, op apigwPatchOp) string {
+	segs := strings.Split(strings.TrimPrefix(op.Path, "/"), "/")
+	switch segs[0] {
+	case "name", "description":
+		if len(segs) != 1 {
+			return apigwUnsupportedPatch(op)
+		}
+		if segs[0] == "name" {
+			return apigwPatchScalar(&up.Name, op)
+		}
+		return apigwPatchScalar(&up.Description, op)
+	case "productCode":
+		if len(segs) != 1 {
+			return apigwUnsupportedPatch(op)
+		}
+		switch op.Op {
+		case "add", "replace":
+			up.ProductCode = op.Value
+		case "remove":
+			up.ProductCode = ""
+		default:
+			return apigwUnsupportedPatch(op)
+		}
+		return ""
+	case "quota":
+		return apigwPatchQuota(up, segs[1:], op)
+	case "throttle":
+		switch {
+		case len(segs) == 1 && op.Op == "remove":
+			up.Throttle = nil
+			return ""
+		case len(segs) == 2:
+			if up.Throttle == nil {
+				up.Throttle = &APIGWThrottleSettings{}
+			}
+			return apigwPatchLimit(up.Throttle, segs[1], op)
+		}
+	case "apiStages":
+		return apigwPatchApiStages(up, segs[1:], op)
+	}
+	return apigwUnsupportedPatch(op)
+}
+
+func apigwPatchQuota(up *APIGWUsagePlan, rest []string, op apigwPatchOp) string {
+	if len(rest) == 0 {
+		if op.Op != "remove" {
+			return apigwUnsupportedPatch(op)
+		}
+		up.Quota = nil
+		return ""
+	}
+	if len(rest) != 1 || (op.Op != "add" && op.Op != "replace") {
+		return apigwUnsupportedPatch(op)
+	}
+	q := APIGWQuotaSettings{}
+	if up.Quota != nil {
+		q = *up.Quota
+	}
+	switch rest[0] {
+	case "limit", "offset":
+		n, err := strconv.Atoi(op.Value)
+		if err != nil {
+			return fmt.Sprintf("Invalid value '%s' for %s", op.Value, op.Path)
+		}
+		if rest[0] == "limit" {
+			q.Limit = n
+		} else {
+			q.Offset = n
+		}
+	case "period":
+		if !slices.Contains([]string{"DAY", "WEEK", "MONTH"}, op.Value) {
+			return fmt.Sprintf("Invalid value '%s' for %s", op.Value, op.Path)
+		}
+		q.Period = op.Value
+	default:
+		return apigwUnsupportedPatch(op)
+	}
+	up.Quota = &q
+	return ""
+}
+
+// apigwPatchLimit adds or replaces one member of a throttle setting.
+func apigwPatchLimit(t *APIGWThrottleSettings, member string, op apigwPatchOp) string {
+	if op.Op != "add" && op.Op != "replace" {
+		return apigwUnsupportedPatch(op)
+	}
+	switch member {
+	case "rateLimit":
+		f, err := strconv.ParseFloat(op.Value, 64)
+		if err != nil {
+			return fmt.Sprintf("Invalid value '%s' for %s", op.Value, op.Path)
+		}
+		t.RateLimit = f
+	case "burstLimit":
+		n, err := strconv.Atoi(op.Value)
+		if err != nil {
+			return fmt.Sprintf("Invalid value '%s' for %s", op.Value, op.Path)
+		}
+		t.BurstLimit = n
+	default:
+		return apigwUnsupportedPatch(op)
+	}
+	return ""
+}
+
+// apigwPatchApiStages adds or removes an `apiId:stageName` stage, or changes
+// the method throttles of one: a method throttle's key is its resource path
+// and HTTP method, `/pets/GET`.
+func apigwPatchApiStages(up *APIGWUsagePlan, rest []string, op apigwPatchOp) string {
+	if len(rest) == 0 {
+		apiID, stage, ok := strings.Cut(op.Value, ":")
+		if !ok || apiID == "" || stage == "" {
+			return fmt.Sprintf("Invalid value '%s' for %s", op.Value, op.Path)
+		}
+		i := slices.IndexFunc(up.ApiStages, func(s APIGWApiStage) bool { return s.ApiId == apiID && s.Stage == stage })
+		switch {
+		case op.Op == "add" && i < 0:
+			up.ApiStages = append(up.ApiStages, APIGWApiStage{ApiId: apiID, Stage: stage})
+		case op.Op == "remove" && i >= 0:
+			up.ApiStages = slices.Delete(up.ApiStages, i, i+1)
+		case op.Op != "add" && op.Op != "remove":
+			return apigwUnsupportedPatch(op)
+		}
+		return ""
+	}
+	apiID, stage, _ := strings.Cut(apigwPatchSegment(rest[0]), ":")
+	i := slices.IndexFunc(up.ApiStages, func(s APIGWApiStage) bool { return s.ApiId == apiID && s.Stage == stage })
+	if i < 0 || len(rest) < 2 || rest[1] != "throttle" {
+		return apigwUnsupportedPatch(op)
+	}
+	s := &up.ApiStages[i]
+	switch len(rest) {
+	case 2:
+		switch op.Op {
+		case "add", "replace":
+			var m map[string]APIGWThrottleSettings
+			if err := json.Unmarshal([]byte(op.Value), &m); err != nil {
+				return fmt.Sprintf("Invalid value '%s' for %s", op.Value, op.Path)
+			}
+			s.Throttle = m
+		case "remove":
+			s.Throttle = nil
+		default:
+			return apigwUnsupportedPatch(op)
+		}
+		return ""
+	}
+	// The method's resource path may arrive escaped (`~1pets/GET`) or as
+	// the Terraform provider sends it, raw (`/pets/GET`), so read the
+	// method key from the end: an optional limit, the HTTP method, then the
+	// resource path.
+	tail, member := rest[2:], ""
+	if last := tail[len(tail)-1]; last == "rateLimit" || last == "burstLimit" {
+		tail, member = tail[:len(tail)-1], last
+	}
+	if len(tail) < 2 {
+		return apigwUnsupportedPatch(op)
+	}
+	key := apigwPatchSegment(strings.Join(tail, "/"))
+	if member == "" {
+		if op.Op != "remove" {
+			return apigwUnsupportedPatch(op)
+		}
+		delete(s.Throttle, key)
+		if len(s.Throttle) == 0 {
+			s.Throttle = nil
+		}
+		return ""
+	}
+	t := s.Throttle[key]
+	if msg := apigwPatchLimit(&t, member, op); msg != "" {
+		return msg
+	}
+	if s.Throttle == nil {
+		s.Throttle = map[string]APIGWThrottleSettings{}
+	}
+	s.Throttle[key] = t
+	return ""
 }

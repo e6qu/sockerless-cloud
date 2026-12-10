@@ -4731,7 +4731,13 @@ fails once the row closes or the operation is served.
   `GetUsage` answers the model's daily `[used, remaining]` log for every day
   from `startDate` to `endDate`, for one `keyId` or a page of the plan's keys.
   Use stays zero, because no request reaches an execute-api host to count
-  against a quota. `GetTags` answers every tag at once: the model marks its
+  against a quota. `UpdateUsagePlan` applies every path the patch operations
+  page lists for it: API stages added and removed as `apiId:stageName`, their
+  method throttles keyed by resource path and HTTP method, which the Terraform
+  provider sends unescaped (`/pets/GET`) and the read takes from the end, and
+  the plan's throttle, quota and product code; a quota's `offset` comes off
+  the limit in the plan's first period, as the model's `QuotaSettings` says.
+  `GetTags` answers every tag at once: the model marks its
   `position` and `limit` "Not currently supported". Deleting an API key takes
   it out of every usage plan.
   Both API versions serve one set of custom domain names: the v2 handlers

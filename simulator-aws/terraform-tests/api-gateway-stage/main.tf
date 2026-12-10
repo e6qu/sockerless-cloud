@@ -11,6 +11,16 @@ variable "endpoint" {
   type = string
 }
 
+variable "quota_limit" {
+  type    = number
+  default = 5000
+}
+
+variable "method_rate_limit" {
+  type    = number
+  default = 5
+}
+
 provider "aws" {
   region                      = "us-east-1"
   access_key                  = "test"
@@ -146,6 +156,37 @@ resource "aws_api_gateway_method_settings" "tf_all" {
     throttling_burst_limit = 100
     throttling_rate_limit  = 50
   }
+}
+
+resource "aws_api_gateway_usage_plan" "tf_plan" {
+  name         = "orders-plan"
+  product_code = "orders"
+
+  api_stages {
+    api_id = aws_api_gateway_rest_api.tf_api.id
+    stage  = aws_api_gateway_stage.tf_prod.stage_name
+
+    throttle {
+      path        = "//GET"
+      burst_limit = 10
+      rate_limit  = var.method_rate_limit
+    }
+  }
+
+  quota_settings {
+    limit  = var.quota_limit
+    offset = 2
+    period = "WEEK"
+  }
+
+  throttle_settings {
+    burst_limit = 20
+    rate_limit  = 10
+  }
+}
+
+output "usage_plan_id" {
+  value = aws_api_gateway_usage_plan.tf_plan.id
 }
 
 output "stage_arn" {

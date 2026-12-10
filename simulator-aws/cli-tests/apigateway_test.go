@@ -467,3 +467,62 @@ func TestAPIGatewayV2_DomainNamesMappingsVpcLinksCLI(t *testing.T) {
 	assert.Contains(t, runCLI(t, awsCLI("apigatewayv2", "get-vpc-link", "--vpc-link-id", vl.VpcLinkID)), `"cli-vpclink"`)
 	assert.Contains(t, runCLI(t, awsCLI("apigatewayv2", "get-vpc-links")), vl.VpcLinkID)
 }
+
+// TestAPIGateway_UsagePlanPatchesCLI adds an API stage with a method throttle
+// and moves the quota through update-usage-plan, then removes them again.
+func TestAPIGateway_UsagePlanPatchesCLI(t *testing.T) {
+	t.Parallel()
+	apiID, stage := apigwCLINewAPIWithStage(t, "cli-usage-plan-patch-api")
+	apiStage := apiID + ":" + stage
+	var plan struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("apigateway", "create-usage-plan",
+		"--name", "cli-patched-plan", "--quota", "limit=500,offset=0,period=MONTH",
+	))), &plan))
+	t.Cleanup(func() { runCLI(t, awsCLI("apigateway", "delete-usage-plan", "--usage-plan-id", plan.ID)) })
+
+	type throttle struct {
+		RateLimit  float64 `json:"rateLimit"`
+		BurstLimit int     `json:"burstLimit"`
+	}
+	var got struct {
+		ApiStages []struct {
+			ApiID    string              `json:"apiId"`
+			Stage    string              `json:"stage"`
+			Throttle map[string]throttle `json:"throttle"`
+		} `json:"apiStages"`
+		Quota *struct {
+			Limit  int    `json:"limit"`
+			Offset int    `json:"offset"`
+			Period string `json:"period"`
+		} `json:"quota"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("apigateway", "update-usage-plan",
+		"--usage-plan-id", plan.ID, "--patch-operations",
+		"op=add,path=/apiStages,value="+apiStage,
+		"op=replace,path=/apiStages/"+apiStage+"/throttle/~1/GET/rateLimit,value=5",
+		"op=replace,path=/quota/offset,value=25",
+		"op=replace,path=/quota/period,value=DAY",
+	))), &got))
+	require.Len(t, got.ApiStages, 1)
+	assert.Equal(t, apiID, got.ApiStages[0].ApiID)
+	assert.Equal(t, map[string]throttle{"//GET": {RateLimit: 5}}, got.ApiStages[0].Throttle)
+	require.NotNil(t, got.Quota)
+	assert.Equal(t, 500, got.Quota.Limit)
+	assert.Equal(t, 25, got.Quota.Offset)
+	assert.Equal(t, "DAY", got.Quota.Period)
+
+	got.ApiStages, got.Quota = nil, nil
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("apigateway", "update-usage-plan",
+		"--usage-plan-id", plan.ID, "--patch-operations",
+		"op=remove,path=/apiStages,value="+apiStage,
+		"op=remove,path=/quota",
+	))), &got))
+	assert.Empty(t, got.ApiStages)
+	assert.Nil(t, got.Quota)
+
+	assert.Contains(t, runCLIExpectError(t, awsCLI("apigateway", "update-usage-plan",
+		"--usage-plan-id", plan.ID, "--patch-operations", "op=replace,path=/quota/period,value=YEAR",
+	)), "BadRequestException")
+}
