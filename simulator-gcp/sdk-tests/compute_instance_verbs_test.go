@@ -46,7 +46,11 @@ func TestCompute_InstanceSetVerbsAreRememberedByTheInstance(t *testing.T) {
 	const project, zone, name = "verbs-project", "us-central1-a", "worker"
 	createVerbInstance(t, svc, project, zone, name, "10.71.0.0/24")
 
-	_, err := svc.Instances.SetDeletionProtection(project, zone, name).DeletionProtection(true).Do()
+	created, err := svc.Instances.Get(project, zone, name).Do()
+	require.NoError(t, err)
+	assert.Equal(t, "Intel Skylake", created.CpuPlatform, "an E2 instance with no minimum runs on its series' newest processor in the zone")
+
+	_, err = svc.Instances.SetDeletionProtection(project, zone, name).DeletionProtection(true).Do()
 	require.NoError(t, err)
 	_, err = svc.Instances.SetMinCpuPlatform(project, zone, name,
 		&compute.InstancesSetMinCpuPlatformRequest{MinCpuPlatform: "Intel Cascade Lake"}).Do()
@@ -65,6 +69,7 @@ func TestCompute_InstanceSetVerbsAreRememberedByTheInstance(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, got.DeletionProtection, "the instance remembers it is protected")
 	assert.Equal(t, "Intel Cascade Lake", got.MinCpuPlatform)
+	assert.Equal(t, "Intel Cascade Lake", got.CpuPlatform, "the instance runs on the minimum it names")
 	require.NotNil(t, got.Scheduling)
 	assert.Equal(t, "TERMINATE", got.Scheduling.OnHostMaintenance)
 	require.Len(t, got.ServiceAccounts, 1)

@@ -1255,21 +1255,21 @@ func ensureGCPAutoModeSubnetwork(ctx context.Context, networks sim.Store[Compute
 	return subnetLink, nil
 }
 
-// gcpDefaultCPUPlatform is the platform an instance with no minimum runs on
-// where its zone carries it.
-const gcpDefaultCPUPlatform = "Intel Skylake"
-
 // gcpInstanceCPUPlatform is the platform an instance runs on: the minimum it
-// names, or one its zone carries.
+// names, or the newest platform of its machine series its zone carries.
 func gcpInstanceCPUPlatform(inst ComputeInstance) string {
 	if inst.MinCpuPlatform != "" && inst.MinCpuPlatform != "Automatic" {
 		return inst.MinCpuPlatform
 	}
-	platforms := computeZones().cpuPlatforms[inst.Zone[strings.LastIndex(inst.Zone, "/")+1:]]
-	if len(platforms) == 0 || slices.Contains(platforms, gcpDefaultCPUPlatform) {
-		return gcpDefaultCPUPlatform
+	zone := inst.Zone[strings.LastIndex(inst.Zone, "/")+1:]
+	mt, ok := gcpLookupMachineType(inst.MachineType)
+	if !ok {
+		return ""
 	}
-	return platforms[0]
+	if platforms := gcpMachineTypeCPUPlatforms(mt, zone); len(platforms) > 0 {
+		return platforms[0]
+	}
+	return ""
 }
 
 func regionFromZone(zone string) string {
@@ -1284,7 +1284,7 @@ func registerComputeCatalog(srv *sim.Server) {
 		project := sim.PathParam(r, "project")
 		zone := sim.PathParam(r, "zone")
 		name := sim.PathParam(r, "machineType")
-		mt, ok := gcpLookupMachineType(name)
+		mt, ok := gcpZoneMachineType(name, zone)
 		if !ok {
 			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "The resource 'projects/%s/zones/%s/machineTypes/%s' was not found", project, zone, name)
 			return
@@ -1296,8 +1296,9 @@ func registerComputeCatalog(srv *sim.Server) {
 		zone := sim.PathParam(r, "zone")
 		items := []map[string]any{}
 		for _, name := range gcpMachineTypeNames() {
-			mt, _ := gcpLookupMachineType(name)
-			items = append(items, gcpMachineTypeJSON(project, zone, mt))
+			if mt, ok := gcpZoneMachineType(name, zone); ok {
+				items = append(items, gcpMachineTypeJSON(project, zone, mt))
+			}
 		}
 		listed, ok := gcpApplyComputeListParams(w, r, items)
 		if !ok {

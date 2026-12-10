@@ -61,3 +61,12 @@ output "extreme_size" {
 output "regional_size" {
   value = google_compute_region_disk.balanced.size
 }
+
+# Seoul's zone carries none of the N1 series' Intel processors.
+data "google_compute_machine_types" "seoul" {
+  zone = "asia-southeast3-a"
+}
+
+output "seoul_machine_types" {
+  value = join(",", sort([for mt in data.google_compute_machine_types.seoul.machine_types : mt.name]))
+}

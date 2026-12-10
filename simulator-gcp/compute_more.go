@@ -854,7 +854,10 @@ func registerComputeCatalogMore(srv *sim.Server) {
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/machineTypes", func(w http.ResponseWriter, r *http.Request) {
 		computeWriteCatalogAggregate(w, sim.PathParam(r, "project"), "machineTypes", "compute#machineTypeAggregatedList", zones, gcpMachineTypeNames(),
 			func(project, zone, name string) map[string]any {
-				mt, _ := gcpLookupMachineType(name)
+				mt, ok := gcpZoneMachineType(name, zone)
+				if !ok {
+					return nil
+				}
 				return gcpMachineTypeJSON(project, zone, mt)
 			})
 	})
@@ -863,7 +866,9 @@ func registerComputeCatalogMore(srv *sim.Server) {
 func computeCatalogEntries(names []string, entry func(name string) map[string]any) []map[string]any {
 	items := make([]map[string]any, 0, len(names))
 	for _, name := range names {
-		items = append(items, entry(name))
+		if item := entry(name); item != nil {
+			items = append(items, item)
+		}
 	}
 	return items
 }
@@ -1040,9 +1045,19 @@ func registerComputeInstanceActions(srv *sim.Server) {
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 			return
 		}
+		zone := sim.PathParam(r, "zone")
+		if req.MachineType != "" {
+			if _, ok := gcpZoneMachineType(req.MachineType, zone); !ok {
+				computeFieldError(w, "invalid", fmt.Sprintf(
+					"Invalid value for field 'resource.machineType': '%s'. Machine type with name '%s' does not exist in zone '%s'.",
+					req.MachineType, req.MachineType[strings.LastIndex(req.MachineType, "/")+1:], zone))
+				return
+			}
+		}
 		gcpInstances.Update(instSelfLink(r), func(in *ComputeInstance) {
 			if req.MachineType != "" {
 				in.MachineType = req.MachineType
+				in.CpuPlatform = gcpInstanceCPUPlatform(*in)
 			}
 		})
 		zoneOp(w, r, "setMachineType")

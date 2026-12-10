@@ -105,3 +105,37 @@ func TestCompute_ZonesReportTheirOwnCPUPlatforms(t *testing.T) {
 	assert.NotContains(t, santiago.AvailableCpuPlatforms, "Ampere Altra", "Santiago carries no Ampere processor")
 	assert.NotEqual(t, central.AvailableCpuPlatforms, santiago.AvailableCpuPlatforms)
 }
+
+// A zone offers a machine type only where it carries a processor the type's
+// series runs on.
+func TestCompute_ZonesOfferTheMachineTypesTheirProcessorsRun(t *testing.T) {
+	t.Parallel()
+	svc := computeService(t)
+
+	const seoulA = "asia-southeast3-a"
+	list, err := svc.MachineTypes.List(harnessProject, seoulA).Context(ctx).Do()
+	require.NoError(t, err)
+	names := map[string]bool{}
+	for _, mt := range list.Items {
+		names[mt.Name] = true
+	}
+	assert.True(t, names["e2-standard-2"], "the zone carries AMD Milan, an E2 processor")
+	assert.True(t, names["n2-standard-2"], "the zone carries Intel Ice Lake, an N2 processor")
+	assert.False(t, names["n1-standard-1"], "the zone carries none of N1's Intel processors")
+	assert.False(t, names["f1-micro"], "f1-micro is an N1 machine type")
+	assert.False(t, names["c2-standard-4"], "the zone carries no Intel Cascade Lake for C2")
+	_, err = svc.MachineTypes.Get(harnessProject, seoulA, "n1-standard-1").Context(ctx).Do()
+	requireGoogleAPICode(t, err, http.StatusNotFound)
+
+	_, err = svc.MachineTypes.Get(harnessProject, "southamerica-west1-c", "t2a-standard-1").Context(ctx).Do()
+	requireGoogleAPICode(t, err, http.StatusNotFound)
+	arm, err := svc.MachineTypes.Get(harnessProject, "us-central1-a", "t2a-standard-1").Context(ctx).Do()
+	require.NoError(t, err)
+	assert.Equal(t, "ARM64", arm.Architecture)
+
+	agg, err := svc.MachineTypes.AggregatedList(harnessProject).Context(ctx).Do()
+	require.NoError(t, err)
+	for _, mt := range agg.Items["zones/"+seoulA].MachineTypes {
+		assert.NotEqual(t, "n1-standard-1", mt.Name, "the aggregated list holds the zone's own machine types")
+	}
+}

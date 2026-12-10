@@ -2,6 +2,7 @@ package gcp_tf_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,7 +11,8 @@ import (
 
 // A google_compute_disk and a google_compute_region_disk that name no size
 // take their type's default, read back without drift, and a disk below its
-// type's minimum fails to apply.
+// type's minimum fails to apply. The machine types a zone offers follow the
+// processors it carries.
 func TestTerraformComputeDiskTypeSizes(t *testing.T) {
 	fixtureDir := filepath.Join("fixtures", "compute-disk-types")
 	cleanTerraformFixture(t, fixtureDir)
@@ -26,6 +28,9 @@ func TestTerraformComputeDiskTypeSizes(t *testing.T) {
 	outputs := readOutputsInDir(t, fixtureDir)
 	assert.Equal(t, float64(1024), outputs.mustNumber(t, "extreme_size"), "an Extreme Persistent Disk defaults to 1 TiB")
 	assert.Equal(t, float64(100), outputs.mustNumber(t, "regional_size"), "a regional Balanced Persistent Disk defaults to 100 GiB")
+	seoul := strings.Split(outputs.must(t, "seoul_machine_types"), ",")
+	assert.Contains(t, seoul, "e2-standard-2", "Seoul carries AMD Milan, an E2 processor")
+	assert.NotContains(t, seoul, "n1-standard-1", "Seoul carries none of N1's Intel processors")
 
 	out, err = runTimed(t, "terraform plan", terraformCmdInDir(fixtureDir, "plan", "-detailed-exitcode"))
 	require.NoError(t, err, "the defaulted disks plan no change:\n%s", out)

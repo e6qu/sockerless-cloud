@@ -167,7 +167,13 @@ is created. An instance's `initializeParams` disk takes the type its machine
 series defaults to and 500 GB when blank, as `AttachedDiskInitializeParams`
 documents. `scripts/gen-gcp-compute-zones.go` reads each zone's processors from
 the regions and zones page and spells them with the specify-min-cpu-platform
-page's syntax table, so `availableCpuPlatforms` differs zone by zone.
+page's syntax table, so `availableCpuPlatforms` differs zone by zone. The
+vendored CPU platforms page maps each machine series to its processors: a zone
+offers a machine type in `machineTypes.get`, `list` and `aggregatedList` only
+where it carries one of them, `instances.insert` and `setMachineType` refuse a
+type the zone does not offer, and an instance that names no minimum runs on the
+newest processor of its series the zone carries (N2 types of 96 vCPUs or more
+on Intel Ice Lake alone).
 
 The dependency freshness check asked the Terraform registry about a provider
 once per file that pins it; during a registry outage it spent its fifteen

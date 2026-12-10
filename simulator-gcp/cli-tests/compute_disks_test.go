@@ -116,3 +116,21 @@ func TestGcloudComputeZones_CPUPlatforms(t *testing.T) {
 	assert.Contains(t, platforms, "AMD Turin")
 	assert.Contains(t, platforms, "NVIDIA Grace")
 }
+
+// gcloud lists a zone's machine types: only those whose series runs on a
+// processor the zone carries.
+func TestGcloudComputeMachineTypes_FollowTheZoneProcessors(t *testing.T) {
+	t.Parallel()
+	out, err := gcloudCLI("compute", "machine-types", "list", "--zones=asia-southeast3-a",
+		"--format=value(name)").CombinedOutput()
+	require.NoError(t, err, "list machine types: %s", out)
+	names := strings.Fields(string(out))
+	assert.Contains(t, names, "e2-standard-2", "the zone carries AMD Milan, an E2 processor")
+	assert.NotContains(t, names, "n1-standard-1", "the zone carries none of N1's Intel processors")
+	assert.NotContains(t, names, "t2a-standard-1", "the zone carries no Ampere Altra")
+
+	out, err = gcloudCLI("compute", "machine-types", "describe", "t2a-standard-1",
+		"--zone=southamerica-west1-c").CombinedOutput()
+	require.Error(t, err, "Santiago offers no Tau T2A machine type: %s", out)
+	assert.Contains(t, string(out), "was not found")
+}

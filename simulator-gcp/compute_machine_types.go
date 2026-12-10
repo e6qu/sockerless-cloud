@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -56,6 +57,50 @@ func gcpMachineTypeNames() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// gcpSeriesCPUPlatforms is the CPU platforms each machine series runs on, as
+// the vendored CPU platforms page (compute-cpu-platforms.md.gz) lists them,
+// newest first. The shared-core f1 and g1 types are N1 machines.
+var gcpSeriesCPUPlatforms = map[string][]string{
+	"n1":  {"Intel Skylake", "Intel Broadwell", "Intel Haswell", "Intel Ivy Bridge", "Intel Sandy Bridge"},
+	"f1":  {"Intel Skylake", "Intel Broadwell", "Intel Haswell", "Intel Ivy Bridge", "Intel Sandy Bridge"},
+	"g1":  {"Intel Skylake", "Intel Broadwell", "Intel Haswell", "Intel Ivy Bridge", "Intel Sandy Bridge"},
+	"e2":  {"Intel Skylake", "Intel Broadwell", "AMD Milan"},
+	"n2":  {"Intel Ice Lake", "Intel Cascade Lake"},
+	"n2d": {"AMD Milan"},
+	"c2":  {"Intel Cascade Lake"},
+	"c3":  {"Intel Sapphire Rapids"},
+	"t2a": {"Ampere Altra"},
+}
+
+// gcpMachineTypeCPUPlatforms is the platforms an instance of the type can run
+// on in a zone: those of its series the zone carries. N2 types of 96 or more
+// vCPUs require Ice Lake.
+func gcpMachineTypeCPUPlatforms(mt gcpMachineType, zone string) []string {
+	series, _, _ := strings.Cut(mt.Name, "-")
+	platforms := gcpSeriesCPUPlatforms[series]
+	if series == "n2" && mt.GuestCpus >= 96 {
+		platforms = []string{"Intel Ice Lake"}
+	}
+	carried := computeZones().cpuPlatforms[zone]
+	var out []string
+	for _, p := range platforms {
+		if slices.Contains(carried, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// gcpZoneMachineType resolves a machine type reference in a zone: a type
+// exists in a zone only where the zone carries a platform its series runs on.
+func gcpZoneMachineType(ref, zone string) (gcpMachineType, bool) {
+	mt, ok := gcpLookupMachineType(ref)
+	if !ok || len(gcpMachineTypeCPUPlatforms(mt, zone)) == 0 {
+		return gcpMachineType{}, false
+	}
+	return mt, true
 }
 
 // gcpLookupMachineType resolves a machine type reference however it is

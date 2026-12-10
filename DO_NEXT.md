@@ -46,7 +46,7 @@
 - **Gaps the copy-paste cleanup surfaced.** AWS Glue crawler targets other than Amazon S3,
   the remaining built-in classifiers and custom classifiers (BUG-4096), CloudWatch PromQL alarms and evaluation intervals (BUG-4101), CloudFront public key
   validation and the remaining distribution references (BUG-4097), API Gateway's Postman export and documentation propagation (BUG-4116) and the model delete message, domain owner filters and usage quota periods (BUG-4117),
-  Compute Engine instance CPU platforms by machine series (BUG-4118), Reachability
+  Compute Engine's default and minimum CPU platform details (BUG-4118), Reachability
   Analyzer's remaining components (BUG-4120), EC2 IPAM's Amazon-owned IPv6 blocks and BYOIP deprovision refusals
   (BUG-4119), requester-managed network interface refusals (BUG-4121), AWS Glue's batched event IDs (BUG-4110) and
   CloudTrail's parameters for ec2Query, Amazon S3 and the REST services without vendored record examples (BUG-4093).

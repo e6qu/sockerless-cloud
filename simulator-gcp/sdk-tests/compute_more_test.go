@@ -609,7 +609,11 @@ func TestCompute_InstanceActions(t *testing.T) {
 	bootDisks := len(afterReset.Disks)
 	require.NotZero(t, bootDisks, "an instance always carries its boot disk")
 
-	const resizedMachineType = "projects/test-project/zones/" + zone + "/machineTypes/e2-small"
+	_, err = svc.Instances.SetMachineType(moreProject, zone, name, &compute.InstancesSetMachineTypeRequest{
+		MachineType: "projects/test-project/zones/" + zone + "/machineTypes/x9-enormous-64",
+	}).Do()
+	requireGoogleAPICode(t, err, http.StatusBadRequest)
+	const resizedMachineType = "projects/test-project/zones/" + zone + "/machineTypes/n2d-standard-2"
 	_, err = svc.Instances.SetMachineType(moreProject, zone, name, &compute.InstancesSetMachineTypeRequest{
 		MachineType: resizedMachineType,
 	}).Do()
@@ -621,8 +625,9 @@ func TestCompute_InstanceActions(t *testing.T) {
 
 	mutated, err := svc.Instances.Get(moreProject, zone, name).Do()
 	require.NoError(t, err)
-	assert.Contains(t, mutated.MachineType, "/machineTypes/e2-small",
+	assert.Contains(t, mutated.MachineType, "/machineTypes/n2d-standard-2",
 		"setMachineType must move the instance off the machine type it was created with")
+	assert.Equal(t, "AMD Milan", mutated.CpuPlatform, "an N2D instance runs on AMD Milan")
 	require.NotNil(t, mutated.Metadata, "setMetadata must leave metadata on the instance")
 	assert.Equal(t, "compute#metadata", mutated.Metadata.Kind)
 	assert.NotEmpty(t, mutated.Metadata.Fingerprint, "metadata carries the fingerprint the next write must present")

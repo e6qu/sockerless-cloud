@@ -241,3 +241,4 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `compute-add-hyperdisk.md.gz` | `docs.cloud.google.com` | `compute/docs/disks/add-hyperdisk` | CC-BY-4.0 | `modified2026-12-08` | 2026-12-10T02:00:34Z |
 | `compute-local-ssd.md.gz` | `docs.cloud.google.com` | `compute/docs/disks/local-ssd` | CC-BY-4.0 | `modified2026-12-10` | 2026-12-10T02:02:27Z |
 | `compute-specify-min-cpu-platform.md.gz` | `docs.cloud.google.com` | `compute/docs/instances/specify-min-cpu-platform` | CC-BY-4.0 | `modified2026-12-08` | 2026-12-10T02:03:55Z |
+| `compute-cpu-platforms.md.gz` | `docs.cloud.google.com` | `compute/docs/cpu-platforms` | CC-BY-4.0 | `modified2026-12-08` | 2026-12-10T11:36:15Z |

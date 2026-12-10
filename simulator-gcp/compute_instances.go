@@ -40,7 +40,7 @@ func registerComputeInstances(srv *sim.Server, networks sim.Store[ComputeNetwork
 		} else if !strings.Contains(inst.MachineType, "/") {
 			inst.MachineType = fmt.Sprintf("projects/%s/zones/%s/machineTypes/%s", project, zone, inst.MachineType)
 		}
-		if _, ok := gcpLookupMachineType(inst.MachineType); !ok {
+		if _, ok := gcpZoneMachineType(inst.MachineType, zone); !ok {
 			return computeFieldRefusal{reason: "invalid", message: fmt.Sprintf(
 				"Invalid value for field 'resource.machineType': '%s'. Machine type with name '%s' does not exist in zone '%s'.",
 				inst.MachineType, inst.MachineType[strings.LastIndex(inst.MachineType, "/")+1:], zone)}
