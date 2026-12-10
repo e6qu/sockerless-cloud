@@ -493,50 +493,40 @@ func cwMetricsAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 	n := int(max(a.EvaluationPeriods, 1))
 	starts, ends := cwAlarmWindow(a, at, period, cwEvaluationRange(n))
 	start, end := starts[len(starts)-1], ends[0]
-	queries := make([]CWMetricDataQuery, 0, len(a.Metrics))
-	yes := true
-	for _, q := range a.Metrics {
-		q.ReturnData = &yes
-		queries = append(queries, q)
-	}
-	results, err := cwEvaluateMetricQueries(cwMathOptions{alarm: true, now: at}, queries, start, end)
+	whole, err := cwReadAlarmMetrics(a, watched.Id, at, start, end, 0)
 	if err != nil {
 		return cwAlarmOutcome{state: "INSUFFICIENT_DATA", reason: "Unable to evaluate the alarm's metric math: " + err.Error(), warmUpOver: true}
 	}
-	var series cwMetricSeries
-	var upper, lower *cwMetricSeries
-	for i := range results {
-		switch results[i].Id {
-		case watched.Id:
-			series = results[i].Series
-		case a.ThresholdMetricId:
-			if results[i].Series.Edge == "upper" {
-				upper = &results[i].Series
-			} else {
-				lower = &results[i].Series
-			}
+	readings := make(map[int64]cwAlarmReading, len(starts))
+	for i, s := range starts {
+		if ends[i]-s == period && cwPeriodOf(s, start, period) == s {
+			readings[s] = whole.at(s)
+			continue
 		}
+		// A daylight saving change makes a wall clock day or week an hour
+		// shorter or longer than the series' periods and moves every later
+		// one an hour off their grid, so read such a slot on its own.
+		own, err := cwReadAlarmMetrics(a, watched.Id, at, s, ends[i], int32(ends[i]-s))
+		if err != nil {
+			return cwAlarmOutcome{state: "INSUFFICIENT_DATA", reason: "Unable to evaluate the alarm's metric math: " + err.Error(), warmUpOver: true}
+		}
+		readings[s] = own.at(s)
 	}
-	// A daylight saving change moves a wall clock day off the series' fixed
-	// periods; the slot then reads the period that holds its start.
 	slots := cwAlarmSlots(starts, func(slot int64) (bool, bool) {
-		t := cwPeriodOf(slot, start, period)
-		v, ok := series.Points[t]
-		if !ok {
+		r := readings[slot]
+		if !r.ok {
 			return false, false
 		}
 		if a.ThresholdMetricId == "" {
-			return cwAlarmBreaches(v, a.Threshold, a.ComparisonOperator), true
+			return cwAlarmBreaches(r.value, a.Threshold, a.ComparisonOperator), true
 		}
-		hi, okHi := upper.Points[t]
-		lo, okLo := lower.Points[t]
-		if !okHi || !okLo {
+		if !r.banded {
 			return false, false
 		}
-		return cwBandBreaches(v, lo, hi, a.ComparisonOperator), true
+		return cwBandBreaches(r.value, r.lower, r.upper, a.ComparisonOperator), true
 	})
 	earliest, any := int64(0), false
-	for t := range series.Points {
+	for t := range whole.series.Points {
 		if !any || t < earliest {
 			earliest, any = t, true
 		}
@@ -550,6 +540,72 @@ func cwMetricsAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 	}
 	state, reason := cwAlarmDecision(a, slots, what)
 	return cwAlarmOutcome{state: state, reason: reason, warmUpOver: true}
+}
+
+// cwAlarmSeries holds the series a metric math alarm watches and, for an
+// anomaly detection alarm, the band's edges.
+type cwAlarmSeries struct {
+	series       cwMetricSeries
+	upper, lower *cwMetricSeries
+}
+
+// cwAlarmReading is one period of an alarm's series: its value, and the band
+// around it when the alarm watches a band.
+type cwAlarmReading struct {
+	value, upper, lower float64
+	ok, banded          bool
+}
+
+func (s cwAlarmSeries) at(t int64) cwAlarmReading {
+	v, ok := s.series.Points[t]
+	if !ok {
+		return cwAlarmReading{}
+	}
+	r := cwAlarmReading{value: v, ok: true}
+	if s.upper != nil && s.lower != nil {
+		hi, okHi := s.upper.Points[t]
+		lo, okLo := s.lower.Points[t]
+		r.upper, r.lower, r.banded = hi, lo, okHi && okLo
+	}
+	return r
+}
+
+// cwReadAlarmMetrics evaluates an alarm's queries over [start, end); a
+// nonzero period replaces every query's own.
+func cwReadAlarmMetrics(a CWAlarm, watchedID string, at time.Time, start, end int64, period int32) (cwAlarmSeries, error) {
+	queries := make([]CWMetricDataQuery, 0, len(a.Metrics))
+	yes := true
+	for _, q := range a.Metrics {
+		q.ReturnData = &yes
+		if period > 0 {
+			if q.MetricStat != nil {
+				stat := *q.MetricStat
+				stat.Period = period
+				q.MetricStat = &stat
+			} else if q.Period > 0 {
+				q.Period = period
+			}
+		}
+		queries = append(queries, q)
+	}
+	results, err := cwEvaluateMetricQueries(cwMathOptions{alarm: true, now: at}, queries, start, end)
+	if err != nil {
+		return cwAlarmSeries{}, err
+	}
+	var out cwAlarmSeries
+	for i := range results {
+		switch results[i].Id {
+		case watchedID:
+			out.series = results[i].Series
+		case a.ThresholdMetricId:
+			if results[i].Series.Edge == "upper" {
+				out.upper = &results[i].Series
+			} else {
+				out.lower = &results[i].Series
+			}
+		}
+	}
+	return out, nil
 }
 
 // The watched series' period: its MetricStat's, its own Period, or that of

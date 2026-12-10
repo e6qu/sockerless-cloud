@@ -87,3 +87,46 @@ func TestCWLowSampleCount(t *testing.T) {
 		t.Fatal("evaluate never holds a percentile back")
 	}
 }
+
+// A metric math alarm under a wall clock window reads each local day in New
+// York from local midnight to local midnight across the daylight saving change
+// of 8 March 2026: the 23-hour day itself and the days after it, which sit an
+// hour off the series' 24-hour grid.
+func TestCWMetricsAlarmReadsLocalDaysAcrossDaylightSaving(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 3, 11, 10, 0, 0, 0, ny)
+	alarm := CWAlarm{
+		AlarmName: "local-days", ComparisonOperator: "GreaterThanThreshold", Threshold: 5,
+		EvaluationPeriods: 3, DatapointsToAlarm: 1, TreatMissingData: "notBreaching",
+		EvaluationWindow: &cwEvaluationWindow{WallClockWindow: &cwWallClockWindow{Timezone: "America/New_York"}},
+		Metrics: []CWMetricDataQuery{{Id: "m1", MetricStat: &CWMetricStat{
+			Metric: CWMetricRef{Namespace: "Backups", MetricName: "Completed"}, Period: 86400, Stat: "Sum",
+		}}},
+	}
+	lateOn8th := time.Date(2026, 3, 8, 23, 30, 0, 0, ny)
+	earlyOn9th := time.Date(2026, 3, 9, 0, 30, 0, 0, ny)
+	for _, c := range []struct {
+		name   string
+		points map[time.Time]float64
+		want   string
+	}{
+		{"each day under the threshold", map[time.Time]float64{lateOn8th: 4, earlyOn9th: 4}, "OK"},
+		{"8 March over the threshold", map[time.Time]float64{lateOn8th: 6}, "ALARM"},
+		{"9 March over the threshold", map[time.Time]float64{earlyOn9th: 6}, "ALARM"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cwMetrics = newCWMetricStore(nil)
+			for stamp, v := range c.points {
+				cwMetrics.Append(metricsKey("Backups", "Completed", nil), CWMetricDatum{
+					Namespace: "Backups", MetricName: "Completed", Value: v, Timestamp: float64(stamp.Unix()),
+				})
+			}
+			if got := cwAlarmOutcomeAt(alarm, at); got.state != c.want {
+				t.Fatalf("state %s (%s), want %s", got.state, got.reason, c.want)
+			}
+		})
+	}
+}

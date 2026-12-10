@@ -21,7 +21,10 @@ Scaling step reader takes the same window. Standard-resolution datapoints sit
 on their minute, so a datapoint in the minute in progress counts once that
 minute ends. A metric math alarm's wall clock window queries its series from
 the start of the oldest local period, so time zones off whole hours and weekly
-periods read the span the zone sets. Anomaly detection trains from the hour,
+periods read the span the zone sets. A daylight saving change makes a local
+day or week an hour shorter or longer and moves each later one an hour off the
+series' grid; the alarm reads each such slot on its own, over its own length,
+so a 23-hour day ends at local midnight. Anomaly detection trains from the hour,
 so the model's periods still fall on clock boundaries.
 terraform-provider-aws's `evaluation_window` takes only `wall_clock_window`,
 so its sliding alarm leaves the block out, which slides by default.
