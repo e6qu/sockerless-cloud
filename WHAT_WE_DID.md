@@ -5787,7 +5787,14 @@ fails once the row closes or the operation is served.
   `NextExecutionTime`, `DescribeMaintenanceWindowSchedule` and
   `DescribeMaintenanceWindowsForTarget` read the schedule and the registered
   targets, and `SendCommand` resolves `tag:` and `tag-key` targets. The tests
-  schedule an at() window seconds ahead and wait for its run.
+  schedule an at() window seconds ahead and wait for its run. Each invocation
+  replaces the pseudo parameters the vendored
+  `ssm-maintenance-window-pseudo-parameters.md.gz` page lists — the window,
+  task, target, execution, task execution and invocation IDs, `TARGET_TYPE`,
+  and for every task type but Run Command `TARGET_ID` and `RESOURCE_ID` — in
+  its Run Command parameters and comment, Automation parameters, Step
+  Functions input and name, and Lambda qualifier and decoded payload, and
+  records the parameters it sent.
 - **AWS Systems Manager Automation.** `StartAutomationExecution` had
   recorded one settled `aws:runShellScript` step with status Success, so an
   execution and an `AUTOMATION` maintenance window task reported work nothing

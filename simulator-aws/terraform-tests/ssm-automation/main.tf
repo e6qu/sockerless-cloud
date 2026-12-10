@@ -39,6 +39,9 @@ resource "aws_ssm_document" "runbook" {
     parameters:
       ParamName:
         type: String
+      ParamValue:
+        type: String
+        default: from-terraform
     mainSteps:
     - name: put
       action: aws:executeAwsApi
@@ -46,7 +49,7 @@ resource "aws_ssm_document" "runbook" {
         Service: ssm
         Api: PutParameter
         Name: '{{ ParamName }}'
-        Value: from-terraform
+        Value: '{{ ParamValue }}'
         Type: String
         Overwrite: true
   DOC
@@ -99,6 +102,11 @@ resource "aws_ssm_maintenance_window_task" "automation" {
         name   = "ParamName"
         values = [var.parameter_name]
       }
+      # Systems Manager replaces the pseudo parameter when the task runs.
+      parameter {
+        name   = "ParamValue"
+        values = ["{{WINDOW_EXECUTION_ID}}"]
+      }
     }
   }
 
@@ -119,6 +127,13 @@ output "document_version" {
 
 output "task_type" {
   value = aws_ssm_maintenance_window_task.automation.task_type
+}
+
+output "pseudo_parameter_value" {
+  value = one([
+    for p in aws_ssm_maintenance_window_task.automation.task_invocation_parameters[0].automation_parameters[0].parameter :
+    p.values[0] if p.name == "ParamValue"
+  ])
 }
 
 output "task_arn" {

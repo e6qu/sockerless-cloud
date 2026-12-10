@@ -12,7 +12,8 @@ import (
 // TestSSMAutomationTerraform creates an Automation runbook with
 // aws_ssm_document and registers it as a maintenance window's AUTOMATION task
 // through terraform-provider-aws, reads both back after a refresh, and plans no
-// drift.
+// drift. The task keeps a pseudo parameter as registered; Systems Manager
+// replaces it only when the task runs.
 func TestSSMAutomationTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -29,6 +30,7 @@ func TestSSMAutomationTerraform(t *testing.T) {
 	assert.Equal(t, "1", raw["document_version"].Value)
 	assert.Equal(t, "AUTOMATION", raw["task_type"].Value)
 	assert.Equal(t, "tf-automation-runbook", raw["task_arn"].Value)
+	assert.Equal(t, "{{WINDOW_EXECUTION_ID}}", raw["pseudo_parameter_value"].Value)
 	env.Terraform(t, append([]string{"plan", "-detailed-exitcode"}, vars...)...)
 
 	env.Terraform(t, append([]string{"destroy", "-auto-approve"}, vars...)...)

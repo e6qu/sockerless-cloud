@@ -383,6 +383,18 @@ func ssmRunWindowInvocation(actor awsActor, execID, taskExecID string, task SSMM
 	}
 	key := execID + "/" + taskExecID + "/" + inv.InvocationId
 	ssmWindowInvocations.Put(key, inv)
+	pseudo := map[string]string{
+		"WINDOW_ID": task.WindowId, "WINDOW_TASK_ID": task.WindowTaskId, "WINDOW_TARGET_ID": target.WindowTargetID,
+		"WINDOW_EXECUTION_ID": execID, "TASK_EXECUTION_ID": taskExecID, "INVOCATION_ID": inv.InvocationId,
+	}
+	if target.InstanceID != "" {
+		pseudo["TARGET_TYPE"] = "INSTANCE"
+		if task.Type != "RUN_COMMAND" {
+			pseudo["TARGET_ID"], pseudo["RESOURCE_ID"] = target.InstanceID, target.InstanceID
+		}
+	}
+	task.TaskInvocationParameters = ssmSubstitutePseudoParameters(task.TaskInvocationParameters, pseudo)
+	task.TaskParameters = ssmSubstituteTaskParameters(task.TaskParameters, pseudo)
 	ctx := context.Background()
 	var (
 		executionID, status, details string
@@ -410,6 +422,93 @@ func ssmRunWindowInvocation(actor awsActor, execID, taskExecID string, task SSMM
 		i.EndTime = ssmNowSeconds()
 	})
 	return status
+}
+
+// ssmSubstitutePseudoParameters replaces the {{NAME}} pseudo parameters the
+// vendored maintenance-window-tasks-pseudo-parameters page lists with this
+// invocation's values. TARGET_ID and RESOURCE_ID reach no Run Command task, and
+// a Lambda payload is substituted as the text it decodes to.
+func ssmSubstitutePseudoParameters(p *SSMWindowTaskInvocationParameters, values map[string]string) *SSMWindowTaskInvocationParameters {
+	if p == nil {
+		return nil
+	}
+	sub := func(s string) string { return ssmPseudoReplace(s, values) }
+	subLists := func(m map[string][]string) map[string][]string {
+		if m == nil {
+			return nil
+		}
+		out := make(map[string][]string, len(m))
+		for name, list := range m {
+			for _, v := range list {
+				out[name] = append(out[name], sub(v))
+			}
+		}
+		return out
+	}
+	out := &SSMWindowTaskInvocationParameters{}
+	if rc := p.RunCommand; rc != nil {
+		c := *rc
+		c.Comment, c.OutputS3KeyPrefix, c.Parameters = sub(c.Comment), sub(c.OutputS3KeyPrefix), subLists(c.Parameters)
+		out.RunCommand = &c
+	}
+	if ap := p.Automation; ap != nil {
+		c := *ap
+		c.Parameters = subLists(c.Parameters)
+		out.Automation = &c
+	}
+	if sp := p.StepFunctions; sp != nil {
+		c := *sp
+		c.Input, c.Name = sub(c.Input), sub(c.Name)
+		out.StepFunctions = &c
+	}
+	if lp := p.Lambda; lp != nil {
+		c := *lp
+		c.Qualifier = sub(c.Qualifier)
+		if decoded, err := base64.StdEncoding.DecodeString(c.Payload); err == nil {
+			c.Payload = base64.StdEncoding.EncodeToString([]byte(sub(string(decoded))))
+		}
+		out.Lambda = &c
+	}
+	return out
+}
+
+func ssmPseudoReplace(s string, values map[string]string) string {
+	for name, value := range values {
+		s = strings.ReplaceAll(s, "{{"+name+"}}", value)
+	}
+	return s
+}
+
+// ssmSubstituteTaskParameters replaces the pseudo parameters in the values of
+// a task's TaskParameters, which Run Command tasks registered without
+// TaskInvocationParameters carry.
+func ssmSubstituteTaskParameters(params map[string]any, values map[string]string) map[string]any {
+	if params == nil {
+		return nil
+	}
+	out := make(map[string]any, len(params))
+	for name, raw := range params {
+		expr, ok := raw.(map[string]any)
+		list, _ := expr["Values"].([]any)
+		if !ok || list == nil {
+			out[name] = raw
+			continue
+		}
+		replaced := make([]any, len(list))
+		for i, v := range list {
+			if s, isString := v.(string); isString {
+				v = ssmPseudoReplace(s, values)
+			}
+			replaced[i] = v
+		}
+		copied := make(map[string]any, len(expr))
+		for k, v := range expr {
+			copied[k] = v
+		}
+		copied["Values"] = replaced
+		out[name] = copied
+	}
+	return out
 }
 
 func ssmCallFailure(status int, header http.Header, body []byte, err error) (string, bool) {
