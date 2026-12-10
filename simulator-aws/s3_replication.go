@@ -64,8 +64,14 @@ type s3ReplicationRule struct {
 		Status string `xml:"Status"`
 	} `xml:"DeleteMarkerReplication"`
 	Destination struct {
-		Bucket                  string `xml:"Bucket"`
-		StorageClass            string `xml:"StorageClass"`
+		Bucket       string `xml:"Bucket"`
+		Account      string `xml:"Account"`
+		StorageClass string `xml:"StorageClass"`
+		// AccessControlTranslation's Owner "Destination" is the owner
+		// override, which hands each replica to the destination bucket owner.
+		AccessControlTranslation struct {
+			Owner string `xml:"Owner"`
+		} `xml:"AccessControlTranslation"`
 		EncryptionConfiguration struct {
 			ReplicaKmsKeyID string `xml:"ReplicaKmsKeyID"`
 		} `xml:"EncryptionConfiguration"`
@@ -90,6 +96,10 @@ type s3ReplicationFilter struct {
 }
 
 func (r s3ReplicationRule) enabled() bool { return r.Status == "Enabled" }
+
+func (r s3ReplicationRule) overridesOwner() bool {
+	return r.Destination.AccessControlTranslation.Owner == "Destination"
+}
 
 // tagBased reports whether the rule selects by tag, which keeps it from
 // replicating delete markers (s3-delete-marker-replication).
@@ -380,7 +390,9 @@ func s3ReplicationDenied(req *http.Request, action, resource string) bool {
 
 // s3ReplicateTo writes the replica of version into the rule's destination:
 // the same version id, contents, metadata, ACL, Object Lock retention and
-// last-modified time (s3-replication), the tags when the role may read them
+// last-modified time (s3-replication), or under the owner override the
+// destination bucket owner's full-control ACL in place of the source's
+// (s3-replication-change-owner), the tags when the role may read them
 // and the destination does not deny them, the rule's storage class, and for
 // an SSE-KMS source the rule's replica key. It then replicates the version's
 // annotations, whose failure it answers apart.
@@ -414,6 +426,11 @@ func s3ReplicateTo(ctx context.Context, role, bucket, key string, version s3Obje
 	if !s3ReplicationAllowed(req, "s3:ReplicateObject", destArn) {
 		return s3ReplicationFail("DstPutObjectNotPermitted", "the replication role may not perform s3:ReplicateObject on %s", destArn), nil
 	}
+	// A destination under BucketOwnerEnforced owns its replicas without the
+	// override permission (s3-replication-change-owner).
+	if rule.overridesOwner() && !s3BucketOwnerEnforced(destBucket) && !s3ReplicationAllowed(req, "s3:ObjectOwnerOverrideToBucketOwner", destArn) {
+		return s3ReplicationFail("DstPutObjectNotPermitted", "the replication role may not perform s3:ObjectOwnerOverrideToBucketOwner on %s", destArn), nil
+	}
 	if s3VersioningStatus(destBucket) != s3VersioningEnabled {
 		return s3ReplicationFail("DstBucketUnversioned", "the destination bucket %s does not have versioning enabled", destBucket), nil
 	}
@@ -430,6 +447,9 @@ func s3ReplicateTo(ctx context.Context, role, bucket, key string, version s3Obje
 	replica := obj
 	replica.Key = s3ObjectKey(destBucket, key)
 	replica.ReplicationStatus = s3ReplicationReplica
+	if rule.overridesOwner() {
+		replica.ACL, replica.OwnerOverridden = nil, true
+	}
 	if rule.Destination.StorageClass != "" {
 		replica.StorageClass = rule.Destination.StorageClass
 	}
@@ -554,7 +574,9 @@ func s3ScheduleAnnotationReplication(bucket, key string, version S3Object) {
 
 // s3ScheduleACLReplication brings the ACL of a version that already
 // replicated to its replicas after PutObjectAcl changed it
-// (s3-replication-what-is-isnot-replicated).
+// (s3-replication-what-is-isnot-replicated), except to a replica the owner
+// override gave the destination bucket owner, whose ACL stays its own even
+// after the override leaves the rule (s3-replication-change-owner).
 func s3ScheduleACLReplication(bucket, key string, version S3Object) {
 	s3ScheduleReplicaSync(bucket, key, version, "ACL", func(req *http.Request, destBucket string) error {
 		sourceArn := awsARNOf("s3", "", "", bucket+"/"+key)
@@ -569,7 +591,11 @@ func s3ScheduleACLReplication(bucket, key string, version S3Object) {
 		if !ok {
 			return s3ReplicationFail("SrcVersionNotFound", "no version %s of %s", s3VersionLabel(version.VersionID), sourceArn)
 		}
-		s3UpdateVersion(s3ObjectKey(destBucket, key), version.VersionID, func(o *S3Object, _ *map[string]string) { o.ACL = current.Object.ACL })
+		s3UpdateVersion(s3ObjectKey(destBucket, key), version.VersionID, func(o *S3Object, _ *map[string]string) {
+			if !o.OwnerOverridden {
+				o.ACL = current.Object.ACL
+			}
+		})
 		return nil
 	})
 }

@@ -56,7 +56,8 @@ func handleS3PutObjectAcl(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleS3GetObjectAcl returns the object ACL, or, with none set, the
-// owner-FULL_CONTROL default S3 gives an object created without one.
+// FULL_CONTROL default S3 gives the bucket owner on an object created without
+// one or on a replica the owner override handed to it.
 func handleS3GetObjectAcl(w http.ResponseWriter, r *http.Request) {
 	version, ok := s3AddressedVersion(w, r)
 	if !ok {
@@ -70,8 +71,12 @@ func handleS3GetObjectAcl(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(obj.ACL)
 		return
 	}
+	owner := awsAccountID()
+	if b, ok := s3Buckets_.Get(sim.PathParam(r, "bucket")); ok {
+		owner = s3BucketOwner(b)
+	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><AccessControlPolicy xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Owner><ID>` + awsAccountID() + `</ID><DisplayName>simulator</DisplayName></Owner><AccessControlList><Grant><Grantee xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CanonicalUser"><ID>` + awsAccountID() + `</ID><DisplayName>simulator</DisplayName></Grantee><Permission>FULL_CONTROL</Permission></Grant></AccessControlList></AccessControlPolicy>`))
+	_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><AccessControlPolicy xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Owner><ID>` + owner + `</ID><DisplayName>simulator</DisplayName></Owner><AccessControlList><Grant><Grantee xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CanonicalUser"><ID>` + owner + `</ID><DisplayName>simulator</DisplayName></Grantee><Permission>FULL_CONTROL</Permission></Grant></AccessControlList></AccessControlPolicy>`))
 }
 
 func handleS3PutObjectLegalHold(w http.ResponseWriter, r *http.Request) {

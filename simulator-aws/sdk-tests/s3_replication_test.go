@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	s3ctypes "github.com/aws/aws-sdk-go-v2/service/s3control/types"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -423,6 +424,72 @@ func TestS3_ReplicationSyncsACLUpdates(t *testing.T) {
 		}
 		return false
 	}, 30*time.Second, 50*time.Millisecond, "the ACL change never reached the replica")
+}
+
+// TestS3_ReplicationOwnerOverride: under AccessControlTranslation's owner
+// override the replica carries the destination bucket owner's full-control
+// ACL, not the source's grants; a role without
+// s3:ObjectOwnerOverrideToBucketOwner fails the version unless the
+// destination enforces bucket ownership.
+func TestS3_ReplicationOwnerOverride(t *testing.T) {
+	t.Parallel()
+	c := s3Client()
+	identity, err := stsClient().GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
+	require.NoError(t, err)
+	account := aws.ToString(identity.Account)
+	bucket := func(name string, ownership s3types.ObjectOwnership) string {
+		b := uniquename.New(name)
+		_, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(b), ObjectOwnership: ownership})
+		require.NoError(t, err)
+		s3AllowPublicAccess(t, c, b)
+		s3SetVersioning(t, c, b, s3types.BucketVersioningStatusEnabled)
+		return b
+	}
+	replicate := func(t *testing.T, dest s3types.ObjectOwnership, actions ...string) (source, destBucket string, status s3types.ReplicationStatus) {
+		source, destBucket = bucket("repl-owner-source", s3types.ObjectOwnershipBucketOwnerPreferred), bucket("repl-owner-dest", dest)
+		rule := s3PrefixRule("", destBucket, 1, s3types.DeleteMarkerReplicationStatusDisabled)
+		rule.Destination.Account = aws.String(account)
+		rule.Destination.AccessControlTranslation = &s3types.AccessControlTranslation{Owner: s3types.OwnerOverrideDestination}
+		_, err := c.PutBucketReplication(ctx, &s3.PutBucketReplicationInput{
+			Bucket:                   aws.String(source),
+			ReplicationConfiguration: &s3types.ReplicationConfiguration{Role: aws.String(s3ReplicationRole(t, actions...)), Rules: []s3types.ReplicationRule{rule}},
+		})
+		require.NoError(t, err)
+		put, err := c.PutObject(ctx, &s3.PutObjectInput{
+			Bucket: aws.String(source), Key: aws.String("object.txt"), Body: strings.NewReader("data"), ACL: s3types.ObjectCannedACLAuthenticatedRead,
+		})
+		require.NoError(t, err)
+		return source, destBucket, awaitS3ReplicationStatus(t, c, source, "object.txt", aws.ToString(put.VersionId))
+	}
+
+	t.Run("replica owned by the destination owner", func(t *testing.T) {
+		t.Parallel()
+		source, dest, status := replicate(t, s3types.ObjectOwnershipBucketOwnerPreferred, append(s3ReplicationActions, "s3:ObjectOwnerOverrideToBucketOwner")...)
+		require.Equal(t, s3types.ReplicationStatusCompleted, status)
+		config, err := c.GetBucketReplication(ctx, &s3.GetBucketReplicationInput{Bucket: aws.String(source)})
+		require.NoError(t, err)
+		destination := config.ReplicationConfiguration.Rules[0].Destination
+		assert.Equal(t, account, aws.ToString(destination.Account))
+		assert.Equal(t, s3types.OwnerOverrideDestination, destination.AccessControlTranslation.Owner)
+		acl, err := c.GetObjectAcl(ctx, &s3.GetObjectAclInput{Bucket: aws.String(dest), Key: aws.String("object.txt")})
+		require.NoError(t, err)
+		assert.Equal(t, account, aws.ToString(acl.Owner.ID))
+		require.Len(t, acl.Grants, 1)
+		assert.Equal(t, account, aws.ToString(acl.Grants[0].Grantee.ID))
+		assert.Equal(t, s3types.PermissionFullControl, acl.Grants[0].Permission)
+	})
+	t.Run("override not permitted", func(t *testing.T) {
+		t.Parallel()
+		_, dest, status := replicate(t, s3types.ObjectOwnershipBucketOwnerPreferred, s3ReplicationActions...)
+		assert.Equal(t, s3types.ReplicationStatusFailed, status)
+		_, err := c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(dest), Key: aws.String("object.txt")})
+		require.Error(t, err)
+	})
+	t.Run("destination enforces bucket ownership", func(t *testing.T) {
+		t.Parallel()
+		_, _, status := replicate(t, s3types.ObjectOwnershipBucketOwnerEnforced, s3ReplicationActions...)
+		assert.Equal(t, s3types.ReplicationStatusCompleted, status)
+	})
 }
 
 // TestS3_ReplicaModificationSync sets up two-way replication with replica

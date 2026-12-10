@@ -961,6 +961,23 @@ and turn ACLs on with `ObjectOwnership`, as a real client must; AWS Private
 CA tests write their CRLs with `BUCKET_OWNER_FULL_CONTROL`, the setting its
 CRL page names for a bucket under Block Public Access.
 
+## Amazon S3 replication honours the owner override
+
+A rule's `Destination.Account` and `AccessControlTranslation` were stored and
+ignored, so a replica always carried the source's ACL. Under
+`AccessControlTranslation`'s `Owner` `Destination` the replica now drops the
+source's ACL for the destination bucket owner's full control, as
+s3-replication-change-owner describes, and the role needs
+`s3:ObjectOwnerOverrideToBucketOwner` on the destination unless that bucket
+enforces bucket ownership; without it the version fails with
+`DstPutObjectNotPermitted`. The replica keeps a mark of the override, so a
+later source ACL change skips it even after the override leaves the rule, as
+the page says S3 does for replicas whose ownership it changed. S3 does not
+check whether the accounts differ, so the tests exercise the override within
+one account. GetObjectAcl's default ACL names the bucket's owner instead of
+the simulator's account, which a bucket another account created had shown
+wrongly.
+
 ## Amazon S3 publishes S3 Replication metrics
 
 A rule's `Metrics` block had only gated the failure event. Every replication

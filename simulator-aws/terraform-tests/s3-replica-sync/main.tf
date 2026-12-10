@@ -21,6 +21,7 @@ provider "aws" {
   endpoints {
     iam = var.endpoint
     s3  = var.endpoint
+    sts = var.endpoint
   }
 }
 
@@ -64,7 +65,7 @@ resource "aws_iam_role_policy" "replication" {
       Effect = "Allow"
       Action = [
         "s3:GetObjectVersionForReplication", "s3:GetObjectVersionAcl", "s3:GetObjectVersionTagging",
-        "s3:ReplicateObject", "s3:ReplicateTags",
+        "s3:ReplicateObject", "s3:ReplicateTags", "s3:ObjectOwnerOverrideToBucketOwner",
       ]
       Resource = "*"
     }]
@@ -95,4 +96,63 @@ resource "aws_s3_bucket_replication_configuration" "this" {
   }
 
   depends_on = [aws_s3_bucket_versioning.this, aws_iam_role_policy.replication]
+}
+
+data "aws_caller_identity" "current" {}
+
+locals {
+  owner_buckets = {
+    source = "tf-replica-owner-source"
+    dest   = "tf-replica-owner-dest"
+  }
+}
+
+resource "aws_s3_bucket" "owner" {
+  for_each = local.owner_buckets
+  bucket   = each.value
+}
+
+resource "aws_s3_bucket_ownership_controls" "owner" {
+  for_each = local.owner_buckets
+  bucket   = aws_s3_bucket.owner[each.key].id
+  rule {
+    object_ownership = "BucketOwnerPreferred"
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "owner" {
+  for_each = local.owner_buckets
+  bucket   = aws_s3_bucket.owner[each.key].id
+}
+
+resource "aws_s3_bucket_versioning" "owner" {
+  for_each = local.owner_buckets
+  bucket   = aws_s3_bucket.owner[each.key].id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_replication_configuration" "owner" {
+  bucket = aws_s3_bucket.owner["source"].id
+  role   = aws_iam_role.replication.arn
+
+  rule {
+    id       = "owner"
+    priority = 1
+    status   = "Enabled"
+    filter {}
+    delete_marker_replication {
+      status = "Disabled"
+    }
+    destination {
+      bucket  = aws_s3_bucket.owner["dest"].arn
+      account = data.aws_caller_identity.current.account_id
+      access_control_translation {
+        owner = "Destination"
+      }
+    }
+  }
+
+  depends_on = [aws_s3_bucket_versioning.owner, aws_iam_role_policy.replication]
 }

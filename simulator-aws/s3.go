@@ -57,6 +57,9 @@ type S3Object struct {
 	// ACL holds the raw <AccessControlPolicy> PutObjectAcl stored; when it is empty,
 	// GetObjectAcl renders the owner-FULL_CONTROL default.
 	ACL []byte
+	// OwnerOverridden marks a replica the replication owner override handed
+	// to the destination bucket owner.
+	OwnerOverridden bool `json:",omitempty"`
 	// LegalHoldStatus is the Object Lock legal-hold status ("ON"/"OFF"),
 	// empty when never set.
 	LegalHoldStatus string
