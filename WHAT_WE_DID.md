@@ -5981,7 +5981,13 @@ Dockerfiles, which no pull request job did, so `check-installable-build.sh`
 builds the platforms it is given and checks each Dockerfile's workspace;
 `build-gates` builds the runner's platform and one `release platform build`
 job each of the other three, since a cold cross-compile of the three
-simulators outruns the build gates' budget. Every login to ghcr.io goes through
+simulators outruns the build gates' budget. `check-installable-build.sh`
+builds the three simulators concurrently, because each one's main package is a
+single compile unit that leaves most cores idle; built in turn they ran the
+build gates past their eight minutes on a slow runner. The four shard-coverage
+gates match every test against every shard regex in one `awk` pass, which reads
+the same extended regular expressions `grep -E` does, where a `grep` per test
+and shard had taken a minute for the AWS CLI suite alone. Every login to ghcr.io goes through
 `.github/actions/ghcr-login`, which retries a login the registry does not
 answer: docker/login-action tries once, and one timeout on the Azure arm64
 runner skipped every manifest of v3.3.10, so its README image did not exist.

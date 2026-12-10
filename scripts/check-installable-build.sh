@@ -34,12 +34,36 @@ else
 	platforms=("$(go env GOOS)/$(go env GOARCH)")
 fi
 
-failed=0
+# The simulators build concurrently: each one's main package is a single
+# compile unit that leaves most cores idle, so building them in turn costs the
+# sum of the three where running them together costs the longest.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+modules=()
 for cloud in aws gcp azure; do
-	module="simulator-${cloud}"
-	[[ -d $module ]] || continue
+	if [[ -d simulator-${cloud} ]]; then
+		modules+=("simulator-${cloud}")
+	fi
+done
+
+pids=()
+for module in "${modules[@]}"; do
 	for platform in "${platforms[@]}"; do
-		if output=$(cd "$module" && GOWORK=off CGO_ENABLED=0 GOOS="${platform%/*}" GOARCH="${platform#*/}" go build -o /dev/null . 2>&1); then
+		log="${work}/${module}-${platform//\//-}"
+		(cd "$module" && GOWORK=off CGO_ENABLED=0 GOOS="${platform%/*}" GOARCH="${platform#*/}" go build -o /dev/null . >"${log}.out" 2>&1; echo $? >"${log}.rc") &
+		pids+=("$!")
+	done
+done
+for pid in "${pids[@]}"; do
+	wait "$pid"
+done
+
+failed=0
+for module in "${modules[@]}"; do
+	for platform in "${platforms[@]}"; do
+		log="${work}/${module}-${platform//\//-}"
+		if [[ $(<"${log}.rc") == 0 ]]; then
 			echo "check-installable-build: ${module} builds from its pinned modules for ${platform}"
 			continue
 		fi
@@ -48,7 +72,7 @@ for cloud in aws gcp azure; do
 		echo "  A support module's working-tree state is invisible here: bump the pin in" >&2
 		echo "  ${module}/go.mod to a version that carries the symbol, and keep" >&2
 		echo "  platform-specific code behind per-OS files." >&2
-		echo "$output" >&2
+		cat "${log}.out" >&2
 		failed=1
 	done
 
