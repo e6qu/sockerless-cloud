@@ -236,3 +236,8 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `secretmanager-version-aliases.md.gz` | `docs.cloud.google.com` | `secret-manager/docs/assign-alias-to-secret-version` | CC-BY-4.0 | `modified2026-12-05` | 2026-12-07T04:07:48Z |
 | `appengine-cronref.md.gz` | `docs.cloud.google.com` | `appengine/docs/legacy/standard/python/config/cronref` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-07T20:55:08Z |
 | `compute-regions-zones.md.gz` | `docs.cloud.google.com` | `compute/docs/regions-zones` | CC-BY-4.0 | `modified2026-12-08` | 2026-12-09T15:12:51Z |
+| `compute-hyperdisks.md.gz` | `docs.cloud.google.com` | `compute/docs/disks/hyperdisks` | CC-BY-4.0 | `modified2026-12-09` | 2026-12-10T01:59:29Z |
+| `compute-add-persistent-disk.md.gz` | `docs.cloud.google.com` | `compute/docs/disks/add-persistent-disk` | CC-BY-4.0 | `modified2026-12-08` | 2026-12-10T02:00:00Z |
+| `compute-add-hyperdisk.md.gz` | `docs.cloud.google.com` | `compute/docs/disks/add-hyperdisk` | CC-BY-4.0 | `modified2026-12-08` | 2026-12-10T02:00:34Z |
+| `compute-local-ssd.md.gz` | `docs.cloud.google.com` | `compute/docs/disks/local-ssd` | CC-BY-4.0 | `modified2026-12-10` | 2026-12-10T02:02:27Z |
+| `compute-specify-min-cpu-platform.md.gz` | `docs.cloud.google.com` | `compute/docs/instances/specify-min-cpu-platform` | CC-BY-4.0 | `modified2026-12-08` | 2026-12-10T02:03:55Z |

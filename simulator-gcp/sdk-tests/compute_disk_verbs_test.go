@@ -90,7 +90,7 @@ func TestCompute_RegionalDiskVerbsMatchTheZonalOnes(t *testing.T) {
 	svc := computeService(t)
 	const project, region, name = "disk-regional", "us-central1", "shared"
 
-	_, err := svc.RegionDisks.Insert(project, region, &compute.Disk{Name: name, SizeGb: 20}).Do()
+	_, err := svc.RegionDisks.Insert(project, region, &compute.Disk{Name: name, SizeGb: 20, Type: "regions/" + region + "/diskTypes/pd-balanced"}).Do()
 	require.NoError(t, err)
 
 	const policy = "regions/us-central1/resourcePolicies/weekly"

@@ -100,6 +100,9 @@ func registerComputeInstances(srv *sim.Server, networks sim.Store[ComputeNetwork
 		if err := gcpRefuseUnbootableImage(*inst); err != nil {
 			return err
 		}
+		if err := computeRefuseInstanceDiskSizes(project, zone, *inst); err != nil {
+			return err
+		}
 		for i := range inst.NetworkInterfaces {
 			if inst.NetworkInterfaces[i].Kind == "" {
 				inst.NetworkInterfaces[i].Kind = "compute#networkInterface"
@@ -168,8 +171,7 @@ func registerComputeInstances(srv *sim.Server, networks sim.Store[ComputeNetwork
 		if len(inst.NetworkInterfaces) == 0 {
 			return computeFieldRefusal{reason: "required", message: "Required field 'resource.networkInterfaces' not specified"}
 		}
-		gcpRecordInstanceDisks(project, zone, inst)
-		return nil
+		return gcpRecordInstanceDisks(project, zone, inst)
 	}
 	gcpNormalizeInstance = normalizeInstance
 

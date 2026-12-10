@@ -115,7 +115,7 @@ func TestCompute_RegionDisks_CRUD(t *testing.T) {
 	t.Parallel()
 	svc := computeService(t)
 	const region = "us-central1"
-	_, err := svc.RegionDisks.Insert(moreProject, region, &compute.Disk{Name: "sdk-rdisk-1", SizeGb: 20}).Do()
+	_, err := svc.RegionDisks.Insert(moreProject, region, &compute.Disk{Name: "sdk-rdisk-1", SizeGb: 20, Type: "regions/" + region + "/diskTypes/pd-balanced"}).Do()
 	require.NoError(t, err)
 	got, err := svc.RegionDisks.Get(moreProject, region, "sdk-rdisk-1").Do()
 	require.NoError(t, err)
@@ -412,7 +412,7 @@ func TestCompute_Operations_ListDelete(t *testing.T) {
 	zoneOp, err := svc.Disks.Insert(moreProject, zone, &compute.Disk{Name: "op-scope-disk", SizeGb: 10}).Do()
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = svc.Disks.Delete(moreProject, zone, "op-scope-disk").Do() })
-	regionOp, err := svc.RegionDisks.Insert(moreProject, region, &compute.Disk{Name: "op-scope-rdisk", SizeGb: 10}).Do()
+	regionOp, err := svc.RegionDisks.Insert(moreProject, region, &compute.Disk{Name: "op-scope-rdisk", SizeGb: 10, Type: "regions/" + region + "/diskTypes/pd-balanced"}).Do()
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = svc.RegionDisks.Delete(moreProject, region, "op-scope-rdisk").Do() })
 	globalOp, err := svc.Images.Insert(moreProject, &compute.Image{Name: "op-scope-image", SourceType: "RAW", SourceImage: "projects/debian-cloud/global/images/family/debian-12"}).Do()

@@ -138,7 +138,7 @@ func TestCompute_SnapshotKeyImageDeprecationAndRegionalResize(t *testing.T) {
 	assert.Contains(t, err.Error(), "state the image is being moved to")
 
 	// A regional disk only grows.
-	_, err = svc.RegionDisks.Insert(project, region, &compute.Disk{Name: "shared", SizeGb: 50}).Do()
+	_, err = svc.RegionDisks.Insert(project, region, &compute.Disk{Name: "shared", SizeGb: 50, Type: "regions/" + region + "/diskTypes/pd-balanced"}).Do()
 	require.NoError(t, err)
 	_, err = svc.RegionDisks.Resize(project, region, "shared",
 		&compute.RegionDisksResizeRequest{SizeGb: 100}).Do()

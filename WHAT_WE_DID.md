@@ -5,6 +5,31 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Compute Engine disk types carry their sizes, and zones their processors
+
+The zonal and regional disk type catalogues held `pd-standard`, `pd-balanced`
+and `pd-ssd` alone, each with a 100 GB default and no `validDiskSize`, a disk
+of any size was created, and every zone reported `Intel Skylake` as its only
+processor. `computeDiskTypes` now holds every type the vendored Persistent
+Disk, Hyperdisk and Local SSD pages list, with each one's minimum (zonal and
+regional), maximum and default size. The catalogues publish each type where it
+exists — `pd-extreme` and the zonal Hyperdisk types in zones, `hyperdisk-balanced-high-availability`
+in regions, `local-ssd` in zones — with its default and its range spelled as
+the API's own `"10GB-10TB"` example spells it. `disks.insert` and
+`regionDisks.insert` size a disk as asked, as its image or snapshot, or as its
+type's default, and refuse a size outside the type's range, a size below the
+source's, an unknown type and a Local SSD, which an instance gets only when it
+is created. An instance's `initializeParams` disk takes the type its machine
+series defaults to and 500 GB when blank, as `AttachedDiskInitializeParams`
+documents. `scripts/gen-gcp-compute-zones.go` reads each zone's processors from
+the regions and zones page and spells them with the specify-min-cpu-platform
+page's syntax table, so `availableCpuPlatforms` differs zone by zone.
+
+The dependency freshness check asked the Terraform registry about a provider
+once per file that pins it; during a registry outage it spent its fifteen
+minutes retrying the same provider and was cancelled. A provider whose three
+attempts failed now fails at once for every later file.
+
 ## AWS Glue job runs survive a persistent restart, and adopted logs resume
 
 A job run that was running when a persistent simulator restarted stayed

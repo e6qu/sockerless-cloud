@@ -71,3 +71,48 @@ func computeDiskJSON(t *testing.T, name, zone string) computeDisk {
 	parseJSONObject(t, string(out), &disk)
 	return disk
 }
+
+// gcloud reads each disk type's default and valid size, a disk created with
+// no size takes its type's default, and one outside its type's range fails.
+func TestGcloudComputeDiskTypes_Sizes(t *testing.T) {
+	t.Parallel()
+	zone := "us-central1-a"
+
+	out, err := gcloudCLI("compute", "disk-types", "describe", "pd-extreme",
+		"--zone="+zone, "--format=value(defaultDiskSizeGb,validDiskSize)").CombinedOutput()
+	require.NoError(t, err, "describe disk type: %s", out)
+	assert.Equal(t, "1024\t500GB-64TB", strings.TrimSpace(string(out)))
+
+	out, err = gcloudCLI("compute", "disk-types", "list",
+		"--filter=zone:("+zone+")", "--format=value(name)").CombinedOutput()
+	require.NoError(t, err, "list disk types: %s", out)
+	for _, name := range []string{"pd-standard", "pd-balanced", "pd-ssd", "pd-extreme", "hyperdisk-balanced", "hyperdisk-throughput", "local-ssd"} {
+		assert.Contains(t, strings.Fields(string(out)), name)
+	}
+
+	out, err = gcloudCLI("compute", "disks", "create", "sim-disk-cli-throughput",
+		"--zone="+zone, "--type=hyperdisk-throughput", "--format=value(name)").CombinedOutput()
+	require.NoError(t, err, "create: %s", out)
+	assert.Equal(t, "2048", computeDiskJSON(t, "sim-disk-cli-throughput", zone).SizeGb,
+		"a Hyperdisk Throughput volume that names no size takes 2 TiB")
+	out, err = gcloudCLI("compute", "disks", "delete", "sim-disk-cli-throughput",
+		"--zone="+zone, "--quiet").CombinedOutput()
+	require.NoError(t, err, "delete: %s", out)
+
+	out, err = gcloudCLI("compute", "disks", "create", "sim-disk-cli-small-extreme",
+		"--zone="+zone, "--type=pd-extreme", "--size=100GB").CombinedOutput()
+	require.Error(t, err, "a 100 GiB Extreme Persistent Disk must be refused: %s", out)
+	assert.Contains(t, string(out), "500GB-64TB")
+}
+
+// gcloud reads the processors a zone carries.
+func TestGcloudComputeZones_CPUPlatforms(t *testing.T) {
+	t.Parallel()
+	out, err := gcloudCLI("compute", "zones", "describe", "us-central1-a",
+		"--format=value(availableCpuPlatforms.list(separator=';'))").CombinedOutput()
+	require.NoError(t, err, "describe zone: %s", out)
+	platforms := strings.Split(strings.TrimSpace(string(out)), ";")
+	assert.Contains(t, platforms, "Intel Ivy Bridge")
+	assert.Contains(t, platforms, "AMD Turin")
+	assert.Contains(t, platforms, "NVIDIA Grace")
+}

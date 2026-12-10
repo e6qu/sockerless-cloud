@@ -439,6 +439,13 @@ tf_registry_value() {
     cat "$cache_file"
     return
   fi
+  # A provider many files pin asks the registry once: an endpoint that already
+  # failed its three attempts fails again at once, so an outage reports every
+  # file instead of spending the job's deadline asking the same question.
+  if [[ -e "$cache_file.failed" ]]; then
+    printf '  ..    Terraform registry %s already failed three attempts\n' "$endpoint" >&3
+    return 1
+  fi
   mkdir -p "$(dirname "$cache_file")" || return
   for attempt in 1 2 3; do
     # The registry answers 502 in bursts that outlast a few seconds of
@@ -458,6 +465,7 @@ tf_registry_value() {
       sleep "$attempt"
     fi
   done
+  : >"$cache_file.failed"
   return 1
 }
 

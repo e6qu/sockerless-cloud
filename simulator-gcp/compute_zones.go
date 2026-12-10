@@ -14,21 +14,29 @@ import (
 //go:embed compute_zones_vendored.json
 var computeZonesVendored []byte
 
-// computeZoneCatalog is the regions and zones Compute Engine offers, as the
-// vendored regions and zones page lists them.
+// computeZoneCatalog is the regions and zones Compute Engine offers and the
+// CPU platforms each zone carries, as the vendored regions and zones page
+// lists them.
 type computeZoneCatalog struct {
-	zones    []string
-	regions  []string
-	byRegion map[string][]string
+	zones        []string
+	regions      []string
+	byRegion     map[string][]string
+	cpuPlatforms map[string][]string
 }
 
 var computeZones = sync.OnceValue(func() *computeZoneCatalog {
-	var zones []string
-	if err := json.Unmarshal(computeZonesVendored, &zones); err != nil {
+	var vendored []struct {
+		Name         string   `json:"name"`
+		CPUPlatforms []string `json:"cpuPlatforms"`
+	}
+	if err := json.Unmarshal(computeZonesVendored, &vendored); err != nil {
 		panic(fmt.Sprintf("compute_zones_vendored.json: %v", err))
 	}
-	c := &computeZoneCatalog{zones: zones, byRegion: map[string][]string{}}
-	for _, z := range zones {
+	c := &computeZoneCatalog{byRegion: map[string][]string{}, cpuPlatforms: map[string][]string{}}
+	for _, v := range vendored {
+		z := v.Name
+		c.zones = append(c.zones, z)
+		c.cpuPlatforms[z] = v.CPUPlatforms
 		region := regionFromZone(z)
 		if _, ok := c.byRegion[region]; !ok {
 			c.regions = append(c.regions, region)
@@ -48,7 +56,7 @@ func computeZoneJSON(project, zone string) map[string]any {
 		"status":                "UP",
 		"selfLink":              computeSelfLink(fmt.Sprintf("projects/%s/zones/%s", project, zone)),
 		"region":                computeSelfLink(fmt.Sprintf("projects/%s/regions/%s", project, regionFromZone(zone))),
-		"availableCpuPlatforms": []string{gcpZoneCPUPlatform},
+		"availableCpuPlatforms": computeZones().cpuPlatforms[zone],
 		"supportsPzs":           false,
 	}
 }

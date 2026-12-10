@@ -610,16 +610,10 @@ func registerComputeNetworkProfilesCatalog(srv *sim.Server) {
 
 func registerComputeRegionDiskTypesCatalog(srv *sim.Server) {
 	const collection = "diskTypes"
-	names := computeDiskTypeNames
+	names := computeDiskTypeNames(true)
 	entry := func(project, region, name string) map[string]any {
-		return map[string]any{
-			"kind":              "compute#diskType",
-			"id":                computePublishedID(fmt.Sprintf("projects/%s/regions/%s/%s/%s", project, region, collection, name)),
-			"name":              name,
-			"region":            computeSelfLink(fmt.Sprintf("projects/%s/regions/%s", project, region)),
-			"selfLink":          computeSelfLink(fmt.Sprintf("projects/%s/regions/%s/%s/%s", project, region, collection, name)),
-			"defaultDiskSizeGb": "100",
-		}
+		t, _ := computeLookupDiskType(name, true)
+		return computeDiskTypeJSON(project, "regions", region, t)
 	}
 	srv.HandleFunc("GET /compute/v1/projects/{project}/regions/{region}/"+collection+"/{name}", func(w http.ResponseWriter, r *http.Request) {
 		project, region, name := sim.PathParam(r, "project"), sim.PathParam(r, "region"), sim.PathParam(r, "name")

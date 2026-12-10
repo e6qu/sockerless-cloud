@@ -97,6 +97,9 @@ type computeMetaResource struct {
 	// in line with the record here, so the record and the behaviour cannot
 	// drift apart.
 	reconcile func(key string)
+	// prepare settles the members an insert's server decides, and refuses
+	// a body the collection's own rules reject, before the insert stores it.
+	prepare func(project string, body map[string]any) error
 }
 
 // computeScopeSegment renders the scope path segment(s) for a request's
@@ -285,6 +288,12 @@ func (res computeMetaResource) register(srv *sim.Server) {
 			}
 			if !res.scopeless {
 				stampComputeScopeURL(body, res.scope, project, r)
+			}
+			if res.prepare != nil {
+				if err := res.prepare(project, body); err != nil {
+					computeFieldError(w, "invalid", err.Error())
+					return
+				}
 			}
 			res.store.Put(key, body)
 			if res.reconcile != nil {
@@ -652,7 +661,7 @@ func registerComputeMore(srv *sim.Server) {
 		{collection: "images", kind: "compute#image", scope: cScopeGlobal, store: gcpComputeImages, skipGet: true, skipList: true, skipInsert: true, skipDelete: true, patch: true, setLabels: true},
 		{collection: "snapshots", kind: "compute#snapshot", scope: cScopeGlobal, store: gcpComputeSnapshots, setLabels: true},
 		{collection: "machineImages", kind: "compute#machineImage", scope: cScopeGlobal, store: mk("compute_machine_images"), setLabels: true},
-		{collection: "disks", kind: "compute#disk", scope: cScopeRegion, store: gcpComputeRegionDisks, patch: true, setLabels: true},
+		{collection: "disks", kind: "compute#disk", scope: cScopeRegion, store: gcpComputeRegionDisks, patch: true, setLabels: true, prepare: computePrepareRegionDisk},
 		{collection: "addresses", kind: "compute#address", scope: cScopeGlobal, store: gcpComputeGlobalAddresses, setLabels: true},
 		{collection: "routes", kind: "compute#route", scope: cScopeGlobal, store: mk("compute_routes")},
 		{collection: "targetPools", kind: "compute#targetPool", scope: cScopeRegion, store: gcpComputeTargetPools, aggregated: true},
@@ -767,8 +776,6 @@ func registerComputeInstanceGroupManagers(srv *sim.Server) {
 	registerComputeInstanceGroupInstances(srv, store)
 }
 
-var computeDiskTypeNames = []string{"pd-standard", "pd-balanced", "pd-ssd"}
-
 // registerComputeCatalogMore serves the read-only catalogs clients probe
 // before creating resources: acceleratorTypes, and the diskTypes and
 // machineTypes lists and aggregated lists.
@@ -805,16 +812,10 @@ func registerComputeCatalogMore(srv *sim.Server) {
 	})
 
 	diskTypeJSON := func(project, zone, name string) map[string]any {
-		return map[string]any{
-			"kind":              "compute#diskType",
-			"id":                computePublishedID(fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", project, zone, name)),
-			"name":              name,
-			"zone":              computeSelfLink(fmt.Sprintf("projects/%s/zones/%s", project, zone)),
-			"selfLink":          computeSelfLink(fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", project, zone, name)),
-			"defaultDiskSizeGb": "100",
-		}
+		t, _ := computeLookupDiskType(name, false)
+		return computeDiskTypeJSON(project, "zones", zone, t)
 	}
-	diskTypeNames := computeDiskTypeNames
+	diskTypeNames := computeDiskTypeNames(false)
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/diskTypes/{diskType}", func(w http.ResponseWriter, r *http.Request) {
 		project, zone, name := sim.PathParam(r, "project"), sim.PathParam(r, "zone"), sim.PathParam(r, "diskType")
 		if computeCatalogMissing(w, diskTypeNames, name, fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", project, zone, name)) {
@@ -828,7 +829,26 @@ func registerComputeCatalogMore(srv *sim.Server) {
 			func(name string) map[string]any { return diskTypeJSON(project, zone, name) })
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/diskTypes", func(w http.ResponseWriter, r *http.Request) {
-		computeWriteCatalogAggregate(w, sim.PathParam(r, "project"), "diskTypes", "compute#diskTypeAggregatedList", zones, diskTypeNames, diskTypeJSON)
+		project := sim.PathParam(r, "project")
+		grouped := map[string]map[string]any{}
+		for _, scope := range []struct {
+			segment   string
+			locations []string
+			regional  bool
+		}{{"zones", zones, false}, {"regions", computeZones().regions, true}} {
+			for _, location := range scope.locations {
+				var items []map[string]any
+				for _, name := range computeDiskTypeNames(scope.regional) {
+					t, _ := computeLookupDiskType(name, scope.regional)
+					items = append(items, computeDiskTypeJSON(project, scope.segment, location, t))
+				}
+				grouped[scope.segment+"/"+location] = map[string]any{"diskTypes": items}
+			}
+		}
+		sim.WriteJSON(w, http.StatusOK, map[string]any{
+			"kind": "compute#diskTypeAggregatedList", "id": computePublishedID("projects/" + project + "/aggregated/diskTypes"),
+			"items": grouped, "selfLink": computeSelfLink("projects/" + project + "/aggregated/diskTypes"),
+		})
 	})
 
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/machineTypes", func(w http.ResponseWriter, r *http.Request) {

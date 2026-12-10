@@ -1255,17 +1255,21 @@ func ensureGCPAutoModeSubnetwork(ctx context.Context, networks sim.Store[Compute
 	return subnetLink, nil
 }
 
-// gcpZoneCPUPlatform is the one CPU platform every zone of the simulator
-// offers.
-const gcpZoneCPUPlatform = "Intel Skylake"
+// gcpDefaultCPUPlatform is the platform an instance with no minimum runs on
+// where its zone carries it.
+const gcpDefaultCPUPlatform = "Intel Skylake"
 
 // gcpInstanceCPUPlatform is the platform an instance runs on: the minimum it
-// names, or the zone's own.
+// names, or one its zone carries.
 func gcpInstanceCPUPlatform(inst ComputeInstance) string {
 	if inst.MinCpuPlatform != "" && inst.MinCpuPlatform != "Automatic" {
 		return inst.MinCpuPlatform
 	}
-	return gcpZoneCPUPlatform
+	platforms := computeZones().cpuPlatforms[inst.Zone[strings.LastIndex(inst.Zone, "/")+1:]]
+	if len(platforms) == 0 || slices.Contains(platforms, gcpDefaultCPUPlatform) {
+		return gcpDefaultCPUPlatform
+	}
+	return platforms[0]
 }
 
 func regionFromZone(zone string) string {
