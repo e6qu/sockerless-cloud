@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -380,6 +381,7 @@ func registerGlue(r *AWSRouter, srv *sim.Server) {
 	glueCatalogSettgs = sim.MakeStore[GlueCatalogSettings](srv.DB(), "glue_catalog_settings")
 	registerGlueCatalogExport(r, srv)
 	registerGlueCrawls(srv)
+	srv.StartBackground("AWS Glue job runs in progress", func(context.Context) { glueResumeJobRuns() })
 	startGlueScheduledTriggers(srv)
 	startGlueEventTriggers(srv)
 

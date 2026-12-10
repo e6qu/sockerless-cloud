@@ -222,13 +222,68 @@ func glueStartJobRunLocked(jobName string, args map[string]string, timeout *int,
 		TriggerName:  trigger,
 	}
 	glueJobRuns.Put(jobName+"/"+runID, run)
+	control := glueArmRun(runID, time.Duration(minutes)*time.Minute)
+	go glueRunPythonJob(jobName, runID, job, script, glueRunArguments(job.DefaultArguments, args), control)
+	return runID, "", ""
+}
+
+// glueArmRun registers the control that ends a run early and starts its
+// timeout, which ends the run at once when none of it remains.
+func glueArmRun(runID string, remaining time.Duration) *glueRunControl {
 	control := &glueRunControl{}
-	control.timer = time.AfterFunc(time.Duration(minutes)*time.Minute, func() { control.end("TIMEOUT") })
+	control.timer = time.AfterFunc(max(remaining, 0), func() { control.end("TIMEOUT") })
 	glueRunControlsMu.Lock()
 	glueRunControls[runID] = control
 	glueRunControlsMu.Unlock()
-	go glueRunPythonJob(jobName, runID, job, script, glueRunArguments(job.DefaultArguments, args), control)
-	return runID, "", ""
+	return control
+}
+
+// glueResumeJobRuns takes over the job runs a persistent simulator stopped
+// while they ran: a run whose environment still exists is adopted, its
+// timeout counted from its start, and a run whose environment never started
+// starts it.
+func glueResumeJobRuns() {
+	glueMu.Lock()
+	defer glueMu.Unlock()
+	for _, run := range glueJobRuns.List() {
+		if run.JobRunState != "RUNNING" {
+			continue
+		}
+		started := time.Unix(int64(run.StartedOn), 0)
+		control := glueArmRun(run.ID, time.Until(started.Add(time.Duration(run.Timeout)*time.Minute)))
+		existing, err := placement.ContainerBackend{}.Find(context.Background(), map[string]string{glueJobRunLabel: run.ID})
+		switch {
+		case err != nil:
+			go glueCompleteRun(run.JobName, run.ID, "FAILED", 0, fmt.Sprintf("find the job run environment: %v", err))
+		case len(existing) > 0:
+			go glueAdoptJobRun(run, existing[0].ID, control)
+		default:
+			job, ok := glueJobs.Get(run.JobName)
+			location, locErr := gluePythonScriptLocation(job)
+			if !ok || locErr != nil {
+				go glueCompleteRun(run.JobName, run.ID, "FAILED", 0, "Job not found: "+run.JobName)
+				continue
+			}
+			go glueRunPythonJob(run.JobName, run.ID, job, location, glueRunArguments(job.DefaultArguments, run.Arguments), control)
+		}
+	}
+}
+
+func glueAdoptJobRun(run GlueJobRun, containerID string, control *glueRunControl) {
+	handle, err := placement.ContainerBackend{}.Adopt(context.Background(), containerID, sim.ContainerConfig{}, glueJobRunResumeSink(run.ID))
+	if err != nil {
+		glueCompleteRun(run.JobName, run.ID, "FAILED", 0, fmt.Sprintf("adopt the job run environment: %v", err))
+		return
+	}
+	defer os.RemoveAll(glueRunScriptDir(run.ID))
+	defer revokeRoleCredentials(roleHolder("glue", run.JobName+"/"+run.ID))
+	glueAwaitRun(run.JobName, run.ID, handle, control)
+}
+
+// glueRunScriptDir holds a run's script on the host; its name follows the run
+// so that the simulator removes it after adopting the run across a restart.
+func glueRunScriptDir(runID string) string {
+	return filepath.Join(os.TempDir(), "sockerless-glue-"+runID)
 }
 
 // glueRunArguments overlays a run's arguments on the job's default arguments:
@@ -368,8 +423,8 @@ func glueRunPythonJob(jobName, runID string, job GlueJob, location string, args 
 		glueCompleteRun(jobName, runID, "FAILED", 0, err.Error())
 		return
 	}
-	workDir, err := os.MkdirTemp("", "sockerless-glue-*")
-	if err != nil {
+	workDir := glueRunScriptDir(runID)
+	if err := os.MkdirAll(workDir, 0700); err != nil {
 		glueCompleteRun(jobName, runID, "FAILED", 0, err.Error())
 		return
 	}
@@ -415,13 +470,20 @@ func glueRunPythonJob(jobName, runID string, job GlueJob, location string, args 
 		ExtraHosts: workloadhost.ExtraHosts(),
 		Network:    network.Name,
 		DNS:        network.DNS(),
-		Labels:     map[string]string{"sockerless-glue-job-run": runID},
+		Labels:     map[string]string{glueJobRunLabel: runID},
 		Sandbox:    SandboxFargate,
 	}, glueJobRunLogSink(runID))
 	if err != nil {
 		glueCompleteRun(jobName, runID, "FAILED", 0, fmt.Sprintf("start job environment %s: %v", image, err))
 		return
 	}
+	glueAwaitRun(jobName, runID, handle, control)
+}
+
+const glueJobRunLabel = "sockerless-glue-job-run"
+
+// glueAwaitRun records the run's end once its environment exits.
+func glueAwaitRun(jobName, runID string, handle placement.Handle, control *glueRunControl) {
 	control.attach(handle)
 	result := handle.Wait()
 	status := "SUCCEEDED"

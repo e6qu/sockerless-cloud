@@ -1081,7 +1081,11 @@ func batchRecoverAttemptLocked(job BatchJob) error {
 	}
 	batchCEInUse[job.Running.ComputeEnvironment] += job.VCPUs
 	cfg := *job.ExecutionConfig
-	handle, err := backend.Adopt(context.Background(), existing[0].ID, cfg, batchAttemptSink(*job.Running))
+	sink := batchAttemptSink(*job.Running)
+	if cw, ok := sink.(*cwLogSink); ok {
+		sink = cw.resuming()
+	}
+	handle, err := backend.Adopt(context.Background(), existing[0].ID, cfg, sink)
 	if err != nil {
 		return fmt.Errorf("adopt job %s container: %w", job.JobID, err)
 	}

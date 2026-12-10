@@ -24,6 +24,25 @@ func registerGlueSystemLogs(r *AWSRouter) {
 
 // glueJobRunLogSink writes a job run's standard output to the output group and
 // its standard error to the error group, each in a stream named by the run ID.
+// glueJobRunResumeSink is the log sink of a run adopted across a restart: it
+// skips the lines the run's streams already hold.
+func glueJobRunResumeSink(runID string) sim.LogSink {
+	filters := map[string]*cwResumeFilter{
+		glueJobsOutputLogGroup: cwResumeFrom(glueJobsOutputLogGroup, runID),
+		glueJobsErrorLogGroup:  cwResumeFrom(glueJobsErrorLogGroup, runID),
+	}
+	sink := glueJobRunLogSink(runID)
+	return sim.FuncSink(func(line sim.LogLine) {
+		group := glueJobsOutputLogGroup
+		if line.Stream == "stderr" {
+			group = glueJobsErrorLogGroup
+		}
+		if !filters[group].held(line) {
+			sink.WriteLog(line)
+		}
+	})
+}
+
 func glueJobRunLogSink(runID string) sim.LogSink {
 	cwEnsureLogStream(glueJobsOutputLogGroup, runID)
 	cwEnsureLogStream(glueJobsErrorLogGroup, runID)

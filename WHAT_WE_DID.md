@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS Glue job runs survive a persistent restart, and adopted logs resume
+
+A job run that was running when a persistent simulator restarted stayed
+`RUNNING`: nothing adopted its environment, so neither BatchStopJobRun nor its
+timeout ended it and its workflow run never completed. The restarted
+simulator now finds each running run's environment by its label and adopts
+it, counting the timeout from the run's start; a run whose environment never
+started starts it. Each run keeps its script in a directory named after the
+run, so the simulator that adopts it removes the directory when it ends.
+
+Adopting a container replays its whole log, so an Amazon ECS task, an AWS
+Batch job or an AWS Glue run adopted across a restart wrote every line it had
+printed before the restart into its CloudWatch Logs stream a second time.
+`cwResumeFilter` reads the stream's last write time and passes on only the
+lines after it. The AWS SDK for Go test restarts the simulator while a Python
+shell run sleeps between two lines and sees the run succeed with each line
+once.
+
 ## A Redis node's readiness PING takes the command deadline
 
 Once a Redis node logged that it accepts connections, `sim/cacheengine`

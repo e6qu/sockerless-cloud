@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -195,6 +196,50 @@ func cwIngestWorkloadLogLine(logGroup, logStream, message string, writtenAt time
 	cwAppendLogEvents(key, events, func(stream *CWLogStream) {
 		stream.UploadSequenceToken = nextSequenceToken
 	})
+}
+
+// cwResumeFilter passes on the lines of an adopted workload's log that its
+// stream does not hold yet: the engine replays a container's whole log to the
+// process that adopts it, so a line written before a restart arrives again.
+// Docker hands the lines over in write order and the stream keeps each line's
+// write time to the millisecond, so a line from before the last held
+// millisecond is held, and so are as many from that millisecond as the stream
+// holds.
+type cwResumeFilter struct {
+	mu     sync.Mutex
+	lastMs int64
+	atLast int
+}
+
+func cwResumeFrom(logGroup, logStream string) *cwResumeFilter {
+	f := &cwResumeFilter{lastMs: -1}
+	events, _ := cwStreamEvents(cwEventsKey(logGroup, logStream))
+	for _, e := range events {
+		switch {
+		case e.Timestamp > f.lastMs:
+			f.lastMs, f.atLast = e.Timestamp, 1
+		case e.Timestamp == f.lastMs:
+			f.atLast++
+		}
+	}
+	return f
+}
+
+func (f *cwResumeFilter) held(line sim.LogLine) bool {
+	if line.Timestamp.IsZero() {
+		return false
+	}
+	ms := line.Timestamp.UnixMilli()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case ms < f.lastMs:
+		return true
+	case ms == f.lastMs && f.atLast > 0:
+		f.atLast--
+		return true
+	}
+	return false
 }
 
 // Create the stream before the workload starts, as the writing service does,

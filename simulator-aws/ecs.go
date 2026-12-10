@@ -777,10 +777,20 @@ func (discardLogSink) WriteLog(sim.LogLine) {}
 type cwLogSink struct {
 	logGroup  string
 	logStream string
+	resume    *cwResumeFilter
 }
 
 func (s *cwLogSink) WriteLog(line sim.LogLine) {
+	if s.resume != nil && s.resume.held(line) {
+		return
+	}
 	cwIngestWorkloadLogLine(s.logGroup, s.logStream, line.Text, line.Timestamp)
+}
+
+// resuming is the sink for the same stream once the simulator adopts the
+// workload across a restart.
+func (s *cwLogSink) resuming() *cwLogSink {
+	return &cwLogSink{logGroup: s.logGroup, logStream: s.logStream, resume: cwResumeFrom(s.logGroup, s.logStream)}
 }
 
 // `family:<family>` is the documented default.

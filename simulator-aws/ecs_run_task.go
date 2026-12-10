@@ -26,6 +26,19 @@ func (s ecsTaskLogSinks) For(container string) sim.LogSink {
 	return discardLogSink{}
 }
 
+// resuming is the task's sinks once the simulator adopts its containers
+// across a restart.
+func (s ecsTaskLogSinks) resuming() ecsTaskLogSinks {
+	out := ecsTaskLogSinks{}
+	for name, sink := range s {
+		if cw, ok := sink.(*cwLogSink); ok {
+			sink = cw.resuming()
+		}
+		out[name] = sink
+	}
+	return out
+}
+
 // Create each container's log stream, <prefix>/<container name>/<task ID>,
 // before the containers start so it exists once the task is RUNNING. The
 // awslogs driver creates the group only with awslogs-create-group "true"; a
