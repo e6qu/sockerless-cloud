@@ -2,6 +2,7 @@ package aws_cli_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -175,5 +176,39 @@ func TestCloudTrailRecordsRESTParametersCLI(t *testing.T) {
 	deleted := cliCloudTrailRecordWith(t, "DeleteFunction20150331", "functionName", function)
 	if elements, present := deleted["responseElements"]; !present || elements != nil {
 		t.Fatalf("DeleteFunction responseElements: got %v (present %v), want null", elements, present)
+	}
+}
+
+// TestCloudTrailRecordsRESTXMLParametersCLI expects an Amazon Route 53 call
+// the AWS CLI sends as XML to be recorded with its path label and body members
+// as route53-logging-using-cloudtrail shows them.
+func TestCloudTrailRecordsRESTXMLParametersCLI(t *testing.T) {
+	t.Parallel()
+	const domain = "cli-ct-xml.example.com."
+	zone := strings.TrimPrefix(strings.TrimSpace(runCLI(t, awsCLI("route53", "create-hosted-zone", "--name", domain,
+		"--caller-reference", "cli-ct-xml-zone", "--query", "HostedZone.Id", "--output", "text"))), "/hostedzone/")
+	batch := `{"Comment":"Adding subdomains","Changes":[{"Action":"%s","ResourceRecordSet":{"Name":"prod.` + domain +
+		`","Type":"A","TTL":300,"ResourceRecords":[{"Value":"192.0.1.1"}]}}]}`
+	t.Cleanup(func() {
+		runCLIIgnore(awsCLI("route53", "change-resource-record-sets", "--hosted-zone-id", zone,
+			"--change-batch", fmt.Sprintf(batch, "DELETE")))
+		runCLIIgnore(awsCLI("route53", "delete-hosted-zone", "--id", zone))
+	})
+	runCLI(t, awsCLI("route53", "change-resource-record-sets", "--hosted-zone-id", zone,
+		"--change-batch", fmt.Sprintf(batch, "CREATE")))
+
+	record := cliCloudTrailRecordWith(t, "ChangeResourceRecordSets", "hostedZoneId", zone)
+	changeBatch, _ := record["requestParameters"].(map[string]any)["changeBatch"].(map[string]any)
+	changes, _ := changeBatch["changes"].([]any)
+	if changeBatch["comment"] != "Adding subdomains" || len(changes) != 1 {
+		t.Fatalf("ChangeResourceRecordSets changeBatch: got %v", changeBatch)
+	}
+	set, _ := changes[0].(map[string]any)["resourceRecordSet"].(map[string]any)
+	if set["tTL"] != float64(300) || set["type"] != "A" {
+		t.Fatalf("ChangeResourceRecordSets resourceRecordSet: got %v", set)
+	}
+	info, _ := record["responseElements"].(map[string]any)["changeInfo"].(map[string]any)
+	if info["status"] == nil || info["submittedAt"] == nil {
+		t.Fatalf("ChangeResourceRecordSets responseElements: got %v", record["responseElements"])
 	}
 }

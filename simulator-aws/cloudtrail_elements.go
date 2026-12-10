@@ -88,11 +88,12 @@ type cloudTrailRESTOperation struct {
 	InPaths, OutPaths map[string]cloudTrailElementKind
 }
 
-// cloudTrailRESTModelBySource names the restJson1 model the recorder reads for
-// an event source.
+// cloudTrailRESTModelBySource names the restJson1 or restXml model the
+// recorder reads for an event source.
 var cloudTrailRESTModelBySource = map[string]string{
 	"lambda.amazonaws.com":            "lambda",
 	"elasticfilesystem.amazonaws.com": "efs",
+	"route53.amazonaws.com":           "route-53",
 }
 
 // cloudTrailRESTOmitted lists, per event source and operation, the members
@@ -219,11 +220,12 @@ func cloudTrailQueryElements(r *http.Request, eventName string, reqBody []byte, 
 	return request, response, true
 }
 
-// cloudTrailRESTElements returns a restJson1 call's requestParameters and
-// responseElements as lambda-logging-using-cloudtrail and
-// efs-logging-using-cloudtrail show them: every member, whether it travels in
-// the path, the query string, a header or the body, under its lower camel case
-// name. ok is false for a source whose model the recorder does not read.
+// cloudTrailRESTElements returns a restJson1 or restXml call's
+// requestParameters and responseElements as lambda-logging-using-cloudtrail,
+// efs-logging-using-cloudtrail and route53-logging-using-cloudtrail show them:
+// every member, whether it travels in the path, the query string, a header or
+// the body, under its lower camel case name, a wrapped XML list as an array.
+// ok is false for a source whose model the recorder does not read.
 func cloudTrailRESTElements(r *http.Request, source, operation string, reqBody []byte, status int, respHeader http.Header, respBody []byte) (request, response json.RawMessage, ok bool) {
 	model, known := cloudTrailRESTModelBySource[source]
 	if !known {
@@ -252,11 +254,15 @@ func cloudTrailRESTElements(r *http.Request, source, operation string, reqBody [
 			}
 		}
 	}
-	cloudTrailRESTBody(in, op.In, reqBody)
+	xmlModel, isXML := cloudTrailRESTXMLModels[model]
+	shapes := xmlModel.Operations[operation]
+	if !isXML {
+		cloudTrailRESTBody(in, op.In, reqBody)
+	}
 	for _, path := range cloudTrailRESTOmitted[source][operation] {
 		cloudTrailOmit(in, strings.Split(path, "."))
 	}
-	request = cloudTrailMarshalElements(cloudTrailElement(in, "", op.InPaths))
+	request = cloudTrailMarshalElements(cloudTrailRESTXMLBody(cloudTrailElement(in, "", op.InPaths), reqBody, shapes[0], xmlModel))
 	if status < 300 {
 		out := map[string]any{}
 		for _, m := range op.Out {
@@ -264,10 +270,30 @@ func cloudTrailRESTElements(r *http.Request, source, operation string, reqBody [
 				out[m.Name] = cloudTrailRESTValues(strings.Split(value, ","), m)
 			}
 		}
-		cloudTrailRESTBody(out, op.Out, respBody)
-		response = cloudTrailMarshalElements(cloudTrailElement(out, "", op.OutPaths))
+		if !isXML {
+			cloudTrailRESTBody(out, op.Out, respBody)
+		}
+		response = cloudTrailMarshalElements(cloudTrailRESTXMLBody(cloudTrailElement(out, "", op.OutPaths), respBody, shapes[1], xmlModel))
 	}
 	return request, response, true
+}
+
+// cloudTrailRESTXMLBody adds to members, already under their CloudTrail names,
+// the members of an XML body whose root element carries structure shape.
+func cloudTrailRESTXMLBody(members any, body []byte, shape string, model cloudTrailQueryModel) any {
+	object, isObject := members.(map[string]any)
+	if shape == "" || !isObject {
+		return members
+	}
+	root := cloudTrailXMLRoot(body)
+	if root == nil {
+		return members
+	}
+	read, _ := cloudTrailQueryXML(root, cloudTrailQueryMember{Kind: ctqStructure, Shape: shape}, model).(map[string]any)
+	for name, value := range read {
+		object[name] = value
+	}
+	return object
 }
 
 // cloudTrailRESTLabels matches path, as the request escaped it, against an
@@ -463,6 +489,18 @@ func (n *cloudTrailXMLNode) child(name string) *cloudTrailXMLNode {
 // cloudTrailQueryResult returns the element named result in an awsQuery
 // response, or nil when the response carries none.
 func cloudTrailQueryResult(body []byte, result string) *cloudTrailXMLNode {
+	if root := cloudTrailXMLRoot(body); root != nil {
+		return root.child(result)
+	}
+	return nil
+}
+
+// cloudTrailXMLRoot reads an XML document into its root element, or nil when
+// body is no well-formed document.
+func cloudTrailXMLRoot(body []byte) *cloudTrailXMLNode {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil
+	}
 	decoder := xml.NewDecoder(bytes.NewReader(body))
 	var stack []*cloudTrailXMLNode
 	for {
@@ -485,7 +523,7 @@ func cloudTrailQueryResult(body []byte, result string) *cloudTrailXMLNode {
 		case xml.EndElement:
 			node := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if node.name == result && len(stack) == 1 {
+			if len(stack) == 0 {
 				return node
 			}
 		}

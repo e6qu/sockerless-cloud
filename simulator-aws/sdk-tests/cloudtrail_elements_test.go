@@ -2,6 +2,7 @@ package aws_sdk_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -14,6 +15,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
+	"github.com/aws/aws-sdk-go-v2/service/route53"
+	r53types "github.com/aws/aws-sdk-go-v2/service/route53/types"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
@@ -206,6 +209,68 @@ func TestCloudTrailRecordsRESTParametersSDK(t *testing.T) {
 	deleted := ctRecordWith(t, ct, "DeleteFunction20150331", "functionName", name)
 	assert.Equal(t, map[string]any{"functionName": name}, deleted["requestParameters"])
 	assert.Nil(t, deleted["responseElements"])
+}
+
+// TestCloudTrailRecordsRESTXMLParametersSDK expects an Amazon Route 53 call's
+// record to carry its XML body's members as route53-logging-using-cloudtrail
+// shows them: the path label beside the body, a wrapped list as an array, TTL
+// spelled tTL, a header member in responseElements and the change's
+// submittedAt under CloudTrail's time layout.
+func TestCloudTrailRecordsRESTXMLParametersSDK(t *testing.T) {
+	t.Parallel()
+	ct := cloudTrailClient()
+	r53 := r53Client()
+	domain := uniquename.New("ct-xml") + ".example.com."
+	reference := uniquename.New("ct-xml-zone")
+	zone, err := r53.CreateHostedZone(ctx, &route53.CreateHostedZoneInput{Name: aws.String(domain), CallerReference: aws.String(reference)})
+	require.NoError(t, err)
+	zoneID := strings.TrimPrefix(aws.ToString(zone.HostedZone.Id), "/hostedzone/")
+	changedSet := &r53types.ResourceRecordSet{
+		Name: aws.String("prod." + domain), Type: r53types.RRTypeA, TTL: aws.Int64(300),
+		ResourceRecords: []r53types.ResourceRecord{{Value: aws.String("192.0.1.1")}, {Value: aws.String("192.0.1.2")}},
+	}
+	changed, err := r53.ChangeResourceRecordSets(ctx, &route53.ChangeResourceRecordSetsInput{
+		HostedZoneId: aws.String(zoneID),
+		ChangeBatch: &r53types.ChangeBatch{Comment: aws.String("Adding subdomains"), Changes: []r53types.Change{{
+			Action: r53types.ChangeActionCreate, ResourceRecordSet: changedSet,
+		}}},
+	})
+	require.NoError(t, err)
+	_, err = r53.DeleteHostedZone(ctx, &route53.DeleteHostedZoneInput{Id: aws.String(zoneID)})
+	require.Error(t, err, "a zone holding records beyond its SOA and NS sets refuses deletion")
+	t.Cleanup(func() {
+		_, _ = r53.ChangeResourceRecordSets(ctx, &route53.ChangeResourceRecordSetsInput{
+			HostedZoneId: aws.String(zoneID),
+			ChangeBatch: &r53types.ChangeBatch{Changes: []r53types.Change{{
+				Action: r53types.ChangeActionDelete, ResourceRecordSet: changedSet,
+			}}},
+		})
+		_, _ = r53.DeleteHostedZone(ctx, &route53.DeleteHostedZoneInput{Id: aws.String(zoneID)})
+	})
+
+	created := ctRecordWith(t, ct, "CreateHostedZone", "callerReference", reference)
+	response := created["responseElements"].(map[string]any)
+	assert.Equal(t, "https://route53.amazonaws.com/2013-04-01/hostedzone/"+zoneID, response["location"])
+	assert.Equal(t, aws.ToString(zone.HostedZone.Id), response["hostedZone"].(map[string]any)["id"])
+
+	record := ctRecordWith(t, ct, "ChangeResourceRecordSets", "hostedZoneId", zoneID)
+	assert.Equal(t, map[string]any{
+		"comment": "Adding subdomains",
+		"changes": []any{map[string]any{
+			"action": "CREATE",
+			"resourceRecordSet": map[string]any{
+				"name": "prod." + domain, "type": "A", "tTL": float64(300),
+				"resourceRecords": []any{map[string]any{"value": "192.0.1.1"}, map[string]any{"value": "192.0.1.2"}},
+			},
+		}},
+	}, record["requestParameters"].(map[string]any)["changeBatch"])
+	info := record["responseElements"].(map[string]any)["changeInfo"].(map[string]any)
+	assert.Equal(t, aws.ToString(changed.ChangeInfo.Id), info["id"])
+	assert.Equal(t, changed.ChangeInfo.SubmittedAt.UTC().Format("Jan 2, 2006 3:04:05 PM"), info["submittedAt"])
+
+	refused := ctRecordWith(t, ct, "DeleteHostedZone", "id", zoneID)
+	assert.Equal(t, "HostedZoneNotEmpty", refused["errorCode"])
+	assert.Nil(t, refused["responseElements"])
 }
 
 // TestCloudTrailRecordsRefusedCallSDK expects a call IAM refuses to be

@@ -19,11 +19,12 @@ provider "aws" {
   skip_requesting_account_id  = true
 
   endpoints {
-    efs  = var.endpoint
-    iam  = var.endpoint
-    logs = var.endpoint
-    ssm  = var.endpoint
-    sts  = var.endpoint
+    efs     = var.endpoint
+    iam     = var.endpoint
+    logs    = var.endpoint
+    route53 = var.endpoint
+    ssm     = var.endpoint
+    sts     = var.endpoint
   }
 }
 
@@ -82,4 +83,20 @@ output "parameter_name" {
 
 output "log_group" {
   value = aws_cloudwatch_log_group.tagged.name
+}
+
+resource "aws_route53_zone" "trail" {
+  name = "tf-cloudtrail-request-parameters.example.com"
+}
+
+resource "aws_route53_record" "trail" {
+  zone_id = aws_route53_zone.trail.zone_id
+  name    = "prod.tf-cloudtrail-request-parameters.example.com"
+  type    = "A"
+  ttl     = 300
+  records = ["192.0.1.1"]
+}
+
+output "zone_id" {
+  value = aws_route53_zone.trail.zone_id
 }

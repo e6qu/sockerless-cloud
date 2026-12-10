@@ -61,6 +61,15 @@ func TestCloudTrailRequestParametersTerraform(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"key": "Team", "value": "storage"}}, fileSystem.RequestParameters["tags"])
 	assert.Equal(t, outputs["file_system_id"].Value, fileSystem.ResponseElements["fileSystemId"])
 
+	records := lookupRecord(t, ct, "ChangeResourceRecordSets", outputs["zone_id"].Value)
+	changes := records.RequestParameters["changeBatch"].(map[string]any)["changes"].([]any)
+	require.Len(t, changes, 1)
+	set := changes[0].(map[string]any)["resourceRecordSet"].(map[string]any)
+	assert.Equal(t, "prod.tf-cloudtrail-request-parameters.example.com", set["name"])
+	assert.EqualValues(t, 300, set["tTL"])
+	assert.Equal(t, []any{map[string]any{"value": "192.0.1.1"}}, set["resourceRecords"])
+	assert.NotEmpty(t, records.ResponseElements["changeInfo"].(map[string]any)["status"])
+
 	env.Terraform(t, "destroy", "-auto-approve")
 }
 
@@ -74,7 +83,7 @@ func lookupRecord(t *testing.T, ct *cloudtrail.Client, eventName, resource strin
 		var record trailRecord
 		require.NoError(t, json.Unmarshal([]byte(aws.ToString(event.CloudTrailEvent)), &record))
 		params := record.RequestParameters
-		if params["name"] == resource || params["logGroupName"] == resource || params["userName"] == resource || params["creationToken"] == resource {
+		if params["name"] == resource || params["logGroupName"] == resource || params["userName"] == resource || params["creationToken"] == resource || params["hostedZoneId"] == resource {
 			return record
 		}
 	}

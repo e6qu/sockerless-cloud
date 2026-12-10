@@ -78,8 +78,18 @@ records of the other REST services keep no parameters: API Gateway's example
 records a `template` member its model lacks, so its spelling departs from the
 model, and no vendored page shows the others'.
 
-A call IAM refused had gone unrecorded on the JSON and query front ends. It now
-records its `errorCode` with null parameters, as the AccessDenied record of
+Amazon Route 53's restXml calls record the same way, as
+route53-logging-using-cloudtrail shows: ChangeResourceRecordSets records the
+`hostedZoneId` label beside the `changeBatch` body, a wrapped XML list
+(`<Changes><Change>`) as an array, `TTL` as `tTL`, and CreateHostedZone's
+`Location` header as `location` in `responseElements`. The generator writes a
+restXml model's structure shapes in the awsQuery shape table's form, so the
+recorder reads the request's and the response's root element with the reader
+that reads an awsQuery result; it refuses a model that flattens a list, binds
+an XML attribute or carries an XML payload, none of which Route 53 does.
+
+The recorder writes a call IAM refused on any front end under its `errorCode`
+with null parameters, as the AccessDenied record of
 lambda-logging-using-cloudtrail does.
 
 ## Amazon EC2 IPAM pools take their CIDRs from their source
