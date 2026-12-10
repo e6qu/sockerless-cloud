@@ -2973,7 +2973,10 @@ module. What each move taught:
   plane of Amazon RDS, Cloud SQL and Azure Database for PostgreSQL. The MySQL
   relay answers an auth switch and, with no TLS to the engine, completes a full
   authentication under the engine's RSA key, so a refused login reaches the
-  client as the engine's own 1045.
+  client as the engine's own 1045. The data plane holds a client's first
+  connection until the engine accepts clients, so the Azure Database for
+  PostgreSQL tests connect once after the create completes instead of
+  retrying for three minutes.
 - **`simkms`**: one AES-256-GCM seal, one RFC 5649 key wrap, and one
   "create the service's key on first use" under the store's `Upsert`. Each
   cloud's ciphertext keeps its own header and ends in the nonce and sealed

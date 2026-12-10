@@ -69,12 +69,8 @@ func TestAzurePGFlexibleServer_BackupCapturesDataAndRestoreReturnsToIt(t *testin
 		config.Password = adminPassword
 		config.TLSConfig = &tls.Config{InsecureSkipVerify: true}
 		config.LookupFunc = azureDNSResolver().LookupHost
-		var conn *pgx.Conn
-		require.Eventually(t, func() bool {
-			var connectErr error
-			conn, connectErr = pgx.ConnectConfig(testContext, config)
-			return connectErr == nil
-		}, 3*time.Minute, 2*time.Second, "the data plane must accept the stock driver")
+		conn, err := pgx.ConnectConfig(testContext, config)
+		require.NoError(t, err, "the data plane must accept the stock driver")
 		return conn
 	}
 

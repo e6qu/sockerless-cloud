@@ -61,8 +61,9 @@ func pgTryDataPlane(t *testing.T, fqdn string) bool {
 	return reachable
 }
 
-// pgConnectTLS connects a stock PostgreSQL driver through the simulator's DNS,
-// with the retry budget a fresh engine needs.
+// pgConnectTLS connects a stock PostgreSQL driver through the simulator's DNS.
+// The data plane holds the first connection until the engine accepts clients,
+// so one attempt either succeeds or reports why the engine did not come up.
 func pgConnectTLS(t *testing.T, testCtx context.Context, login, password, host string) *pgx.Conn {
 	t.Helper()
 	config, err := pgx.ParseConfig(fmt.Sprintf(
@@ -71,12 +72,8 @@ func pgConnectTLS(t *testing.T, testCtx context.Context, login, password, host s
 	config.Password = password
 	config.TLSConfig = &tls.Config{InsecureSkipVerify: true}
 	config.LookupFunc = azureDNSResolver().LookupHost
-	var conn *pgx.Conn
-	require.Eventually(t, func() bool {
-		var connectErr error
-		conn, connectErr = pgx.ConnectConfig(testCtx, config)
-		return connectErr == nil
-	}, 3*time.Minute, 2*time.Second, "the data plane must accept the stock driver")
+	conn, err := pgx.ConnectConfig(testCtx, config)
+	require.NoError(t, err, "the data plane must accept the stock driver")
 	return conn
 }
 
