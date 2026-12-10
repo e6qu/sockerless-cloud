@@ -107,6 +107,15 @@ resource "aws_ec2_network_insights_analysis" "https" {
   network_insights_path_id = aws_ec2_network_insights_path.https.id
 }
 
+data "aws_route_table" "main" {
+  route_table_id = aws_vpc.main.main_route_table_id
+}
+
+resource "aws_ec2_network_insights_analysis" "https_through_main" {
+  network_insights_path_id = aws_ec2_network_insights_path.https.id
+  filter_in_arns           = [data.aws_route_table.main.arn]
+}
+
 resource "aws_ec2_network_insights_analysis" "ssh" {
   network_insights_path_id = aws_ec2_network_insights_path.ssh.id
 }
@@ -117,6 +126,22 @@ output "https_path_found" {
 
 output "https_last_hop" {
   value = aws_ec2_network_insights_analysis.https.forward_path_components[length(aws_ec2_network_insights_analysis.https.forward_path_components) - 1].component[0].id
+}
+
+output "https_return_first_hop" {
+  value = aws_ec2_network_insights_analysis.https.return_path_components[0].component[0].id
+}
+
+output "https_return_last_hop" {
+  value = aws_ec2_network_insights_analysis.https.return_path_components[length(aws_ec2_network_insights_analysis.https.return_path_components) - 1].component[0].id
+}
+
+output "https_through_main_found" {
+  value = aws_ec2_network_insights_analysis.https_through_main.path_found
+}
+
+output "client_eni_id" {
+  value = aws_network_interface.client.id
 }
 
 output "server_eni_id" {

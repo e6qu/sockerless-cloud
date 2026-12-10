@@ -296,8 +296,16 @@ func niaInterfaceAt(vpcID string, ip net.IP) (EC2NetworkInterface, bool) {
 	return EC2NetworkInterface{}, false
 }
 
+// niaTrace accumulates a trace's components and the hops the forward path
+// took, which its return path retraces.
 type niaTrace struct {
 	components []EC2PathComponent
+	pkt        niaPacket
+	src, dst   niaEndpoint
+	sameSubnet bool
+	pcxID      string
+	natgw      *EC2NatGateway
+	igwID      string
 }
 
 func (t *niaTrace) add(c EC2PathComponent) {
@@ -311,6 +319,7 @@ func (t *niaTrace) add(c EC2PathComponent) {
 type niaResult struct {
 	found       bool
 	forward     []EC2PathComponent
+	ret         []EC2PathComponent
 	explanation *EC2Explanation
 	untraced    string
 }
@@ -383,6 +392,7 @@ func (t *niaTrace) internet(route EC2Route, rtComp *EC2AnalysisComponent, vpcID,
 		return niaBlocked(EC2Explanation{ExplanationCode: "IGW_PUBLIC_IP_ASSOCIATION_FOR_EGRESS", InternetGateway: igwComp, Component: nic, Vpc: vpcComp})
 	}
 	t.add(EC2PathComponent{Component: *igwComp, Vpc: vpcComp})
+	t.igwID = route.GatewayId
 	return niaResult{found: true, forward: t.components}
 }
 
@@ -391,7 +401,7 @@ func (t *niaTrace) internet(route EC2Route, rtComp *EC2AnalysisComponent, vpcID,
 // route table (and a NAT gateway's, when the route names one), then in
 // through the destination's network ACL and security groups, or out through
 // an internet gateway.
-func niaAnalyze(path EC2NetworkInsightsPath) niaResult {
+func (t *niaTrace) forward(path EC2NetworkInsightsPath) niaResult {
 	src, code := niaResolve(path.Source)
 	if code == "UNSUPPORTED_COMPONENT" {
 		return niaResult{untraced: niaResourceID(path.Source)}
@@ -441,7 +451,7 @@ func niaAnalyze(path EC2NetworkInsightsPath) niaResult {
 		igwID = dst.igw.InternetGatewayId
 	}
 
-	var t niaTrace
+	t.pkt, t.src, t.dst = pkt, src, dst
 	rule, groups, anyRules := niaSecurityGroupMatch(srcENI, true, pkt, pkt.dst, dstGroups)
 	if rule == nil {
 		return niaSecurityGroupBlock(srcENI, "egress", groups, anyRules)
@@ -449,6 +459,7 @@ func niaAnalyze(path EC2NetworkInsightsPath) niaResult {
 	t.add(EC2PathComponent{Component: src.named, Subnet: niaComponent("subnet", srcENI.SubnetId), Vpc: niaComponent("vpc", srcENI.VpcId), SecurityGroupRule: rule})
 
 	sameSubnet := dst.eni != nil && dst.eni.SubnetId == srcENI.SubnetId
+	t.sameSubnet = sameSubnet
 	if !sameSubnet {
 		if r := t.crossAcl(srcENI.SubnetId, true, pkt, pkt.dst); r != nil {
 			return *r
@@ -482,6 +493,7 @@ func niaAnalyze(path EC2NetworkInsightsPath) niaResult {
 			return niaBlocked(EC2Explanation{ExplanationCode: "NO_ROUTE_TO_DESTINATION", RouteTable: rtComp, VpcPeeringConnection: pcxComp, Vpc: niaComponent("vpc", srcENI.VpcId)})
 		}
 		t.add(EC2PathComponent{Component: *pcxComp})
+		t.pcxID = pcx.VpcPeeringConnectionId
 	default:
 		return niaResult{untraced: niaRouteTarget(route)}
 	}
@@ -518,6 +530,7 @@ func (t *niaTrace) natGateway(route EC2Route, rtComp *EC2AnalysisComponent, srcE
 		}
 	}
 	t.add(EC2PathComponent{Component: *natComp, Subnet: niaComponent("subnet", natgw.SubnetId), Vpc: niaComponent("vpc", natgw.VpcId)})
+	t.natgw = &natgw
 	if r := t.crossAcl(natgw.SubnetId, true, pkt, pkt.dst); r != nil {
 		return *r
 	}

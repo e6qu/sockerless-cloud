@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Reachability Analyzer traces the reply and honours its filters
+
+An analysis that found a path reported only its forward components and
+ignored `FilterInArns` and `FilterOutArns`. The analyzer now retraces the
+forward hops from the destination back to the source and reports them as
+`ReturnPathComponents`. Security groups are stateful and admit the reply
+without a rule; network ACLs are stateless, so each subnet the reply crosses
+must admit it, and the route table at the destination must route it back
+along the way it came, through the same VPC peering connection or the
+local route. A network ACL that refuses the reply blocks the path with
+`SUBNET_ACL_RESTRICTION`. A path that misses a resource `FilterInArns` names,
+or crosses one `FilterOutArns` names, is not found. The analysis stores and
+echoes its filters and `AdditionalAccounts`. The vendored how-it-works page
+describes the filters and the path components.
+
 ## Amazon EC2 IPv6 BYOIP ranges become IPv6 pools
 
 `ProvisionByoipCidr` made a public IPv4 pool for an IPv4 range and nothing for

@@ -577,3 +577,5 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `glue-trigger-job.md.gz` | `docs.aws.amazon.com` | `glue/latest/dg/trigger-job.md` | CC-BY-SA-4.0 | `sha2563362129ab71e010d4b557731c47855ac5d326e12c6d0c91c94556c4be3701b93` | 2026-12-10T00:21:08Z |
 | `ec2-byoip-onboard.md.gz` | `docs.aws.amazon.com` | `AWSEC2/latest/UserGuide/byoip-onboard.md` | CC-BY-SA-4.0 | `sha25686611f1e09436980d064e330af6c91f9854ccc1a9075d858fd98b6b85654f609` | 2026-12-10T02:26:27Z |
 | `ec2-byoip-working-with.md.gz` | `docs.aws.amazon.com` | `AWSEC2/latest/UserGuide/byoip-working-with.md` | CC-BY-SA-4.0 | `sha256d13e835a0b0466788e6cc3083f2b1276de295352502bb2579f85855dbe9f8ae7` | 2026-12-10T02:26:32Z |
+| `reachability-how-it-works.md.gz` | `docs.aws.amazon.com` | `vpc/latest/reachability/how-reachability-analyzer-works.md` | CC-BY-SA-4.0 | `sha2565b86a2f6f69f4977565a3ac7ca83234a14cfd550cc8758aab981edcb51da29eb` | 2026-12-10T02:55:26Z |
+| `reachability-getting-started.md.gz` | `docs.aws.amazon.com` | `vpc/latest/reachability/getting-started.md` | CC-BY-SA-4.0 | `sha2563bb1eede8540325aa0683af8ec13c2cb9d4ac440dd45d121e4b01a9151200c67` | 2026-12-10T02:55:27Z |

@@ -6,7 +6,9 @@ import (
 )
 
 // TestEC2CLI_NetworkInsights expects an analysis to find the path a security
-// group admits and to name the security group that refuses another port.
+// group admits, with the reply's path back, to keep only paths that cross or
+// avoid the resources its filters name, and to name the security group that
+// refuses another port.
 func TestEC2CLI_NetworkInsights(t *testing.T) {
 	t.Parallel()
 	text := func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) }
@@ -20,7 +22,7 @@ func TestEC2CLI_NetworkInsights(t *testing.T) {
 	eniA := text("ec2", "create-network-interface", "--subnet-id", subnetA, "--groups", srcSG, "--query", "NetworkInterface.NetworkInterfaceId", "--output", "text")
 	eniB := text("ec2", "create-network-interface", "--subnet-id", subnetB, "--groups", dstSG, "--query", "NetworkInterface.NetworkInterfaceId", "--output", "text")
 
-	analyze := func(port, query string) string {
+	analyze := func(port, query string, filters ...string) string {
 		pathID := text("ec2", "create-network-insights-path",
 			"--source", eniA, "--destination", eniB, "--protocol", "tcp", "--destination-port", port,
 			"--tag-specifications", "ResourceType=network-insights-path,Tags=[{Key=Name,Value=nip-cli}]",
@@ -35,8 +37,8 @@ func TestEC2CLI_NetworkInsights(t *testing.T) {
 			"--query", "NetworkInsightsPaths[0].DestinationPort", "--output", "text"); got != port {
 			t.Fatalf("destination port = %q, want %s", got, port)
 		}
-		started := text("ec2", "start-network-insights-analysis", "--network-insights-path-id", pathID,
-			"--query", "NetworkInsightsAnalysis.[NetworkInsightsAnalysisId,Status]", "--output", "text")
+		started := text(append(append([]string{"ec2", "start-network-insights-analysis", "--network-insights-path-id", pathID}, filters...),
+			"--query", "NetworkInsightsAnalysis.[NetworkInsightsAnalysisId,Status]", "--output", "text")...)
 		anaID, status, _ := strings.Cut(started, "\t")
 		if !strings.HasPrefix(anaID, "nia-") || status != "running" {
 			t.Fatalf("start-network-insights-analysis: got %q, want a running nia-", started)
@@ -48,8 +50,15 @@ func TestEC2CLI_NetworkInsights(t *testing.T) {
 			"--query", "NetworkInsightsAnalyses[0]."+query, "--output", "text")
 	}
 
-	if got := analyze("443", "[Status,NetworkPathFound,ForwardPathComponents[-1].Component.Id]"); got != "succeeded\tTrue\t"+eniB {
+	if got := analyze("443", "[Status,NetworkPathFound,ForwardPathComponents[-1].Component.Id,ReturnPathComponents[0].Component.Id,ReturnPathComponents[-1].Component.Id]"); got != "succeeded\tTrue\t"+eniB+"\t"+eniB+"\t"+eniA {
 		t.Fatalf("analysis of the admitted port: got %q", got)
+	}
+	routeTable := analyze("443", "ForwardPathComponents[?RouteTableRoute] | [0].Component.Arn")
+	if got := analyze("443", "[NetworkPathFound,FilterOutArns[0]]", "--filter-out-arns", routeTable); got != "False\t"+routeTable {
+		t.Fatalf("analysis around the only route table: got %q", got)
+	}
+	if got := analyze("443", "NetworkPathFound", "--filter-in-arns", routeTable); got != "True" {
+		t.Fatalf("analysis through the route table: got %q", got)
 	}
 	if got := analyze("22", "[NetworkPathFound,Explanations[0].ExplanationCode,Explanations[0].Direction,Explanations[0].NetworkInterface.Id]"); got != "False\tENI_SG_RULES_MISMATCH\tingress\t"+eniB {
 		t.Fatalf("analysis of a refused port: got %q", got)

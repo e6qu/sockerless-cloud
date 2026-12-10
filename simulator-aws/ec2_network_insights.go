@@ -33,11 +33,15 @@ type EC2NetworkInsightsAnalysis struct {
 	NetworkInsightsAnalysisId  string
 	NetworkInsightsAnalysisArn string
 	NetworkInsightsPathId      string
+	AdditionalAccounts         []string
+	FilterInArns               []string
+	FilterOutArns              []string
 	StartDate                  string
 	Status                     string
 	StatusMessage              string
 	NetworkPathFound           bool
 	ForwardPathComponents      []EC2PathComponent
+	ReturnPathComponents       []EC2PathComponent
 	Explanations               []EC2Explanation
 	Tags                       []EC2Tag
 }
@@ -301,14 +305,17 @@ func handleStartNetworkInsightsAnalysis(w http.ResponseWriter, r *http.Request) 
 		NetworkInsightsAnalysisId:  id,
 		NetworkInsightsAnalysisArn: ec2ResourceArn("network-insights-analysis", id),
 		NetworkInsightsPathId:      pathID,
+		AdditionalAccounts:         ec2ParamList(r, "AdditionalAccount"),
+		FilterInArns:               ec2ParamList(r, "FilterInArn"),
+		FilterOutArns:              ec2ParamList(r, "FilterOutArn"),
 		StartDate:                  ec2NowRFC3339Milli(),
 		Status:                     "running",
 		Tags:                       parseTags(r),
 	}
 	reply := a
-	res := niaAnalyze(path)
+	res := niaAnalyze(path, a.FilterInArns, a.FilterOutArns)
 	a.Status = "succeeded"
-	a.NetworkPathFound, a.ForwardPathComponents = res.found, res.forward
+	a.NetworkPathFound, a.ForwardPathComponents, a.ReturnPathComponents = res.found, res.forward, res.ret
 	if res.explanation != nil {
 		a.Explanations = []EC2Explanation{*res.explanation}
 	}
@@ -345,6 +352,9 @@ func niaBodyXML(a EC2NetworkInsightsAnalysis) string {
 	fmt.Fprintf(&b, "<networkInsightsAnalysisId>%s</networkInsightsAnalysisId>", a.NetworkInsightsAnalysisId)
 	fmt.Fprintf(&b, "<networkInsightsAnalysisArn>%s</networkInsightsAnalysisArn>", a.NetworkInsightsAnalysisArn)
 	fmt.Fprintf(&b, "<networkInsightsPathId>%s</networkInsightsPathId>", a.NetworkInsightsPathId)
+	b.WriteString(niaArnSetXML("additionalAccountSet", a.AdditionalAccounts))
+	b.WriteString(niaArnSetXML("filterInArnSet", a.FilterInArns))
+	b.WriteString(niaArnSetXML("filterOutArnSet", a.FilterOutArns))
 	fmt.Fprintf(&b, "<startDate>%s</startDate>", a.StartDate)
 	fmt.Fprintf(&b, "<status>%s</status>", a.Status)
 	if a.StatusMessage != "" {
@@ -353,6 +363,7 @@ func niaBodyXML(a EC2NetworkInsightsAnalysis) string {
 	if a.Status == "succeeded" {
 		fmt.Fprintf(&b, "<networkPathFound>%t</networkPathFound>", a.NetworkPathFound)
 		b.WriteString(niaPathComponentsXML("forwardPathComponentSet", a.ForwardPathComponents))
+		b.WriteString(niaPathComponentsXML("returnPathComponentSet", a.ReturnPathComponents))
 		b.WriteString(niaExplanationsXML(a.Explanations))
 	}
 	b.WriteString(nipTagSetXML(a.Tags))
