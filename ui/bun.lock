@@ -39,7 +39,7 @@
         "@tanstack/react-query": "^5.108.7",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
-        "react-router": "^8.5.3",
+        "react-router": "^8.5.4",
       },
       "devDependencies": {
         "@axe-core/playwright": "^4.14.1",
@@ -50,7 +50,7 @@
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.3.1",
         "jsdom": "^31.0.1",
-        "knip": "^6.54.0",
+        "knip": "^6.55.0",
         "tailwindcss": "^4.3.5",
         "typescript": "^7.0.2",
         "vite": "^8.4.2",
@@ -62,12 +62,12 @@
       "version": "0.1.0",
       "dependencies": {
         "@fluentui/react-components": "^9.75.3",
-        "@fluentui/react-icons": "^2.0.347",
+        "@fluentui/react-icons": "^2.0.348",
         "@sockerless/ui-core": "workspace:*",
         "@tanstack/react-query": "^5.108.7",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
-        "react-router": "^8.5.3",
+        "react-router": "^8.5.4",
       },
       "devDependencies": {
         "@axe-core/playwright": "^4.14.1",
@@ -78,7 +78,7 @@
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.3.1",
         "jsdom": "^31.0.1",
-        "knip": "^6.54.0",
+        "knip": "^6.55.0",
         "tailwindcss": "^4.3.5",
         "typescript": "^7.0.2",
         "vite": "^8.4.2",
@@ -93,7 +93,7 @@
         "@tanstack/react-query": "^5.108.7",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
-        "react-router": "^8.5.3",
+        "react-router": "^8.5.4",
       },
       "devDependencies": {
         "@axe-core/playwright": "^4.14.1",
@@ -104,7 +104,7 @@
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.3.1",
         "jsdom": "^31.0.1",
-        "knip": "^6.54.0",
+        "knip": "^6.55.0",
         "tailwindcss": "^4.3.5",
         "typescript": "^7.0.2",
         "vite": "^8.4.2",
@@ -203,7 +203,7 @@
 
     "@fluentui/react-field": ["@fluentui/react-field@9.5.7", "", { "dependencies": { "@fluentui/react-icons": "^2.0.245", "@fluentui/react-jsx-runtime": "^9.4.8", "@fluentui/react-label": "^9.4.7", "@fluentui/react-shared-contexts": "^9.26.5", "@fluentui/react-theme": "^9.2.3", "@fluentui/react-utilities": "^9.27.1", "@griffel/react": "^1.5.32", "@swc/helpers": "^0.5.1" }, "peerDependencies": { "@types/react": ">=16.14.0 <20.0.0", "react": ">=16.14.0 <20.0.0" }, "optionalPeers": ["@types/react"] }, "sha512-LUoLu1C6JBsWC2d3dlmRds/8gteN/LHdlUQ5yul5+/t5LUl+EcrJH3COB4h9YJfu1zI0wqcqHNeBxSw9v4fB4Q=="],
 
-    "@fluentui/react-icons": ["@fluentui/react-icons@2.0.347", "", { "dependencies": { "@griffel/react": "^1.6.1", "tslib": "^2.1.0" }, "peerDependencies": { "react": ">=16.8.0 <20.0.0" } }, "sha512-cu5VrxrdT6ccwhUy2TKOMpIKt0Sm0PRcv7E2Ez9ko4RgiGhveP5CKyZFFhauYz6lpl/BmNlnJepnWETxTFRhHQ=="],
+    "@fluentui/react-icons": ["@fluentui/react-icons@2.0.348", "", { "dependencies": { "@griffel/react": "^1.6.1", "tslib": "^2.1.0" }, "peerDependencies": { "react": ">=16.8.0 <20.0.0" } }, "sha512-mSjR0jEWXXf9yp3pqFQ45ArCF8LiQlufOW06orZ2mZ4WS3qg+P/+P6tfYeP2MCy/NPN6LAwVoHAqziycN35GRw=="],
 
     "@fluentui/react-image": ["@fluentui/react-image@9.4.7", "", { "dependencies": { "@fluentui/react-jsx-runtime": "^9.4.8", "@fluentui/react-shared-contexts": "^9.26.5", "@fluentui/react-theme": "^9.2.3", "@fluentui/react-utilities": "^9.27.1", "@griffel/react": "^1.5.32", "@swc/helpers": "^0.5.1" }, "peerDependencies": { "@types/react": ">=16.14.0 <20.0.0", "react": ">=16.14.0 <20.0.0" }, "optionalPeers": ["@types/react"] }, "sha512-VjndA1T6op6vu7O8HkH7byQkucv5utNXqTkrM7tG8GzOnsoseC/LQwh+z/f4M3MjkSiEQue/cDedoVcMZ3JcuQ=="],
 
@@ -689,7 +689,7 @@
 
     "keyborg": ["keyborg@3.498.0", "", {}, "sha512-EM963ckIg3nCaqF631tWKfy5+t3Lc5/zQ6bj0zucaZnChzeJbXa69W0cE7j09erYZO7s5/dupxyVqPSL8mdxEQ=="],
 
-    "knip": ["knip@6.54.0", "", { "dependencies": { "formatly": "^0.12.3", "get-tsconfig": "4.14.6", "globster": "^1.0.1", "jiti": "^2.7.0", "oxc-parser": "^0.161.0", "oxc-resolver": "11.25.0", "picomatch": "^4.0.7", "smol-toml": "^1.9.1", "strip-json-comments": "5.0.3", "unbash": "^6.0.5", "yaml": "^2.9.1" }, "bin": { "knip": "bin/knip.js", "knip-bun": "bin/knip-bun.js" } }, "sha512-RRTgdAqE2ejZCX/6MnYhL6Id/orW4ZFPawukRbO6NKcuTyxBWnw2t8JOX2PfIhf+N2cBOGlMmochxVLJl1GMlg=="],
+    "knip": ["knip@6.55.0", "", { "dependencies": { "formatly": "^0.12.3", "get-tsconfig": "4.14.6", "globster": "^1.0.1", "jiti": "^2.7.0", "oxc-parser": "^0.161.0", "oxc-resolver": "11.25.0", "picomatch": "^4.0.7", "smol-toml": "^1.9.1", "strip-json-comments": "5.0.3", "unbash": "^6.0.5", "yaml": "^2.9.1" }, "bin": { "knip": "bin/knip.js", "knip-bun": "bin/knip-bun.js" } }, "sha512-in9W70/o85y4Ogy060DARmwvzVkvqfurrVX0yOyOFyMV2qlqVXIAt9GumiG5pIH1WfK5ZjUZllLNQ253N5HxXQ=="],
 
     "lightningcss": ["lightningcss@1.33.0", "", { "dependencies": { "detect-libc": "^2.0.3" }, "optionalDependencies": { "lightningcss-android-arm64": "1.33.0", "lightningcss-darwin-arm64": "1.33.0", "lightningcss-darwin-x64": "1.33.0", "lightningcss-freebsd-x64": "1.33.0", "lightningcss-linux-arm-gnueabihf": "1.33.0", "lightningcss-linux-arm64-gnu": "1.33.0", "lightningcss-linux-arm64-musl": "1.33.0", "lightningcss-linux-x64-gnu": "1.33.0", "lightningcss-linux-x64-musl": "1.33.0", "lightningcss-win32-arm64-msvc": "1.33.0", "lightningcss-win32-x64-msvc": "1.33.0" } }, "sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA=="],
 
@@ -769,7 +769,7 @@
 
     "react-is": ["react-is@18.3.1", "", {}, "sha512-/LLMVyas0ljjAtoYiPqYiL8VWXzUUdThrmU5+n20DZv+a+ClRoevUzw5JxU+Ieh5/c87ytoTBV9G1FiKfNJdmg=="],
 
-    "react-router": ["react-router@8.5.3", "", { "dependencies": { "@remix-run/route-pattern": "^0.22.1", "cookie-es": "^3.1.1" }, "peerDependencies": { "@types/react": ">=19.2.0", "@types/react-dom": ">=19.2.0", "react": ">=19.2.7", "react-dom": ">=19.2.7" }, "optionalPeers": ["@types/react", "@types/react-dom", "react-dom"] }, "sha512-oPYDMFH4CFeJ8n2dKvKHPAByYQhEikuvUf6OruNMuxgrq2hvZn7jz0cO/IdFW//EH1a/Vcwi84v405B2Q/gxTw=="],
+    "react-router": ["react-router@8.5.4", "", { "dependencies": { "@remix-run/route-pattern": "^0.22.1", "cookie-es": "^3.1.1" }, "peerDependencies": { "@types/react": ">=19.2.0", "@types/react-dom": ">=19.2.0", "react": ">=19.2.7", "react-dom": ">=19.2.7" }, "optionalPeers": ["@types/react", "@types/react-dom", "react-dom"] }, "sha512-3ZBpdF373JnGSbLLCleX0lLtBlazee2wglvSiyA1R0WARYs/hXHgWpkvkPBaysDYXnAYtRoaOsZtrwAV5SrQlQ=="],
 
     "react-transition-group": ["react-transition-group@4.4.5", "", { "dependencies": { "@babel/runtime": "^7.5.5", "dom-helpers": "^5.0.1", "loose-envify": "^1.4.0", "prop-types": "^15.6.2" }, "peerDependencies": { "react": ">=16.6.0", "react-dom": ">=16.6.0" } }, "sha512-pZcd1MCJoiKiBR2NRxeCRg13uCXbydPnmB4EOeRrY7480qNWO8IIgQG6zlDkm6uRMsURXPuKq0GWtiM59a5Q6g=="],
 

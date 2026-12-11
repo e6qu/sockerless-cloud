@@ -6,7 +6,7 @@ require (
 	cel.dev/cel-go v0.33.4
 	cloud.google.com/go/apigateway v1.17.1
 	cloud.google.com/go/artifactregistry v1.28.1
-	cloud.google.com/go/bigtable v1.59.0
+	cloud.google.com/go/bigtable v1.60.0
 	cloud.google.com/go/cloudbuild v1.37.0
 	cloud.google.com/go/cloudquotas v1.14.1
 	cloud.google.com/go/cloudtasks v1.21.1
@@ -36,7 +36,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/klauspost/compress v1.20.5
 	github.com/miekg/dns v1.1.74
-	github.com/moby/moby/api v1.57.0
+	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.3
 	github.com/parquet-go/parquet-go v0.33.1
 	github.com/rs/zerolog v1.35.1
@@ -46,9 +46,9 @@ require (
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
 	google.golang.org/genproto v0.0.0-20261202194610-22e8acf14972
-	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972
-	google.golang.org/grpc v1.85.0
+	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb
+	google.golang.org/grpc v1.85.1
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 )

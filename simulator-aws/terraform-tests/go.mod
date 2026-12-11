@@ -4,25 +4,25 @@ go 1.26.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.9
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.10
 	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.16
-	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.65.16
-	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.77.2
-	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.92.6
-	github.com/aws/aws-sdk-go-v2/service/codebuild v1.79.4
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.352.1
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.70.2
-	github.com/aws/aws-sdk-go-v2/service/ecs v1.106.4
-	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.65.4
-	github.com/aws/aws-sdk-go-v2/service/iam v1.70.1
-	github.com/aws/aws-sdk-go-v2/service/kinesis v1.58.4
-	github.com/aws/aws-sdk-go-v2/service/lambda v1.119.0
-	github.com/aws/aws-sdk-go-v2/service/organizations v1.64.1
-	github.com/aws/aws-sdk-go-v2/service/rbin v1.36.9
-	github.com/aws/aws-sdk-go-v2/service/rds v1.136.1
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.2
-	github.com/aws/aws-sdk-go-v2/service/sqs v1.53.4
-	github.com/aws/aws-sdk-go-v2/service/sts v1.55.1
+	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.66.0
+	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.78.0
+	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.93.0
+	github.com/aws/aws-sdk-go-v2/service/codebuild v1.80.0
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.353.0
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.71.0
+	github.com/aws/aws-sdk-go-v2/service/ecs v1.107.0
+	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.66.0
+	github.com/aws/aws-sdk-go-v2/service/iam v1.71.0
+	github.com/aws/aws-sdk-go-v2/service/kinesis v1.59.0
+	github.com/aws/aws-sdk-go-v2/service/lambda v1.120.0
+	github.com/aws/aws-sdk-go-v2/service/organizations v1.65.0
+	github.com/aws/aws-sdk-go-v2/service/rbin v1.37.0
+	github.com/aws/aws-sdk-go-v2/service/rds v1.137.0
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.0
+	github.com/aws/aws-sdk-go-v2/service/sqs v1.54.0
+	github.com/aws/aws-sdk-go-v2/service/sts v1.56.0
 	github.com/aws/smithy-go v1.29.0
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/jackc/pgx/v5 v5.13.0
