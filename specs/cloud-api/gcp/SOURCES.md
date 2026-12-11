@@ -228,7 +228,6 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `cloudrun-healthchecks.md.gz` | `docs.cloud.google.com` | `run/docs/configuring/healthchecks` | CC-BY-4.0 | `modified2026-12-05` | 2026-12-06T10:05:52Z |
 | `cloud-nat-ports-and-addresses.md.gz` | `docs.cloud.google.com` | `nat/docs/ports-and-addresses` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-06T12:24:58Z |
 | `secretmanager-version-aliases.md.gz` | `docs.cloud.google.com` | `secret-manager/docs/assign-alias-to-secret-version` | CC-BY-4.0 | `modified2026-12-05` | 2026-12-07T04:07:48Z |
-| `appengine-cronref.md.gz` | `docs.cloud.google.com` | `appengine/docs/legacy/standard/python/config/cronref` | CC-BY-4.0 | `modified2026-12-03` | 2026-12-07T20:55:08Z |
 | `compute-local-ssd.md.gz` | `docs.cloud.google.com` | `compute/docs/disks/local-ssd` | CC-BY-4.0 | `modified2026-12-10` | 2026-12-10T02:02:27Z |
 | `cloudbuild-bash-substitutions.md.gz` | `docs.cloud.google.com` | `build/docs/configuring-builds/use-bash-and-bindings-in-substitutions` | CC-BY-4.0 | `modified2026-12-10` | 2026-12-11T09:56:37Z |
 | `cloudbuild-config-schema.md.gz` | `docs.cloud.google.com` | `build/docs/build-config-file-schema` | CC-BY-4.0 | `modified2026-12-10` | 2026-12-11T09:56:38Z |
@@ -242,3 +241,4 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `compute-hyperdisks.md.gz` | `docs.cloud.google.com` | `compute/docs/disks/hyperdisks` | CC-BY-4.0 | `modified2026-12-10` | 2026-12-11T09:56:49Z |
 | `compute-regions-zones.md.gz` | `docs.cloud.google.com` | `compute/docs/regions-zones` | CC-BY-4.0 | `modified2026-12-10` | 2026-12-11T09:56:51Z |
 | `compute-specify-min-cpu-platform.md.gz` | `docs.cloud.google.com` | `compute/docs/instances/specify-min-cpu-platform` | CC-BY-4.0 | `modified2026-12-10` | 2026-12-11T09:56:53Z |
+| `appengine-cronref.md.gz` | `docs.cloud.google.com` | `appengine/docs/legacy/standard/python/config/cronref` | CC-BY-4.0 | `modified2026-12-10` | 2026-12-11T11:17:10Z |
