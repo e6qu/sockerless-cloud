@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.10.0](https://github.com/e6qu/sockerless-cloud/compare/v3.9.3...v3.10.0) (2026-12-11)
+
+
+### Features
+
+* **sim:** shared asymmetric cryptography and soft-delete deadlines; fix the spec refresh ([#419](https://github.com/e6qu/sockerless-cloud/issues/419)) ([406eef9](https://github.com/e6qu/sockerless-cloud/commit/406eef93ae33d058df14bcf444a0d872ed92d53a))
+
 ## [3.9.3](https://github.com/e6qu/sockerless-cloud/compare/v3.9.2...v3.9.3) (2026-12-02)
 
 
