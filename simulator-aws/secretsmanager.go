@@ -1,16 +1,23 @@
 package main
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/deadline"
+	"github.com/e6qu/sockerless-cloud/sim/secretver"
 )
 
 // randIntn returns a uniform integer in [0, n) from crypto/rand.
@@ -53,6 +60,8 @@ type SMSecret struct {
 	RotationRules     SMRotationRules `json:"RotationRules,omitempty"`
 	NextRotationDate  float64         `json:"NextRotationDate,omitempty"`
 	LastRotatedDate   float64         `json:"LastRotatedDate,omitempty"`
+	// Rotation is the rotation in flight, if any.
+	Rotation *SMRotation `json:"Rotation,omitempty"`
 	// Replicas is the replication-status list ReplicateSecretToRegions and
 	// RemoveRegionsFromReplication manage.
 	Replicas []SMReplicationStatus `json:"Replicas,omitempty"`
@@ -85,63 +94,119 @@ type SMSecretVersion struct {
 	Stages       []string `json:"VersionStages,omitempty"`
 }
 
-// addNewVersion appends a version, makes it AWSCURRENT, demotes the prior
-// AWSCURRENT to AWSPREVIOUS, clears AWSPREVIOUS from older ones, and returns the
-// new ID. CreateSecret, PutSecretValue and RotateSecret create a version;
-// UpdateSecret does only when SecretString or SecretBinary changes.
-func (s *SMSecret) addNewVersion(secretString string, secretBinary []byte) string {
-	now := float64(time.Now().Unix())
-	newID := sim.NewUUID()
+func (v *SMSecretVersion) VersionID() string           { return v.VersionId }
+func (v *SMSecretVersion) VersionLabels() []string     { return v.Stages }
+func (v *SMSecretVersion) SetVersionLabels(l []string) { v.Stages = l }
+func (v *SMSecretVersion) VersionCreated() time.Time {
+	return time.UnixMilli(int64(v.CreatedDate * 1e3))
+}
 
-	// Demote the prior AWSCURRENT to AWSPREVIOUS; older versions keep no stage once
-	// they leave the recent two.
-	for i := range s.Versions {
-		newStages := s.Versions[i].Stages[:0]
-		for _, stg := range s.Versions[i].Stages {
-			switch stg {
-			case "AWSCURRENT":
-				newStages = append(newStages, "AWSPREVIOUS")
-			case "AWSPREVIOUS":
-			default:
-				newStages = append(newStages, stg)
-			}
-		}
-		s.Versions[i].Stages = newStages
+// empty reports a version a rotation staged and its function has not filled.
+func (v SMSecretVersion) empty() bool { return v.SecretString == "" && len(v.SecretBinary) == 0 }
+
+// Secrets Manager keeps 100 of the most recent versions, but it keeps all
+// secret versions created in the last 24 hours (the PutSecretValue reference).
+const (
+	smVersionsKept      = 100
+	smVersionsKeptFresh = 24 * time.Hour
+)
+
+// errSMVersionExists refuses a ClientRequestToken an existing version holds
+// with other secret data, answered with smVersionExistsMessage (the
+// UpdateSecret reference's sentence).
+var errSMVersionExists = errors.New("the version exists with other secret data")
+
+const smVersionExistsMessage = "You can't modify an existing version, you can only create a new version."
+
+// putVersion stores the secret data as the version a ClientRequestToken names,
+// which becomes its VersionId, and attaches the staging labels: AWSCURRENT
+// when the request names none, and always on the secret's first version. A
+// version the token already names is returned unchanged when its data is the
+// same, and refused when it differs. Moving AWSCURRENT moves AWSPREVIOUS to
+// the version AWSCURRENT left.
+func (s *SMSecret) putVersion(token, secretString string, secretBinary []byte, stages []string, now time.Time) (version SMSecretVersion, created bool, err error) {
+	if token == "" {
+		token = sim.NewUUID()
 	}
+	if i := secretver.Find(s.Versions, token); i >= 0 {
+		existing := s.Versions[i]
+		if existing.empty() {
+			// A rotation staged the version; the rotation function fills it.
+			s.Versions[i].SecretString, s.Versions[i].SecretBinary = secretString, secretBinary
+			if len(stages) == 0 {
+				stages = []string{"AWSCURRENT"}
+			}
+			for _, stage := range stages {
+				s.attachStage(stage, token)
+			}
+			s.syncCurrent()
+			return s.Versions[i], true, nil
+		}
+		if existing.SecretString != secretString || !bytes.Equal(existing.SecretBinary, secretBinary) {
+			return SMSecretVersion{}, false, errSMVersionExists
+		}
+		return existing, false, nil
+	}
+	return s.appendVersion(token, secretString, secretBinary, stages, now), true, nil
+}
 
+func (s *SMSecret) appendVersion(token, secretString string, secretBinary []byte, stages []string, now time.Time) SMSecretVersion {
+	if len(stages) == 0 {
+		stages = []string{"AWSCURRENT"}
+	}
+	if len(s.Versions) == 0 && !slices.Contains(stages, "AWSCURRENT") {
+		stages = append(slices.Clone(stages), "AWSCURRENT")
+	}
 	s.Versions = append(s.Versions, SMSecretVersion{
-		VersionId:    newID,
-		CreatedDate:  now,
+		VersionId:    token,
+		CreatedDate:  float64(now.UnixMilli()) / 1e3,
 		SecretString: secretString,
 		SecretBinary: secretBinary,
-		Stages:       []string{"AWSCURRENT"},
 	})
-	s.VersionId = newID
-	return newID
+	for _, stage := range stages {
+		s.attachStage(stage, token)
+	}
+	s.Versions = secretver.Prune(s.Versions, smVersionsKept, smVersionsKeptFresh, now)
+	s.syncCurrent()
+	return s.Versions[secretver.Find(s.Versions, token)]
+}
+
+// attachStage attaches stage to version id; AWSPREVIOUS follows AWSCURRENT's
+// previous version.
+func (s *SMSecret) attachStage(stage, id string) {
+	from := secretver.Attach(s.Versions, stage, id)
+	if stage == "AWSCURRENT" && from >= 0 {
+		secretver.Attach(s.Versions, "AWSPREVIOUS", s.Versions[from].VersionId)
+	}
+}
+
+// syncCurrent mirrors the AWSCURRENT version onto the secret.
+func (s *SMSecret) syncCurrent() {
+	if i := secretver.Holder(s.Versions, "AWSCURRENT"); i >= 0 {
+		current := s.Versions[i]
+		s.VersionId, s.SecretString, s.SecretBinary = current.VersionId, current.SecretString, current.SecretBinary
+	}
+}
+
+// addNewVersion stores a new AWSCURRENT version and returns its ID.
+func (s *SMSecret) addNewVersion(secretString string, secretBinary []byte) string {
+	return s.appendVersion(sim.NewUUID(), secretString, secretBinary, nil, time.Now()).VersionId
 }
 
 // versionByIDOrStage selects a version by VersionId or VersionStage;
 // GetSecretValue prefers VersionId when both are set.
 func (s *SMSecret) versionByIDOrStage(versionID, stage string) (SMSecretVersion, bool) {
-	if versionID != "" {
-		for _, v := range s.Versions {
-			if v.VersionId == versionID {
-				return v, true
-			}
+	i := secretver.Find(s.Versions, versionID)
+	if versionID == "" {
+		if stage == "" {
+			stage = "AWSCURRENT"
 		}
+		i = secretver.Holder(s.Versions, stage)
+	}
+	if i < 0 {
 		return SMSecretVersion{}, false
 	}
-	if stage == "" {
-		stage = "AWSCURRENT"
-	}
-	for _, v := range s.Versions {
-		for _, stg := range v.Stages {
-			if stg == stage {
-				return v, true
-			}
-		}
-	}
-	return SMSecretVersion{}, false
+	return s.Versions[i], true
 }
 
 // SMTag is the Secrets Manager tag shape (Key/Value).
@@ -152,16 +217,57 @@ type SMTag struct {
 
 var smSecrets sim.Store[SMSecret]
 
+// smDeletions holds the end of each scheduled deletion's recovery window, when
+// Secrets Manager deletes the secret and all of its versions (DeleteSecret in
+// secrets-manager.smithy.json.gz).
+var smDeletions *deadline.Queue
+
+const (
+	smDefaultRecoveryWindowInDays = 30
+	smMinRecoveryWindowInDays     = 7
+	smMaxRecoveryWindowInDays     = 30
+)
+
+func smSettleDeletion(name string, _ time.Time) {
+	if secret, ok := smSecrets.Get(name); ok && secret.DeletedDate != 0 {
+		smPurgeSecret(name)
+	}
+}
+
+func smPurgeSecret(name string) {
+	if secret, ok := smSecrets.Get(name); ok {
+		iamDeleteResourcePolicy(secret.ARN)
+	}
+	smSecrets.Delete(name)
+	smDeletions.Cancel(name)
+	smRotations.Cancel(name)
+}
+
 func smArnForRegion(name, region string) string {
 	// Secrets Manager appends a random 6-character suffix to the secret name in its
 	// ARN; the simulator derives the suffix deterministically.
-	return fmt.Sprintf("arn:aws:secretsmanager:%s:%s:secret:%s-%s",
-		region, awsAccountID(), name, sim.NewUUID()[:6])
+	return awsARNOf("secretsmanager", region, awsAccountID(), fmt.Sprintf("secret:%s-%s", name, sim.NewUUID()[:6]))
 }
 
 func registerSecretsManager(r *AWSRouter, srv *sim.Server) {
 	smSecrets = sim.MakeStore[SMSecret](srv.DB(), "sm_secrets")
 	smRecoverReplicas()
+	smDeletions = deadline.New(sim.MakeStore[deadline.Entry](srv.DB(), "sm_secret_deletions"), smSettleDeletion)
+	// An earlier build kept no recovery window; such a secret keeps the
+	// default window from its DeletedDate.
+	err := sim.Migrate(srv.DB(), "sm_secrets/deletion-deadlines", func() error {
+		for _, row := range smSecrets.ListPrefix("") {
+			if row.Item.DeletedDate != 0 {
+				smDeletions.Schedule(row.ID, time.Unix(int64(row.Item.DeletedDate), 0).AddDate(0, 0, smDefaultRecoveryWindowInDays))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		log.Fatalf("secrets manager: %v", err)
+	}
+	smDeletions.Start()
+	registerSecretsManagerRotations(srv)
 
 	r.Register("secretsmanager.CreateSecret", handleSMCreateSecret)
 	r.Register("secretsmanager.GetSecretValue", handleSMGetSecretValue)
@@ -343,6 +449,7 @@ func handleSMCreateSecret(w http.ResponseWriter, r *http.Request) {
 		Tags                        []SMTag                  `json:"Tags"`
 		AddReplicaRegions           []SMReplicaRegionRequest `json:"AddReplicaRegions"`
 		ForceOverwriteReplicaSecret bool                     `json:"ForceOverwriteReplicaSecret"`
+		ClientRequestToken          string                   `json:"ClientRequestToken"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidRequestException", "Invalid request body", http.StatusBadRequest)
@@ -354,7 +461,19 @@ func handleSMCreateSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	region := smRequestRegion(r)
 	storeKey := smStoreKey(region, req.Name)
-	if _, exists := smSecrets.Get(storeKey); exists {
+	if existing, exists := smSecrets.Get(storeKey); exists {
+		// A retry whose token names a version holding the same data is ignored.
+		if i := secretver.Find(existing.Versions, req.ClientRequestToken); req.ClientRequestToken != "" && i >= 0 {
+			version := existing.Versions[i]
+			if version.SecretString == req.SecretString && bytes.Equal(version.SecretBinary, req.SecretBinary) {
+				sim.WriteJSON(w, http.StatusOK, map[string]any{
+					"ARN": existing.ARN, "Name": existing.Name, "VersionId": version.VersionId,
+				})
+				return
+			}
+			AWSError(w, "ResourceExistsException", smVersionExistsMessage, http.StatusBadRequest)
+			return
+		}
 		AWSErrorf(w, "ResourceExistsException", http.StatusBadRequest,
 			"The operation failed because the secret %s already exists.", req.Name)
 		return
@@ -390,8 +509,6 @@ func handleSMCreateSecret(w http.ResponseWriter, r *http.Request) {
 		KmsKeyId:        req.KmsKeyId,
 		CreatedDate:     now,
 		LastChangedDate: now,
-		SecretString:    req.SecretString,
-		SecretBinary:    req.SecretBinary,
 		Tags:            req.Tags,
 	}
 	for _, replica := range req.AddReplicaRegions {
@@ -402,8 +519,13 @@ func handleSMCreateSecret(w http.ResponseWriter, r *http.Request) {
 			LastAccessedDate: now,
 		})
 	}
-	// Seed the first AWSCURRENT version. addNewVersion sets VersionId.
-	secret.addNewVersion(req.SecretString, req.SecretBinary)
+	// Only a secret created with a value has a first version.
+	if req.SecretString != "" || len(req.SecretBinary) > 0 {
+		if _, _, err := secret.putVersion(req.ClientRequestToken, req.SecretString, req.SecretBinary, nil, time.Now()); err != nil {
+			AWSError(w, "ResourceExistsException", smVersionExistsMessage, http.StatusBadRequest)
+			return
+		}
+	}
 	smSecrets.Put(storeKey, secret)
 	for index := range secret.Replicas {
 		replica := secret.Replicas[index]
@@ -416,11 +538,11 @@ func handleSMCreateSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	smSecrets.Put(storeKey, secret)
 
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"ARN":       secret.ARN,
-		"Name":      secret.Name,
-		"VersionId": secret.VersionId,
-	})
+	resp := map[string]any{"ARN": secret.ARN, "Name": secret.Name}
+	if secret.VersionId != "" {
+		resp["VersionId"] = secret.VersionId
+	}
+	sim.WriteJSON(w, http.StatusOK, resp)
 }
 
 func handleSMGetSecretValue(w http.ResponseWriter, r *http.Request) {
@@ -447,7 +569,7 @@ func handleSMGetSecretValue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	version, found := secret.versionByIDOrStage(req.VersionId, req.VersionStage)
-	if !found {
+	if !found || version.empty() {
 		// Secrets Manager answers a miss with this code and message.
 		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
 			"Secrets Manager can't find the specified secret value for VersionId: %s VersionStage: %s",
@@ -572,11 +694,12 @@ func smReplicationStatusToJSON(reps []SMReplicationStatus) []map[string]any {
 
 func handleSMUpdateSecret(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SecretId     string `json:"SecretId"`
-		Description  string `json:"Description"`
-		KmsKeyId     string `json:"KmsKeyId"`
-		SecretString string `json:"SecretString"`
-		SecretBinary []byte `json:"SecretBinary"`
+		SecretId           string `json:"SecretId"`
+		Description        string `json:"Description"`
+		KmsKeyId           string `json:"KmsKeyId"`
+		SecretString       string `json:"SecretString"`
+		SecretBinary       []byte `json:"SecretBinary"`
+		ClientRequestToken string `json:"ClientRequestToken"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidRequestException", "Invalid request body", http.StatusBadRequest)
@@ -588,22 +711,34 @@ func handleSMUpdateSecret(w http.ResponseWriter, r *http.Request) {
 			"Secrets Manager can't find the specified secret.")
 		return
 	}
+	newValue := req.SecretString != "" || len(req.SecretBinary) > 0
 	now := float64(time.Now().Unix())
+	var refused bool
 	smUpdate(name, func(s *SMSecret) {
+		// UpdateSecret refuses a token an existing version holds, whatever its data.
+		if newValue && req.ClientRequestToken != "" && secretver.Find(s.Versions, req.ClientRequestToken) >= 0 {
+			refused = true
+			return
+		}
 		if req.Description != "" {
 			s.Description = req.Description
 		}
 		if req.KmsKeyId != "" {
 			s.KmsKeyId = req.KmsKeyId
 		}
-		// Secrets Manager mints a new version only when the secret bytes change.
-		if req.SecretString != "" || len(req.SecretBinary) > 0 {
-			s.SecretString = req.SecretString
-			s.SecretBinary = req.SecretBinary
-			s.addNewVersion(req.SecretString, req.SecretBinary)
+		if newValue {
+			// The token names no version, so putVersion creates one.
+			if _, _, err := s.putVersion(req.ClientRequestToken, req.SecretString, req.SecretBinary, nil, time.Now()); err != nil {
+				refused = true
+				return
+			}
 		}
 		s.LastChangedDate = now
 	})
+	if refused {
+		AWSError(w, "ResourceExistsException", smVersionExistsMessage, http.StatusBadRequest)
+		return
+	}
 	updated, _ := smSecrets.Get(name)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"ARN":       updated.ARN,
@@ -614,9 +749,11 @@ func handleSMUpdateSecret(w http.ResponseWriter, r *http.Request) {
 
 func handleSMPutSecretValue(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		SecretId     string `json:"SecretId"`
-		SecretString string `json:"SecretString"`
-		SecretBinary []byte `json:"SecretBinary"`
+		SecretId           string   `json:"SecretId"`
+		SecretString       string   `json:"SecretString"`
+		SecretBinary       []byte   `json:"SecretBinary"`
+		ClientRequestToken string   `json:"ClientRequestToken"`
+		VersionStages      []string `json:"VersionStages"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidRequestException", "Invalid request body", http.StatusBadRequest)
@@ -628,23 +765,26 @@ func handleSMPutSecretValue(w http.ResponseWriter, r *http.Request) {
 			"Secrets Manager can't find the specified secret.")
 		return
 	}
-	now := float64(time.Now().Unix())
+	var version SMSecretVersion
+	var err error
 	smUpdate(name, func(s *SMSecret) {
-		if req.SecretString != "" {
-			s.SecretString = req.SecretString
+		now := time.Now()
+		var created bool
+		version, created, err = s.putVersion(req.ClientRequestToken, req.SecretString, req.SecretBinary, req.VersionStages, now)
+		if created {
+			s.LastChangedDate = float64(now.Unix())
 		}
-		if len(req.SecretBinary) > 0 {
-			s.SecretBinary = req.SecretBinary
-		}
-		s.addNewVersion(req.SecretString, req.SecretBinary)
-		s.LastChangedDate = now
 	})
+	if err != nil {
+		AWSError(w, "ResourceExistsException", smVersionExistsMessage, http.StatusBadRequest)
+		return
+	}
 	updated, _ := smSecrets.Get(name)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"ARN":           updated.ARN,
 		"Name":          updated.Name,
-		"VersionId":     updated.VersionId,
-		"VersionStages": []string{"AWSCURRENT"},
+		"VersionId":     version.VersionId,
+		"VersionStages": version.Stages,
 	})
 }
 
@@ -656,6 +796,17 @@ func handleSMDeleteSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidRequestException", "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	if req.ForceDeleteWithoutRecovery && req.RecoveryWindowInDays != 0 {
+		AWSError(w, "InvalidParameterException",
+			"You can't use ForceDeleteWithoutRecovery in conjunction with RecoveryWindowInDays.", http.StatusBadRequest)
+		return
+	}
+	if req.RecoveryWindowInDays != 0 &&
+		(req.RecoveryWindowInDays < smMinRecoveryWindowInDays || req.RecoveryWindowInDays > smMaxRecoveryWindowInDays) {
+		AWSErrorf(w, "InvalidParameterException", http.StatusBadRequest,
+			"The RecoveryWindowInDays value must be between %d and %d (inclusive).", smMinRecoveryWindowInDays, smMaxRecoveryWindowInDays)
 		return
 	}
 	name, ok := resolveSecretKeyForRequest(r, req.SecretId)
@@ -679,9 +830,7 @@ func handleSMDeleteSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	if req.ForceDeleteWithoutRecovery {
-		// A forced delete removes the secret at once; DeletionDate is now.
-		iamDeleteResourcePolicy(secret.ARN)
-		smSecrets.Delete(name)
+		smPurgeSecret(name)
 		sim.WriteJSON(w, http.StatusOK, map[string]any{
 			"ARN":          secret.ARN,
 			"Name":         secret.Name,
@@ -689,17 +838,18 @@ func handleSMDeleteSecret(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// A scheduled delete keeps the secret, marked with DeletedDate, for a recovery
-	// window (default 30 days, 7 to 30) until RestoreSecret clears it or the window
-	// elapses; GetSecretValue refuses it meanwhile.
+	// A scheduled delete keeps the secret, marked with DeletedDate, until
+	// RestoreSecret clears it or the recovery window ends and smSettleDeletion
+	// deletes it; GetSecretValue refuses it meanwhile.
 	window := req.RecoveryWindowInDays
 	if window == 0 {
-		window = 30
+		window = smDefaultRecoveryWindowInDays
 	}
-	deletionDate := now.Add(time.Duration(window) * 24 * time.Hour)
+	deletionDate := now.Add(time.Duration(window) * 24 * time.Hour).Truncate(time.Second)
 	smUpdate(name, func(s *SMSecret) {
 		s.DeletedDate = float64(now.Unix())
 	})
+	smDeletions.Schedule(name, deletionDate)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"ARN":          secret.ARN,
 		"Name":         secret.Name,
@@ -1112,14 +1262,18 @@ func handleSMRestoreSecret(w http.ResponseWriter, r *http.Request) {
 	smUpdate(name, func(s *SMSecret) {
 		s.DeletedDate = 0
 	})
+	smDeletions.Cancel(name)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"ARN":  secret.ARN,
 		"Name": secret.Name,
 	})
 }
 
-// handleSMRotateSecret turns rotation on. With RotateImmediately (the default)
-// it mints a new AWSCURRENT version and returns its VersionId.
+// handleSMRotateSecret stores the rotation configuration and starts a
+// rotation: every step with RotateImmediately (the default), and only
+// testSecret, whose staged version it then removes, without it. It answers
+// once Secrets Manager has invoked the first step, so a function whose policy
+// does not admit the service fails the request; the other steps run behind it.
 func handleSMRotateSecret(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SecretId           string          `json:"SecretId"`
@@ -1138,38 +1292,75 @@ func handleSMRotateSecret(w http.ResponseWriter, r *http.Request) {
 			"Secrets Manager can't find the specified secret.")
 		return
 	}
+	secret, _ := smSecrets.Get(name)
+	if secret.DeletedDate != 0 {
+		AWSErrorf(w, "InvalidRequestException", http.StatusBadRequest,
+			"You can't perform this operation on the secret because it was marked for deletion.")
+		return
+	}
+	if _, refusal := smParseRotationRules(req.RotationRules); refusal != "" {
+		AWSError(w, "InvalidParameterException", refusal, http.StatusBadRequest)
+		return
+	}
+	functionARN := req.RotationLambdaARN
+	if functionARN == "" {
+		functionARN = secret.RotationLambdaARN
+	}
+	if functionARN == "" {
+		AWSError(w, "InvalidRequestException", "No Lambda rotation function ARN is associated with this secret.", http.StatusBadRequest)
+		return
+	}
+	token := req.ClientRequestToken
+	if token == "" {
+		token = sim.NewUUID()
+	}
+	// A retried request finds its own rotation in flight.
+	if secret.Rotation != nil && secret.Rotation.Token == token {
+		sim.WriteJSON(w, http.StatusOK, map[string]any{"ARN": secret.ARN, "Name": secret.Name, "VersionId": token})
+		return
+	}
+	steps := smRotationSteps
 	rotateNow := req.RotateImmediately == nil || *req.RotateImmediately
-	now := time.Now()
-	var newVersionID string
+	if !rotateNow {
+		steps = []string{"testSecret"}
+	}
+	secret, refusal := smBeginRotation(name, token, functionARN, steps)
+	if refusal != "" {
+		AWSError(w, "InvalidRequestException", refusal, http.StatusBadRequest)
+		return
+	}
+	err := smInvokeRotationStep(r.Context(), secret, *secret.Rotation, steps[0])
+	if errors.Is(err, errSMRotationInvoke) {
+		smUpdate(name, func(s *SMSecret) {
+			s.Rotation = nil
+			if i := secretver.Find(s.Versions, token); i >= 0 {
+				s.Versions = slices.Delete(s.Versions, i, i+1)
+			}
+		})
+		AWSError(w, "AccessDeniedException", "Secrets Manager cannot invoke the specified Lambda function. Ensure that the function policy grants access to the principal "+smServicePrincipal+".", http.StatusBadRequest)
+		return
+	}
+	smRecordRotationEvent(secret, steps, "Started")
 	smUpdate(name, func(s *SMSecret) {
 		s.RotationEnabled = true
-		if req.RotationLambdaARN != "" {
-			s.RotationLambdaARN = req.RotationLambdaARN
-		}
+		s.RotationLambdaARN = functionARN
 		if req.RotationRules != (SMRotationRules{}) {
 			s.RotationRules = req.RotationRules
 		}
-		if rotateNow {
-			// AWS rotates by invoking the rotation Lambda, which calls PutSecretValue; the
-			// simulator re-stores the current value under a new version without invoking
-			// it.
-			newVersionID = s.addNewVersion(s.SecretString, s.SecretBinary)
-			s.LastRotatedDate = float64(now.Unix())
-			s.LastChangedDate = float64(now.Unix())
-		}
-		if s.RotationRules.AutomaticallyAfterDays > 0 {
-			s.NextRotationDate = float64(now.Add(time.Duration(s.RotationRules.AutomaticallyAfterDays) * 24 * time.Hour).Unix())
+		if err == nil && s.Rotation != nil && s.Rotation.Token == token {
+			s.Rotation.Done = 1
 		}
 	})
-	updated, _ := smSecrets.Get(name)
-	if newVersionID == "" {
-		newVersionID = updated.VersionId
+	if err != nil || len(steps) == 1 {
+		smFinishRotation(name, err)
+	} else {
+		bg.Go(func() { smRunRotation(name) })
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"ARN":       updated.ARN,
-		"Name":      updated.Name,
-		"VersionId": newVersionID,
-	})
+	resp := map[string]any{"ARN": secret.ARN, "Name": secret.Name}
+	if rotateNow {
+		resp["VersionId"] = token
+	}
+	sim.WriteJSON(w, http.StatusOK, resp)
 }
 
 // handleSMCancelRotateSecret turns off scheduled rotation. Returns the secret's
@@ -1192,6 +1383,7 @@ func handleSMCancelRotateSecret(w http.ResponseWriter, r *http.Request) {
 		s.RotationEnabled = false
 		s.NextRotationDate = 0
 	})
+	smRotations.Cancel(name)
 	updated, _ := smSecrets.Get(name)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"ARN":       updated.ARN,
@@ -1323,58 +1515,37 @@ func handleSMUpdateSecretVersionStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret, _ := smSecrets.Get(name)
-	versionExists := func(id string) bool {
-		for _, v := range secret.Versions {
-			if v.VersionId == id {
-				return true
-			}
+	for _, id := range []string{req.MoveToVersionId, req.RemoveFromVersionId} {
+		if id != "" && secretver.Find(secret.Versions, id) < 0 {
+			AWSErrorf(w, "InvalidParameterException", http.StatusBadRequest,
+				"The version %s is not in the secret.", id)
+			return
 		}
-		return false
 	}
-	if req.MoveToVersionId != "" && !versionExists(req.MoveToVersionId) {
-		AWSErrorf(w, "InvalidParameterException", http.StatusBadRequest,
-			"The version %s is not in the secret.", req.MoveToVersionId)
-		return
-	}
-	if req.RemoveFromVersionId != "" && !versionExists(req.RemoveFromVersionId) {
-		AWSErrorf(w, "InvalidParameterException", http.StatusBadRequest,
-			"The version %s is not in the secret.", req.RemoveFromVersionId)
-		return
-	}
+	var refusal string
 	smUpdate(name, func(s *SMSecret) {
-		for i := range s.Versions {
-			v := &s.Versions[i]
-			if req.RemoveFromVersionId != "" && v.VersionId == req.RemoveFromVersionId {
-				var kept []string
-				for _, stg := range v.Stages {
-					if stg != req.VersionStage {
-						kept = append(kept, stg)
-					}
-				}
-				v.Stages = kept
-			}
-			if req.MoveToVersionId != "" && v.VersionId == req.MoveToVersionId {
-				has := false
-				for _, stg := range v.Stages {
-					if stg == req.VersionStage {
-						has = true
-						break
-					}
-				}
-				if !has {
-					v.Stages = append(v.Stages, req.VersionStage)
-				}
+		// A label attached to another version moves only when the request names
+		// that version in RemoveFromVersionId.
+		if holder := secretver.Holder(s.Versions, req.VersionStage); holder >= 0 {
+			held := s.Versions[holder].VersionId
+			if held != req.MoveToVersionId && held != req.RemoveFromVersionId {
+				refusal = fmt.Sprintf("The staging label %s is attached to version %s, which RemoveFromVersionId must name.",
+					req.VersionStage, held)
+				return
 			}
 		}
-		// Keep the top-level VersionId mirror pointing at AWSCURRENT.
-		for _, v := range s.Versions {
-			for _, stg := range v.Stages {
-				if stg == "AWSCURRENT" {
-					s.VersionId = v.VersionId
-				}
-			}
+		if req.MoveToVersionId != "" {
+			s.attachStage(req.VersionStage, req.MoveToVersionId)
+		} else if req.RemoveFromVersionId != "" {
+			secretver.Detach(s.Versions, req.VersionStage, req.RemoveFromVersionId)
 		}
+		s.Versions = secretver.Prune(s.Versions, smVersionsKept, smVersionsKeptFresh, time.Now())
+		s.syncCurrent()
 	})
+	if refusal != "" {
+		AWSError(w, "InvalidParameterException", refusal, http.StatusBadRequest)
+		return
+	}
 	updated, _ := smSecrets.Get(name)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"ARN":  updated.ARN,

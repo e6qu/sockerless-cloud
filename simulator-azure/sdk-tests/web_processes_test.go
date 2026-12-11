@@ -27,8 +27,8 @@ import (
 
 // TestSDK_WebApps_InstancesAndProcesses: before the container starts the site
 // has no instances or processes; after one invocation the instance is the
-// running container, its statistics are the engine's counters, and the
-// process list is the engine's process table, with the container's command
+// running container, its statistics are the placement backend's counters, and the
+// process list is the placement backend's process table, with the container's command
 // line.
 func TestSDK_WebApps_InstancesAndProcesses(t *testing.T) {
 	t.Parallel()
@@ -85,8 +85,8 @@ func TestSDK_WebApps_InstancesAndProcesses(t *testing.T) {
 	resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode, "invoking the site must start its container: %s", body)
 
-	// The counters now report the engine's reading for the container, named after
-	// it, so the memory limit is a real cgroup limit.
+	// The counters now report the backend's reading for the workload, named after
+	// it, so the memory limit is a real limit.
 	counters, err := client.NewListPerfMonCountersPager(rg, site, nil).NextPage(ctx)
 	require.NoError(t, err)
 	require.NotEmpty(t, counters.Value, "a running workload produces counters")
@@ -99,7 +99,7 @@ func TestSDK_WebApps_InstancesAndProcesses(t *testing.T) {
 		byName[*set.Name] = *set.Values[0].Value
 	}
 	require.Contains(t, byName, "memoryLimit")
-	assert.Positive(t, byName["memoryLimit"], "the memory limit is the container's real cgroup limit")
+	assert.Positive(t, byName["memoryLimit"], "the memory limit is the workload's real limit")
 	require.Contains(t, byName, "cpuUsage")
 
 	instances := listWebInstances(t, client, rg, site)
@@ -117,7 +117,7 @@ func TestSDK_WebApps_InstancesAndProcesses(t *testing.T) {
 	require.NotNil(t, info.Properties)
 	require.Equal(t, armappservice.SiteRuntimeStateREADY, *info.Properties.State)
 	require.NotEmpty(t, info.Properties.Containers,
-		"the instance must report the container engine's statistics for its container")
+		"the instance must report the placement backend's statistics for its container")
 	var containerInfo *armappservice.ContainerInfo
 	for _, c := range info.Properties.Containers {
 		containerInfo = c
@@ -127,12 +127,17 @@ func TestSDK_WebApps_InstancesAndProcesses(t *testing.T) {
 	require.NotNil(t, containerInfo.MemoryStats)
 	require.NotNil(t, containerInfo.MemoryStats.Limit)
 	assert.Positive(t, *containerInfo.MemoryStats.Limit,
-		"the memory limit is the engine's own counter, so it is a real number")
+		"the memory limit is the backend's own counter, so it is a real number")
 	require.NotNil(t, containerInfo.CurrentCPUStats)
 	require.NotNil(t, containerInfo.CurrentCPUStats.CPUUsage)
 	require.NotNil(t, containerInfo.CurrentCPUStats.CPUUsage.TotalUsage)
-	assert.Positive(t, *containerInfo.CurrentCPUStats.CPUUsage.TotalUsage,
-		"a running container has consumed CPU time")
+	require.NotNil(t, containerInfo.CurrentCPUStats.SystemCPUUsage)
+	// A guest's kernel counts a process's CPU time in ticks, so a workload
+	// that has barely run can read zero; the machine's own time cannot.
+	assert.Positive(t, *containerInfo.CurrentCPUStats.SystemCPUUsage,
+		"the machine the workload runs on has counted CPU time")
+	assert.LessOrEqual(t, *containerInfo.CurrentCPUStats.CPUUsage.TotalUsage, *containerInfo.CurrentCPUStats.SystemCPUUsage,
+		"the workload's CPU time is part of the machine's")
 
 	// An instance that is not the running container is 404.
 	_, err = client.GetInstanceInfo(ctx, rg, site, "not-a-real-instance", nil)
@@ -157,7 +162,7 @@ func TestSDK_WebApps_InstancesAndProcesses(t *testing.T) {
 	require.NotNil(t, main.Properties.ThreadCount)
 	assert.Positive(t, *main.Properties.ThreadCount)
 	require.NotNil(t, main.Properties.WorkingSet)
-	assert.Positive(t, *main.Properties.WorkingSet, "resident memory is the engine's own counter")
+	assert.Positive(t, *main.Properties.WorkingSet, "resident memory is the backend's own counter")
 	require.NotNil(t, main.Properties.VirtualMemory)
 	assert.Positive(t, *main.Properties.VirtualMemory)
 	require.NotNil(t, main.Properties.StartTime)
@@ -183,7 +188,7 @@ func TestSDK_WebApps_InstancesAndProcesses(t *testing.T) {
 		require.NotNil(t, th.Properties.Identifier)
 		assert.Positive(t, *th.Properties.Identifier)
 		require.NotNil(t, th.Properties.State)
-		assert.NotEmpty(t, *th.Properties.State, "the thread state is the one the engine reports")
+		assert.NotEmpty(t, *th.Properties.State, "the thread state is the one the backend reports")
 		require.NotNil(t, th.Properties.Process)
 		assert.Contains(t, *th.Properties.Process, "/processes/"+pid)
 	}

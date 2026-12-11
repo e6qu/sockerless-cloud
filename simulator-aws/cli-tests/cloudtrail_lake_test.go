@@ -277,10 +277,11 @@ func TestCloudTrailCLI_Governance(t *testing.T) {
 	// The pinned aws CLI predates put-event-configuration and
 	// get-event-configuration; TestCloudTrail_GovernanceSDK covers them.
 
+	// With no time range list-public-keys returns the Region's current key.
 	got = strings.TrimSpace(runCLI(t, awsCLI("cloudtrail", "list-public-keys",
 		"--query", "length(PublicKeyList)", "--output", "text")))
-	if got != "0" {
-		t.Fatalf("list-public-keys count: got %q, want 0", got)
+	if got != "1" {
+		t.Fatalf("list-public-keys count: got %q, want 1", got)
 	}
 
 	runCLI(t, awsCLI("cloudtrail", "list-insights-metric-data",

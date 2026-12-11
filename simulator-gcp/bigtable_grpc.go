@@ -617,37 +617,44 @@ func bigtableStorageTypePB(t string) btadmin.StorageType {
 // converts through protojson, so both see the same fields under the same names.
 
 // bigtableResourceKind names one pass-through family: the store holding it,
-// the label its errors use, and whether the resource carries a server-managed
-// etag.
+// the label its errors use, the collection it forms under its parent, the
+// check that the parent exists, and whether the resource carries a
+// server-managed etag.
 type bigtableResourceKind struct {
-	label string
-	store sim.Store[bigtableResource]
-	etag  bool
+	label      string
+	store      sim.Store[bigtableResource]
+	collection string
+	parent     func(name string) error
+	etag       bool
+}
+
+func (k bigtableResourceKind) child(parent, id, idField string) (string, error) {
+	return bigtableChildName(k.parent, parent, k.collection, id, idField)
 }
 
 func bigtableAppProfileKind() bigtableResourceKind {
-	return bigtableResourceKind{label: "app profile", store: bigtableAppProfiles, etag: true}
+	return bigtableResourceKind{label: "app profile", store: bigtableAppProfiles, collection: "appProfiles", parent: bigtableRequireInstance, etag: true}
 }
 
 func bigtableLogicalViewKind() bigtableResourceKind {
-	return bigtableResourceKind{label: "logical view", store: bigtableLogicalView, etag: true}
+	return bigtableResourceKind{label: "logical view", store: bigtableLogicalView, collection: "logicalViews", parent: bigtableRequireInstance, etag: true}
 }
 
 func bigtableMatViewKind() bigtableResourceKind {
-	return bigtableResourceKind{label: "materialized view", store: bigtableMatView, etag: true}
+	return bigtableResourceKind{label: "materialized view", store: bigtableMatView, collection: "materializedViews", parent: bigtableRequireInstance, etag: true}
 }
 
 func bigtableAuthViewKind() bigtableResourceKind {
-	return bigtableResourceKind{label: "authorized view", store: bigtableAuthViews, etag: true}
+	return bigtableResourceKind{label: "authorized view", store: bigtableAuthViews, collection: "authorizedViews", parent: bigtableRequireTableExists, etag: true}
 }
 
 func bigtableSchemaBundleKind() bigtableResourceKind {
-	return bigtableResourceKind{label: "schema bundle", store: bigtableSchemaBundle, etag: true}
+	return bigtableResourceKind{label: "schema bundle", store: bigtableSchemaBundle, collection: "schemaBundles", parent: bigtableRequireTableExists, etag: true}
 }
 
 // bigtableBackupKind has no etag: the Backup resource declares none.
 func bigtableBackupKind() bigtableResourceKind {
-	return bigtableResourceKind{label: "backup", store: bigtableBackups, etag: false}
+	return bigtableResourceKind{label: "backup", store: bigtableBackups, collection: "backups", parent: bigtableRequireCluster, etag: false}
 }
 
 // bigtableResourceFromProto renders a message with protojson field names, the
@@ -752,8 +759,11 @@ func bigtableDeleteResource(kind bigtableResourceKind, name, etag string) error 
 
 // bigtableListResources returns one page of the family's resources under
 // parent, built by newMsg, and the token that continues the listing.
-func bigtableListResources[T proto.Message](kind bigtableResourceKind, parent, collection string, pageSize int32, pageToken string, newMsg func() T) ([]T, string, error) {
-	bodies := bigtableFilterResources(kind.store, parent+"/"+collection+"/")
+func bigtableListResources[T proto.Message](kind bigtableResourceKind, parent string, pageSize int32, pageToken string, newMsg func() T) ([]T, string, error) {
+	if err := kind.parent(parent); err != nil {
+		return nil, "", err
+	}
+	bodies := bigtableFilterResources(kind.store, parent+"/"+kind.collection+"/")
 	page, next, err := grpcKeyPage(bodies, pageSize, pageToken, gcpAsc(func(body bigtableResource) string {
 		name, _ := body["name"].(string)
 		return name
@@ -865,30 +875,15 @@ func bigtableRequireTable(name string) (bigtableTable, error) {
 	return table, nil
 }
 
-// bigtableInstanceChild builds an instance-scoped child's resource name, after
-// checking that the instance exists and the caller supplied an id.
-func bigtableInstanceChild(parent, collection, id, idField string) (string, error) {
-	if err := bigtableRequireInstance(parent); err != nil {
-		return "", err
-	}
-	if id == "" {
-		return "", status.Errorf(codes.InvalidArgument, "%s is required", idField)
-	}
-	return parent + "/" + collection + "/" + id, nil
+func bigtableRequireTableExists(name string) error {
+	_, err := bigtableRequireTable(name)
+	return err
 }
 
-func bigtableClusterChild(parent, collection, id, idField string) (string, error) {
-	if err := bigtableRequireCluster(parent); err != nil {
-		return "", err
-	}
-	if id == "" {
-		return "", status.Errorf(codes.InvalidArgument, "%s is required", idField)
-	}
-	return parent + "/" + collection + "/" + id, nil
-}
-
-func bigtableTableChild(parent, collection, id, idField string) (string, error) {
-	if _, err := bigtableRequireTable(parent); err != nil {
+// bigtableChildName builds a child's resource name under parent, after
+// checking that the parent exists and the caller supplied an id.
+func bigtableChildName(requireParent func(string) error, parent, collection, id, idField string) (string, error) {
+	if err := requireParent(parent); err != nil {
 		return "", err
 	}
 	if id == "" {
@@ -898,7 +893,7 @@ func bigtableTableChild(parent, collection, id, idField string) (string, error) 
 }
 
 func (s *bigtableInstanceAdminGRPC) CreateAppProfile(_ context.Context, req *btadmin.CreateAppProfileRequest) (*btadmin.AppProfile, error) {
-	name, err := bigtableInstanceChild(req.GetParent(), "appProfiles", req.GetAppProfileId(), "app_profile_id")
+	name, err := bigtableAppProfileKind().child(req.GetParent(), req.GetAppProfileId(), "app_profile_id")
 	if err != nil {
 		return nil, err
 	}
@@ -917,10 +912,7 @@ func (s *bigtableInstanceAdminGRPC) GetAppProfile(_ context.Context, req *btadmi
 }
 
 func (s *bigtableInstanceAdminGRPC) ListAppProfiles(_ context.Context, req *btadmin.ListAppProfilesRequest) (*btadmin.ListAppProfilesResponse, error) {
-	if err := bigtableRequireInstance(req.GetParent()); err != nil {
-		return nil, err
-	}
-	profiles, next, err := bigtableListResources(bigtableAppProfileKind(), req.GetParent(), "appProfiles",
+	profiles, next, err := bigtableListResources(bigtableAppProfileKind(), req.GetParent(),
 		req.GetPageSize(), req.GetPageToken(), func() *btadmin.AppProfile { return &btadmin.AppProfile{} })
 	if err != nil {
 		return nil, err
@@ -952,12 +944,7 @@ func (s *bigtableInstanceAdminGRPC) DeleteAppProfile(_ context.Context, req *bta
 }
 
 func (s *bigtableInstanceAdminGRPC) CreateLogicalView(_ context.Context, req *btadmin.CreateLogicalViewRequest) (*longrunningpb.Operation, error) {
-	requested := time.Now()
-	name, err := bigtableInstanceChild(req.GetParent(), "logicalViews", req.GetLogicalViewId(), "logical_view_id")
-	if err != nil {
-		return nil, err
-	}
-	return bigtableCreateViewOperation(bigtableLogicalViewKind(), name, req.GetLogicalView(), req.GetLogicalView() != nil, "logical_view", &btadmin.LogicalView{}, requested,
+	return bigtableCreateViewOperation(bigtableLogicalViewKind(), req.GetParent(), req.GetLogicalViewId(), "logical_view_id", req.GetLogicalView(), req.GetLogicalView() != nil, "logical_view", &btadmin.LogicalView{},
 		func(start, end *timestamppb.Timestamp) proto.Message {
 			return &btadmin.CreateLogicalViewMetadata{OriginalRequest: proto.CloneOf(req), StartTime: start, EndTime: end}
 		})
@@ -968,10 +955,7 @@ func (s *bigtableInstanceAdminGRPC) GetLogicalView(_ context.Context, req *btadm
 }
 
 func (s *bigtableInstanceAdminGRPC) ListLogicalViews(_ context.Context, req *btadmin.ListLogicalViewsRequest) (*btadmin.ListLogicalViewsResponse, error) {
-	if err := bigtableRequireInstance(req.GetParent()); err != nil {
-		return nil, err
-	}
-	views, next, err := bigtableListResources(bigtableLogicalViewKind(), req.GetParent(), "logicalViews",
+	views, next, err := bigtableListResources(bigtableLogicalViewKind(), req.GetParent(),
 		req.GetPageSize(), req.GetPageToken(), func() *btadmin.LogicalView { return &btadmin.LogicalView{} })
 	if err != nil {
 		return nil, err
@@ -994,12 +978,7 @@ func (s *bigtableInstanceAdminGRPC) DeleteLogicalView(_ context.Context, req *bt
 }
 
 func (s *bigtableInstanceAdminGRPC) CreateMaterializedView(_ context.Context, req *btadmin.CreateMaterializedViewRequest) (*longrunningpb.Operation, error) {
-	requested := time.Now()
-	name, err := bigtableInstanceChild(req.GetParent(), "materializedViews", req.GetMaterializedViewId(), "materialized_view_id")
-	if err != nil {
-		return nil, err
-	}
-	return bigtableCreateViewOperation(bigtableMatViewKind(), name, req.GetMaterializedView(), req.GetMaterializedView() != nil, "materialized_view", &btadmin.MaterializedView{}, requested,
+	return bigtableCreateViewOperation(bigtableMatViewKind(), req.GetParent(), req.GetMaterializedViewId(), "materialized_view_id", req.GetMaterializedView(), req.GetMaterializedView() != nil, "materialized_view", &btadmin.MaterializedView{},
 		func(start, end *timestamppb.Timestamp) proto.Message {
 			return &btadmin.CreateMaterializedViewMetadata{OriginalRequest: proto.CloneOf(req), StartTime: start, EndTime: end}
 		})
@@ -1010,10 +989,7 @@ func (s *bigtableInstanceAdminGRPC) GetMaterializedView(_ context.Context, req *
 }
 
 func (s *bigtableInstanceAdminGRPC) ListMaterializedViews(_ context.Context, req *btadmin.ListMaterializedViewsRequest) (*btadmin.ListMaterializedViewsResponse, error) {
-	if err := bigtableRequireInstance(req.GetParent()); err != nil {
-		return nil, err
-	}
-	views, next, err := bigtableListResources(bigtableMatViewKind(), req.GetParent(), "materializedViews",
+	views, next, err := bigtableListResources(bigtableMatViewKind(), req.GetParent(),
 		req.GetPageSize(), req.GetPageToken(), func() *btadmin.MaterializedView { return &btadmin.MaterializedView{} })
 	if err != nil {
 		return nil, err
@@ -1253,7 +1229,7 @@ func (s *bigtableTableAdminGRPC) CheckConsistency(_ context.Context, req *btadmi
 
 func (s *bigtableTableAdminGRPC) CreateBackup(_ context.Context, req *btadmin.CreateBackupRequest) (*longrunningpb.Operation, error) {
 	requested := time.Now()
-	name, err := bigtableClusterChild(req.GetParent(), "backups", req.GetBackupId(), "backup_id")
+	name, err := bigtableBackupKind().child(req.GetParent(), req.GetBackupId(), "backup_id")
 	if err != nil {
 		return nil, err
 	}
@@ -1319,16 +1295,13 @@ func (s *bigtableTableAdminGRPC) GetBackup(_ context.Context, req *btadmin.GetBa
 }
 
 func (s *bigtableTableAdminGRPC) ListBackups(_ context.Context, req *btadmin.ListBackupsRequest) (*btadmin.ListBackupsResponse, error) {
-	if err := bigtableRequireCluster(req.GetParent()); err != nil {
-		return nil, err
-	}
 	if req.GetFilter() != "" {
 		return nil, status.Error(codes.Unimplemented, "the backups list filter is not supported")
 	}
 	if req.GetOrderBy() != "" {
 		return nil, status.Error(codes.Unimplemented, "the backups list order_by is not supported")
 	}
-	backups, next, err := bigtableListResources(bigtableBackupKind(), req.GetParent(), "backups",
+	backups, next, err := bigtableListResources(bigtableBackupKind(), req.GetParent(),
 		req.GetPageSize(), req.GetPageToken(), func() *btadmin.Backup { return &btadmin.Backup{} })
 	if err != nil {
 		return nil, err
@@ -1361,7 +1334,7 @@ func (s *bigtableTableAdminGRPC) DeleteBackup(_ context.Context, req *btadmin.De
 // snapshots exist only on the gRPC door and share the backups' capture store.
 
 func bigtableSnapshotKind() bigtableResourceKind {
-	return bigtableResourceKind{label: "snapshot", store: bigtableSnapshots, etag: false}
+	return bigtableResourceKind{label: "snapshot", store: bigtableSnapshots, collection: "snapshots", parent: bigtableRequireCluster, etag: false}
 }
 
 func (s *bigtableTableAdminGRPC) SnapshotTable(_ context.Context, req *btadmin.SnapshotTableRequest) (*longrunningpb.Operation, error) {
@@ -1370,7 +1343,7 @@ func (s *bigtableTableAdminGRPC) SnapshotTable(_ context.Context, req *btadmin.S
 	if err != nil {
 		return nil, err
 	}
-	name, err := bigtableClusterChild(req.GetCluster(), "snapshots", req.GetSnapshotId(), "snapshot_id")
+	name, err := bigtableSnapshotKind().child(req.GetCluster(), req.GetSnapshotId(), "snapshot_id")
 	if err != nil {
 		return nil, err
 	}
@@ -1411,10 +1384,7 @@ func (s *bigtableTableAdminGRPC) GetSnapshot(_ context.Context, req *btadmin.Get
 }
 
 func (s *bigtableTableAdminGRPC) ListSnapshots(_ context.Context, req *btadmin.ListSnapshotsRequest) (*btadmin.ListSnapshotsResponse, error) {
-	if err := bigtableRequireCluster(req.GetParent()); err != nil {
-		return nil, err
-	}
-	snapshots, next, err := bigtableListResources(bigtableSnapshotKind(), req.GetParent(), "snapshots",
+	snapshots, next, err := bigtableListResources(bigtableSnapshotKind(), req.GetParent(),
 		req.GetPageSize(), req.GetPageToken(), func() *btadmin.Snapshot { return &btadmin.Snapshot{} })
 	if err != nil {
 		return nil, err
@@ -1434,7 +1404,7 @@ func (s *bigtableTableAdminGRPC) DeleteSnapshot(_ context.Context, req *btadmin.
 // captured.
 func (s *bigtableTableAdminGRPC) CreateTableFromSnapshot(_ context.Context, req *btadmin.CreateTableFromSnapshotRequest) (*longrunningpb.Operation, error) {
 	requested := time.Now()
-	name, err := bigtableInstanceChild(req.GetParent(), "tables", req.GetTableId(), "table_id")
+	name, err := bigtableChildName(bigtableRequireInstance, req.GetParent(), "tables", req.GetTableId(), "table_id")
 	if err != nil {
 		return nil, err
 	}
@@ -1462,7 +1432,7 @@ func (s *bigtableTableAdminGRPC) CreateTableFromSnapshot(_ context.Context, req 
 // size across and taking a new expiry from the request.
 func (s *bigtableTableAdminGRPC) CopyBackup(_ context.Context, req *btadmin.CopyBackupRequest) (*longrunningpb.Operation, error) {
 	requested := time.Now()
-	name, err := bigtableClusterChild(req.GetParent(), "backups", req.GetBackupId(), "backup_id")
+	name, err := bigtableBackupKind().child(req.GetParent(), req.GetBackupId(), "backup_id")
 	if err != nil {
 		return nil, err
 	}
@@ -1502,7 +1472,7 @@ func (s *bigtableTableAdminGRPC) CopyBackup(_ context.Context, req *btadmin.Copy
 // RestoreTable creates a table holding the rows its backup captured.
 func (s *bigtableTableAdminGRPC) RestoreTable(_ context.Context, req *btadmin.RestoreTableRequest) (*longrunningpb.Operation, error) {
 	requested := time.Now()
-	name, err := bigtableInstanceChild(req.GetParent(), "tables", req.GetTableId(), "table_id")
+	name, err := bigtableChildName(bigtableRequireInstance, req.GetParent(), "tables", req.GetTableId(), "table_id")
 	if err != nil {
 		return nil, err
 	}
@@ -1534,12 +1504,7 @@ func (s *bigtableTableAdminGRPC) RestoreTable(_ context.Context, req *btadmin.Re
 }
 
 func (s *bigtableTableAdminGRPC) CreateAuthorizedView(_ context.Context, req *btadmin.CreateAuthorizedViewRequest) (*longrunningpb.Operation, error) {
-	requested := time.Now()
-	name, err := bigtableTableChild(req.GetParent(), "authorizedViews", req.GetAuthorizedViewId(), "authorized_view_id")
-	if err != nil {
-		return nil, err
-	}
-	return bigtableCreateViewOperation(bigtableAuthViewKind(), name, req.GetAuthorizedView(), req.GetAuthorizedView() != nil, "authorized_view", &btadmin.AuthorizedView{}, requested,
+	return bigtableCreateViewOperation(bigtableAuthViewKind(), req.GetParent(), req.GetAuthorizedViewId(), "authorized_view_id", req.GetAuthorizedView(), req.GetAuthorizedView() != nil, "authorized_view", &btadmin.AuthorizedView{},
 		func(start, end *timestamppb.Timestamp) proto.Message {
 			return &btadmin.CreateAuthorizedViewMetadata{OriginalRequest: proto.CloneOf(req), RequestTime: start, FinishTime: end}
 		})
@@ -1554,10 +1519,7 @@ func (s *bigtableTableAdminGRPC) GetAuthorizedView(_ context.Context, req *btadm
 }
 
 func (s *bigtableTableAdminGRPC) ListAuthorizedViews(_ context.Context, req *btadmin.ListAuthorizedViewsRequest) (*btadmin.ListAuthorizedViewsResponse, error) {
-	if _, err := bigtableRequireTable(req.GetParent()); err != nil {
-		return nil, err
-	}
-	views, next, err := bigtableListResources(bigtableAuthViewKind(), req.GetParent(), "authorizedViews",
+	views, next, err := bigtableListResources(bigtableAuthViewKind(), req.GetParent(),
 		req.GetPageSize(), req.GetPageToken(), func() *btadmin.AuthorizedView { return &btadmin.AuthorizedView{} })
 	if err != nil {
 		return nil, err
@@ -1594,7 +1556,7 @@ func (s *bigtableTableAdminGRPC) DeleteAuthorizedView(_ context.Context, req *bt
 
 func (s *bigtableTableAdminGRPC) CreateSchemaBundle(_ context.Context, req *btadmin.CreateSchemaBundleRequest) (*longrunningpb.Operation, error) {
 	requested := time.Now()
-	name, err := bigtableTableChild(req.GetParent(), "schemaBundles", req.GetSchemaBundleId(), "schema_bundle_id")
+	name, err := bigtableSchemaBundleKind().child(req.GetParent(), req.GetSchemaBundleId(), "schema_bundle_id")
 	if err != nil {
 		return nil, err
 	}
@@ -1621,10 +1583,7 @@ func (s *bigtableTableAdminGRPC) GetSchemaBundle(_ context.Context, req *btadmin
 }
 
 func (s *bigtableTableAdminGRPC) ListSchemaBundles(_ context.Context, req *btadmin.ListSchemaBundlesRequest) (*btadmin.ListSchemaBundlesResponse, error) {
-	if _, err := bigtableRequireTable(req.GetParent()); err != nil {
-		return nil, err
-	}
-	bundles, next, err := bigtableListResources(bigtableSchemaBundleKind(), req.GetParent(), "schemaBundles",
+	bundles, next, err := bigtableListResources(bigtableSchemaBundleKind(), req.GetParent(),
 		req.GetPageSize(), req.GetPageToken(), func() *btadmin.SchemaBundle { return &btadmin.SchemaBundle{} })
 	if err != nil {
 		return nil, err
@@ -1692,89 +1651,55 @@ func bigtableIAMResourceExists(resource string) bool {
 	return ok
 }
 
-func bigtableGetIamPolicy(req *iampb.GetIamPolicyRequest) (*iampb.Policy, error) {
-	resource := req.GetResource()
-	if !bigtableIAMResourceExists(resource) {
-		return nil, status.Errorf(codes.NotFound, "resource %q not found", resource)
-	}
-	gcpIAMPolicyWrites.Lock()
-	defer gcpIAMPolicyWrites.Unlock()
-	store := gcpResourceIAMStore()
-	policy, ok := store.Get(resource)
-	if !ok {
-		// Persist the default so its etag stays stable: SetIamPolicy validates
-		// against the etag a read returned.
-		policy = IAMPolicy{Bindings: []IAMBinding{}, Etag: gcpPolicyETag(), Version: 1}
-		store.Put(resource, policy)
-	}
-	return smPolicyToProto(policy), nil
-}
-
-func bigtableSetIamPolicy(req *iampb.SetIamPolicyRequest) (*iampb.Policy, error) {
-	resource := req.GetResource()
-	if !bigtableIAMResourceExists(resource) {
-		return nil, status.Errorf(codes.NotFound, "resource %q not found", resource)
-	}
-	policy := req.GetPolicy()
-	if policy == nil {
-		return nil, status.Error(codes.InvalidArgument, "policy is required")
-	}
-	gcpIAMPolicyWrites.Lock()
-	defer gcpIAMPolicyWrites.Unlock()
-	store := gcpResourceIAMStore()
-	current, present := store.Get(resource)
-	if reqEtag := string(policy.GetEtag()); reqEtag != "" && (!present || reqEtag != current.Etag) {
-		return nil, status.Error(codes.Aborted, "There were concurrent policy changes. Please retry the whole read-modify-write with exponential backoff.")
-	}
-	stored := IAMPolicy{Bindings: smIamBindingsFromProto(policy.GetBindings()), Etag: gcpPolicyETag(), Version: 1}
-	if v := policy.GetVersion(); v != 0 {
-		stored.Version = int(v)
-	}
-	store.Put(resource, stored)
-	return smPolicyToProto(stored), nil
-}
-
-// bigtableTestIamPermissions answers from the resource's policy. A resource
-// that does not exist grants nothing: Google Cloud answers an empty set, not
-// an error.
-func bigtableTestIamPermissions(ctx context.Context, req *iampb.TestIamPermissionsRequest) (*iampb.TestIamPermissionsResponse, error) {
-	if !bigtableIAMResourceExists(req.GetResource()) {
-		return &iampb.TestIamPermissionsResponse{}, nil
-	}
-	policy, _ := gcpResourceIAMStore().Get(req.GetResource())
-	return &iampb.TestIamPermissionsResponse{
-		Permissions: gcpAnswerTestIamPermissionsForContext(ctx, req.GetResource(), policy, req.GetPermissions(), gcpIAMResourceNamed(req.GetResource()))}, nil
+// bigtableIAM serves the IAM methods of both Cloud Bigtable admin services. A
+// resource that does not exist grants nothing: Google Cloud answers an empty
+// set, not an error.
+var bigtableIAM = grpcResourceIAM{
+	exists:   bigtableIAMResourceExists,
+	notFound: func(resource string) error { return status.Errorf(codes.NotFound, "resource %q not found", resource) },
 }
 
 func (s *bigtableInstanceAdminGRPC) GetIamPolicy(_ context.Context, req *iampb.GetIamPolicyRequest) (*iampb.Policy, error) {
-	return bigtableGetIamPolicy(req)
+	return bigtableIAM.get(req)
 }
 
 func (s *bigtableInstanceAdminGRPC) SetIamPolicy(_ context.Context, req *iampb.SetIamPolicyRequest) (*iampb.Policy, error) {
-	return bigtableSetIamPolicy(req)
+	return bigtableIAM.set(req)
 }
 
 func (s *bigtableInstanceAdminGRPC) TestIamPermissions(ctx context.Context, req *iampb.TestIamPermissionsRequest) (*iampb.TestIamPermissionsResponse, error) {
-	return bigtableTestIamPermissions(ctx, req)
+	if !bigtableIAMResourceExists(req.GetResource()) {
+		return &iampb.TestIamPermissionsResponse{}, nil
+	}
+	return bigtableIAM.test(ctx, req), nil
 }
 
 func (s *bigtableTableAdminGRPC) GetIamPolicy(_ context.Context, req *iampb.GetIamPolicyRequest) (*iampb.Policy, error) {
-	return bigtableGetIamPolicy(req)
+	return bigtableIAM.get(req)
 }
 
 func (s *bigtableTableAdminGRPC) SetIamPolicy(_ context.Context, req *iampb.SetIamPolicyRequest) (*iampb.Policy, error) {
-	return bigtableSetIamPolicy(req)
+	return bigtableIAM.set(req)
 }
 
 func (s *bigtableTableAdminGRPC) TestIamPermissions(ctx context.Context, req *iampb.TestIamPermissionsRequest) (*iampb.TestIamPermissionsResponse, error) {
-	return bigtableTestIamPermissions(ctx, req)
+	if !bigtableIAMResourceExists(req.GetResource()) {
+		return &iampb.TestIamPermissionsResponse{}, nil
+	}
+	return bigtableIAM.test(ctx, req), nil
 }
 
-// bigtableCreateViewOperation stores view under name and answers the settled
-// operation carrying it, with metadata built from when the request arrived and
-// finished. present is false when the request carries no view in field.
-func bigtableCreateViewOperation[V proto.Message](kind bigtableResourceKind, name string, view proto.Message, present bool, field string,
-	stored V, requested time.Time, metadata func(start, end *timestamppb.Timestamp) proto.Message) (*longrunningpb.Operation, error) {
+// bigtableCreateViewOperation stores view as id under parent and answers the
+// settled operation carrying it, with metadata built from when the request
+// arrived and finished. present is false when the request carries no view in
+// field.
+func bigtableCreateViewOperation[V proto.Message](kind bigtableResourceKind, parent, id, idField string, view proto.Message, present bool, field string,
+	stored V, metadata func(start, end *timestamppb.Timestamp) proto.Message) (*longrunningpb.Operation, error) {
+	requested := time.Now()
+	name, err := kind.child(parent, id, idField)
+	if err != nil {
+		return nil, err
+	}
 	if !present {
 		return nil, status.Error(codes.InvalidArgument, field+" is required")
 	}

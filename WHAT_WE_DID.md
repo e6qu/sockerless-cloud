@@ -5,6 +5,2819 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## jsdom answers media queries
+
+jsdom 31.1 implements `window.matchMedia`, and like a browser whose user chose
+no scheme, it prefers light. The console test setup had installed a
+`matchMedia` that answered every query false, only where the window lacked
+one, so it stopped installing. The theme hook then resolved light on first
+mount, and its tests, which had asserted the dark fallback, failed. The tests
+assert the preference jsdom reports, and the dead polyfill is gone. A test
+that depends on what the environment expresses states that expression rather
+than inheriting it from a shim.
+
+## The AWS Terraform suite passes its endpoint through the environment
+
+Every AWS Terraform command cost a near-constant 7 to 13 seconds whatever the
+configuration held, and the `tf (aws IAM multi-account)` shard ran past its
+fifteen-minute ceiling. The simulator answered each request in under a
+millisecond; the time was CPU in the provider. hashicorp/aws 6.75.0 declares
+`endpoints` as a set-nested block of 329 attributes, and
+terraform-plugin-framework renders each attribute's path for logging while it
+validates the provider configuration. A set element's path step renders the
+whole element, and `ObjectValue.String` copies the attribute map once per
+key, so each validation costs about two seconds, in every provider process,
+however few services the block names: a `plan` paid it twice and an `apply`
+three times. The configurations now carry no `endpoints` block and no
+`endpoint` variable; `tfsim` and the root suite set `AWS_ENDPOINT_URL`, which
+the provider reads as the AWS CLI does. A configuration is now the one a
+real-cloud user applies, and `plan` dropped from about 8 to about 4 seconds.
+A per-service `s3` endpoint had also kept the provider on S3's own tagging
+API; without it, a configuration that requests its account ID reads a
+bucket's tags through Amazon S3 Control as it does on AWS, so the AWS Glue
+crawler fixture routes host-prefixed requests as the S3 Control fixtures do.
+The Google Cloud and Azure providers take endpoints as plain attributes and
+keep `TF_VAR_endpoint`.
+
+## CloudWatch periods run from the query's start
+
+GetMetricData, GetMetricStatistics and Metrics Insights grouped datapoints
+into periods aligned to the Unix epoch, and an alarm's sliding window
+counted the period in progress from its epoch boundary. The GetMetricData
+reference's examples return timestamps StartTime, StartTime+Period and
+onward. `cloudwatch-alarm-evaluation` evaluates an alarm of a minute or longer
+at the end of every minute on the data up to that minute's end, and one of 10,
+20 or 30 seconds every 10 seconds; `cloudwatch-alarm-evaluation-window` slides
+the window with each evaluation: 13:07–14:07, then 13:08–14:08. `cwPeriodOf`
+starts every period at the query's rounded start, `cwLatestEvaluation` ends a
+sliding window at the alarm's latest evaluation, and the Application Auto
+Scaling step reader takes the same window. Standard-resolution datapoints sit
+on their minute, so a datapoint in the minute in progress counts once that
+minute ends. A metric math alarm's wall clock window queries its series from
+the start of the oldest local period, so time zones off whole hours and weekly
+periods read the span the zone sets. A daylight saving change makes a local
+day or week an hour shorter or longer and moves each later one an hour off the
+series' grid; the alarm reads each such slot on its own, over its own length,
+so a 23-hour day ends at local midnight. Anomaly detection trains from the hour,
+so the model's periods still fall on clock boundaries.
+terraform-provider-aws's `evaluation_window` takes only `wall_clock_window`,
+so its sliding alarm leaves the block out, which slides by default.
+
+## CloudWatch metric widget images round their start as GetMetricData does
+
+`GetMetricWidgetImage` read its data from the unrounded start of the graph,
+so its period buckets began at whatever second the request arrived. Whether
+the minute still being aggregated was held back without `liveData` then
+depended on the wall clock. The graph reads its data through GetMetricData,
+so the image now rounds the start the same way, by the shortest period of its
+metrics, and a period appears a minute after it ends whenever the image is drawn.
+
+## AWS CloudTrail records carry the call's parameters
+
+A CloudTrail record of an API call named its event, caller and resources, but
+not what the call asked for or got back. A call over awsJson1_0 or awsJson1_1
+now records its request body as `requestParameters` and, when it succeeds,
+its response body as `responseElements`, which the cloudtrail-log-file-examples
+records carry. Member names take a lowercase first letter. Map keys and
+documents pass through verbatim, because they are data rather than member names.
+A member the Smithy model marks `@sensitive` arrives as `****`, the mask the
+organizations-cloudtrail page shows. A timestamp is written `Sep 16, 2020 9:20:50 PM`,
+as that page's CreateAccount record writes `requestedTimestamp`. `scripts/gen-aws-cloudtrail-elements.go`
+reads the vendored models and writes the paths of every operation's sensitive
+members, maps, documents and timestamps into `cloudtrail_elements_gen.go`. The
+spec-derived freshness test regenerates the file and compares the result
+against the checked-in copy.
+
+A call over awsQuery, such as IAM's and AWS STS's, records the same fields.
+The generator also writes each awsQuery model's operation shapes, keyed by the
+`Version` the request carries. The recorder reads the form's
+`Member.member.N` and `Member.entry.N.key` keys and the members of the
+response's `<Operation>Result` element. IAM's CreateUser then records
+`userName` and the created `user`, and AddUserToGroup records its two names
+with null `responseElements`, as cloudtrail-log-file-examples shows. The
+vendored cloudtrail-event-reference-record-contents page fixes two more rules,
+which the recorder applies to every protocol: a read-only call's
+`responseElements` is null, and a field past 100 KB is omitted.
+
+A restJson1 call to AWS Lambda or Amazon EFS records the same fields, which
+lambda-logging-using-cloudtrail and efs-logging-using-cloudtrail show: the
+members travelling in the path, the query string and the headers sit beside
+the body's, so DeleteFunction records `functionName` and EFS's TagResource its
+`resourceId` with the tags. The generator writes each operation's URI pattern
+and member bindings for those two models; the recorder matches the request's
+escaped path against the pattern, so it reads the labels without the
+simulator's route names. The examples' `aWSServiceName` confirms that a name
+starting with an acronym loses only its first capital. AWS Lambda's records
+leave out `Environment` and `ZipFile` and use the versioned event names its
+page lists (`CreateFunction20150331`, `TagResource20170331v2`), while IAM
+actions, usage metrics and the conformance gate keep the operation names. The
+records of the other REST services keep no parameters: API Gateway's example
+records a `template` member its model lacks, so its spelling departs from the
+model, and no vendored page shows the others'.
+
+Amazon Route 53's restXml calls record the same way, as
+route53-logging-using-cloudtrail shows: ChangeResourceRecordSets records the
+`hostedZoneId` label beside the `changeBatch` body, a wrapped XML list
+(`<Changes><Change>`) as an array, `TTL` as `tTL`, and CreateHostedZone's
+`Location` header as `location` in `responseElements`. The generator writes a
+restXml model's structure shapes in the awsQuery shape table's form, so the
+recorder reads the request's and the response's root element with the reader
+that reads an awsQuery result; it refuses a model that flattens a list or
+binds an XML attribute, neither of which Route 53 or Amazon CloudFront does.
+Amazon CloudFront's records, as cloudfront-logging-using-cloudtrail shows them,
+put an XML payload under its member's name (`distributionConfig`,
+`distribution`), keep a wrapped list beside its `quantity`, spell `ARN` and
+`ETag` `aRN` and `eTag`, and hide a sensitive value such as a distribution's
+comment as `HIDDEN_DUE_TO_SECURITY_REASONS` rather than `****`.
+
+The recorder writes a call IAM refused on any front end under its `errorCode`
+with null parameters, as the AccessDenied record of
+lambda-logging-using-cloudtrail does.
+
+## Amazon EC2 IPAM pools take their CIDRs from their source
+
+`ProvisionIpamPoolCidr` with only `NetmaskLength` recorded a CIDR with no
+address in it. It now follows the vendored sequential Elastic IP address
+tutorial and the Smithy model, which says the provisioning process fills the
+CIDR in. The call answers `pending-provision` without a CIDR, and
+`GetIpamPoolCidrs` shows the provisioned block. A public IPv4 pool whose
+`PublicIpSource` is `amazon` takes a block aligned on its size from the
+simulator's AWS public range. `sim/ipam`'s `ReserveBlock` leases every address
+of the block, so Amazon's own pool lends none of them again, and a persistent
+simulator leases them again on restart. A pool with a source pool takes its
+CIDR, by netmask or by `Cidr`, as an allocation of resource type `ipam-pool`
+in the source. A CIDR the source cannot give ends in `failed-provision` with
+the `cidr-not-available` failure reason. Deprovisioning the CIDR, or deleting
+its pool, gives the space back. The failure reason now goes on the wire as the
+model's `code` and `message` structure, and `GetIpamPoolCidrs` honours the
+`ipam-pool-cidr-id` filter the Terraform provider looks CIDRs up by.
+
+## Reachability Analyzer traces the reply and honours its filters
+
+An analysis that found a path reported only its forward components and
+ignored `FilterInArns` and `FilterOutArns`. The analyzer now retraces the
+forward hops from the destination back to the source and reports them as
+`ReturnPathComponents`. Security groups are stateful and admit the reply
+without a rule; network ACLs are stateless, so each subnet the reply crosses
+must admit it, and the route table at the destination must route it back
+along the way it came, through the same VPC peering connection or the
+local route. A network ACL that refuses the reply blocks the path with
+`SUBNET_ACL_RESTRICTION`. A path that misses a resource `FilterInArns` names,
+or crosses one `FilterOutArns` names, is not found. The analysis stores and
+echoes its filters and `AdditionalAccounts`. The vendored how-it-works page
+describes the filters and the path components.
+
+## Amazon EC2 IPv6 BYOIP ranges become IPv6 pools
+
+`ProvisionByoipCidr` made a public IPv4 pool for an IPv4 range and nothing for
+an IPv6 one, so `DescribeIpv6Pools` always answered empty and `CreateVpc` and
+`AssociateVpcCidrBlock` ignored `Ipv6Pool`. An IPv6 range now becomes an IPv6
+pool carrying the request's `PoolTagSpecifications`, and its ID travels in the
+`ByoipCidr`'s `StatusMessage`, which the Smithy model documents as holding the
+pool ID on success. A VPC request that names the pool takes the block it names
+when that block lies in the pool and no other VPC holds it, or else the
+pool's first free /56, the size Amazon gives a VPC from its own range; the
+handlers settle the block before they write anything. `GetAssociatedIpv6PoolCidrs`
+lists the blocks VPCs hold, and disassociating a block or deleting its VPC
+returns it. Provisioning refuses a range more specific than the vendored
+onboarding page allows: /24 for IPv4, /48 for IPv6 and /56 for IPv6 that is
+not publicly advertisable.
+
+## Compute Engine disk types carry their sizes, and zones their processors
+
+The zonal and regional disk type catalogues held `pd-standard`, `pd-balanced`
+and `pd-ssd` alone, each with a 100 GB default and no `validDiskSize`, a disk
+of any size was created, and every zone reported `Intel Skylake` as its only
+processor. `computeDiskTypes` now holds every type the vendored Persistent
+Disk, Hyperdisk and Local SSD pages list, with each one's minimum (zonal and
+regional), maximum and default size. The catalogues publish each type where it
+exists — `pd-extreme` and the zonal Hyperdisk types in zones, `hyperdisk-balanced-high-availability`
+in regions, `local-ssd` in zones — with its default and its range spelled as
+the API's own `"10GB-10TB"` example spells it. `disks.insert` and
+`regionDisks.insert` size a disk as asked, as its image or snapshot, or as its
+type's default, and refuse a size outside the type's range, a size below the
+source's, an unknown type and a Local SSD, which an instance gets only when it
+is created. An instance's `initializeParams` disk takes the type its machine
+series defaults to and 500 GB when blank, as `AttachedDiskInitializeParams`
+documents. `scripts/gen-gcp-compute-zones.go` reads each zone's processors from
+the regions and zones page and spells them with the specify-min-cpu-platform
+page's syntax table, so `availableCpuPlatforms` differs zone by zone. The
+vendored CPU platforms page maps each machine series to its processors: a zone
+offers a machine type in `machineTypes.get`, `list` and `aggregatedList` only
+where it carries one of them, `instances.insert` and `setMachineType` refuse a
+type the zone does not offer, and an instance that names no minimum runs on the
+newest processor of its series the zone carries (N2 types of 96 vCPUs or more
+on Intel Ice Lake alone).
+
+The dependency freshness check asked the Terraform registry about a provider
+once per file that pins it; during a registry outage it spent its fifteen
+minutes retrying the same provider and was cancelled. A provider whose three
+attempts failed now fails at once for every later file. The registry's v1
+provider documents then answered 502 to every request while its v2 API kept
+answering, so the check reads each provider's versions and their
+`published-at` times from `/v2/providers/<namespace>/<type>?include=provider-versions`,
+one document per provider, and fetches it again only when a version it lists
+carries no publication time yet.
+
+## AWS Glue job runs survive a persistent restart, and adopted logs resume
+
+A job run that was running when a persistent simulator restarted stayed
+`RUNNING`: nothing adopted its environment, so neither BatchStopJobRun nor its
+timeout ended it and its workflow run never completed. The restarted
+simulator now finds each running run's environment by its label and adopts
+it, counting the timeout from the run's start; a run whose environment never
+started starts it. Each run keeps its script in a directory named after the
+run, so the simulator that adopts it removes the directory when it ends.
+
+Adopting a container replays its whole log, so an Amazon ECS task, an AWS
+Batch job or an AWS Glue run adopted across a restart wrote every line it had
+printed before the restart into its CloudWatch Logs stream a second time.
+`cwResumeFilter` reads the stream's last write time and passes on only the
+lines after it. The AWS SDK for Go test restarts the simulator while a Python
+shell run sleeps between two lines and sees the run succeed with each line
+once.
+
+## A Redis node's readiness PING takes the command deadline
+
+Once a Redis node logged that it accepts connections, `sim/cacheengine`
+confirmed it with one AUTH and PING under a half-second deadline and dropped
+the error. On a loaded CI runner the exchange outlasted that deadline, and
+`az redis create` failed with an engine that was up. The PING now runs under
+the command deadline, which bounds only a broken node, and the refusal
+carries the dial or reply error.
+
+## Amazon API Gateway keeps a model a method still names
+
+DeleteModel removed a model that a method request's `requestModels` or a
+method response's `responseModels` still named, so the method pointed at
+nothing. It now answers the ConflictException the Smithy model lists for the
+operation until the reference goes, naming the method that holds it. The
+`api-gateway-stage` Terraform stack names its model from a method response,
+so `terraform destroy` removes the method response before the model.
+
+## Terraform installs cached providers from a filesystem mirror
+
+The `install-terraform` action restored the providers into Terraform's plugin
+cache, but `terraform init` still asked registry.terraform.io for each
+provider's version list before it read the cache, so a registry timeout failed
+Terraform shards whose providers sat on disk. `scripts/terraform-provider-mirror.sh`
+reads every pinned `required_providers` entry in the repository's `.tf`
+files, hard-links each provider whose pinned version the cache holds into a
+filesystem mirror beside it, and writes the CLI configuration the action
+exports as `TF_CLI_CONFIG_FILE`: the mirror serves those providers and the
+direct installation method excludes them. A provider bump the cache lacks, or
+a version constraint that is not one release, installs from the registry and
+lands in the plugin cache for the next run. The mirror is a separate
+directory because Terraform's plugin cache must not also be a filesystem
+mirror.
+
+## AWS Glue conditional triggers follow only trigger-started runs
+
+A CONDITIONAL trigger fired when any watched job run or crawl ended,
+including one StartJobRun or StartCrawler began. The vendored
+`glue-about-triggers` page says AWS Glue starts dependent jobs and crawlers
+only when the job or crawler that completes was started by a trigger, so
+that every chain descends from a scheduled or on-demand trigger. A crawl now
+records the trigger that started it, as a job run already did, and a run or
+crawl no trigger started fires no conditional trigger. The AWS SDK for Go
+test sees a crawl StartCrawler began leave the watching trigger's crawler
+idle, and the same crawl started through an ON_DEMAND trigger start it.
+
+## Amazon API Gateway documentation import and export
+
+ImportDocumentationParts read its request as a JSON object with `body` and
+`mode` members, where the Smithy model sends the OpenAPI document as the raw
+payload and `mode` in the query string, and stored the whole document as one
+API-level part. `apigateway_documentation.go` now reads the parts from the
+document's `x-amazon-apigateway-documentation` object, as the vendored import
+page and extension page give it. Merge mode adds new parts and lays an
+imported part's attributes over the part already at its location; overwrite
+mode replaces the collection. Each location is checked against the fields its
+type takes and filled with the defaults the vendored representation page
+lists: path `/`, method and status code `*`. ImportRestApi and PutRestApi
+import the same object unless `ignore=documentation`, and a failed import
+restores the parts. CreateDocumentationPart refuses a second part at one
+location with ConflictException. CreateDocumentationVersion snapshots the
+parts, refuses a taken version and associates a named stage with it, and
+GetExport writes the stage's version back under
+`x-amazon-apigateway-documentation`. The AWS SDK for Go, AWS CLI and Terraform
+tests import, version and export documentation.
+
+## Amazon CloudFront lists page through Marker and MaxItems
+
+The lists of streaming distributions, key value stores, invalidations,
+distribution tenants and their invalidations, connection groups, trust stores,
+connection functions, VPC origins, Anycast IP lists, real-time log
+configurations and conflicting aliases, and every `ListDistributionsBy…`
+projection, answered every item at once and ignored `Marker` and `MaxItems`.
+Each now reads the page from the query string or, for the operations whose
+Smithy model puts it in the request body, from the body, sorts by the
+resource's identifier, and answers `Marker`, `NextMarker`, `IsTruncated` and
+`MaxItems` as its output shape names them. `ListDistributionTenants` and
+`ListConnectionGroups` apply their `AssociationFilter`. A `MaxItems` below 1 is
+refused with `InvalidArgument`. Three list handlers had discarded a request
+body that failed to decode and listed everything; `cfDecodeListRequest`
+answers `MalformedXML` instead. The AWS SDK for Go and the AWS CLI tests walk
+the lists one item a page, the CLI through its own paginator for the lists it
+paginates.
+
+## Amazon CloudFront distributions refuse references to missing resources
+
+CreateDistribution and UpdateDistribution stored a cache behavior whose origin,
+cache policy, origin request policy, response headers policy, field-level
+encryption configuration, real-time log configuration or trusted key group did
+not exist, an origin whose origin access identity or origin access control did
+not exist, and a continuous deployment policy that did not exist.
+`cfDanglingReference` in `cloudfront_references.go` checks every reference
+before either operation stores the configuration. It refuses a missing one with
+the error the Smithy model lists on both operations, and with the HTTP status
+and documentation text the model gives. A behavior's target can name an origin
+or an origin group, and an origin group's members must name origins. The tests
+that had named made-up policy and key group IDs now name the AWS managed
+policies and a key group they create.
+
+## Amazon CloudFront serves the AWS managed policies
+
+`GetCachePolicy` on a managed policy ID such as
+`658327ea-f89d-4fab-a63d-7e88639e58f6` answered NoSuchCachePolicy, and
+`Type=managed` listed nothing. So a distribution or a Terraform
+`aws_cloudfront_cache_policy` data source naming a managed policy could not
+resolve it. `cloudfront_managed_policies.go` holds the managed cache, origin
+request and response headers policies of the vendored
+`cloudfront-managed-*-policies` pages, under the IDs and settings they
+publish. They use the `Managed-` names that the vendored Terraform data source
+pages give. The simulator stores them alongside the account's own policies
+with a managed flag, so Get, Get…Config and the list operations serve them,
+and the `Type` filter separates the two. Update and Delete refuse a managed
+policy with the model's IllegalUpdate and IllegalDelete.
+
+## AWS Glue crawlers crawl Amazon S3 and write the Data Catalog
+
+StartCrawler moved a crawler to `RUNNING` and nothing moved it on: no target
+was read, no table written, `LastCrawl` never set and a schedule never fired.
+`glue_crawl.go` runs each crawl in the background as the crawler's role, the
+way the vendored `glue-add-crawler`, `glue-crawler-configuration` and
+`glue-crawler-schema-changes-prevent` pages describe. The crawl lists and
+samples the S3 targets through ListObjectsV2 and GetObject and honours
+exclusion globs and `SampleSize`. It classifies each file with the built-in
+JSON and CSV classifiers in `glue_crawl_classify.go`, which detect gzip and
+bzip2 and use the CSV header heuristic the `glue-add-classifier` page gives.
+`glue_crawl_group.go` groups files into tables and partitions: `k=v` folders
+name partition keys, unlike schemas split into one table per folder unless
+`CombineCompatibleSchemas`, and `TableLevelConfiguration` counts the bucket as
+level 1.
+
+The crawl writes through AWS Glue's own GetTable, CreateTable, UpdateTable,
+BatchCreatePartition and DeleteTable as the role. So the role's IAM policy
+decides what reaches the catalog, as it does in AWS. It honours the
+`SchemaChangePolicy`, `MergeNewColumns`, `InheritFromTable`,
+`TableThreshold` and `CRAWL_NEW_FOLDERS_ONLY`, which only takes `LOG` update
+and delete behaviors. It writes its log to `/aws-glue/crawlers` in a stream
+named after the crawler. StopCrawler moves a crawl through `STOPPING` to a
+`CANCELLED` `LastCrawl`. Schedules fire on a cron ticker.
+
+ListCrawls answers each crawl with its filters, and GetCrawlerMetrics answers
+from the finished crawls. A crawl's end fires `CONDITIONAL` triggers that watch
+`CrawlerName`/`CrawlState` and completes the workflow-run nodes that wait on
+it. A crawl that is running when a persistent simulator restarts starts again.
+
+Existing tests asserted that a started crawler stays `RUNNING`. They now wait
+for the crawl's end by polling GetCrawler, the only view of a crawl that AWS
+Glue offers.
+
+## Amazon CloudWatch alarms honour warm-up, wall clock windows and low sample counts
+
+PutMetricAlarm dropped `EvaluateLowSampleCountPercentile`, `EvaluationWindow`
+and `WarmUpConfiguration`, so DescribeAlarms returned none of them and
+Terraform's `evaluate_low_sample_count_percentiles`, `evaluation_window` and
+`warm_up_configuration` drifted. `cloudwatch_alarm_settings.go` follows the
+pages vendored as `cloudwatch-alarm-warm-up`,
+`cloudwatch-alarm-evaluation-window` and
+`cloudwatch-percentiles-with-low-samples`. A wall clock window takes a period
+of a minute, five minutes, an hour, a day or a week, and a time zone that is an
+IANA name or an offset on the five-minute grid. It evaluates only completed
+periods aligned to that zone: a day starts at local midnight and a week at
+Monday 00:00. An alarm that ignores low sample counts keeps its state while a
+period holds fewer samples than the percentile needs: 10/(1-p) above the
+median, 10/p below it. A new alarm with a warm-up stays in INSUFFICIENT_DATA
+with `EvaluationState` `IN_WARM_UP`. It ends the warm-up once the window has
+filled, or after the whole duration when
+`OnlyStartEvaluatingAfterWarmUpPeriodEnds` is true. An update never starts a
+warm-up. DescribeAlarms returns the settings, the metric's `Unit` and
+`AlarmConfigurationUpdatedTimestamp`. It reports the times the alarm stored for
+`StateUpdatedTimestamp` and `StateTransitionedTimestamp`, not the time of the
+read. terraform-provider-aws sends no evaluation window for a
+`wall_clock_window` block without a `timezone`. Log alarms take the same
+warm-up, as the page says they do: PutLogAlarm stores `WarmUpConfiguration`,
+the alarm holds INSUFFICIENT_DATA with `IN_WARM_UP` until its newest query
+returns a result and its log groups hold events from its oldest window on, and
+DescribeAlarms reports the times a log alarm stored for its state. BUG-4101
+keeps PromQL alarms and evaluation intervals.
+
+## The Amazon SNS delivery status Terraform shard splits in two
+
+The `tf (aws Amazon SNS delivery status)` job ran eight Terraform packages and
+outgrew the fifteen-minute job ceiling on a slow runner. `iam-multi-account`,
+`acm-certificate-tags` and `ec2-tags` run in their own `tf (aws IAM
+multi-account)` job.
+
+## Compute Engine zones and regions come from the published catalogue
+
+`scripts/gen-gcp-compute-zones.go` compiles the zones of the vendored regions
+and zones page into `simulator-gcp/compute_zones_vendored.json`, and every
+zone and region read serves that one catalogue: `zones.get` and
+`regions.get` answer 404 for a name outside it, each region lists its own
+zones, and the zone, region and zonal catalogue lists and aggregated lists
+cover the same zones. The catalogue lists honour `filter` and `orderBy`, so
+the Google provider's `google_compute_zones` data source reads a region's
+zones.
+
+## Amazon API Gateway REST lists page and model references resolve
+
+Every REST API list that takes `position` and `limit` pages on them: 25 items
+unless the caller asks for more, at most 500, with `position` naming where
+the next page starts and BadRequestException for a position the service never
+issued. GetApiKeys filters on the name prefix and customer and leaves out key
+values unless `includeValues` is set, as GetApiKey does without
+`includeValue`; GetUsagePlans filters on `keyId` and GetUsagePlanKeys on the
+name prefix. CreateRestApi gives each new API the default `Empty` and `Error`
+models the GetModels reference shows, CreateModel refuses a name the API
+already uses, and PutMethod, PutMethodResponse and UpdateMethodResponse refuse
+a request or response model the API does not define.
+
+## Amazon API Gateway deployments freeze the API they deploy
+
+CreateDeployment snapshots the API's methods, integrations, models,
+authorizers, request validators and gateway responses, and refuses an API
+without methods or a method without an integration, as the service does.
+GetDeployment answers `embed=apisummary` from the snapshot, and DeleteDeployment
+and DeleteRestApi drop it. GetExport writes the stage's snapshot, not the API
+as it stands now, as OpenAPI 3.0 or Swagger 2.0 in JSON or YAML per `Accept`,
+with operation IDs, parameters, request and response models, security schemes
+and the `integrations`, `authorizers` and `apigateway` extensions the request
+names, and a `Content-Disposition` naming the file. A stage without a
+deployment snapshot answers NotFoundException. The AWS SDK for Go always sends
+`Accept: application/json`, so the CLI test covers the YAML export.
+
+## Amazon API Gateway imports OpenAPI documents whole
+
+ImportRestApi and PutRestApi read OpenAPI 2.0 and 3.0 in JSON or YAML and
+refuse a document that does not parse or declares neither version. They
+build the resource tree one path segment at a time and apply what the API
+Gateway extensions to OpenAPI describe: the API key source, binary media
+types, minimum compression size, policy and endpoint configuration; models
+from `definitions` or `components.schemas`, their local references pointing
+at the API's model URLs; request validators, the document's default and each
+operation's own; authorizers from security schemes; gateway responses; and
+for each operation its parameters, request and response models, security
+requirement, method responses, `x-amazon-apigateway-integration` and its
+responses. `basepath` ignores, prepends or splits the document's base path,
+`endpointConfigurationTypes` picks the endpoint type, `mode` merges or
+overwrites, and `failonwarnings` turns warnings into a refusal; otherwise
+they come back in `warnings`. An import that hits an error refuses the whole
+document with BadRequestException and leaves the API as it was.
+
+## Amazon API Gateway methods and integrations keep every member
+
+PutMethod stores `authorizerId`, `requestValidatorId`, `operationName` and
+`authorizationScopes`, refuses an authorization type the service lacks, an
+authorizer that is missing or of the wrong kind, scopes on anything but a
+Cognito user pool authorizer, a missing request validator and a method that
+already exists. PutIntegration stores the connection, credentials, cache key
+parameters, TLS configuration, response transfer mode and integration
+target, fills the documented defaults (an `INTERNET` connection,
+`WHEN_NO_MATCH` pass-through, a 29-second timeout and the resource ID as cache
+namespace), refuses an HTTP or AWS integration without its HTTP method, a
+timeout outside 50 ms to 29 s on an edge-optimized API and a cache key the
+method does not declare, and drops the old integration's responses.
+GetMethod and GetIntegration answer with their method and integration
+responses, GetResources and GetResource with `resourceMethods`, whole under
+`embed=methods`. UpdateMethod, UpdateIntegration, UpdateMethodResponse,
+UpdateIntegrationResponse and UpdateAuthorizer apply each path and `op` of
+the patch-operations table and refuse the rest; the last two had not been
+served at all. DeleteResource removes the resources beneath it, and
+DeleteMethod and DeleteIntegration their responses.
+
+## Amazon API Gateway REST APIs keep every member
+
+CreateRestApi stores `version`, `binaryMediaTypes`, `minimumCompressionSize`,
+`apiKeySource`, `endpointConfiguration`, `policy`,
+`disableExecuteApiEndpoint`, `securityPolicy` and `endpointAccessMode`, and
+fills what API Gateway defaults: a `HEADER` API key source and an
+edge-optimized endpoint, IPv4 for a public endpoint and dualstack, the only
+type a private API takes. `cloneFrom` copies the source API's resource tree
+under new resource IDs with its methods, integrations, responses, models,
+request validators, authorizers and gateway responses. UpdateRestApi applies
+each path and `op` the Developer Guide's patch-operations table admits, and
+refuses every other with BadRequestException. DeleteRestApi drops everything
+keyed under the API, where it had left method and integration responses,
+models, validators, authorizers, gateway responses and documentation behind.
+
+## Amazon CloudFront refuses to delete what is in use, and its lists page
+
+Deleting a cache, origin request or response headers policy, an origin access
+identity or control, a key group, a public key, a continuous deployment policy
+or a field-level encryption configuration or profile that something still
+references answers the model's 409 (CachePolicyInUse, PublicKeyInUse,
+ResourceInUse for a key group, and so on). `cfConfigResource` takes the check
+as `inUse`, and the scans read the references where they live: distributions'
+cache behaviors and origins, streaming distributions' S3 origins, key groups,
+field-level encryption profiles' entities and configurations' query-argument
+and content-type profiles. Those profile mappings and a distribution's
+`ContinuousDeploymentPolicyId`, `TenantConfig` and `CacheTagConfig` had been
+dropped on decode. A field-level encryption profile over a missing public key
+and a configuration over a missing profile are refused with NoSuchPublicKey
+and NoSuchFieldLevelEncryptionProfile, and Update… runs the same checks as
+Create….
+
+The lists of distributions, origin access identities and controls, public
+keys, key groups, the three policy kinds, continuous deployment policies and
+field-level encryption configurations and profiles answer `MaxItems` items in
+ID order, 100 unless set, from after `Marker`; `NextMarker` is the page's last
+ID, as the models document. The policy lists honour `Type`.
+
+## Amazon EC2 describes refuse an unknown ID
+
+DescribeSecurityGroups refuses a `GroupId` no security group has with
+InvalidGroup.NotFound, and DescribeAddresses an `AllocationId` or `PublicIp`
+no address has with InvalidAllocationID.NotFound or InvalidAddress.NotFound,
+as `ec2-api-error-codes` names them. `ec2DescribeSelected` takes the refusal
+per list parameter, so a describe opts in by naming the code. They had left an
+unknown ID out of the answer.
+
+## Amazon RDS and Amazon ElastiCache describes page
+
+The describes that share `awsQueryDescribeNamed` (DB subnet groups, DB and DB
+cluster parameter groups, option groups, event subscriptions, DB proxies, DB
+security groups, cache subnet groups, cache parameter groups and global
+replication groups) answer `MaxRecords` resources at a time in name order, 100
+unless set, and a `Marker` naming the next page's first resource. A
+`MaxRecords` outside the 20–100 the models document is refused with
+InvalidParameterValue; DescribeGlobalReplicationGroups documents no range and
+takes any positive value. They had answered every resource in one page.
+
+## AWS ARNs take the partition of their Region
+
+Some three hundred sites built ARNs by hand as `fmt.Sprintf("arn:aws:…")` or
+a concatenation, so a simulator configured for `cn-north-1` or
+`us-gov-west-1` still answered `arn:aws:` ARNs, and the CloudFront VPC origin
+ARN named `us-east-1` where the model's example names no Region.
+`aws_partition.go` resolves a Region's partition as the SDKs' `aws.partition`
+function does — the partition that lists the Region, else the first whose
+`regionRegex` matches, else `aws` — from `aws_partitions_vendored.json`, the
+partitions model of the AWS SDK for Go that `simulator-aws/sdk-tests`
+requires; `scripts/gen-aws-partitions.go` copies it, and a pre-commit hook
+fails when the copy and that SDK version's differ. `awsARNOf`,
+`awsRegionalARN` and `awsGlobalARN` build every ARN those sites built; an ARN
+in another Region, such as a Multi-Region Access Point request in
+`us-west-2`, takes that Region's partition. The readers follow it too:
+`awsARNOfService`, `awsIsARNOf` and `awsBareARNResource` parse an ARN and
+accept it only in the configured partition, so the routers that sent a target
+by its `arn:aws:sqs:` prefix, the Amazon S3 bucket and Step Functions service
+integration readers, the root user checks and the AWS managed policy, data
+identifier and AWS Private CA template ARNs no longer name `aws`. The
+root-task policies keep their documents as the IAM User Guide prints them and
+take the partition of the ARN that names them when read.
+
+AWS CloudTrail `LookupEvents` sorted the whole event history before matching
+the lookup attribute, parsing both `EventTime`s inside the comparator, on every
+page. Late in the SDK suite one paginated lookup outlasted the ten seconds
+`TestCloudTrailRecordsRESTServiceAPICallsSDK` waits. It matches first and
+parses each time once, in the same order.
+
+## Every AWS unit test runs alone
+
+Thirteen unit tests of `simulator-aws` passed only after another test had
+opened the stores they read, and panicked on a nil store when run by name:
+the root user's credential tests, the CloudWatch Logs sink tests, the Network
+Load Balancer proxy, two KMS resource-ARN tests, the Route 53 resolver's, two
+Amazon RDS lifecycle tests and the Secrets Manager recovery window. Each now
+opens what its code path reads; `swapInFreshStore` in `store_swap_test.go`
+swaps an empty store in for the test and restores the old one after it.
+Running each test by name (`go test -run '^Name$'`) finds the next one.
+
+`TestPerformanceInsights_PostgreSQL_SDK` read the first of the minute buckets
+`GetResourceMetrics` returns for a ten-second window. Performance Insights
+aligns a 60-second period to the clock, so the window can straddle two
+minutes and the first bucket hold only the idle second before the statement
+began; the test takes the busiest bucket.
+
+## Amazon CloudWatch alarms evaluate M out of N
+
+PutMetricAlarm dropped `DatapointsToAlarm`, so every alarm needed all N
+periods to breach and an alarm Terraform made with `datapoints_to_alarm` read
+back drifted. `cloudwatch_alarm_window.go` follows the two pages the
+documentation gives the rule, vendored as `cloudwatch-alarm-evaluation` and
+`cloudwatch-alarms-and-missing-data`: the simulator reads the evaluation range
+as slots, newest first; with N or more real datapoints it judges the N most
+recent; with fewer it fills the gaps as `TreatMissingData` says; and under
+`missing` it raises a premature ALARM only when every real datapoint breaches
+and the oldest of them is at least M periods old, the rule the documentation's
+tables show. Both tables run as a unit test. Alarms, the JSON, CBOR and Query
+protocols, DescribeAlarmsForMetric and the anomaly detection band all share
+the window, and DescribeAlarms returns `DatapointsToAlarm` when an alarm set
+it. BUG-4101 keeps the evaluation members still dropped.
+
+## The copy-paste gate holds at 100 tokens
+
+`scripts/simulators-dupl.sh` passed at 150 tokens while `dupl` found 39 clone
+groups at 120: handlers that differed only in the store they read, the error
+they answered and the element they wrote. Each group became one helper the
+copies call: in AWS, `awsQueryDescribeNamed` for the awsQuery describes of
+Amazon RDS and Amazon ElastiCache, `cfConfigResource` for the ten CloudFront
+configuration resources, `ec2DescribeSelected`, `ec2Find`, `ec2SelectByID` and
+the filter-field tables for Amazon EC2, and batch-get, list-page and
+delete-with-children helpers for AWS Glue and AWS CodeBuild; in Google Cloud,
+`knativeList` for the Cloud Run Admin API v1 lists; in Azure, `armWritePage`,
+`kvLiveRecord` and `kvLiveItems` for ARM and Key Vault lists and lookups. The
+gate now runs at 120 tokens.
+
+`dupl` ignores identifier names, so a homogeneous struct literal or a run of
+same-shaped registrations counts as a clone. Route registrations stay literal:
+`scripts/classify-sim-handlers.go` resolves a route only from literals,
+constants and a direct caller's literal prefix, and a route a helper builds
+from a struct of handlers drops out of the surface tables. The Microsoft Graph
+application and service principal registrars split into a CRUD registrar and a
+credential registrar, each called with the version literal.
+
+Folding the copies together also fixed what one copy did and its twin did
+not: the CBOR PutMetricAlarm path refuses a missing `ComparisonOperator` as
+the JSON path did, both parameter group creates require `Description` as the
+model marks it, the local gateway and declarative policies report describes
+read every ID in their lists instead of the first, and
+ModifyVerifiedAccessGroup and ModifyVerifiedAccessEndpoint refuse an instance
+or group that does not exist, as the creates do. The gaps the reading turned
+up are BUG-4096 to BUG-4101.
+
+At 100 tokens `dupl` found 72 more groups (38 in AWS, 16 in Google Cloud,
+18 in Azure), and each became a helper in the same way: `glueDeleteEntity`
+for twenty AWS Glue deletes, `ec2MatchFieldFilters` over a map of field values
+for eighteen Amazon EC2 filter matchers, `ec2Modify`, `ec2DescribeUnder` and
+`ec2DescribeChildren`, `rdsMoveCluster` and `rdsChangeRole`, `awsFind` for
+JSON-protocol lookups; `computeWriteCatalogList`, `dnsWriteList`,
+`bigtableListResources` with each kind's parent check, and one Cloud Storage
+ACL registrar called with `"acl"` or `"defaultObjectAcl"`; `armWriteFound`,
+`armWriteChildren`, `azurePatchTags` and `armParseResourceID`. The generated
+Elastic Load Balancing hosted zone table moved to `elbv2_hosted_zones_gen.go`,
+the suffix the gate leaves out, and the gate runs at 100 tokens.
+
+The copies again disagreed. RemoveRoleFromDBCluster and the DB instance role
+calls now require `RoleArn` and `FeatureName` as the model marks them; API
+Gateway method and integration responses answer `NotFoundException` and
+`BadRequestException` instead of a bare message, and refuse a missing method
+or integration; Compute Engine network profiles and region disk types list as
+`compute#networkProfileList` and `compute#regionDiskTypeList`, every published
+catalogue carries `id` and `selfLink` and keeps an entry's `id` across reads,
+and a get of a name the catalogue lacks answers 404 instead of inventing the
+entry; Cloud DNS lists set `kind` only where the Discovery schema has one;
+Cloud Storage ACL get and delete on a missing bucket answer bucket-not-found
+as the other verbs do; a default security rule get checks its network
+security group; Azure Private DNS lists sort by ID; and Service Bus
+disaster-recovery role changes update the alias atomically.
+
+`scripts/classify-sim-handlers.go` now reads a registration loop over a map
+literal of literal operation names, `for op, h := range
+map[string]http.HandlerFunc{…} { r.Register(op, h) }`, one row per entry,
+and the seeder no longer skips a file whose only registrations sit in such a
+loop: about twenty AWS files, 440 operations, had been missing from the
+surface tables. The gaps this reading turned up are BUG-4105 to BUG-4108.
+
+## Amazon RDS reaches its engines through the data plane
+
+Read replicas, the Multi-AZ standby and Performance Insights found an
+instance's engine container by its labels and inspected, joined and ran
+commands in it through the engine client. They now ask the instance's
+`dbengine.Instance`, whose `Output` runs a command and returns its standard
+output and whose `JoinNetwork` attaches the engine to a replication network
+once. `Exec` and `Output` separate the engine's output streams, so a failed
+command's error carries its text without the stream framing it carried
+before.
+
+## Interactive sessions run through the placement backend
+
+Container Instances exec and attach and Amazon ECS Exec created engine execs
+against the container ID their records held, so a container group or a task
+placed on a microVM had no session at all. `placement.Handle` gained
+`Session`: an interactive command on a terminal of a given size or on pipes,
+whose standard input, window and output the caller drives and whose exit it
+reads. The container backend runs an engine exec with or without a TTY and
+reads its exit from the exec's state. The microVM backend asks the node
+agent, which switches the connection to `sockerless-session` and splices it
+to guestinit over vsock; guestinit runs the command on a pseudo-terminal it
+opens through `/dev/ptmx`, or on pipes, and frames stdin, its end, resizes,
+output and the exit code both ways. A peer that leaves closes the command's
+input: on a terminal, closing the master hangs it up. guestinit had run exec
+commands in its own directory rather than the process's working directory,
+as the engine's exec does; every command a process runs now starts there,
+and guestinit creates a working directory the image lacks, root-owned, as the
+engine's runtime does, before it starts the process.
+
+Container Instances followed the Azure CLI's protocol only in part: the
+websocket URI carried the password, and the password the client sends as its
+first message reached the command's standard input. The URI carries none
+now, the first message must match the password or the session closes with a
+policy violation, and the command runs on a terminal of the request's
+`terminalSize`. Attach streams the lines the container writes after the
+client attached, from the same sink its logs fill, and closes when the
+container exits; an ACI container has no standard input, so what the client
+sends goes nowhere. A group's stop ends each container through its handle,
+members before the container whose namespace they share, and the handle
+removes the workload; a container the stop ended stays `Stopped` rather than
+reading as having exited on its own. ECS Exec keeps its pipes, which `cat`, `tar` and `gzip`
+need, and its Session Manager framing. App Service sitecontainers remove
+their volumes through `sim.RemoveVolumeSettled`. The KVM job runs terminal
+and piped sessions on a guest and a member, the microVM shards run the
+Container Instances and ECS Exec tests on Firecracker, and a CLI test drives
+`az container exec`, whose websockets trust the operator's authority through
+`WEBSOCKET_CLIENT_CA_BUNDLE` as its HTTP requests do through
+`REQUESTS_CA_BUNDLE`.
+
+A persistent simulator that restarted held no Container Instances container:
+records still read `Running` under the earlier process's workload IDs and no
+handle reached them. On startup it finds the workloads by their `aci-group`
+label and adopts each one a `Running` record names, the first container
+holding its address again, its log rebuilt from the workload's own, which
+adoption replays; a workload that exited meanwhile reports its exit through
+the adopted handle, a record whose workload is gone reads `Terminated`, and
+workloads no record names are removed. Closed BUG-4109.
+
+## App Service reads process images through the placement backend
+
+App Service's process dumps, loaded modules and Kudu minidumps read a
+process's mapping table and core through a sidecar that joined the
+container's pid namespace, so a site placed on a microVM had neither.
+`placement.Handle` gained `ReadProcess`, which reads one process the handle's
+`Processes` listed and refuses with `ErrProcessGone` once its PID names
+another command line, or `ErrProcessUnreadable` where the backend cannot see
+the process. The container backend keeps the sidecar, behind the host's
+`/proc` confirming the process. On a microVM the node agent forwards the read
+to guestinit, which runs as root in the guest's one pid namespace, confirms
+the PID is in the tree it was asked about with the command line listed, and
+reads `/proc/<pid>/maps` or writes the core with `sim/procimage`, which the
+agent's image build carries as a module of its own. App Service answers a
+process gone since the listing as not found, as Kudu does. The KVM job reads a
+member's mapping table and core, and the web microVM shard runs the process
+modules and dump test on Firecracker. `procimage.WriteCore` finds the readable
+runs first and then streams them a page at a time: guestinit had built the
+core in memory, the guest ran out of it, and the machine stopped mid-dump.
+A read that fails after the first byte breaks the response, so no reader
+takes a truncated core for a whole one.
+
+## App Service reads its instance through the placement backend
+
+A site instance's process table, threads, statistics and detectors read the
+engine's `top`, `stats` and `inspect` of a container ID, so a site placed on
+a microVM answered none of them. `placement.Handle` gained `Processes` and
+`Stats`: the container backend merges the engine's `ps` projections and maps
+its statistics, and the microVM backend asks the node agent, whose
+`GET /v1/guests/{id}/processes` and `/stats` guestinit answers from the guest
+kernel's `/proc` for the process tree of the first process or a member.
+guestinit names a process's owner from the passwd file of the process's own
+root and reads two CPU samples a second apart, as the engine does; a guest
+runs under no CPU quota and the kernel keeps no peak for a set of processes,
+so its throttling counters and peak memory read zero. `ProcessResult` carries
+`OOMKilled`, from the engine's inspect of an exited container and from a
+guest's out-of-memory kill count rising over the life of a process guestinit
+did not kill itself. The crash detector had only ever seen a running
+container, because it inspected the instance only while it ran; it reads the
+handle's exit, so a workload that exits on its own reports the crash and its
+code. ProcessInfo's CPU times are .NET TimeSpans, and the performance
+counters' span is the backend's two readings rather than the moment of the
+request less a second. The web-microvm shard runs the process, detector and
+crash tests on Firecracker.
+
+## Amazon EC2 tags reach every resource that carries them
+
+CreateTags wrote tags on nine resource kinds and DeleteTags and DescribeTags
+on four, by switching on ID prefixes; on a VPC, a subnet or a security group
+the calls answered success and changed nothing, so a Terraform tag change
+never reached the resource. `ec2_tag_stores.go` registers every EC2 store
+whose resources carry `[]EC2Tag` with the `resource-type` DescribeTags
+reports, a unit test holds each to the model's `ResourceType` enum, and an
+ID resolves to whichever store holds it. CreateTags refuses an ID no store
+holds with `InvalidID` and a 51st tag with `TagLimitExceeded` before it
+writes anything. DeleteTags follows the model's `Tags` member: a key alone
+removes the tag whatever its value, a key with a value (an empty one too)
+only on a match, and no tags at all removes every tag outside `aws:`.
+
+## AWS tag sets merge and shrink in one place
+
+Each service carried its own tag merge, and several rebuilt the set through a
+Go map, so ListTagsForResource answered Step Functions, Amazon ECS, ACM and
+Amazon EC2 tags in a different order on each call. `awsMergeTags` and
+`awsRemoveTags` work on any tag shape through its `tagKey` method: a merge
+replaces a tag whose key the set holds in place and appends the rest, and a
+removal builds a new slice instead of filtering the stored one in place.
+AWS Certificate Manager's RemoveTagsFromCertificate honours a tag's value as the model
+documents: a tag given with a value goes only when the values match, and a
+key alone removes the tag whatever its value.
+
+## AWS ARNs parse in one place
+
+Twenty-odd services each read an ARN by slicing at a marker string such as
+`":function:"` or `"distribution/"`, and one of them sliced from the marker's
+index without checking that it was there. `parseAWSARN` splits an ARN into
+partition, service, region, account and resource, and the parsers read the
+resource from it: `awsARNResourceID` for a resource type's ID,
+`awsNameOrARN` for a parameter that takes a name or an ARN, and
+`awsARNPathName` where the resource's last "/" segment keeps a ":" of its
+own, as in a Batch `job-definition/name:revision` or a CodeBuild
+`build/project:id`. A value that is not an ARN never matches a resource type.
+
+## IAM keeps a service-linked role its linked service still uses
+
+DeleteServiceLinkedRole deleted any service-linked role at once. The IAM
+model has the deletion task fail while the linked service still uses the
+role, and GetServiceLinkedRoleDeletionStatus return the reason with the
+resources that use it. Each linked service registers in `iamSLRUsage` what
+uses its role in an account; a deletion task the service reports usage for
+ends `FAILED` with that reason and `RoleUsageList`, and leaves the role.
+Organizations reports `AWSServiceRoleForOrganizations` in use in every
+account of an organization with all features, which organizations-invites
+lets an account delete the role only without.
+
+## AWS CloudTrail logs the StopLogging call that stops a trail
+
+StopLogging turned the trail off inside its handler, before the recorder,
+which runs after the handler, recorded the call, so the StopLogging event
+reached no log file and the final digest covered the events before it. The
+recorder now gives each request a slot for work its handler defers until the
+call's own event is recorded: StopLogging leaves the trail logging, the
+recorder delivers the StopLogging event to it, and only then does the trail
+stop and deliver the final digest, which covers events "up to and including
+the `StopLogging` event", as cloudtrail-digest-file-structure says. The
+client receives the response after both, since net/http holds a small
+response until the handler returns.
+
+## AWS CloudTrail serves organization trails
+
+`IsOrganizationTrail` was stored and did nothing. An organization trail is
+the management account's: CreateTrail and UpdateTrail refuse it to any other
+account, and until the organization has all features, trusts CloudTrail and
+holds the management account's `AWSServiceRoleForOrganizations`, which
+Organizations now creates with the organization, as
+cloudtrail-organization-trail-prepare lists them. Every member account sees
+the trail and gets `NotOrganizationMasterAccountException` for any change
+to it. The trail delivers each account's events under
+`AWSLogs/<organization>/<account>/` and keeps a digest chain per account,
+whose digests go under the same prefix, as
+cloudtrail-creating-trail-organization and cloudtrail-digest-file-structure
+lay the bucket out.
+
+## AWS CloudTrail keeps trails per account
+
+Every trail lived in the simulator's own account, so a member account's
+CreateTrail made a management account trail and its events reached no trail.
+Each account keeps its own trails, keyed by account and name, and sees only
+those through DescribeTrails, ListTrails and the trail operations. A trail
+delivers its account's events alone, under `AWSLogs/<account>/`, to any
+bucket whose policy admits its ARN, as
+cloudtrail-receive-logs-from-multiple-accounts sets it up; another account
+reaching the trail by ARN gets AccessDenied, since trails take no
+resource-based policy. A second CreateTrail of one name in one account
+answers `TrailAlreadyExistsException`.
+
+## AWS CloudTrail signs each digest under one key
+
+Settling an hourly digest ahead of real time made a signing key whose validity
+starts then, and a later digest at real time made a second key overlapping
+it; picking whichever key the store listed first signed one instant under
+either, and the digest chain test failed about half its runs. Of the keys
+valid at an instant the newest signs, and the test verifies each digest
+under the key its `digestPublicKeyFingerprint` names, as a validator does.
+
+## CI keeps base-image subsets under their own cache prefix
+
+The warm job's small image sets (the Amazon RDS stacks' three images, the
+contributing tutorial's two) had saved under the same
+`base-images-<os>-<arch>-<cloud>-` prefix as the cloud's whole set, so a job
+whose exact key missed restored the newest subset through its restore key
+and pulled every other image from the registries, which ran an AWS CLI shard
+past its fifteen-minute budget before its tests began. The subsets save
+under `base-images-subset-`, and a whole set falls back only to an earlier
+whole set.
+
+## CI installs the Azure CLI from its repository alone
+
+Microsoft's one-line installer refreshes every apt source the runner carries,
+so a stalled Ubuntu mirror held the Azure suites' install step until its
+timeout killed it twice and failed the job. `scripts/ci-install-azure-cli.sh`
+follows Microsoft's step-by-step instructions instead: it adds the
+azure-cli repository, refreshes that repository's index alone under the
+bounded, retried `apt-get update` `ci-apt-update.sh` uses, and installs the
+package against the runner's existing indices, answering any conffile
+prompt with the installed file.
+
+## AWS Organizations keeps its service-linked role in member accounts
+
+A member account held no `AWSServiceRoleForOrganizations`, so the standard
+migration to all features never asked a created account to recreate one.
+Organizations creates the role in each account it creates and in each that
+accepts an invitation, as the invitations page describes; EnableAllFeatures
+sends a created account whose administrator deleted the role an
+`ADD_ORGANIZATIONS_SERVICE_LINKED_ROLE` request, and accepting it, or an
+invited account's `APPROVE_ALL_FEATURES` approval, recreates the role. Ending
+the migration any other way cancels these requests with the approvals. The
+request's ARN names its action in the segment the model's `HandshakeArn`
+pattern holds to 32 characters, so `add_organizations_service_linked_role`
+keeps its first 32, and CI's spec validator checks every handshake ARN
+against that pattern.
+
+## AWS CloudTrail keeps each account's event history
+
+CloudTrail held one event history for every account the simulator hosts, so a
+member account's LookupEvents read the management account's calls. Each
+event records the account of the credential that made the call as its
+`recipientAccountId`, LookupEvents answers the caller's account alone, and
+event data stores, which live in the simulator's own account, receive only
+its events, with an organization event data store taking its members' too. CloudTrail delivers an invitation's AcceptHandshake to both the
+invited account and the management account, as organizations-cloudtrail
+shows it: two events with their own `eventID` under one `sharedEventID`.
+
+## AWS Secrets Manager records rotation service events
+
+A rotation left no trace in CloudTrail beyond the RotateSecret call. Secrets
+Manager records `RotationStarted` once it admits a rotation, from RotateSecret
+or the secret's schedule, and `RotationSucceeded` or `RotationFailed` when the
+rotation ends; a rotation that only runs `testSecret` records the
+`TestRotation` forms. Each is an `AwsServiceEvent` from
+`secretsmanager.amazonaws.com`, invoked by Secrets Manager itself and naming
+the secret, so LookupEvents by ResourceName finds the rotation's history
+beside the API calls. A RotateSecret that Secrets Manager cannot invoke the
+function for fails before the rotation starts and records no service event.
+
+## AWS Lambda splits a weighted alias's provisioned concurrency
+
+Provisioned concurrency on an alias went wholly to the alias's primary
+version, so on a weighted alias the additional version's share of the traffic
+always started cold. The API reference says the allocated count on a weighted
+alias "fluctuates depending on the amount of concurrency that is provisioned
+for the function versions"; the simulator gives each additional version
+its weight's share of the requested count and the primary version the rest,
+holds provisioned environments in both, and reports the configuration's
+allocated count as their sum, READY once both are. An alias update that
+changes the weights moves the environments with it.
+
+## AWS CloudTrail delivers signed digest files
+
+A trail with log file integrity validation on hashes the uncompressed content
+of each log file it delivers and, every hour from the start of logging, writes
+a digest file through PutObject as `cloudtrail.amazonaws.com` under
+`CloudTrail-Digest/`, listing that hour's log files with their SHA-256 hashes
+and naming the previous digest, its hash and its signature. CloudTrail signs
+each digest SHA256withRSA over its end time, path, content hash and the
+previous signature, under a key pair of its Region, and puts the signature in
+the object's `x-amz-meta-signature`. The first digest after validation or
+logging starts is a starting digest with null previous fields; StopLogging
+delivers a final digest, disabling validation ends the chain at the next
+hour, and DeleteTrail ends it with no digest. ListPublicKeys returns the
+Region's PKCS #1 public keys, each valid for 30 days, by fingerprint, and
+refuses a start after the end with InvalidTimeRangeException; GetTrailStatus
+reports the latest digest delivery and its error. The AWS CLI's
+`cloudtrail validate-logs` validates the chain and names a rewritten log file
+invalid. The AWS CLI hands a blob to its own code still base64-encoded, so its
+validator decodes the key once: the wire carries the DER once encoded, as the
+Smithy model says.
+
+## Amazon S3 serves SSE-C
+
+Once a bucket's encryption rule sets BlockedEncryptionTypes to NONE, PutObject,
+CopyObject and CreateMultipartUpload take a customer-provided key in the three
+`x-amz-server-side-encryption-customer-*` headers: Amazon S3 checks the key's
+MD5, keeps a randomly salted HMAC of the key and never the key, and echoes
+the algorithm and key MD5 on the write and every read. GetObject, HeadObject,
+GetObjectAttributes and SelectObjectContent open an SSE-C object only with
+the key it was written with; CopyObject and UploadPartCopy read an SSE-C
+source with the `x-amz-copy-source-server-side-encryption-customer-*` headers;
+each UploadPart and UploadPartCopy presents the key the upload was initiated
+with; replication copies the HMAC to the replica; UpdateObjectEncryption and
+annotations refuse an SSE-C object. A service read without the key fails as
+any client's would, since no AWS managed service holds a customer's key.
+
+## S3 Control serves account-level Block Public Access
+
+S3 Control's PutPublicAccessBlock, GetPublicAccessBlock and
+DeletePublicAccessBlock keep the account's Block Public Access settings,
+authorized as `s3:PutAccountPublicAccessBlock` and
+`s3:GetAccountPublicAccessBlock`. Every bucket of the account meets the most
+restrictive of its own settings and the account's, so the account's
+`BlockPublicPolicy` refuses a public bucket policy even where the bucket's
+block is lifted. CreateAccessPoint keeps the access point's own
+`PublicAccessBlockConfiguration`, all on when the request names none, and
+GetAccessPoint returns it; PutAccessPointPolicy refuses a public policy under
+the access point's, its bucket's or its account's `BlockPublicPolicy`. The
+public-policy evaluator takes an access point flag: a wildcard
+`s3:DataAccessPointArn` keeps a bucket policy non-public but leaves an access
+point policy public, and an access point with a VPC network origin is never
+public. Tests that change the account's settings are listed in their suite's
+`serial-tests.txt` and run without `t.Parallel()`, so they finish before
+the parallel ones start.
+
+GetObject, HeadObject and GetObjectAttributes on a general purpose bucket
+answer a key that does not exist with 404 only to a caller allowed
+`s3:ListBucket` on the bucket, as the Smithy model documents; any other
+caller, anonymous ones included, gets 403 `AccessDenied`.
+
+## Amazon S3 starts buckets private and refuses public access
+
+CreateBucket gives a general purpose bucket the settings S3 gives every new
+one: Object Ownership `BucketOwnerEnforced`, unless `x-amz-object-ownership`
+names another, and all four Block Public Access settings on, readable through
+GetBucketOwnershipControls and GetPublicAccessBlock like any the caller put.
+With ACLs disabled, PutBucketAcl, PutObjectAcl and the `x-amz-acl` and
+`x-amz-grant-*` headers of PutObject, CopyObject and CreateMultipartUpload
+accept only the bucket owner's full control and answer the rest with
+`AccessControlListNotSupported`; with ACLs on, those headers store the ACL
+on the object they write, which GetObjectAcl returns. Under
+`BucketOwnerEnforced` the ACL reads show only the owner's full control, and
+CreateBucket and PutBucketOwnershipControls refuse to set it over a bucket
+ACL that grants anyone else with `InvalidBucketAclWithObjectOwnership`.
+`BlockPublicAcls`
+refuses a public ACL and `BlockPublicPolicy` a public bucket policy. One
+evaluator, `s3PolicyIsPublic`, decides "public" from the conditions the Block
+Public Access page lists, for GetBucketPolicyStatus, the access point,
+Object Lambda and Multi-Region Access Point policy statuses and
+`RestrictPublicBuckets`, which withholds only a public policy's grant.
+Tests that need a public bucket lift the block with DeletePublicAccessBlock
+and turn ACLs on with `ObjectOwnership`, as a real client must; AWS Private
+CA tests write their CRLs with `BUCKET_OWNER_FULL_CONTROL`, the setting its
+CRL page names for a bucket under Block Public Access.
+
+## Amazon S3 replication honours the owner override
+
+A rule's `Destination.Account` and `AccessControlTranslation` were stored and
+ignored, so a replica always carried the source's ACL. Under
+`AccessControlTranslation`'s `Owner` `Destination` the replica now drops the
+source's ACL for the destination bucket owner's full control, as
+s3-replication-change-owner describes, and the role needs
+`s3:ObjectOwnerOverrideToBucketOwner` on the destination unless that bucket
+enforces bucket ownership; without it the version fails with
+`DstPutObjectNotPermitted`. The replica keeps a mark of the override, so a
+later source ACL change skips it even after the override leaves the rule, as
+the page says S3 does for replicas whose ownership it changed. S3 does not
+check whether the accounts differ, so the tests exercise the override within
+one account. GetObjectAcl's default ACL names the bucket's owner instead of
+the simulator's account, which a bucket another account created had shown
+wrongly.
+
+## Amazon S3 publishes S3 Replication metrics
+
+A rule's `Metrics` block had only gated the failure event. Every replication
+operation (a new version, a delete marker, or a tag, ACL or Object Lock
+change) now runs through one tracker that holds the
+rule's backlog: the operation joins it when its worker starts and leaves it
+when the write lands or fails. Each change of the backlog publishes
+`OperationsPendingReplication`, `BytesPendingReplication` and
+`ReplicationLatency` in `AWS/S3` under `SourceBucket`, `DestinationBucket` and
+`RuleId`, and a minute's ticker publishes them again for rules that replicated
+nothing, as the metrics page says S3 does. Publishing on each change, rather
+than sampling once a minute, keeps a sub-second operation visible in the
+minute's Maximum, so a test reads the metric as soon as the version leaves
+PENDING. `OperationsFailedReplication` takes one sample per operation, 1 for a
+failure and 0 otherwise, which makes the page's Sum, Average and SampleCount
+mean what it says; S3 Batch Replication publishes only that metric. The
+tracker never holds its lock while it stores a datum.
+
+A tmpfs volume was weighed for AWS Lambda's sized /tmp and rejected: the
+kernel charges tmpfs pages to the memory cgroup of the writer, so a function's
+/tmp would come out of its memory size.
+
+## Amazon S3 syncs metadata changes between sources and replicas
+
+A replication rule's `ReplicaModifications` had been dropped, and only ACL
+and annotation changes ever reached a replica after it replicated. Tag
+changes (PutObjectTagging, DeleteObjectTagging) and Object Lock changes
+(PutObjectRetention, PutObjectLegalHold) now follow the ACL path: the
+replication role reads them from the source version and writes them onto the
+replica's version of the same ID, failing with the reasons
+s3-replication-metrics-events names when the role lacks a permission. A change made to a replica travels the same path back to
+its source when its bucket has a rule toward the source with replica
+modification sync on and the source's rule has it on too, as the replica
+modification sync page requires of both. A sync writes the version directly,
+not through a request, so it never starts a sync in the other direction.
+
+## Amazon S3 runs lifecycle configurations
+
+PutBucketLifecycleConfiguration had stored a configuration that nothing ever
+acted on. S3 Lifecycle now runs a bucket's configuration on a `sim/deadline`
+queue when it is written and at every midnight UTC after, since every action
+falls due at a midnight: a Days count rounds up to the next one and a Date is
+one, so a Date in the past makes an object eligible at once, which is how the
+tests drive it. A run weighs each key's current version, its noncurrent
+versions and the bucket's incomplete multipart uploads against the enabled
+rules, under the precedence the expiration page sets: a permanent deletion
+outranks a transition, which outranks creating a delete marker. A version
+whose replication is pending or failed is left alone. The deletes go through
+the same delete path a caller's request takes, as S3 Lifecycle, so their
+notifications come out as `LifecycleExpiration:*` with `s3.amazonaws.com` as
+the principal, and EventBridge prints them as the lifecycle example in
+s3-ev-events does, with no source address. PutObject, GetObject and
+HeadObject send `x-amz-expiration` from the same rules, so a client sees the
+date a run will act on.
+
+## Amazon S3 sends its events to Amazon EventBridge
+
+A bucket's `EventBridgeConfiguration` had been stored and ignored. With it on,
+Amazon S3 now puts every event type s3-ev-mapping-troubleshooting maps on the
+default event bus, whatever the queue, topic and function configurations
+choose: source `aws.s3`, the bucket's ARN as the resource, the detail type
+the page maps the event to, and the detail s3-ev-events prints — the object,
+the request ID, the caller's account (or the service principal that called),
+the source address, the API as `reason`, the deletion type, the restore's
+storage class and expiry, and the multipart, retention and annotation data.
+Amazon S3 completes a restore itself, so that event names `s3.amazonaws.com`
+as its requester. Building those events showed two record faults, both
+fixed: `hasObjectAnnotation` had sat beside the record's `s3` member instead
+of inside its `object` block, and an annotation event had carried no
+`objectAnnotation`. The docs vendoring script's title check had piped into
+`grep -q`, which under `pipefail` failed on a page with a title whenever
+`head` took SIGPIPE; one awk pass replaced it.
+
+## Amazon S3 refuses notification filters that overlap
+
+PutBucketNotificationConfiguration had stored any set of configurations, so
+two of them could hear one event about one key and deliver it twice.
+notification-how-to-filtering forbids that: two configurations overlap when
+their event types overlap and a key can begin with both prefixes and end with
+both suffixes, a missing prefix or suffix overlapping every other. The
+simulator now refuses such a configuration with InvalidArgument before it
+validates any destination, and the bucket keeps the configuration it had.
+
+## Amazon S3 event records name the request behind them
+
+The simulator's S3 event records had carried eventVersion 2.1 (2.2 for
+replication), the raw key, a sequencer on every event and no
+`userIdentity`, `requestParameters` or `responseElements`, and Amazon S3's
+responses had named the request only by `x-amzn-RequestId`, so neither the SDK
+nor a consumer could match an event to the request that caused it.
+s3-notification-content-structure fixes one eventVersion, 2.7, for every
+event type, and has a record repeat the `x-amz-request-id` and `x-amz-id-2`
+the response carried. Every S3 response now carries those two headers, and
+each record of a caller's request names the caller's unique ID (the UserId
+GetCallerIdentity reports), its address and those two IDs, URL-encodes the
+key, keeps a sequencer for writes and deletes only, and adds the upload ID to
+CompleteMultipartUpload, `glacierEventData` to a completed restore and
+`objectRetentionEventData` to a retention change. The details the page leaves
+open are in BUGS.md.
+
+## AWS Amplify reads Amazon S3 deployment sources as its service principal
+
+StartDeployment with an `s3://` source had copied the objects straight from
+the store, past the bucket policy and the key policy. deploy-with-sdks has the bucket owner grant
+`amplify.amazonaws.com` s3:ListBucket and s3:GetObject under an
+`aws:SourceArn` condition on the percent-encoded branch ARN, so Amplify now
+lists a BUCKET_PREFIX source through ListObjectsV2 and reads each object
+through GetObject as that service principal, presenting the encoded ARN; a
+branch the policy does not name fails StartDeployment with Amazon S3's
+AccessDenied. The vendoring script accepts a page whose title follows a
+banner pointing at a newer guide, as the Amplify Hosting guide's pages do.
+
+## Aurora's restore from Amazon S3 reads the backup as the ingestion role
+
+RestoreDBClusterFromS3 had checked the ingestion role's identity policy and
+then listed and copied the backup's files straight from the object store, so a
+bucket policy that denied the role could not stop the restore. The restore now
+lists the prefix through ListObjectsV2 and streams each file through GetObject
+as the role, assumed by `rds.amazonaws.com`, sharing the streaming reader
+(`awsGetObjectTo`, `awsListObjectKeys`) VM Import/Export uses; a refused read
+leaves the cluster in `migration-failed`.
+
+## VM Import/Export reads disk images as its service role
+
+ImportSnapshot and ImportImage had checked the service role's identity policy
+when the task started and then read the disk image straight from the object
+store, so a bucket policy or a key policy could not stop the import, and a role
+with the trust policy vmie-required-permissions prints, which admits
+`vmie.amazonaws.com` only with the external ID `vmimport`, was refused because
+the simulator presented none. A service now carries the external ID it
+presents into its sts:AssumeRole evaluation (`awsActor.ExternalID`), and VM
+Import/Export assumes the role with `vmimport` and reads the image through
+GetObject, streaming the body into a staging file beside the EBS snapshots
+rather than holding it in memory; a refused read fails the task with Amazon
+S3's error.
+
+## AWS Lambda counts Lambda-managed code storage per version
+
+GetAccountSettings had reported a 75 GB code storage limit and summed only
+each function's `$LATEST`, whatever its storage mode. lambda-quotas gives each
+account 300 GB of Lambda-managed storage that every function version and layer
+version consumes, and lambda-self-managed-storage leaves a REFERENCE package
+and a container image out of it; the usage now sums the `CodeSize` of
+`$LATEST`, each published version and each layer version that Lambda keeps a
+copy of, so deleting a function frees every version's share.
+
+No write was refused on that quota. The Smithy model names
+`CodeStorageExceededException` on CreateFunction, UpdateFunctionCode,
+PublishVersion and PublishLayerVersion, and lambda-self-managed-storage says a
+switch to COPY fails past the limit; each of those writes now checks the
+storage it adds, less the `$LATEST` package an update replaces, against the
+quota and refuses with that error, holding one lock from the check to the
+commit so two writes cannot both spend the same headroom.
+
+## Amazon S3 event notifications cover tagging, ACL, retention, annotation, multipart and restore activity
+
+notification-how-to-event-types-and-destinations lists an event type for each
+change to an object beyond its creation and removal, and the simulator sent
+none of them. PutObjectTagging and DeleteObjectTagging send `ObjectTagging:Put`
+and `:Delete`, PutObjectAcl sends `ObjectAcl:Put` only when the grants differ
+from the ones the object had (compared as grantee and permission pairs, an
+object without an ACL granting its owner FULL_CONTROL, so a `private` canned
+ACL on a new object changes nothing), PutObjectRetention sends
+`ObjectRetention:Put`, PutObjectAnnotation and DeleteObjectAnnotation send
+`ObjectAnnotation:Put` and `:Delete`, UploadPart, UploadPartCopy and
+AbortMultipartUpload send the `MultipartUpload` events with the
+`multipartUploadEventData` block the page names, a first RestoreObject sends
+`ObjectRestore:Post` and `:Completed`, and a CopyObject of an annotated object
+sets `hasObjectAnnotation`.
+
+## Amazon S3 event notifications filter, name their configuration and report failed replications
+
+Amazon S3 event notifications had reached every destination whose event list
+matched, whatever its key filter, carried no `configurationId`, and fired only
+for PutObject and deletes. Each destination now hears only the keys its prefix
+and suffix rules admit, each record names the destination's configuration,
+PutBucketNotificationConfiguration assigns an Id to a configuration that names
+none (inserted into the stored document so every other element stays as
+written), and CopyObject and CompleteMultipartUpload send
+`ObjectCreated:Copy` and `ObjectCreated:CompleteMultipartUpload`. A
+replication rule with S3 Replication metrics on publishes
+`s3:Replication:OperationFailedReplication` with the rule, the destination and
+the failure reason s3-replication-metrics-events tabulates, which the
+simulator's replication already classified each failure by.
+
+## AWS CloudTrail delivers global service events by the trail's scope
+
+A trail had logged every event the simulator recorded whatever its
+`IncludeGlobalServiceEvents`. cloudtrail-concepts records the events of AWS
+Identity and Access Management and Amazon CloudFront in us-east-1 and delivers
+them only to a trail that includes global service events and is multi-Region
+or homed there, and cloudtrail-update-trail requires a multi-Region trail to
+include them; the simulator now filters each delivery that way, writes the
+event's `awsRegion` as us-east-1 in log files and CloudTrail Lake, and refuses
+a multi-Region trail that excludes them. AWS STS events stay regional: one
+endpoint answers every caller, so the global endpoint cannot be told apart.
+
+## Contributor Insights orders ingestion against rule state by sequence
+
+A Contributor Insights rule counts the events ingested while it was
+`ENABLED`, and the simulator had kept each enabled span and each event's
+ingestion in epoch milliseconds. An event ingested in the millisecond a rule
+was disabled then fell outside the span, and `TestCloudWatch_InsightRuleReportCountsContributors`
+read an aggregate of 0 in CI when its writes and its `DisableInsightRules`
+call shared a millisecond. Ingestion and rule state changes now draw from one
+monotonic sequence floored at the clock in nanoseconds, so each event falls on
+the side of a state change it reached first; a window or event stored before
+sequencing orders at its millisecond.
+
+## AWS Lambda copies its deployment packages, or references them
+
+AWS Lambda had kept a function's Amazon S3 coordinates and read the object
+from the store on every use: the code hash, GetFunction and each cold
+start, so a function, and every version published from it, ran whatever the
+key held now, and a deleted object broke the function. CreateFunction,
+UpdateFunctionCode and PublishLayerVersion now read the package once,
+through GetObject. In COPY mode, the default, Lambda reads with the caller's
+permissions and keeps its own copy, which GetFunction's `Location` serves;
+in REFERENCE mode, which lambda-self-managed-storage describes, it reads as
+`lambda.amazonaws.com` on behalf of the function or layer, so the bucket
+policy decides, requires a versioned bucket, and answers `ResolvedS3Object`
+with the version it read. UpdateFunctionCode copies unless the call names
+REFERENCE again. A function or version an earlier simulator stored by its
+coordinates takes its copy once at startup.
+
+AWS Glue had read a job's script straight from the store when StartJobRun
+was called, refusing the call when it was missing. The run now reads it
+through GetObject as the job's role, which glue-create-an-iam-role says must
+grant access to the job's scripts, so a role without that access, a bucket
+policy or a key that refuses it fails the run with its `ErrorMessage` while
+StartJobRun returns the run's ID.
+
+AWS Glue triggers start runs. StartTrigger on an `ON_DEMAND` trigger starts
+each action's job run, or the action's crawler, and the trigger stays
+`CREATED`; a run a trigger starts carries the trigger's `TriggerName`, the
+action's `Arguments` and its `Timeout`. When a job run completes, each
+activated standalone `CONDITIONAL` trigger whose predicate watches that job
+for that state fires its actions, so a chain of triggers runs end to end.
+The script sees the job's `DefaultArguments` with the run's arguments laid
+over them; it had seen only the run's. BatchStopJobRun stops the run's
+environment and the run ends `STOPPED`, where it had only relabelled the run
+`STOPPING` and the script ran on. A job keeps its `Timeout`, defaulting to
+2,880 minutes up to Glue version 4.0 and to 480 from 5.0, as Glue's model
+states, and a run that outlives its timeout ends `TIMEOUT`. CreateTrigger
+refuses StartOnCreation on an `ON_DEMAND` trigger; the Terraform AWS provider
+calls StartTrigger itself after creating an enabled one.
+An activated standalone `SCHEDULED` trigger fires its actions on its
+`Schedule`, a six-field UTC `cron()` expression read through `sim/cron`'s AWS
+dialect; CreateTrigger and UpdateTrigger refuse any other form, and a
+`SCHEDULED` trigger without one. Stopping the trigger drops its schedule, so
+starting it again waits for the next occurrence instead of firing one it
+missed.
+
+AWS Glue workflow runs run their trigger graph. StartWorkflowRun starts the
+run `RUNNING` with the workflow's `DefaultRunProperties` under the run's
+properties and fires the workflow's triggers that have no predicate; an
+activated `SCHEDULED` trigger in a workflow starts a run on its schedule
+instead. Each job run a workflow starts receives `--WORKFLOW_NAME` and
+`--WORKFLOW_RUN_ID`, as AWS Glue passes them, and when one completes, the
+workflow's activated `CONDITIONAL` triggers whose predicates the run's job
+runs now meet fire, each once per run. The run completes when no action is
+running, and GetWorkflowRun, GetWorkflowRuns and GetWorkflow's `LastRun`
+report the run's `Statistics`. A run past `MaxConcurrentRuns` is refused
+with ConcurrentRunsExceededException, or recorded in `ERROR` with the
+message the model names when a schedule starts it. StopWorkflowRun stops the
+run's job runs and crawls and settles the run `STOPPED` once they end; it
+refuses a run that is not running with IllegalWorkflowStateException. The run
+had been recorded `COMPLETED` in the request without firing a trigger.
+
+GetWorkflow, GetWorkflowRun, GetWorkflowRuns and BatchGetWorkflows answer the
+workflow's `Graph` when asked with `IncludeGraph`: a `TRIGGER` node for each
+trigger, a `JOB` or `CRAWLER` node for each action and condition, an edge from
+a trigger to each action and from each watched job or crawler to its trigger,
+and node IDs stable per workflow, type and name. A run's graph carries the job
+runs, crawls and trigger each node had in that run. ResumeWorkflowRun takes a
+`COMPLETED` or `STOPPED` run and the node IDs to rerun, refuses a node that
+had no run attempt with InvalidInputException, and starts a new run with
+`PreviousRunId` that keeps the earlier run's job runs outside the named nodes
+and their downstream nodes, reruns those nodes with the arguments of their
+last attempt, and fires the triggers below them as their predicates come
+true. ResumeWorkflowRun had recorded a fresh run `COMPLETED` without rerunning
+a node, and BatchGetWorkflows had answered every workflow without a graph.
+
+BatchGetCustomEntityTypes answers the custom entity types it holds and lists
+the rest under `CustomEntityTypesNotFound`; it had listed every name as not
+found.
+
+An Amazon EventBridge rule starts an AWS Glue workflow through the workflow's
+`EVENT` trigger. A target naming a workflow ARN delivers as its role, which
+must trust `events.amazonaws.com` and allow `glue:notifyEvent` on the
+workflow. Each activated `EVENT` trigger collects the events in a batch and
+starts a run once the batch holds its `EventBatchingCondition`'s `BatchSize`,
+or once its `BatchWindow` (900 seconds unless set), opened by the batch's first
+event, ends; a trigger without the condition starts a run per event. The run
+lists the batch's event IDs under the `aws:eventIds` run property, in the
+bracketed form AWS Glue writes, and reports the `StartingEventBatchCondition`
+that started it. The batch and its window live in the simulator's stores, so a
+persistent simulator closes a window that ended while it was down. CreateTrigger
+and UpdateTrigger keep the condition and refuse one outside its ranges; an
+`EVENT` trigger had stored no condition and never fired.
+
+TagResource, UntagResource and GetTags resolve a resource ARN by its AWS Glue
+resource type (database, job, crawler, trigger, workflow, registry, schema,
+ML transform, data quality ruleset, session, development endpoint,
+blueprint, custom entity type and usage profile) and refuse one that names no
+resource with EntityNotFoundException. TagResource and UntagResource had
+reached databases and jobs alone, and GetTags those and crawlers and
+triggers; any other ARN fell through to a job of the same name.
+
+## Amazon ElastiCache and CloudWatch Logs scheduled queries write through PutObject
+
+Amazon ElastiCache had written exported snapshots straight into the bucket's
+store and read seed files out of it, and CloudWatch Logs had done the same
+with a scheduled query's results, so neither met the bucket's default
+encryption nor its policies' and key's decisions as a request. An export now
+goes through PutObject and a seed read through GetObject as the Region's
+ElastiCache snapshot service, and a scheduled query's results through
+PutObject as its destination's role; a refusal fails the run with the
+service's code and message. Amazon S3 decides an unsigned service call by
+the bucket policy and by the ACL grants the S3 ACL migration page names: the
+snapshot service's canonical user ID counts as its grantee, the AllUsers
+group counts only while the bucket does not ignore public ACLs.
+
+UploadPartCopy and SelectObjectContent had read an SSE-KMS object without
+asking AWS KMS, so a caller holding Amazon S3 permissions alone could copy or
+query what GetObject refused it. Both now decrypt the object's data key as
+the caller, and UploadPartCopy the upload's too, as UploadPart does. AWS Glue
+keeps its system logs in a bucket it owns, so they stay outside a customer
+bucket's default encryption.
+
+## AWS CloudTrail delivers through the bucket and key policies
+
+CreateTrail and UpdateTrail had kept only a trail's name, bucket and prefix,
+and the trail wrote its log files into the bucket directly, past any bucket
+policy, under a key the trail's name made. A trail now keeps every setting
+the two calls take, GetTrail and DescribeTrails return them with the KMS key
+as an ARN, and CreateTrail and UpdateTrail refuse a bucket that does not
+exist, a bucket policy that would not let `cloudtrail.amazonaws.com` read the
+bucket's ACL and write the trail's log files, and a key whose policy would
+not let it generate data keys for the trail. Each log file goes through
+PutObject as `cloudtrail.amazonaws.com` on the trail's behalf, with
+`bucket-owner-full-control` and, under a KMS key, SSE-KMS with the trail's
+ARN as the encryption context, under the name cloudtrail-log-file-examples
+gives. A call an AWS service makes as its own principal now meets the
+request's condition keys too, not only the source's, so a key policy's
+`kms:EncryptionContext:aws:cloudtrail:arn` condition decides. The suites'
+trails, the Terraform stack's and the console's new buckets carry the bucket
+policy the CloudTrail User Guide gives.
+
+A trail with an Amazon SNS topic publishes, after each log file, the
+notification cloudtrail-sns-notifications shows, as `cloudtrail.amazonaws.com`
+on the trail's behalf, so the topic policy decides; a trail with a CloudWatch
+Logs log group writes each event into the stream
+`<account>_CloudTrail_<region>` as its CloudWatch Logs role. CreateTrail and
+UpdateTrail refuse a topic whose policy would refuse the notification, a log
+group without a role or a role without a log group, a log group that does not
+exist, and a role that does not trust CloudTrail or allow the role policy the
+User Guide gives, and GetTrailStatus reports each channel's latest delivery
+and error. CloudTrail does not log CloudWatch Logs PutLogEvents, which
+logs-cloudtrail-logged-actions leaves off its list, so a trail's own writes
+to its log group do not feed back into the trail; the trail creates its log
+stream only while the stream is missing, because CreateLogStream is logged.
+
+## Amazon S3 replicates through the bucket's replication configuration
+
+PutBucketReplication had stored a configuration that nothing read, and a
+Batch Operations job of S3ReplicateObject failed every task. Amazon S3 now
+replicates as the replication pages describe. A write a rule selects marks
+the new version PENDING and replicates it in the background as the
+configuration's role, assumed by `s3.amazonaws.com`: the role's permissions
+on the source and the destination decide each step, the replica keeps the
+source's version id, contents, metadata and retention, takes the rule's
+storage class and, for SSE-KMS, the rule's replica key, and the source
+records COMPLETED or FAILED while the replica reads REPLICA. Among the rules
+naming one destination the highest priority wins; tag filters read the tags
+the write gave the object; archived versions and unselected SSE-KMS versions
+stay behind; delete markers replicate under rules that ask for them and do
+not filter by tag; annotations travel with their version, and annotations
+and ACL changes made once it has replicated follow it to the replica; and a
+version a restart left PENDING resumes. A
+failure carries the reason s3-replication-metrics-events names, which a
+Batch Replication task reports as its error code. Batch Replication needs
+`s3:InitiateReplication` from the job's role and then replicates the version
+the manifest names through the same path, whatever its status, failing
+`SrcObjectNotEligible` when no rule selects it. PutBucketReplication refuses
+a source bucket without versioning and a filtered rule without Priority or
+DeleteMarkerReplication, so the suites' existing configurations gained both.
+
+## Amazon S3 Batch Operations runs every operation but replication
+
+Amazon S3 Batch Operations had accepted every operation CreateJob takes but
+ran only some, so a job replacing access control lists, restoring archived
+objects, updating encryption or computing checksums failed every task. Each
+now runs through the Amazon S3 call it stands for, as the job's role:
+PutObjectAcl with the canned ACL or the grants the operation lists,
+RestoreObject for the operation's days and tier, UpdateObjectEncryption with
+its SSE-KMS key, and a Compute checksum task reads the object's metadata and
+checksums its bytes at rest, whatever their storage class, recording the
+JSON result batch-ops-examples-reports shows. A composite checksum covers
+the parts the object was uploaded in, which the completed object now keeps.
+UpdateObjectEncryption itself had re-keyed the current object whatever the
+request said; it now addresses the version the request names and answers
+the refusals its model documents: SSE-KMS is the only new type, the key is a
+full key ARN of the bucket owner's account, a DSSE-KMS source stays as it
+is, and so does a version under a legal hold or a retention period.
+
+## Amazon S3 serves all ten checksum algorithms
+
+Amazon S3 had checksummed with five of the ten algorithms
+s3-checking-object-integrity-upload lists, so an upload that named MD5,
+SHA-512 or an xxHash variant was checksummed as though it named none. The
+simulator now serves all ten, the xxHash family through the canonical
+big-endian digests of xxHash's own implementations. CreateMultipartUpload
+refuses a full object checksum of an algorithm that does not linearize and
+a composite CRC-64/NVME one, CompleteMultipartUpload refuses a stated
+checksum of an algorithm the upload never named unless the page lets that
+pass, and a full object checksum a completion states must match the
+assembled object. The unit tests that build stores by hand did not build
+the annotation store the copy and store paths now read: a test that wires
+globals by hand has to wire every one the code under test reaches.
+
+## Amazon S3 annotations hang off an object version
+
+Amazon S3 object annotations had been kept per key, so a new version, a
+delete marker or a copy treated them as the object's rather than the
+version's, and the operations took any name, any payload and any number of
+them. An annotation now belongs to one object version, keyed by the version
+it was written on: a new version starts with none, overwriting an
+unversioned object or deleting a version drops that version's annotations,
+and a delete marker leaves the noncurrent version's in place.
+PutObjectAnnotation refuses a name outside s3-annotations-overview's
+characters or starting with `aws` or `s3`, a payload outside 1 byte to
+1 MiB or not UTF-8, and a 1,001st annotation, honours
+`x-amz-object-if-match`, and answers the annotation's checksum and the
+encryption it inherits; a version Object Lock protects takes no annotation
+change, whatever the governance bypass says. CopyObject checksums the copy
+with the requested algorithm, else the source's, else CRC64NVME, answers it
+in the result, and carries the source version's annotations unless the
+annotation directive is EXCLUDE, asking the caller, or a Batch Operations
+job's role, for permission to read and write them. PutObject answers the
+checksum it stored. Persisted annotations recorded per object move onto the
+version that was current when the simulator starts.
+
+## The specification refresh acts on the drift the daily check listed
+
+The daily specification refresh re-ran the whole freshness check for each
+cloud before re-vendoring anything, which spent ten of its fifteen minutes
+sampling every upstream a second time, so a refresh of some three hundred
+rows never reached its commit. The freshness check now writes each drifted
+row and the pin it measured under `drifted-rows/` in its capture directory,
+the matrix uploads that with its captures, and the refresh re-vendors
+exactly those rows, skipping one whose pin the branch it lands on has
+already moved. The bump commit stages every file the refresh and the
+derived-table generators changed, and `gen-gcp-audit-methods.go` no longer
+stamps the day it ran into its table, so regenerating an unchanged input
+changes nothing. A job that measures and then acts should hand the
+measurement over rather than take it again.
+
+Every fetch in `check-spec-freshness.sh` sent curl's stderr to `/dev/null`,
+so a page that stayed unreachable after the retries reported "cannot fetch"
+with no cause, and a transient Google Cloud documentation failure could not
+be told from a moved page. `fetch` keeps the last line curl writes to stderr
+and each "cannot fetch" line prints it.
+
+## Metric streams send closed minutes, and Firehose delivers outside its lock
+
+A CloudWatch metric stream had sent a record for every datum, and Amazon Data
+Firehose had delivered its buffer to Amazon S3 while holding the lock every
+record takes. A stream taking every namespace into a delivery stream that
+buffers nothing fed the Amazon S3 request metrics of the delivery's own
+PutObject back into that delivery stream, which then waited on the lock its
+own delivery held, and any Amazon S3 request after it hung. A metric stream
+now builds one data point per metric and minute and sends it once the
+minute has closed, and never again, as cloudwatch-metric-streams-troubleshoot
+says; a datum for a minute already past goes out at once. Firehose takes the
+buffer under its lock and delivers it outside, one delivery per stream at a
+time, putting a failed delivery's records back at the head of the buffer; a
+record that arrives during a delivery waits for the next one. A service that
+calls another while holding a lock that the other's side effects can take
+again deadlocks: release the lock before the call.
+
+## Amazon S3 Object Lock serves variable retention
+
+Object Lock had served only fixed retention, so the event hold headers of
+PutObject, CopyObject and CreateMultipartUpload, the Retention's EventHold
+and EventHoldDuration, and a default retention's DefaultEventHold were
+dropped. A version may carry an event hold with a duration in days or years:
+while the hold is on, its retain-until date is the current time plus the
+duration, never earlier than the floor its request or a shortened duration
+left, and GetObject, HeadObject and GetObjectRetention answer that date as
+s3-object-lock-managing says; releasing the hold through PutObjectRetention
+fixes the date at the release time plus the duration, or the floor when that
+is later, as s3-object-lock describes. A bucket default with DefaultEventHold
+puts the hold on every version written without retention of its own, its
+Days or Years becoming the floor. Amazon S3 Batch Operations' copy passes
+ObjectLockEventHold and ObjectLockEventHoldDuration, and its
+S3PutObjectRetention operation sends the job's Retention through
+PutObjectRetention as the job's role.
+
+## Amazon S3 objects keep their system metadata, and copies follow their directives
+
+Objects had kept only their content type and user metadata, so
+`Cache-Control`, `Content-Disposition`, `Content-Encoding`,
+`Content-Language`, `Expires` and `x-amz-website-redirect-location` vanished
+on every write, CreateMultipartUpload dropped `x-amz-tagging`, and CopyObject
+carried no tags and copied whatever its `x-amz-copy-source-if-*` conditions
+said. An object keeps the system metadata its PutObject, CreateMultipartUpload
+or CopyObject set, GetObject and HeadObject answer it, and a signed request's
+response-* parameters override it in that response. CopyObject copies the
+source's system metadata under the COPY metadata directive and takes the
+request's under REPLACE, never copies the website redirect location, which the
+Smithy model calls unique to each object, copies the source's tags under the
+COPY tagging directive or takes `x-amz-tagging` under REPLACE, and answers 412
+when a copy-source condition fails, an If-Match that holds outweighing a
+failing If-Unmodified-Since as the model states; UploadPartCopy honours the
+same conditions. Amazon S3 Batch Operations' copy operation sends its
+`S3CopyObjectOperation` settings as those CopyObject headers, under
+TargetKeyPrefix.
+
+## Amazon S3 Batch Operations invokes AWS Lambda as the job's role
+
+A LambdaInvoke task had handed its event straight to the function's
+execution environment, so the job's role never needed
+`lambda:InvokeFunction`. Each task calls Lambda's Invoke API as the role
+`batchoperations.s3.amazonaws.com` assumes for the job, as
+s3-batch-ops-iam-role-policies lists; Lambda's refusal of the role fails the
+task with its status and code, and a throttle or service error leaves the
+task without a result, so it takes TemporaryFailure and is redriven.
+
+## AWS CodeBuild encrypts its artifacts under the project's key
+
+CodeBuild had uploaded artifacts through PutObject as its service role but
+sent no encryption headers, so `encryptionKey`, `encryptionKeyOverride` and
+`encryptionDisabled` changed nothing. Each upload asks for SSE-KMS under the
+build's key, or under the AWS managed key for Amazon S3 when the project
+names none, as the Smithy model's `encryptionKey` documentation says; the
+service role therefore needs `kms:GenerateDataKey` on a customer managed key.
+An artifact with `encryptionDisabled` sends no encryption headers and takes
+the bucket's default encryption, and CreateProject, UpdateProject and
+StartBuild refuse `encryptionDisabled` on an artifact whose type is not S3
+with InvalidInputException, as `ProjectArtifacts.encryptionDisabled` states.
+
+## Amazon S3 Batch Operations acts as the job's role
+
+Batch Operations had stored `RoleArn` and run every task, the manifest read
+and the report write straight against the object store, so no permission
+decided them and a copy took SSE-S3 whatever the target bucket's default. A
+job now makes each of those calls through Amazon S3 as its role, assumed by
+`batchoperations.s3.amazonaws.com` with the job as `aws:SourceArn`, as
+s3-batch-ops-iam-role-policies describes: tagging, legal hold and the copy
+(as CopyObject) go through the same handlers a client reaches, so the role's
+permissions, the bucket policies, the target's default encryption and the
+role's AWS KMS permissions decide each task, and a refused task records
+Amazon S3's code and status in the report.
+
+## CloudWatch Logs delivers findings to Amazon S3 through PutObject
+
+CloudWatch Logs had stored data protection findings straight into the bucket
+after evaluating the bucket policy itself, so the bucket's default encryption
+and the key policy decided nothing. Delivery now calls PutObject as
+`delivery.logs.amazonaws.com` with the log group as `aws:SourceArn` and the
+`bucket-owner-full-control` canned ACL, so the bucket policy logs-delivery-s3
+prescribes, the bucket's default encryption and the key policy statement the
+same page gives a customer managed key decide it. Amazon S3 calls AWS KMS as a
+service principal that writes as itself, where a signed caller reaches the key
+through Amazon S3. A write carrying the `bucket-owner-full-control` canned ACL
+needs `s3:PutObject` alone, as s3-object-ownership-acl-prerequisites shows;
+every other ACL header still needs `s3:PutObjectAcl`.
+
+## AWS Private CA writes into Amazon S3 as acm-pca.amazonaws.com
+
+AWS Private CA had stored CRLs and audit reports straight into the bucket under
+keys of its own, so no bucket policy decided them and an issued certificate
+named no CRL Distribution Point. A CA whose revocation configuration publishes
+a CRL now writes the permission test object when the CRL is configured, the
+first CRL once the CA is active and the CRL again at each revocation, all to
+`crl/<CA-ID>.crl` through PutObject as `acm-pca.amazonaws.com` with the CA as
+`aws:SourceArn`, so the bucket policy privateca-crl-planning prescribes
+decides each write; every certificate the CA issues names that object as its
+CRL Distribution Point. Audit reports go through the same call and list the
+columns privateca-audit-report documents, serials as colon-separated
+hexadecimal and times as `2006-01-02T15:04:05-0700`, with
+`requestedByServicePrincipal` set on certificates AWS Certificate Manager
+issued. RevokeCertificate reads `CertificateSerial` as hexadecimal, as the
+Smithy model states, and answers a second revocation with the model's
+`RequestAlreadyProcessedException`.
+
+## Amazon Data Firehose writes through PutObject as its role
+
+Firehose had stored delivered objects straight into the bucket, so they took
+SSE-S3 whatever the bucket's default encryption said, and a destination's
+`EncryptionConfiguration` was dropped and described as `NoEncryption`. A
+delivery calls Amazon S3's PutObject as the stream's role, so the bucket
+policy, the bucket's default encryption and the role's AWS KMS permissions
+decide it, as firehose-controlling-access describes; a destination whose
+`KMSEncryptionConfig` names a key asks for SSE-KMS under it and describes it.
+A role without `kms:GenerateDataKey` through Amazon S3 holds the records until
+it gains the permission, as for any other refused delivery.
+
+## AWS KMS key policies decide first
+
+An identity policy had allowed a KMS key operation whatever the key policy
+said, and an AWS managed key such as aws/s3 had carried the default key
+policy, so any administrator could encrypt under it directly and a caller with
+only Amazon S3 permissions could not use it through Amazon S3. kms-key-policies
+says IAM policies allow nothing on a key unless its key policy enables them, so
+the gate refuses a key operation that the key policy neither grants the caller
+nor delegates to the account. Each AWS managed key carries the statement
+kms-conditions quotes from aws/ebs, any principal under `kms:CallerAccount`
+and `kms:ViaService` for its service, beside a viewing statement for the
+account, so the account can describe the key and read its policy but cannot
+use it directly, change its policy, disable it or delete it, as kms-concepts
+says. A request naming a key by alias authorizes against the key the alias
+resolves to. CreateKey and PutKeyPolicy run the policy lockout safety check and
+refuse a policy that would leave the caller unable to call PutKeyPolicy, unless
+the request sets BypassPolicyLockoutSafetyCheck.
+
+## Amazon S3 encrypts every write
+
+PutObject had ignored its encryption headers, and an object reported
+encryption only after UpdateObjectEncryption. Every write now takes the
+encryption its x-amz-server-side-encryption headers ask for, else the
+bucket's PutBucketEncryption rule, else SSE-S3, as the default-encryption
+page orders them. SSE-KMS and DSSE-KMS call AWS KMS GenerateDataKey as the
+caller, signed with the caller's credential and carrying `kms:ViaService`
+s3.<region>.amazonaws.com, under the encryption context `aws:s3:arn` (the
+object's ARN, or the bucket's under an S3 Bucket Key) and the AWS managed key
+aws/s3 when no key is named; GetObject and UploadPart call Decrypt the same
+way, so a caller needs `kms:GenerateDataKey` to write and `kms:Decrypt` to
+read, as the SSE-KMS page says. SSE-C stays blocked, with 403, until a
+bucket's rule sets BlockedEncryptionTypes to NONE. CreateMultipartUpload had
+also dropped its user metadata; the completed object carries it.
+
+## AWS CodeBuild uploads build artifacts to Amazon S3
+
+A build had reported its `artifacts` settings and uploaded nothing. A
+succeeded build reads the buildspec's `artifacts` section, from an inline
+buildspec or the source's buildspec file, collects its `files` under each
+`base-directory` match less its `exclude-paths`, flattens them under
+`discard-paths`, and uploads them as the project's service role to the S3
+`location` at `path`, the build ID under `BUILD_ID`, and `name`: one ZIP with
+its SHA-256 and MD5 sums under `ZIP` packaging, a folder otherwise. Each object
+carries `x-amz-meta-codebuild-buildarn`. `secondary-artifacts` go to the
+`secondaryArtifacts` entry with the same identifier. The build's shell
+evaluates a buildspec `name` after the commands, as the reference says it
+"uses the Shell command language", and `overrideArtifactName` picks it. The
+upload runs as an UPLOAD_ARTIFACTS phase, whose failure, a refused PutObject
+or no matching file, fails the build. The workspace reader follows a symbolic
+link only within the source directory, for artifacts and reports alike, so a
+build cannot read the simulator host's files.
+
+Amazon S3 returns user-defined metadata keys in lowercase, as it stores them;
+the simulator had canonicalized them into `X-Amz-Meta-Codebuild-Buildarn`,
+which botocore reads back as `Codebuild-Buildarn`.
+
+## IAM answers 403 through the `-` wildcard when a name gives it no project
+
+Only `undelete` had answered a missing service account named through the `-`
+project wildcard with 403. The Discovery document warns that
+`projects/-/serviceAccounts/fake@example.com`, which does not exist, answers
+403 rather than 404, for accounts and their keys alike. Every service-account
+and key method follows it when the name gives IAM no project to look in: an
+unknown unique ID, or an email outside the service-account domains. An email
+in those domains names its project, so a missing account there answers 404,
+as gcloud, which names every account through the wildcard, reports.
+
+## DynamoDB Local takes the port the engine picks
+
+The DynamoDB differential test had probed a free port, closed it and
+published DynamoDB Local on it, which another process could take in between.
+It publishes container port 8000 on a port the engine picks as it binds and
+reads it back with `docker port`. The Cosmos DB and Firestore emulators cannot
+do the same (BUGS.md).
+
+## Cloud Scheduler reads English-like schedules
+
+Cloud Scheduler had answered a declared 501 for a schedule in the
+English-like (groc) format. The simulator parses the grammar of the vendored
+App Engine cron reference, `appengine-cronref.md.gz`, and the examples of
+`scheduler-cron-job-schedules.md.gz`: an end-time interval ("every 5
+minutes") counts its interval from the end of the job's last scheduled
+execution, or from when the schedule was set; a start-time interval ("every 5
+minutes from 10:00 to 14:00", "every 2 hours synchronized") starts on its
+fixed times; a custom interval ("1st,third monday of month 04:00", "1 of
+jan,april,july,oct 00:00", "second,4th tue of 3rd month of quarter 18:30")
+runs once on each day it names. The page's interval types sit in tabs, and
+`scripts/fetch-gcp-doc.sh` had cut every tabbed page at the first tab's
+closing `</article>`; it ends the article at the tag that balances its
+opening one.
+
+## AWS Lambda writes failed invocation records to Amazon S3
+
+An asynchronous invocation whose `OnFailure` destination is an Amazon S3
+bucket had delivered nothing. AWS Lambda writes the record with `PutObject`
+as the execution role under the key
+`lambda-invocation-async-retain-records.md.gz` names,
+`aws/lambda/async/<function-name>/YYYY/MM/DD/YYYY-MM-DDTHH.MM.SS-<UUID>`.
+The same page fixed the Amazon EventBridge destination's event: its
+`detail-type` ends in ` - Success` or ` - Failure`, and its `resources` name
+the function and the event bus.
+
+## Amazon EventBridge replays run in the background
+
+`StartReplay` had replayed every event before it answered and reported the
+replay `COMPLETED`, with `EventLastReplayedTime` set to the window's end. The
+replay answers `STARTING` and a background step sends the archive's events
+back to its event bus one minute of event time after another, each event
+carrying `replay-name`, as `eventbridge-archive.md.gz` describes;
+`EventLastReplayedTime` follows the last event sent, `CancelReplay` moves the
+replay to `CANCELLING` until the step stops at its next minute, and a restart
+resumes a replay after the last minute it sent. `DescribeReplay` returns the
+`Destination`, which the store had dropped. `StartReplay` refuses a name in
+use, a replay to another event bus and an eleventh active replay, and a
+replay is deleted 90 days on. An archive had kept its events only in
+memory, outside the persisted row, and at most the newest ten thousand of an
+archive without `RetentionDays`, a bound EventBridge does not have: each
+archived event is a row keyed by the archive and the event's time, kept
+until `RetentionDays` ages it out or the archive is deleted. A replayed event
+never reaches an archive, as the rule EventBridge manages per archive
+refuses events with `replay-name`.
+
+## AWS Organizations closes accounts in the background
+
+`CloseAccount` had suspended the account inside the request. Its reference
+says the closure runs in the background, `DescribeAccount` reports
+`PENDING_CLOSURE` until it completes as `SUSPENDED`, and CloudTrail records
+`CloseAccountResult`: the handler marks the account `PENDING_CLOSURE`, a
+background step suspends it and publishes the event, and a restart resumes a
+closure in flight. CloudTrail records `AwsServiceEvent` entries with the
+fields `organizations-cloudtrail.md.gz` shows (`invokedBy`,
+`serviceEventDetails`, `recipientAccountId`), and `CreateAccount` publishes
+`CreateAccountResult` beside its `AwsApiCall`.
+
+## Amazon Data Firehose holds what it cannot deliver
+
+`PutRecord` and `PutRecordBatch` flushed a full buffer inside the request
+and answered `ServiceUnavailableException` when the role could not write the
+bucket or use the stream's key. `firehose-retry.md.gz` says Firehose keeps
+retrying an Amazon S3 delivery for up to 24 hours, and the `PutRecord`
+documentation that it stores records for 24 hours: a failed delivery
+keeps the buffer, retries at the stream's buffering interval (a second when
+it buffers nothing), survives a restart through the stored retry time, and
+drops each record 24 hours after it arrived. `DeleteDeliveryStream` without
+`AllowForceDelete` refuses a stream still holding records. A delivered object
+is named as `firehose-s3-object-name.md.gz` gives it: the prefix, by default
+the UTC hour, then the stream's name and version, the delivery time to the
+second and a UUID. `PutMetricData` refuses a time stamp more than two weeks
+old or two hours ahead, as its documentation bounds it; a test that streamed
+a 1970 datum through a metric stream publishes a recent one.
+
+## Audited calls captured through sim/audit
+
+AWS CloudTrail, Cloud Audit Logs and the Azure Activity Log each wrapped the
+response writer to learn what a handler answered, and two of them read the
+request body ahead of the handler and put it back. `sim/audit` holds that
+once. `Recorder` keeps the first status written — the one the client
+receives, since net/http ignores a later `WriteHeader` — where CloudTrail's
+recorder had kept the last; `CaptureBody` bounds the body it keeps and still
+hands the handler all of it. Cloud Audit Logs claims its calls through
+`Middleware`; CloudTrail and the Activity Log use the recorder directly,
+because CloudTrail authenticates and authorizes between capture and
+handler, and the Activity Log writes its `BeginRequest` event before the
+handler runs.
+
+## Metric statistics in sim/metricstat
+
+`sim/metricstat` holds one period of a metric: raw values with their weights
+and pre-aggregated statistic sets. It answers sample count, sum, mean,
+minimum and maximum over both, and percentiles, trimmed and winsorized
+means, trimmed counts and sums, and percentile ranks over the raw values. A
+statistic set whose minimum equals its maximum joins the raw values; any
+other set hides them, and the distribution statistics then have no value, as
+CloudWatch's statistics definitions say. Amazon CloudWatch parses every
+statistic the definitions page names (`p99.9`, `tm90`, `TM(2%:98%)`, `IQM`,
+`WM`, `TC`, `TS` and `PR` with percentage or value bounds) in one place, and
+`GetMetricData`, `GetMetricStatistics`, alarms, metric math, Metrics Insights,
+metric streams, Application Auto Scaling and Service Quotas usage read it.
+`PutMetricData` takes `Values` with `Counts`, statistic sets and
+`EntityMetricData` over CBOR, JSON and Query, validates every datum before it
+stores any, and `GetMetricStatistics` answers `ExtendedStatistics`. A
+percentile skips a period holding a negative value. Azure Monitor metrics and
+the Azure Cosmos DB metrics aggregate through the same period.
+
+Amazon CloudWatch and Amazon SQS carry `awsQueryCompatible`: the SDKs find
+a modeled exception by the shape in `__type` and report the query code from
+`X-Amzn-Query-Error`. The CBOR and awsJson error writers had sent the query
+code in `__type` and no header (one SQS refusal set it by hand), so their
+refusals reached the SDK as generic API errors.
+`scripts/gen-aws-error-message-members.go` emits each query-compatible
+model's `awsQueryError` codes, and both writers resolve a query code to its
+shape and set the header; the one code two CloudWatch shapes share,
+`ResourceNotFound`, resolves to the shape of that name, so the dashboard
+handlers name `DashboardNotFoundError` themselves. The simulator's own
+in-process callers read a failed call as the SDKs do: `awsCall`,
+`awsCallJSON` and `awsCallQuery` hand back the response headers, and
+`awsJSONError` and CloudTrail's `errorCode` take the header's query code, so
+EventBridge, Scheduler and Lambda dead letters and Step Functions task
+errors still name `AWS.SimpleQueueService.NonExistentQueue`.
+
+`PutMetricData` honours `StorageResolution` over CBOR, JSON and Query, and
+Embedded Metric Format honours it per metric definition: a regular datum,
+the default, is stored at its minute and a high-resolution one at its
+second; any other value is refused. `GetMetricStatistics` and
+`GetMetricData` round a query's start down as the model documents it — to
+the minute under 15 days, five minutes under 63, the hour beyond, or a
+division of the minute for a period of 5 to 30 seconds — and return no data
+for a period too short for the start's age. A single-metric alarm's window
+starts on a period boundary, as a Metrics-array alarm's already did, so a
+datum stored at its minute stays in the window that covers it.
+Every read of stored data — statistics, alarms, metric math, anomaly
+training and service quota usage — holds a datum at the resolution its age
+keeps, as the `GetMetricData` reference describes CloudWatch's aggregation
+for long-term storage: its second for three hours, then its minute, its
+five minutes after 15 days and its hour after 63, and nothing after 455.
+
+## Azure Container Registry refuses the cache rules the overview forbids
+
+The artifact cache overview caps a registry at 1,000 cache rules, forbids a
+target repository the registry already holds, and lists the upstream
+registries artifact cache supports. `acrCacheRuleRefusal` applies all three
+before the overlap check: a source outside the support table is refused on
+every write, and the other two on a rule's creation, so an update of an
+existing rule whose target now holds cached images stands.
+
+## Amazon ECS client tokens launch a task or create a service once
+
+Amazon ECS's idempotency page makes `RunTask`, `CreateService` and
+`CreateTaskSet` idempotent per cluster under a client token, and the simulator
+ignored the token, so a retry launched a second task. `RunTask` keeps what a
+token launched on a `sim/idem` ledger for the page's 24 hours, and lets the
+token lapse an hour after the last of its tasks stopped through the ledger's
+`LapseWhen` hook; a retry answers those tasks as they stand, a stopped one by
+its ARN and statuses alone, and other parameters answer `ConflictException`
+with the tasks in `resourceIds`, which `sim/idem` returns beside
+`ErrMismatch`. `CreateService`, `CreateTaskSet` and `CreateDaemon` share the
+JSON client-token wrapper AWS Glue uses (`awsJSONClientToken`), held per
+cluster. `CreateGateway` moved onto the same wrapper: its model says a request
+whose token matches a previous one is ignored without an error, so a reused
+token answers the first answer whatever the other parameters, and a gateway no
+longer carries its token.
+
+## AWS Glue client tokens replay the first answer
+
+Fifteen served AWS Glue operations take a `ClientToken` that their Smithy
+model marks with the `idempotencyToken` trait or documents as used for
+idempotency. Three checked it each their own way (`CreateGlossary` and
+`CreateGlossaryTerm` answered the resource as it stood, and
+`PublishDataQualityResultV2` kept a fingerprint on the result) and the rest
+ignored it, so a retried `UpdateGlossary` or `StartDataQualityRulesetEvaluationRun`
+ran again. `registerGlueClientTokens` wraps every one of them on a `sim/idem`
+ledger, as Amazon EC2's actions are: a retry with the same parameters answers
+the first answer, and one with other parameters answers
+`IdempotentParameterMismatchException`. A spec test holds the list to the
+served operations the model names.
+
+## Two flakes the race and data shards found
+
+The Compute Engine health-check sweep started inside `registerCompute`,
+before `registerComputeMore` made the target pool store the sweep reads, so a
+simulator built while the sweep ran raced on the store's variable. The sweep
+now starts in `startGCPListeners` with the other clocks of the serving
+process, once every slice has registered, and a simulator built in-process
+for a test runs no sweep the test does not drive itself.
+
+A DynamoDB export without an `ExportTime` reports the current instant in
+milliseconds, as the wire's epoch seconds do, but each change keeps its time to
+the nanosecond: reading the table at the reported millisecond undid a write
+made earlier in that same millisecond. The export now keeps the instant it
+took to the nanosecond and reads the table at that. Counting each change at
+its millisecond instead would have broken the other edge: a write just after
+point-in-time recovery was enabled, in the millisecond
+`EarliestRestorableDateTime` names, would have joined a restore to that time.
+
+The `maintaining` and `specifications` documentation jobs restored and loaded
+every AWS base image, 2.7 GB, though building every binary and vendoring
+specifications start no container; on a runner whose cache downloads ran at
+7 MB/s that alone overran the job's fifteen minutes. Both jobs take
+`base_images: none`, as the install and image parts of the READMEs do.
+
+## An Azure machine's route follows the last change to its interface
+
+A change to a subnet, a virtual network or a route table reroutes every
+running machine, and a change to a network interface reroutes its machine.
+Two reroutes ran side by side: one that read an interface before a public IP
+address was attached could set "no route out" after the attachment's own
+reroute had restored the default route, and the guest found its network
+unreachable. `azureRerouteVMs` now reads the interfaces and applies their
+routes under one lock, so the reroute that runs last read the latest state. A
+machine still booting is not yet among the running ones a reroute visits, so
+a boot that finishes checks its interface again and reroutes when the route
+it booted with no longer holds.
+
+## Amazon EC2 client tokens cover every action the idempotency page lists
+
+`ec2-api-idempotency.md.gz` lists the Amazon EC2 actions a client token makes
+idempotent, and the SDKs and the AWS CLI fill the token on each of them, so a
+retry the SDK makes after a lost answer reaches the simulator under the first
+token. `registerEC2ClientTokens` wraps each listed action's handler once every
+EC2 slice has registered: the first successful answer goes on a `sim/idem`
+ledger, a retry with the same parameters writes it again under a new request
+ID, and one with other parameters answers `IdempotentParameterMismatch`. The
+ledger keys a token by action and by any Availability Zone the request names,
+the zonal idempotency the page's `AllocateHosts` example describes. A failed
+answer records nothing, so its retry runs. `RunInstances` keeps its own ledger,
+which replays a reservation's instances as they stand.
+
+The launch template test caught `DescribeLaunchTemplates` answering an empty
+set for a name no template holds; it now answers
+`InvalidLaunchTemplateName.NotFoundException`, as
+`ec2-api-error-codes.md.gz` lists.
+
+## An Amazon EFS access point holds its client token
+
+Amazon EFS's Smithy model makes `CreateAccessPoint`'s `ClientToken` the same
+promise `CreateFileSystem`'s `CreationToken` makes: a second create under a
+token in use answers `AccessPointAlreadyExists` with the existing access
+point's ID instead of a second access point. The token lives on the access
+point, not on a `sim/idem` ledger, because the answer is a refusal naming the
+resource rather than a replay of the first answer; deleting the access point
+frees it.
+
+## A Compute Engine or Memorystore retry under its `requestId` answers the original operation
+
+Compute Engine's Discovery document describes `requestId` on every write that
+takes it: a retry under an ID the server has seen is ignored, and the ID is a
+UUID other than the zero UUID. `gcpRequestIDMiddleware` reads which methods
+take it from the vendored Discovery methods, so no route list repeats it, and
+sits inside the IAM gate so a denied retry stays denied. A request whose answer
+is a `compute#operation` records the operation's path on a `sim/idem` ledger
+keyed by project and ID; a retry answers that operation as it stands now, read
+through the same mux a client's poll reaches. A refused or failed request
+records nothing, so its retry runs. Memorystore for Redis Cluster's create,
+update and delete take the same parameter and answer a
+`google.longrunning.Operation`; the middleware records its name under the
+request's version prefix, so a retried delete of a cluster already gone answers
+the delete's operation, not `NOT_FOUND`. Cloud DNS's outbound endpoints also
+take it, and the simulator does not serve them.
+
+## Secrets Manager rotates in the window its schedule opens
+
+`RotateSecret` takes a `ScheduleExpression`, `cron()` or `rate()`, and a
+`Duration`, and holds them to `secretsmanager-rotation-schedule.md.gz` and
+the Smithy members: windows start on the hour in UTC, a `cron()` minute is 0
+and its year `*`, no rotation comes more often than every four hours or
+less often than every 999 days, a window in hours closes after an hour and
+one in days at the end of the UTC day unless `Duration` sets it, no window
+reaches into the next window or the next UTC day, and a rule names
+`AutomaticallyAfterDays` or `ScheduleExpression`, never both. The secret
+rotates when its next window opens, on the `sim/deadline` queue that already
+held `AutomaticallyAfterDays` rotations, and `NextRotationDate` reports the
+window's end, the latest the rotation occurs. A `ScheduleExpression` had been
+stored and ignored.
+
+## A Cloud Scheduler job fires the occurrence it reported
+
+A job's schedule starts from the instant it was set, its `userUpdateTime`,
+rather than from the first tick of `sim/cron`'s ticker that sees the job,
+and `scheduleTime` reads the ticker's persisted next occurrence. A job
+created a moment before a minute boundary had reported that boundary and
+then fired a minute later, whenever the ticker's next tick came after it,
+which a loaded host made likely.
+
+## Cloud Run streams a response as the instance sends it
+
+`sim/lbplane.Upstream.Stream` relays each piece of a target's answer as it
+arrives, and the Cloud Run front end sets it: `cloudrun-quotas.md.gz` spares
+a streamed or chunked response the HTTP/1 response size limit, so Cloud Run
+relays one as the container writes it. The front end had held a response in
+the client connection's buffer until the body ended.
+
+The concurrency tests rest on it. `container-command instance-http` with
+`hold=open` sends its host at once and holds the request until the client
+hangs up, so a test knows an instance holds its request when the host
+arrives, and frees the place by hanging up. Two held requests prove a second
+instance, a third that waits for a place lands on the instance a release
+freed, and a request beyond a full single-instance revision answers 429
+after the pending queue. They had held each request for a fixed time, which
+a loaded host outran.
+
+## Cloud Tasks answers the Go client's default gRPC transport
+
+`cloudtasks.NewClient` speaks gRPC, and the simulator served Cloud Tasks over
+REST only.
+
+- **One set of functions behind both doors.** The REST handlers became thin
+  readers of the request around functions that take and return the REST
+  resources (`ctCreateQueue`, `ctUpdateQueue`, `ctChangeQueue`,
+  `ctListTasks`, `ctBatchCreate` …) and refuse with a `ctError` that renders
+  as either a JSON error or a gRPC status. The gRPC service converts each
+  message through protojson, since the REST resources are the protos' JSON
+  mapping, and pages with the same name-ordered tokens.
+- **One gRPC IAM helper.** `grpcResourceIAM` serves GetIamPolicy and
+  SetIamPolicy over the shared policy store for Cloud Bigtable and Cloud
+  Tasks alike.
+- **Both transports run the same tests.** The core Cloud Tasks SDK tests run
+  once per transport, and `TestCrossDoor_CloudTasks` writes through one door
+  and reads through the other.
+
+## Cloud Build and ACR Tasks run their step graphs on `sim/buildrun`
+
+Cloud Build ran its steps one after another, ignored `waitFor`, step
+timeouts, tolerated failures, `script`, volumes and most of the substitution
+rules, reported no `results` and pushed `images` without their digests;
+ACR Tasks ran its own copy of a step graph.
+
+- **One graph runner.** `buildrun.Run` starts each step once the steps it
+  depends on succeed and cancels the rest with the first failure as the
+  cause, so a service reads why a step stopped from `context.Cause`. Cloud
+  Build maps `waitFor` onto it (empty for every earlier step, `-` for none),
+  ACR Tasks map `when`.
+- **Every documented rule, before the build queues.** `cbAdmitBuild` holds
+  the steps, volumes, timeouts and substitutions to the vendored pages and
+  answers INVALID_ARGUMENT, so a build the real service refuses never
+  starts. A step's own shell variable is `$$NAME`; a bare `$NAME` is a
+  substitution and must be defined.
+- **Clients spell enums two ways.** The Go client's REST transport sends
+  `substitutionOption` as its number and gcloud sends its name; the build
+  reads both.
+- **The digest comes from the engine's status line.** The containerd image
+  store sends no aux push result, only the `<tag>: digest: <digest> size:
+  <n>` status both image stores print, so `buildrun.Push` reads that.
+- **A push always carries `X-Registry-Auth`.** moby refuses a push without
+  the header, so `buildrun.Push` sends the empty `AuthConfig` the docker CLI
+  sends for a registry it holds no login for.
+
+## DynamoDB export and import move their data through Amazon S3
+
+`ExportTableToPointInTime` answered `COMPLETED` at once and wrote nothing to
+the bucket, `ImportTable` created an empty table, and point-in-time recovery
+was a flag that restored the table as it stood at the call.
+
+- **Point-in-time recovery keeps the table's history.** While it is enabled,
+  every item change the stream capture sees also goes to a per-table
+  `kvstore.ChangeLog` trimmed to `RecoveryPeriodInDays` (1 to 35). A table
+  at a time in the window is its items now with every later change undone,
+  which serves `RestoreTableToPointInTime` with `RestoreDateTime` or
+  `UseLatestRestorableTime`, a full export at a past `ExportTime`, and an
+  incremental export, which writes each item's net change over a period of
+  15 minutes to 24 hours. Deleting such a table keeps a `SYSTEM` backup
+  named `<table>$DeletedTableBackup`, and `ListBackups` filters by
+  `BackupType` and creation time. The Smithy `BackupName` pattern has no `$`,
+  so `dynamodb.supplement.json` admits the suffix the guide names.
+- **Export and import run as background jobs over the caller's own Amazon
+  S3 calls.** Each answers `IN_PROGRESS` and finishes in a job that resumes
+  after a restart. The job starts once the response is written: a short
+  import had settled `FAILED` before its own ImportTable answered. The job calls Amazon S3 through `awsCallResponse` as the
+  requester, so the bucket's policy, owner check and encryption settings
+  apply as they would to the caller, and an Amazon S3 refusal ends the job
+  `FAILED` with that error.
+- **The objects follow `ddb-export-output.md.gz` and the import pages.** An
+  export writes `_started`, a gzipped data file in DynamoDB JSON or Amazon
+  Ion, `manifest-files.json`, `manifest-summary.json` and their checksums
+  under `AWSDynamoDB/<export-id>/`; `ExportManifest` names the summary. An
+  import reads every object under the prefix, uncompressed, GZIP or ZSTD,
+  in DynamoDB JSON, Amazon Ion or CSV, creates the table `CREATING`, and
+  logs each item it refuses to the `/aws-dynamodb/imports` log group.
+  BUG-4039 holds the details no vendored page fixes.
+- **Amazon S3 answers `NoSuchBucket` on object routes.** An object request to
+  a bucket that did not exist fell through to the mux's plain-text 404; the
+  four object dispatchers answer the S3 error document first.
+
+## DynamoDB Streams feeds AWS Lambda through its own API
+
+The simulator served no DynamoDB Streams API, so an AWS Lambda event source
+mapping over a table's stream was stored and never polled.
+
+- **A table's change capture is a `kvstore.ChangeLog`.** `PutItem`,
+  `UpdateItem`, `DeleteItem` and the Time to Live sweeper append a record
+  to the open stream's log, and a write that changes nothing appends none,
+  as `ddb-streams.md.gz` says. `ChangeLog.Trim` drops records past the
+  24-hour retention, and a disabled stream expires 24 hours after it
+  closed. Re-enabling a stream opens a new one with a new label.
+- **Iterators carry their position.** A shard iterator encodes the stream,
+  the shard, the position and its issue time, so `GetRecords` needs no
+  server-side cursor, and refuses an iterator older than 15 minutes with
+  `ExpiredIteratorException`.
+- **AWS Lambda reads a stream as a client does.** The poller calls
+  `GetShardIterator` and `GetRecords` as the function's execution role,
+  through the same engine (`lambda_stream_batch.go`) that reads Amazon
+  Kinesis shards: batching, retries, bisection, the on-failure destination
+  (`DDBStreamBatchInfo`), tumbling windows and the parallelization factor,
+  which keeps each item's records on one poller. Only the read and the
+  event shape differ per source.
+- **IAM and AWS CloudTrail name the stream's service.** The actions are
+  `dynamodb:*` on the stream ARN, which the authorizer reads from the
+  iterator for `GetRecords`; CloudTrail records the calls from
+  `dynamodbstreams.amazonaws.com`, `GetRecords` and `GetShardIterator` as
+  data events. BUG-4035 holds what no vendored page fixes.
+- **Kinesis Data Streams for DynamoDB reads the same capture.** Every item
+  change that reaches the stream log also goes to the table's ACTIVE
+  Kinesis destination, with both images and `ApproximateCreationDateTime`
+  in the destination's precision, milliseconds unless the enable or an
+  update asks for microseconds. Enabling requires the stream to exist,
+  refuses a second destination, and creates the service-linked role
+  `AWSServiceRoleForDynamoDBKinesisDataStreamsReplication` the record
+  writes go through (`ddb-kds-iam.md.gz`); disabling leaves the destination
+  listed as `DISABLED`. BUG-4038 holds what no vendored page fixes.
+- **An error's model comes from X-Amz-Target where every request has one.**
+  DynamoDB Streams signs as `dynamodb`, like DynamoDB. The generated
+  `awsModelsBySigningName` lists only models whose requests can arrive
+  without an `X-Amz-Target`, so two awsJson-only models may share a signing
+  name with no path rule, and the error writer reads their model from the
+  target.
+
+## A crashed AWS Lambda runtime resets its execution environment
+
+A function that crashed or timed out during the Invoke phase lost its
+execution environment: the next invocation started a new container with an
+empty /tmp, a new log stream and a cold start's `Init Duration`, where AWS
+Lambda resets the environment and re-runs Init inside the next Invoke phase.
+
+- **The reset shuts down the runtime and keeps the environment.** Lambda
+  ends the runtime container, gives the Runtime API sidecar a fresh runtime
+  state, and returns the environment to the pool. The next invocation starts
+  a new runtime in it and counts that suppressed init inside `Duration`, with
+  no `Init Duration` line, as `lambda-runtime-environment.md.gz` describes.
+- **/tmp outlives the runtime.** Each environment binds a directory of its
+  own at /tmp, because "the Lambda reset does not clear the /tmp directory
+  content"; the sandbox profile's tmpfs died with the container. The size
+  limit the tmpfs carried went with it (BUG-4033), and `sim.SandboxProfile`
+  lost its `TmpfsSize` field, which nothing else used.
+- **A reset environment reports no exit.** The pool retires an idle
+  environment whose workload exits, so `Exited` answers for the environment,
+  not for the runtime it shut down. BUG-4034 holds the extension and
+  telemetry events a reset sends.
+
+## Amazon SNS reaches its AWS managed endpoints through their APIs
+
+Amazon SNS delivered to Amazon SQS, AWS Lambda and Amazon Data Firehose by
+calling the services' functions directly and checking their resource
+policies itself, so no delivery could meet a throttle or a server error, and
+the delivery policy for AWS managed endpoints never retried anything.
+
+- **Each delivery is an API call.** SNS calls SQS `SendMessage` and Lambda
+  `Invoke` (`Event`) as `sns.amazonaws.com` on behalf of the topic, and
+  Firehose `PutRecord` as the subscription's `SubscriptionRoleArn`, through
+  `sim.Server.Call`. The receiving service authorizes the call and answers
+  in its own shapes.
+- **What the endpoint answers decides the retry.** A 429 or 5xx answer is
+  retried under the delivery policy, and any other refusal is final, as
+  `sns-message-delivery-retries.md.gz` states. A throttled Firehose record
+  moves onto the policy for customer managed endpoints.
+- **Firehose answers `ServiceUnavailableException` with 503**, the status
+  `firehose.smithy.json.gz` gives it, instead of 400. BUG-4031 and BUG-4032
+  list what remains.
+
+## A throttled function leaves S3 Batch Operations and S3 Object Lambda no answer
+
+Amazon S3 Batch Operations and S3 Object Lambda dropped the error AWS Lambda
+returns when it refuses an invocation, and read the empty answer as the
+function's own.
+
+- **A Batch Operations task without a result is redriven.** A task the
+  function's answer leaves out takes the answer's `treatMissingKeysAs`,
+  which defaults to `TemporaryFailure` (`s3-batch-ops-invoke-lambda.md.gz`),
+  not `PermanentFailure`. A throttled invocation answers nothing, so its
+  task takes the same default and runs again before the job completes. An
+  answer that is not JSON fails its task with the page's "Invalid JSON
+  returned in Lambda payload".
+- **An Object Lambda read without `WriteGetObjectResponse` answers 500.**
+  Whether the function returned early, failed or never ran, the caller
+  receives 500 (Internal Server Error), as `s3-olap-writing-lambda.md.gz`
+  states, never the untransformed object. BUG-4030 lists the details no
+  page fixes.
+
+## Cloud NAT allocates its automatic addresses
+
+A Cloud NAT whose `natIpAllocateOption` was `AUTO_ONLY` held no external
+address, so its logs carried no `nat_ip`, a call through it reached Cloud
+Audit Logs from the sidecar's address, and `getRouterStatus` and
+`getNatIpInfo` answered nothing about it. It follows
+`cloud-nat-ports-and-addresses.md.gz`: each address offers 64,512 source
+ports, a VM takes `minPortsPerVm` (64 by default), so the NAT holds
+⌈VMs × ports per VM ÷ 64,512⌉ addresses. The VMs it serves are the running
+instances without an external address in the subnetworks it covers. It adds
+addresses as they become needed and, since it never moves a VM between
+addresses, keeps them until no VM uses any port, when it removes them all.
+A switch to manual assignment, or the router's deletion, releases them.
+
+The allocation lives in its own store and leases its addresses again after a
+restart. The simulator brings it up to date wherever the address shows: the
+NAT's flow logs, caller attribution, `getRouterStatus` (`natStatus` with
+automatic or user-allocated addresses, the VM count and `minExtraNatIpsNeeded`
+for a manual NAT short of addresses) and `getNatIpInfo` (each address's mode,
+and `IN_USE` for the ones the VMs need).
+
+A manual NAT whose `natIps` named its address by a URL on the client's own
+endpoint, as gcloud writes it, translated to no address; both paths now
+resolve the reference whatever its host. BUG-4024 tracks the automatic
+addresses' names in the address list and `getNatMappingInfo`.
+
+## Event-driven Container Apps jobs start on their scale rules
+
+A Container Apps job with `triggerType: Event` started only through the `start`
+operation, and `eventTriggerConfig.scale` did not round-trip at all. The job
+now stores its scale (`pollingInterval`, `minExecutions`, `maxExecutions`,
+`rules`) as written and evaluates it every polling interval (30 seconds by
+default) as a KEDA ScaledJob does with the default scaling strategy, the
+strategy Container Apps leaves no way to change. The rules come from the
+vendored KEDA ScaledJob page and its pinned sources (`keda-scaledjob-spec.md.gz`,
+`keda-scaledjob-metrics.go.gz`, `keda-scale-jobs.go.gz`):
+
+- a rule is active when its length exceeds its activation threshold
+  (`activationQueueLength`, `activationMessageCount`, 0 by default), and asks
+  for length ÷ target executions, held to `maxExecutions`; of several rules
+  the one with the longest queue decides;
+- below `minExecutions` running executions the job starts the shortfall,
+  whatever the queues hold;
+- otherwise it starts the lesser of the queue length and the asked-for count
+  less the executions running beyond the minimum.
+
+`azure-queue` rules read the queue through Get Queue Metadata, or through Peek
+Messages under `queueLengthStrategy: visibleonly`, counting every message once
+32 or more are visible (`keda-scaler-azure-storage-queue.md.gz`);
+`azure-servicebus` rules read the entity's active messages, both with the
+reader the app scaler already used and the job's own secrets and identity.
+
+The Terraform case surfaced a second fault: a queue created through Azure
+Resource Manager (`queueServices/default/queues`, which `azurerm_storage_queue`
+writes) lived in a store of its
+own that the Queue service never read, so the data plane answered
+`QueueNotFound` for it and a queue the data plane created was missing from the
+ARM list. Both now read and write the Queue service's queue; the ARM `Get`
+reports its `approximateMessageCount`, and a migration moves the queues
+earlier builds stored apart into the Queue service.
+
+## Deleted storage accounts stay listed for their recovery period
+
+Deleting a storage account removed its tables and nothing else, and the
+`deletedAccounts` list and get always answered empty, so an account created
+again under the same name served the old account's containers, blobs, shares,
+files and queues. `storage-account-recover.md.gz` keeps a deleted account
+recoverable for 14 days unless a new account takes its name. The simulator
+now records the deleted account (`storageAccountResourceId`, `location`,
+`creationTime`, `deletionTime`, `restoreReference`) on deletion, lists it
+under the subscription and gets it in its location, and keeps its data for the
+period. When the period ends, or a new account takes the name, it purges the
+account's blobs, blocks, containers, shares, files, queues and tables,
+retained soft deletions included, with the containers, shares and tables
+Azure Resource Manager listed under it. A storage account update no longer
+resets the account's `creationTime`. BUG-4026 tracks recovery itself.
+
+The same page says deleting an account removes its linked private endpoints,
+which the simulator had left in place, each still holding its network
+interface and address in the subnet. Deleting the account now deletes every
+private endpoint whose connection names it, as an endpoint's own delete does:
+its DNS zone groups and their records, its connections and its network
+interface.
+
+## Public addresses keep their leases across a restart
+
+The public IPv4 pools in `sim/ipam` live in memory, and nothing leased the
+stored resources' addresses again when a persistent simulator restarted, so
+its next allocation handed out an address a stored resource still held: a
+Google Cloud address reserved after a restart took `8.34.210.2` from one
+reserved before it. `ipam.Restore<Cloud>PublicIPv4` now leases a stored
+address to its owner, leaving one outside the pool or already leased alone,
+and each simulator calls it from its serving-start hook before anything
+allocates: Google Cloud for reserved addresses, instance access configs and
+global forwarding rules; AWS for Elastic IP addresses and NAT gateway
+addresses; Azure for public IP addresses and App Service Environment
+outbound addresses. Each cloud's restart test allocates once on each side of
+the restart and asserts the two differ.
+
+Deleting a global forwarding rule released its address even when the rule
+only used a reserved address; it now releases only an address it leased
+itself, as deleting an instance already did.
+
+## Private Azure subnets withhold default outbound access
+
+A subnet's `defaultOutboundAccess` was neither stored nor honoured, so every
+machine without a NAT gateway reached the outside. It follows
+`vnet-default-outbound-access.md.gz`:
+
+- The subnet stores the property as written; unset means the earlier API
+  versions' implicit default outbound access.
+- Azure decides a machine's access when it allocates the machine, and records
+  it in the interface's read-only `defaultOutboundConnectivityEnabled`. The
+  simulator sets that field when it creates the machine and when it starts
+  one from `deallocated`, so a subnet made private, or public again, reaches
+  a running machine only after a deallocation, as the page says.
+- A machine without default outbound access and without an explicit method
+  gets no default route (`sim.NoGateway`). The explicit methods are the
+  page's four: a NAT gateway on the subnet, a public IP address on the
+  interface, a backend pool of a standard load balancer an outbound rule
+  covers, or of a basic public load balancer. Writing an interface or a load
+  balancer re-routes only the running machines it touches.
+- The page keeps same-region Azure Storage reachable from a private subnet.
+  The simulator serves every endpoint from one front-end address, so it
+  cannot open Storage alone; BUG-4023 tracks that.
+
+The SDK test proved two framework gaps on the way. The interface PUT built
+its record from the request alone and dropped the read-only `virtualMachine`
+reference on every rewrite; it now keeps the stored read-only fields. And a
+machine's namespace holder outlives a stop, so `ContainerBackend.Restart`
+left the route its previous placement set; it now reapplies the workload's
+gateway and routes to a holder that kept running, resolving the empty gateway
+to the network's own.
+
+## Amazon ECS services replace tasks whose container health check fails
+
+The service scheduler replaced only tasks whose Elastic Load Balancing target
+failed, so a task whose essential container reported `UNHEALTHY` kept
+serving. It follows `ecs-services.md.gz` and
+`ecs-service-definition-parameters.md.gz` now.
+
+- **A failed container health check makes the task unhealthy**, after the
+  service's health check grace period, which covers container and load
+  balancer checks alike. The stop carries the reason `Task failed container
+  health checks` (BUG-4022 tracks its source).
+- **A task with an essential health check counts as healthy only once it
+  reports `HEALTHY`**, so the unhealthy task stops once its replacement
+  passes, as the page orders.
+- **A health change wakes the scheduler**, and so does the end of the grace
+  period, rather than the next unrelated reconciliation.
+- **An unhealthy replacement gives way.** When `maximumPercent` leaves no
+  room, the scheduler stops unhealthy tasks oldest first, so the first
+  unhealthy task leaves and the service returns to its desired count.
+
+## Kinesis event source mappings parallelize shards, aggregate windows and read consumers
+
+An Amazon Kinesis event source mapping read each shard with one poller
+whatever its `ParallelizationFactor`, dropped `TumblingWindowInSeconds`
+from the mapping altogether, and never read a stream consumer's ARN.
+`with-kinesis.md.gz`, `services-kinesis-windows.md.gz` and
+`services-kinesis-create.md.gz` set all three.
+
+- **A shard runs `ParallelizationFactor` pollers.** Each handles the records
+  whose partition key's MD5 hash, the one Kinesis Data Streams maps keys by,
+  falls to its slot, so one key's records stay in order while two keys'
+  batches run at once. Each slot keeps its own checkpoint, and a shard's
+  children open once every slot read it to its end.
+- **A change of factor loses nothing.** Keys move between slots, so every
+  slot restarts from the earliest checkpoint any slot held; a record some
+  slot handled may come again, as Lambda's at-least-once delivery allows.
+- **A tumbling window aligns on its size.** A record belongs to the window
+  its arrival time falls in, counted in multiples of the window from the
+  epoch. Each invocation carries `window`, `state`, `shardId`,
+  `eventSourceARN`, `isFinalInvokeForWindow` and `isWindowTerminatedEarly`,
+  and an answer without `state` fails the invocation.
+- **A window ends three ways**: a record past its end arrives, its shard
+  ends, or 2 minutes pass after its end. Its final invocation carries no
+  records and repeats until it succeeds; state above 1 MB ends the window
+  early. BUG-4028 lists the choices the page leaves open.
+- **A mapping reads an enhanced fan-out consumer.** A consumer ARN as
+  `EventSourceArn` subscribes to each shard with `SubscribeToShard`, as the
+  function's execution role, through `sim.Server.Stream`: an in-process call
+  that hands the handler a writer whose every flush reaches the caller while
+  the handler still runs. `awsEventStreamRead` decodes the event-stream
+  frames and checks both CRCs.
+- **Enhanced fan-out splits Kinesis Producer Library aggregates.** A record
+  that opens with the format's magic number and ends with its message's MD5
+  (`kpl-aggregation-format.md.gz`) splits into its user records, each under
+  its own partition key. A user record whose explicit hash key, or the MD5 of
+  whose partition key, falls outside the shard's range is dropped, as
+  `kinesis-aggregation-potential-data-loss.md.gz` describes. BUG-4029 lists
+  the event fields no source fixes.
+
+## Cloud Run liveness probes shut a wedged container down
+
+A container's `livenessProbe` read back on the wire and never ran. Each
+service instance runs it once the container's startup probe passes, on
+`replicas.Probe.Watch`, and `cloudrun-healthchecks.md.gz` sets what a
+failure does.
+
+- **`placement.Handle` gained `Kill`.** A failed liveness probe shuts the
+  container down with SIGKILL, which neither `Stop` (SIGTERM, then the grace)
+  nor `Cancel` sends. The container backend calls the engine's kill with
+  `KILL`; the node agent serves `POST /v1/guests/{id}/kill` and
+  `/members/{name}/kill`, which guestinit answers by killing the process
+  group at once.
+- **A killed instance takes no request.** It leaves service the moment its
+  probe fails, before the container's exit reaches the revision's replica
+  set, so the next request starts or picks another instance. The request
+  it was serving ends with 503, as the page states, through the front
+  end's answer to a dropped upstream connection.
+- **The instance is replaced, not the container restarted.** The page says
+  Cloud Run starts a new instance after the shutdown, so a sidecar's failed
+  probe also stops the ingress container, which ends the instance.
+- **Defaults come from the v2 `Probe`.** Period 10 seconds, timeout 1
+  second, failure threshold 3; readiness probes share them.
+- **Only services run it.** The health-check page covers services, and no
+  source says what a job does with the field (BUG-4027).
+- **A test tells SIGKILL from SIGTERM.** The test image's `/wedge` fails the
+  probe and answers only on SIGTERM, so a 503 without its answer proves the
+  kill, and a later request reports a different process ID.
+
+## Cloud Run readiness probes gate traffic
+
+A container's `readinessProbe` read back on the wire and never ran. Each
+instance runs it once the container's startup probe passes, as
+`cloudrun-healthchecks.md.gz` lays out, on `replicas.Probe.Watch`.
+
+- **A failing probe takes the instance out of service without stopping it.**
+  After `failureThreshold` failures in a row the revision's request routing
+  passes the instance over, and a request waits in the pending queue, or
+  starts another instance below the maximum; two passes in a row return the
+  instance to service. A Cloud Run instance resource holds its request for
+  the pending queue's minimum and answers 429 after.
+- **Defaults come from the page.** Period 10 seconds, timeout 1 second,
+  failure threshold 3, success threshold 2; the v2 `Probe` carries no
+  `successThreshold`, so two passes always return an instance to service.
+- **The probe's port is published** with the ingress and startup probe
+  ports, since a host that routes no container address reaches it only
+  there.
+- **The Knative surface carries `livenessProbe` and `readinessProbe`**, so
+  `gcloud beta run deploy --readiness-probe` reaches the revision.
+- **A test proves the gate without timing it.** The test image answers
+  `/unready` only after its second failing probe, which `Probe.Watch` sends
+  only after it has acted on the first, and a later request reports how many
+  probes passed before it arrived.
+
+## Archived blobs are offline until they rehydrate
+
+Set Blob Tier to `Archive` changed a label: the blob still read, copied and
+took metadata like any other. An archived blob refuses Get Blob and every
+modification outside the access tiers page's list with `BlobArchived`, and
+comes back only through a rehydration on `sim/deadline`.
+
+- **The tier stays `Archive` until the rehydration ends.** Set Blob Tier to
+  an online tier answers 202, reports `x-ms-archive-status`
+  `rehydrate-pending-to-<tier>` and `x-ms-rehydrate-priority`, and refuses
+  another tier with `BlobBeingRehydrated`, as the Set Blob Tier reference's
+  table lays out. Repeating the same tier with `High` raises the priority;
+  nothing lowers it.
+- **Each priority ends at its documented bound.** Standard ends 15 hours on,
+  high one hour on.
+- **A copy rehydrates into a new blob.** Copying an archived blob to an
+  online tier creates the destination archived with a pending copy, and both
+  complete together; the source stays archived.
+- **A version or overwrite ends a rehydration.** A deleted current version
+  becomes an archived previous version with no pending status, and an
+  overwritten blob no longer awaits its rehydration's end.
+
+## Azure Storage lifecycle management policies run
+
+`managementPolicies/default` was stored and read back, and no rule ever
+acted. Each policy runs on `sim/deadline`, once a day.
+
+- **The schedule takes both ends of the documented bound.** The overview
+  gives a written policy up to 24 hours before its first run and calls later
+  runs periodic; the simulator runs 24 hours after each write and daily after
+  each run, and a policy whose rules are all disabled has no run.
+- **A run is the data plane's own operations.** It deletes through the
+  function Delete Blob uses (versioning, soft delete and permanent delete
+  alike), skips what an immutability protection or a lease keeps, deletes a
+  current version only once its previous versions and snapshots are gone, and
+  tiers only block blobs.
+- **The cheapest due action wins.** Of all matching rules' due actions on an
+  object, delete beats archive, archive beats cold, cold beats cool.
+- **Each object reads its own clock.** A current version reads its last
+  modification, creation or last access; a previous version the time it was
+  written, which its version ID records; a snapshot its timestamp.
+- **Access time tracking is the blob service's.** Turning on
+  `lastAccessTimeTrackingPolicy` records when it was enabled, which a
+  never-read blob's access condition reads; writes and the first read in a day
+  set `LastAccessTime`, and a read returns a blob that a rule with
+  `enableAutoTierToHotFromCool` cooled to hot, no more than once in 30 days.
+- **Day-edge assertions sit a day away.** A run falls whole days after the
+  policy was written and the objects date from the same second, so a test
+  asserting an N-day condition checks days N−1 and N+1, never day N.
+
+## The Recycle Bin keeps what EC2 deletes
+
+Amazon EC2's `ListSnapshotsInRecycleBin` and the restore operations answered
+from stores no retention rule fed, so a deleted snapshot either vanished or
+sat in a bin no rule had asked for. The `rbin` service holds the rules,
+and EC2's delete paths ask it what to keep.
+
+- **Deletion consults the rules, never the other way round.**
+  `DeleteSnapshot`, `DeleteVolume`, `DeregisterImage` and an instance's
+  delete-on-termination volumes hand the resource to `ec2Discard*`, which
+  keeps it for the longest retention period among the available rules that
+  match its tags (`ebs-recycle-bin-factors.md.gz`) or deletes its data at
+  once. A tag-level rule matches a resource carrying one of its tags; a
+  Region-level rule matches every resource carrying none of its exclusion
+  tags.
+- **Both clocks run on `sim/deadline`.** One queue ends each binned
+  resource's stay and removes its data; another ends a rule's unlock delay.
+  A rule in `pending_unlock` refuses update and delete like a locked one, and
+  re-locking it with the same delay cancels the pending unlock.
+- **The shared `/tags/{arn}` route belongs to the signer.** Several REST
+  services serve `GET /tags/{resourceArn}`; the Recycle Bin's handler claims a
+  request only when its SigV4 credential scope names `rbin`.
+- **The provider asks for the account.** `aws_rbin_rule` composes the rule's
+  ARN from the caller's account, so its Terraform stack reaches AWS STS
+  instead of skipping the account lookup.
+
+## Field masks in sim/fieldmask and merge patch in sim/mergepatch
+
+Twenty-seven files of Google Cloud update handlers each split an
+`updateMask`, and each settled differently which spellings it accepted: some
+only camelCase, some only snake_case, some both through a hand-written case
+per field, and the Resource Manager project and tag updates through a
+substring test that took any path containing `description` for the
+description. `sim/fieldmask` reads every mask once.
+
+- **One spelling inside the simulator.** `Parse` and `FromPaths` turn each
+  path into lowerCamelCase, as protojson's FieldMask parsing does, so a
+  handler switches on the JSON field names alone and a gRPC request's
+  snake_case paths land in the same cases as a REST request's.
+- **A path names a field and what lies below it.** `Has("labels")` holds
+  for `labels.env`; a handler that replaces whole top-level fields reads
+  `Fields`, and one that writes nested paths uses `Apply`.
+- **Azure's merge patch lives beside it.** Container Apps applied PATCH
+  bodies through its own RFC 7396 merge; `sim/mergepatch` holds it with the
+  RFC's appendix A as its test.
+
+## Certificates in sim/simca
+
+Sixteen sites across the three simulators and two engines each drew a
+serial, called `x509.CreateCertificate`, parsed the result back and wrote the
+PEM. `sim/simca` holds those steps; each caller keeps the fields its cloud
+documents in its own template.
+
+- **The serial's width is the caller's.** `Serial(bits)` draws from
+  [1, 2^bits): AWS Private CA and AWS Certificate Manager use 128 bits, Amazon
+  RDS and Cloud SQL 127, the cache engine 63. A template without a serial gets
+  128 bits. A certificate whose serial derives from its key (a service
+  account key's ID, the Azure attested document's Region) keeps it.
+- **One call signs both ways.** `Sign` issues under an authority, or
+  self-signed when the issuer is nil, and returns the DER with the parsed
+  certificate; `AuthorityTemplate` is a CA whose key signs certificates and
+  revocation lists, and a caller adds digital signature where its cloud's
+  authority carries it.
+- **Persisted keys keep their encoding.** New keys encode as PKCS #8; the
+  Amazon SNS signing key and the cache authority's key stay PKCS #1, as the
+  stores that hold them already do.
+
+## Long-running operations in sim/lro
+
+Google Cloud's long-running, Compute Engine and Cloud SQL operations and Azure
+Resource Manager's asynchronous operations each kept their own running-to-done
+bookkeeping, wake-ups and restart handling. `sim/lro` now holds it.
+
+- **The cloud keeps its record.** A tracker wraps a `sim.Store` of the
+  cloud's own operation type, a google.longrunning `Operation`, a
+  `compute#operation` record or an `AsyncOperationStatus`, and a function
+  that says whether one still runs; the wire shapes stay where they were.
+- **Ending is once.** `Finish` applies a settle only while the operation
+  runs and announces the end to the waiters on its key, so a cancel and the
+  work it cancelled cannot both write an outcome; a settle may leave the
+  operation running to record progress, which wakes no one.
+- **Work runs on `sim/bg`.** `Run` records the running operation and settles
+  it with what its work returns; `Record` stores an operation its request
+  already finished.
+- **The caller bounds a wait.** `Await` returns once the operation ended or
+  the caller's context did; Compute Engine's two-minute `wait` and an Azure
+  resource-group delete waiting on a provider's operation set their own
+  limits.
+- **Restarts settle by cloud.** `Recover` hands each operation a previous
+  process left running to the cloud: Azure Resource Manager fails it with
+  `OperationInterrupted`, and Google Cloud's operations resume from the
+  resources whose state drives them. Trackers over several stores share one
+  ended signal, so `WaitOperation` serves every Google Cloud operation store.
+- **A tracker announces its store key.** Cloud SQL keys an operation by
+  project and name, so the audit record of a Cloud SQL call waits on that key
+  rather than the operation's name before it writes the closing entry.
+
+## Time-bounded deletions in sim/deadline
+
+Azure Key Vault recorded a `scheduledPurgeDate` and never purged, an AWS KMS
+key stayed `PendingDeletion` past its `DeletionDate`, an AWS Secrets Manager
+secret outlived its recovery window, and Cloud Storage soft delete and Cloud
+KMS version destruction settled lazily when a read happened to look.
+`sim/deadline` now holds every such deadline.
+
+- **One queue, one timer.** A queue persists each key's due time in a
+  `sim.Store` under a key that sorts by time, and arms one `sim/bg` timer
+  for the earliest. `Start` re-arms from the store, so a deadline that passed
+  while the simulator was down settles at start.
+- **The record decides.** The settle callback receives the key and the due
+  time it was scheduled for and acts only if the record still awaits that
+  deadline, so a restore, a cancelled deletion or a rescheduled date that
+  raced the timer leaves the record alone.
+- **Records from before the queue.** A `sim.Migrate` step per service
+  enqueues the soft-deleted records already in a persisted database; an AWS
+  KMS key or Secrets Manager secret deleted without a recorded date waits
+  the default period from the upgrade.
+- **Due times are whole seconds.** The services report the date in seconds,
+  so the queue holds the same truncated instant the response carried and the
+  callback's comparison matches.
+- **Key states from the documentation.** A key pending deletion refuses
+  management operations with `KMSInvalidStateException` and cryptographic
+  ones with `DisabledException`, both "is pending deletion."
+  (`kms-key-state.md.gz`); a multi-Region primary with replicas waits in
+  `PendingReplicaDeletion` with no `DeletionDate` (`kms-deleting-keys.md.gz`).
+- **Azure Storage fixes the expiry at the deletion.** A soft-deleted blob,
+  container or share keeps the retention period in force when it was deleted
+  (`storage-blob-soft-delete.md.gz`, `storage-files-soft-delete.md.gz`), and
+  `RemainingRetentionDays` counts down from it, a part day as a whole one. A
+  soft-deleted container files its blobs under its own version, apart from a
+  new container of its name, and Restore Container moves them back; deletes
+  through Azure Resource Manager honour the same policies as the data plane.
+- **An overwrite keeps the prior state.** Under blob soft delete, Put Blob,
+  Put Block List and Copy Blob over a blob keep its state before the write as
+  a soft-deleted snapshot with the period in force, which Undelete Blob
+  restores; a write over a soft-deleted blob of another type deletes its
+  soft-deleted data permanently (`storage-blob-soft-delete.md.gz`). Neither
+  applies in a hierarchical namespace or with blob versioning on.
+- **Every write to a versioned blob keeps a version.** With
+  `isVersioningEnabled` on the blob service, Put Blob, Put Block List, Copy
+  Blob, Set Blob Metadata and Snapshot Blob file the current version as a
+  previous version at `?versionid=<id>` and answer `x-ms-version-id`; Delete
+  Blob leaves only previous versions, a delete by version ID soft-deletes the
+  version under blob soft delete, Undelete Blob restores versions without
+  making one current, and a copy from a version promotes it
+  (`storage-blob-versioning.md.gz`). List Blobs and Find Blobs by Tags name
+  each version's `VersionId` and mark the current one. A snapshot or version
+  SAS signs the `snapshot` or `versionid` its request addresses, deleting a
+  previous version takes the SAS `x` permission or the
+  `deleteBlobVersion/action` data action.
+- **Immutable storage protects what its policy names.** A container-level
+  WORM policy refuses the overwrite, metadata write, property write and
+  snapshot of every blob in its container, and its delete until the interval
+  since the blob's creation runs out (`storage-blob-immutable-container-level.md.gz`).
+  A container created with `immutableStorageWithVersioning`, or migrated to it
+  through `BlobContainers_ObjectLevelWorm`, stamps each version a write
+  creates with the policy the write names or the container's default; an
+  overwrite then makes a new version, and each version's own policy and legal
+  hold refuse its delete and metadata write
+  (`storage-blob-immutable-version-level.md.gz`). The migration fails without
+  a container-level policy and stamps the blobs the container held. Get
+  Container Properties and List Containers report the policy, the legal hold
+  and version-level support. An account created with
+  `immutableStorageWithVersioning` turns blob versioning on, gives every
+  container version-level support, and stamps a version with its default
+  policy when neither the write nor the container names one, unless the
+  default is Disabled; the support stays as the account's creation set it,
+  and an update changes only the default policy.
+- **A vault's protections only tighten.** Key Vault refuses, with the
+  `BadRequest` messages public captures quote, any request that sets
+  `enablePurgeProtection` to false, turns soft delete off on an existing
+  vault, or moves `softDeleteRetentionInDays` once set; a create that names
+  no soft-delete setting turns soft delete on at 90 days, and a PUT that names
+  none keeps the vault's. Purge protection refuses every purge: the deleted
+  vault's with `MethodNotAllowed`, and each deleted key's, secret's and
+  certificate's with the data plane's 403 `Forbidden`, whose message ends in
+  the vault's name and location.
+- **A share lease is one lease on every plane.** Lease Share through the
+  resource provider, Lease Share and Lease File on the Files data plane, and
+  every read and write the lease guards run one engine that follows the
+  outcome tables of Microsoft's Lease Share and Lease File references: a lease
+  is available, leased, breaking, broken or expired, the record outlives its
+  clock so a holder can renew an expired lease, and each refusal carries the
+  Files error code (`LeaseIdMissingWithFileShareOperation`,
+  `LeaseNotPresentWithFileLeaseOperation`, …) rather than its Blob cousin. A
+  share snapshot holds its own lease, and Delete Share takes snapshots only as
+  `x-ms-delete-snapshots` or the resource provider's `$include` says. The Blob
+  lease engine keeps the same table: a breaking lease takes no renew, a broken
+  lease keeps its ID for its holder to release, and a write naming an ended
+  lease answers `LeaseLost`.
+- **A deleted vault keeps its name.** A create over a soft-deleted Key
+  Vault's name is refused in the default mode, since the deleted vault still
+  holds its keys, secrets and certificates under that name; `createMode:
+  recover` brings the vault back as it stood when deleted, whatever the
+  request's other properties say (`az keyvault recover` sends a bare
+  standard SKU), and cancels its purge. A deleted vault reports its tags and
+  purge protection.
+- **A deleted share keeps all of its contents.** Under a share
+  delete-retention policy, Delete Share files the share's snapshots,
+  directory and file records and permissions under the deleted share's
+  version with its files, apart from a new share of its name; Restore Share
+  brings them all back, and the expiry deletes them all
+  (`storage-files-soft-delete.md.gz`). A share's access tier and root squash
+  survive the round trip too.
+- **One container, one share, on both planes.** A container or share
+  created, changed, restored or deleted on the data plane is the same
+  resource through Azure Resource Manager, and an ARM update reaches the data
+  plane. The ARM lists serve `$filter`, `$maxpagesize` with a `$skiptoken`
+  `nextLink`, and the soft-deleted containers (`$include=deleted`) and shares
+  (`$expand=deleted`) from the data plane's own records, with `version`,
+  `deletedTime` and `remainingRetentionDays`; `$expand=snapshots` lists share
+  snapshots by `snapshotTime`, a share create under it takes one, and
+  `x-ms-snapshot` reads or deletes one. FileShares_Restore and
+  BlobContainers_Lease run the data plane's own Restore Share and lease
+  engine, and an ARM container read takes its lease state from the data plane
+  at read time, since a lease expires on its own clock.
+- **Coordinates in the environment.** Python reads `no_proxy` before
+  `NO_PROXY`, so a gcloud command routed to a regional host through
+  `HTTP_PROXY` clears both, or an inherited `no_proxy` naming loopback sends
+  it to a name nothing resolves.
+
+## Asymmetric cryptography in sim/simkms
+
+AWS KMS, Cloud KMS and Azure Key Vault each carried their own key
+generation, encodings and signing, and each lacked what the others had: AWS
+KMS generated `ECC_SECG_P256K1` keys on NIST P-256 and held no SM2 material,
+Cloud KMS refused secp256k1 and every post-quantum signer, and Key Vault kept
+no private half for an EC key, so it could not sign with one. `sim/simkms`
+now holds the asymmetric primitives once, and the three services call it.
+
+- **Libraries.** `github.com/decred/dcrd/dcrec/secp256k1/v4` backs secp256k1,
+  `github.com/emmansun/gmsm` SM2, SM3 and the SM2PKE ASN.1 form, and circl
+  ML-DSA and SLH-DSA. Go's `crypto/x509` encodes neither secp256k1 nor SM2, so
+  `simkms` writes their PKCS #8 and SubjectPublicKeyInfo itself; OpenSSL reads
+  both back as `secp256k1` and `SM2`.
+- **Tests verify with a second implementation where one exists.** The SDK,
+  CLI and Terraform tests check signatures offline: gmsm verifies the ML-DSA
+  and SLH-DSA signatures circl made, and decred the secp256k1 signatures
+  `crypto/ecdsa` made, so a bug in the signer cannot pass its own check. SM2
+  has gmsm alone.
+- **Symmetric Key Vault keys.** An oct or oct-HSM key encrypts, decrypts,
+  wraps and unwraps with AES-GCM, AES-CBC (with or without PKCS #7 padding)
+  and AES Key Wrap, and signs with HS256, HS384 and HS512
+  (`keyvault-about-keys-details.md.gz`). An algorithm whose name fixes a key
+  size refuses another; `CKM_AES_KEY_WRAP` takes any. Key Vault chooses the
+  AES-GCM nonce and answers it with the tag, which the Azure SDK for Python
+  documents and whose remote encrypt sends no IV, and an AES-CBC encrypt
+  without an IV gets a fresh one.
+- **SM2DSA.** A RAW message is hashed as SM3(Z_A || M) under the default
+  distinguishing ID `1234567812345678`; a DIGEST is signed as given, so a
+  caller may use its own ID (`kms-offline-operations.md.gz`).
+- **Encryption context.** AWS KMS binds the context into the symmetric
+  ciphertext as additional authenticated data, a length-prefixed encoding of
+  the pairs in key order, and an empty context binds nothing, so blobs sealed
+  before the change still open. Decrypt, ReEncrypt and the data key
+  operations need the same context, and the data key operations refuse an
+  asymmetric key.
+- **Persisted keys.** An `ECC_SECG_P256K1` key created before the change keeps
+  its P-256 material; only keys created after it lie on secp256k1.
+- **JWK coordinates** span the curve's whole field (RFC 7518 section
+  6.2.1.2), and Key Vault's `PS256`, `PS384` and `PS512` salt is the hash
+  length (section 3.5) where Go's default salt was the maximum.
+- **Test environments.** The gcloud suite installs its alpha and beta
+  components from `dl.google.com`, the Terraform suites their providers from
+  `registry.terraform.io`, and the Azure Terraform suite's gateway names
+  resolve under `*.localhost`, which CI's resolver answers with loopback and a
+  plain resolver does not.
+
+## Specification refresh by origin
+
+The daily specification refresh failed on every run from late November. It
+sent every row of the AWS `SOURCES.md` table to `fetch-aws-spec.sh` as an SDK
+model, and stopped at the first user-guide page, while the vendored AWS corpus
+had grown to user-guide pages, docs.aws.amazon.com pages, CloudWatch captures,
+OCSF dossiers and single source files of AWS's own clients. Azure's Kudu
+sources would have reached `fetch-azure-spec.sh` the same way. The refresh
+chose each row's fetcher by the origin the row names, re-ran a fetcher that
+vendors a family of rows once, and refreshed the hand-vendored source files
+through `scripts/fetch-github-source.sh`; an origin with no fetcher failed the
+run by name. A fetcher that failed recorded the failure and the other drifted
+rows still refreshed, where `set -e` had ended the run at the first.
+
+The freshness check took whatever `gh api` printed as the upstream commit, and
+gh prints a refusal's JSON body on stdout, so a 403 or a rate limit read as
+drift on every row. Only a 40-hex commit ID counts as an answer; anything else
+is an upstream the check could not read.
+
+Microsoft Learn serves a page's Markdown in two shapes, one whose front
+matter names `git_commit_id` and a short one without it, and the check read
+"names no git_commit_id" for whichever pages got the short one that day. The
+HTML rendering names the commit in `<meta name="git_commit_id">` every time;
+`scripts/lib/learn-commit.sh` reads it there when the Markdown does not. The
+public MicrosoftDocs/azure-management-docs repository went away, and the
+Azure Container Registry pages vendored from it moved to their Learn pages at
+the same commits.
+
 ## CloudWatch metric persistence
 
 Persisting NAT and API usage metrics read and rewrote every sample in each
@@ -34,8 +2847,11 @@ restored bases to avoid registry quota failures. The Amplify freshness check
 used the published Smithy model for Branch after its Markdown URL returned 404.
 The signed runtime package check prefetched its pinned Alpine base with the
 shared registry retries before running the package installation controls.
-The browser jobs fetched the pinned passt packages from a dated Ubuntu
-snapshot after the live archive timed out. Both architecture hashes matched.
+The browser jobs fetch the pinned passt package, Ubuntu 24.04's release
+build, from the release pool of the Ubuntu archive and Ubuntu Ports, and keep
+the verified package in the Actions cache: the live archive had timed out and
+the dated snapshot that replaced it then answered 5xx for every attempt, so
+only a cached copy keeps either host's outage out of the job.
 
 ## AWS console account controls
 
@@ -53,16 +2869,36 @@ to verify routing and retention across an upgrade.
 
 ## Runtime security patches
 
-The simulator, sidecar and microVM-agent builders adopted Go 1.27.4. The
-runtime images installed exact signed Alpine packages from SHA-256 manifests
-for AMD64 and ARM64, including OpenSSL 3.5.9-r1 and zlib 1.4-r0. Installation
+The simulator, sidecar and microVM-agent builders adopted Go 1.27.5. The
+runtime images moved to Alpine 3.25 and installed exact signed packages from
+its main repository through SHA-256 manifests for AMD64 and ARM64, including
+OpenSSL 3.5.10-r0 and zlib 1.4-r0. Installation
 rejected changed hashes or publication dates and versions younger than
 24 hours. Both native architectures passed the package installation check.
 The manifests included wget's complete dependency closure, so APK resolved
-no floating package versions during an image build. Linux build constraints
+no floating package versions during an image build. The installer once sent
+wget's errors into the headers file it parses and tried each package once, so
+a dropped CDN request failed CI's runtime package check with a bare exit 1; it
+retries a download in four bounded attempts and prints wget's error when the
+last one fails, and every refusal names its reason. Linux build constraints
 kept the guest-init and network sidecar executables and their kernel tests
 out of Darwin package loads;
 the Linux suites continued to build and exercise them.
+Alpine removes a superseded package from its CDN, so a manifest that names one
+fails every image build. `scripts/refresh-runtime-apks.sh` rewrote both
+manifests to the versions APKINDEX lists, recording each file's SHA-256 and
+Last-Modified time and refusing a version inside the 24-hour quarantine.
+Alpine 3.25 ships clang 23 as its default compiler, and only the default
+package installs the unversioned `clang`, so the engine build of Amazon RDS's
+`AWSAuthenticationPlugin` installs `clang23` and `lld23`.
+
+Bun keeps a nested copy of a package through an upgrade while the copy still
+meets its parent's range. After the Fluent UI upgrade,
+`react-motion-components-preview` 0.15.11 kept its own `react-motion` 9.16.4
+under a `*` range, and every Azure console dialog crashed with "e is not a
+function". `scripts/check-bun-lock-duplicates.ts`, run by CI's console job and
+by the pre-commit hook on `ui/bun.lock`, fails on any nested copy where the
+copy its parent would otherwise reach also satisfies the parent's range.
 
 ## Origin
 
@@ -177,7 +3013,10 @@ module. What each move taught:
   plane of Amazon RDS, Cloud SQL and Azure Database for PostgreSQL. The MySQL
   relay answers an auth switch and, with no TLS to the engine, completes a full
   authentication under the engine's RSA key, so a refused login reaches the
-  client as the engine's own 1045.
+  client as the engine's own 1045. The data plane holds a client's first
+  connection until the engine accepts clients, so the Azure Database for
+  PostgreSQL tests connect once after the create completes instead of
+  retrying for three minutes.
 - **`simkms`**: one AES-256-GCM seal, one RFC 5649 key wrap, and one
   "create the service's key on first use" under the store's `Upsert`. Each
   cloud's ciphertext keeps its own header and ends in the nonce and sealed
@@ -273,7 +3112,12 @@ handler is held to.
   evidence beside it.
 - **The simulator is never stricter than the service.** Corrections to a
   model live in `specs/cloud-api/<cloud>/<document>.supplement.json`, each
-  pinning the value it replaces and its evidence.
+  pinning the value it replaces and its evidence. An AWS enum that omits a
+  value the service documents takes an `enum` correction pinned to the full
+  value set it extends: `cloudwatch.supplement.json` adds the `IN_WARM_UP`
+  evaluation state the alarm evaluation and warm-up pages list, which both
+  `MetricAlarms` and `LogAlarms` report, instead of an allowlist line per
+  alarm kind.
 - **The validators judge three dimensions**: unknown fields, an omitted
   required member, and a value outside a declared enum (Azure's
   `modelAsString` enums permit others). Discovery expresses required-ness only
@@ -818,6 +3662,16 @@ a killed CLI never tells buildkit to stop. ACR Tasks' `scheduleRun` answers
 the background; the run engine drives steps through the Engine API and keeps
 only `docker build` as a CLI call.
 
+A registry that caches an upstream — Amazon ECR pull-through cache, Artifact
+Registry remote repositories, Azure Container Registry cache rules — fills
+itself through one ingest, `sim.OCIRegistry.IngestEngineImage`: the engine
+pulls the upstream image, and the registry stores its config, its layers and
+an OCI manifest under the repository and reference the client asked for. Each
+cloud keeps only its mapping from repository to upstream: the ECR rule's
+prefix, the remote repository's upstream, and the cache rule's target, where a
+static rule wins over a wildcard one and wildcard targets may not include one
+another, as the vendored wildcard page lays out.
+
 ### Amazon ECS, EC2 and VPC placement
 
 RunTask commits each task's declared memory and CPU against the simulator's
@@ -1324,6 +4178,12 @@ order: token, network rules, then access policies or RBAC data actions, with
 App Service's reference resolution reusing the same decision. Managed
 identities get their own `IDENTITY_HEADER` per app, slot, container app or
 job.
+Every secret, key and certificate reports the recovery level and recoverable
+days its vault holds when the response is written: the vault's
+`softDeleteRetentionInDays`, `Recoverable` at the 90-day default and
+`CustomizedRecoverable` below it, with `+Purgeable` only while purge protection
+is off, as the data plane's `DeletionRecoveryLevel` defines them. A certificate
+policy's attributes carry neither.
 
 Google Cloud IAM once decided a call in four places only, so a service
 account holding `roles/storage.objectViewer` deleted objects. One gate
@@ -1404,6 +4264,169 @@ Batch schedules by fair share and decayed usage. Azure answers and settles
 behind (Event Grid validation handshakes, Logic Apps runs, Container Apps
 revision provisioning). Google Cloud's builds and BigQuery jobs record
 PENDING or QUEUED, answer at once and run behind their operation.
+
+A client token makes a create safe to retry: the SDKs fill it and send it
+again on every retry, so a simulator that ignores it doubles the resources a
+slow response provokes. `sim/idem` holds one ledger entry per scope and token
+with the request's digest and the result, and serializes the requests carrying
+one token, so a retry that races its original waits for it and replays it. The
+scope is the cloud's: Amazon EC2's `RunInstances` is idempotent per
+Availability Zone when the request names one, directly or through its subnet,
+and per Region otherwise. A retry with other parameters is refused, and a
+failed create records nothing, so the client's next retry runs. Amazon
+DynamoDB's `ImportTable` and `ExportTableToPointInTime` keep a `ClientToken`
+for the 8 hours their members' documentation gives: a retry answers the job
+the first request started, even while the import is creating its table, and
+a retry with other parameters is refused with `ImportConflictException` or
+`ExportConflictException`, the exceptions each operation's error list names.
+They had scanned every job for the token and compared only some members.
+
+A secret's versions carry labels that each name one version at a time:
+`sim/secretver` moves a label by taking it from the version that held it,
+and retention drops only versions no label names. AWS Secrets Manager's
+`ClientRequestToken` is the new version's `VersionId`, so a retry that names
+a version with the same data is ignored and one with other data is refused
+with `ResourceExistsException`. A version stored under `AWSPENDING`, as a
+rotation stores it, leaves `AWSCURRENT` where it is; moving `AWSCURRENT`
+carries `AWSPREVIOUS` to the version it left, and a label another version
+holds moves only when the request names that version in
+`RemoveFromVersionId`. A secret created without a value holds no version
+until one is put, and its first version is `AWSCURRENT` whatever the put
+names.
+
+`RotateSecret` rotates through the secret's Lambda rotation function, as
+Secrets Manager does: it stages an empty version under the request's token
+as `AWSPENDING` and invokes the function as `secretsmanager.amazonaws.com`
+with `Step`, `SecretId`, `ClientRequestToken` and `RotationToken`, once per
+step. The function fills the staged version with `PutSecretValue` in
+`createSecret`, and moves `AWSCURRENT` to it in `finishSecret`; a
+`GetSecretValue` of the empty version finds nothing, as AWS's template
+expects. The request waits for `createSecret`, so a function whose policy
+does not admit the service fails it with `AccessDeniedException`; the other
+steps run behind it, and a restarted simulator resumes them at the next
+step. A rotation that failed leaves its `AWSPENDING` version, which refuses
+the next rotation. Without `RotateImmediately` only `testSecret` runs, on a
+version the rotation then removes. `AutomaticallyAfterDays` schedules the
+next rotation on `sim/deadline`, counted from the last. It had re-stored the
+current value as a new `AWSCURRENT` version and invoked no function.
+A fixture that rotates a secret grants `secretsmanager.amazonaws.com`
+`lambda:InvokeFunction` on its function, as AWS requires; the IAM
+condition-key coverage seed does.
+
+AWS Systems Manager Parameter Store keeps a parameter's versions and labels
+on `sim/secretver` too. `GetParameter` and `GetParameters` read a version by a
+`name:version` or `name:label` selector and answer it with the `Selector`
+they read it by, and `GetParametersByPath` with a `Label` filter returns the
+version that label names. A label holds the reference's character set and
+cannot begin with a number, `aws` or `ssm`; a version holds at most ten, and
+a request that would pass ten attaches none. A parameter keeps its newest
+100 versions, and `PutParameter` refuses a new one with
+`ParameterMaxVersionLimitExceeded` while a label holds the oldest. The new
+version, the retention and the parameter's write happen under one lock on
+the parameter's versions, so two writes cannot number the same version. It
+had kept every version, read no selector, let unknown filter keys match and
+checked only a label's length and first character.
+
+`PutParameter` holds a name to the reference: letters, numbers, `_ . -` and
+the `/` between at most 15 levels, no space, and no `aws` or `ssm` prefix. A
+create names its type; an update keeps the type, tier, data type and key it
+does not name and refuses a change of type with
+`HierarchyTypeMismatchException`; a value must match the `AllowedPattern`; and
+a `SecureString` without a key takes the account's default, `alias/aws/ssm`.
+`GetParameter`, `GetParameters` and `GetParameterHistory` take a parameter's
+ARN as well as its name. `DescribeParameters` evaluates every
+`ParameterFilters` key but `Label` with the options its reference admits,
+`Path` one level or recursive, `Name` with `Contains`, `tag:` keys against the
+parameter's tags, and the deprecated `Filters` by equality, and answers each
+parameter's ARN, key, allowed pattern and policies. It had listed every
+parameter whatever the filters, defaulted a missing type to `String` even on
+an update, and taken any name.
+
+A parameter's value fits its tier: 4 KB on the standard tier, 8 KB on the
+advanced. A create without a tier takes the account's default tier, an update
+without one keeps the parameter's, and `Intelligent-Tiering` takes the
+advanced tier only for a value over 4 KB or a policy. A standard parameter
+moves to the advanced tier and never back, and no value holds a `{{…}}`
+reference to another parameter. An advanced parameter carries up to ten
+parameter policies: one `Expiration`, which deletes the parameter at its
+`ISO_INSTANT` or `ISO_OFFSET_DATE_TIME` timestamp, `ExpirationNotification`s
+ahead of it, and `NoChangeNotification`s a period after the last
+modification, which each update rearms. `sim/deadline` holds each
+parameter's next policy, and each policy that acts raises a `Parameter Store
+Policy Action` event and turns `Finished` in `DescribeParameters` and the
+version's history. An update without `Policies` keeps the policies and `[{}]`
+removes them. Creating, updating, labelling and deleting a parameter raise
+`Parameter Store Change` events, and a delete takes the parameter's tags with
+it. It had taken any value at any size, ignored `Policies` and reported none,
+and kept a deleted parameter's tags for the next parameter of its name.
+
+A `SecureString` value lives only as ciphertext under its AWS KMS key, bound
+to the encryption context `PARAMETER_ARN`: a standard parameter's value is
+an AWS KMS `Encrypt` blob, which KMS `Decrypt` opens under that context, and
+an advanced parameter's is an AWS Encryption SDK message (message format 1,
+algorithm suite `01 78`, 4096-byte frames) over a data key KMS wrapped. A
+parameter without a key uses the AWS managed key `aws/ssm`, which AWS KMS
+creates on first use. `GetParameter`, `GetParameters`,
+`GetParametersByPath` and `GetParameterHistory` answer the base64 ciphertext
+unless they ask `WithDecryption`, and refuse a key that cannot decrypt with
+`InvalidKeyId`; Amazon ECS resolves a task's Parameter Store secrets through
+the same decryption. It had stored and answered every value in the clear.
+
+Secret Manager holds a secret's `versionAliases` to the reference: an alias
+starts with a letter, runs to 63 letters, numbers, `-` and `_`, is not
+`latest` or `new` in any case, and a secret holds at most 50. `CreateSecret`
+and `UpdateSecret`, over REST and gRPC, refuse any other with
+`INVALID_ARGUMENT`; `GetSecretVersion` and `AccessSecretVersion` read a
+version by its alias and answer its number. The aliases stay in the secret's
+map, the shape the wire carries, rather than on `sim/secretver`, which keeps
+labels on versions. It had stored any alias and read none.
+
+A Google Cloud REST body may name a field by its proto name as well as its
+JSON name, as Google's proto3 JSON parser takes it: `secrets.patch` accepts
+`{"version_aliases": …}` beside `{"versionAliases": …}`. The simulator
+renames each field a body sends under its proto name to the JSON name the
+request schema of the call's Discovery method lists, walking `$ref`, arrays
+and nested messages, and leaves map keys such as label names as sent. It had
+decoded such a field as absent.
+
+Azure Key Vault holds a secret's and a key's attributes to its references. A
+create or update keeps every attribute it does not name, so a request that
+sends only `exp` leaves the object enabled; keys, certificates and issuers
+had read an omitted `enabled` as `false`, and key creation had dropped `nbf`
+and `exp`. A disabled secret version refuses its read with 403 Forbidden, and
+a read past `exp` or before `nbf` still serves the value. A disabled key
+serves no cryptographic operation, and a key outside its window serves only
+decrypt, unwrap and verify. A secret value holds 25 KB. Setting and updating
+a secret version change the stored secret inside one store update, so two
+concurrent sets keep both versions. Key Vault secret versions carry no labels
+and no retention limit, so they have nothing to take from `sim/secretver`.
+
+A Key Vault certificate comes with an addressable key and secret of its name,
+whose versions share the certificate version's ID and are marked `managed`.
+Creating a certificate generates the key its policy's `key_props` describe
+and, for the `Self` issuer, signs the certificate its `x509_props` describe:
+subject, subject alternative names, key usage, extended key usage and
+validity. The certificate's `nbf` and `exp` are the X.509 validity. The
+managed secret serves the certificate as a base64 PFX or a PEM bundle, with
+the private key only when the policy makes it exportable; the managed key
+serves the operations its key usage maps to. An Unknown issuer leaves the
+operation in progress with a real PKCS #10 request from the pending key, and
+a merge takes only a certificate over that key. An import takes a PFX or a
+PEM bundle with its private key. A certificate refuses a name a key or
+secret of its own holds with 409 Conflict, the managed key and secret refuse
+every write, they mirror the certificate's `enabled`, a deleted certificate
+takes them out of sight until it is recovered, and a backup carries them. It
+had discarded the key it generated, answered a placeholder request and
+stored an imported PFX's bytes as the certificate. Creating or importing a
+key adds a version beside the key's others; it had replaced them.
+
+A Go client's REST transport sends a proto enum as its number, and the cloud
+answers the name to it as to gcloud. Cloud Build's `BuildOptions` decode
+every enum to its name as they are read, so the build reads back
+`substitutionOption: ALLOW_LOOSE` whichever form arrived; it had echoed the
+number. A data-plane path documented to take a digest takes a digest in the
+tests too: the ACR Tasks run test reads the pushed tag with
+`GetTagProperties`, not `GetManifestProperties`.
 
 Simulator code waits on the event a wait stands for: a workload's exit, the
 engine's removal of a container (`ContainerWait` with the `removed`
@@ -1532,6 +4555,13 @@ nothing is a fake. A console gap whose API the simulator does not serve is a
   passt package and its AppArmor profile come from: on Ubuntu 26.04 the
   profile refuses pasta its user namespace. Retrying or serialising the tests would have left the cause
   in place.
+- **Wait for a dialog to close before working the page behind it.**
+  `GcpDialog` returns focus to the control that opened it when it closes, as
+  the real console does. The IAM grant test typed a filter while the save
+  was in flight; when the dialog closed between the fill and the Enter, the
+  Enter opened "Grant access" again and the filter never applied, so the new
+  principal sat on a later page of the table. The test waits for the dialog
+  to be hidden, the event a user waits for too.
 - **Stop the webServer with SIGTERM.** Playwright kills its webServer's
   process group with SIGKILL by default, so the backend script's exit trap
   never ran and every run leaked its simulator build and the simulators'
@@ -1605,6 +4635,15 @@ fails once the row closes or the operation is served.
   simulator and its SDK and CLI suites; the shared toolchain entry held
   whatever the first job to save it built, and the contributing tutorial
   downloaded and compiled the AWS SDK suites cold inside its 13 minutes.
+  `make sdk-test` and `make cli-test` hand the binary `build-api` built to
+  the AWS suites through `SOCKERLESS_AWS_SIMULATOR_BINARY`, as
+  `terraform-test` does: each suite's `TestMain` had built the simulator a
+  second time, about 100 seconds apiece, which had taken the contributing
+  tutorial past its 13 minutes. The AWS CLI suite probes the CLI for the
+  operations it drives concurrently, since each probe starts the CLI's
+  Python runtime for about a second. The Google Cloud and Azure suites build
+  their own simulator, so their `sdk-test` and `cli-test` no longer build
+  one nothing runs.
   A background block that exits before its ready line fails at once: its
   exit closes a channel rather than filling one, because the failed test's
   cleanup waits on the same exit, and a drained channel had held the README
@@ -1685,6 +4724,26 @@ fails once the row closes or the operation is served.
 
 ## Smaller lessons by service
 
+- **Amazon ECR images.** The control plane keeps one record per digest
+  carrying every tag that names it, so a push under a tag another image held
+  moves the tag, `BatchDeleteImage` by tag removes only that tag until it is
+  the image's last, and by digest removes the image with every tag. `PutImage`
+  stores the manifest in the registry, so its images pull like pushed ones. A
+  migration folded the earlier per-tag copies into the digest records.
+  Lifecycle policies are validated against the properties page and the
+  evaluation rules, and the evaluator reproduces each worked example of
+  `ecr-lifecycle-policy-examples.md.gz`, which the unit test reads from the
+  vendored page: rules mark at once and apply in priority order, an image a
+  rule's tags match is out of reach of lower rules, and an image a manifest
+  list references stays while the list does. A `sim/deadline` queue runs each
+  policy daily from a day after it is written. Archived images leave the
+  default listings, as the filter's documentation states, and the registry's
+  `ServeManifest` hook refuses their pulls with 404. Image timestamps carry
+  milliseconds, so count rules order images pushed in the same second.
+  Tag immutability, with its exclusion filters, refuses a tag move on
+  `PutImage` and on a registry push alike: the registry's `AdmitManifest`
+  hook runs under the manifest lock, and `PutManifestIf` gives `PutImage` the
+  same check-and-store step, so two pushes cannot both move one tag.
 - **Amazon ECS and AWS Cloud Map.** A Cloud Map DNS namespace owns a real
   Route 53 hosted zone and tasks resolve through the VPC resolver; the
   simulator writes no `/etc/hosts` block. Tests resolve the fully-qualified
@@ -1715,6 +4774,20 @@ fails once the row closes or the operation is served.
   certificate whose common name is its identifier and whose validity ends at
   the `expirationDate` it reports; the private key stays in its own store,
   since no operation returns it.
+  `UpdateUsage` replaces `/remaining` alone, as the patch operations page
+  lists, and keeps the extension until the plan's quota period ends;
+  `GetUsage` answers the model's daily `[used, remaining]` log for every day
+  from `startDate` to `endDate`, for one `keyId` or a page of the plan's keys.
+  Use stays zero, because no request reaches an execute-api host to count
+  against a quota. `UpdateUsagePlan` applies every path the patch operations
+  page lists for it: API stages added and removed as `apiId:stageName`, their
+  method throttles keyed by resource path and HTTP method, which the Terraform
+  provider sends unescaped (`/pets/GET`) and the read takes from the end, and
+  the plan's throttle, quota and product code; a quota's `offset` comes off
+  the limit in the plan's first period, as the model's `QuotaSettings` says.
+  `GetTags` answers every tag at once: the model marks its
+  `position` and `limit` "Not currently supported". Deleting an API key takes
+  it out of every usage plan.
   Both API versions serve one set of custom domain names: the v2 handlers
   read and write the v1 store and render a record as a v2
   `DomainNameConfiguration`, translating `RoutingMode` between the two enums,
@@ -1760,6 +4833,66 @@ fails once the row closes or the operation is served.
   A group stores its `InstanceMaintenancePolicy` within the ranges the model
   documents, clears it with `-1`, and lends it to an instance refresh whose
   preferences omit `MinHealthyPercentage` or `MaxHealthyPercentage`.
+- **Amazon EC2 ID formats.** Each principal keeps its own ID format per
+  resource type: `ModifyIdFormat` and `DescribeIdFormat` act on the caller (an
+  assumed-role session on its role), `ModifyIdentityIdFormat` and
+  `DescribeIdentityIdFormat` on the named principal, and a principal without
+  its own choice takes its account root's. `PrincipalArn` `all` sets the root
+  and every principal holding a choice. `DescribePrincipalIdFormat` pages the
+  root and those principals, and `DescribeAggregateIdFormat` reports a type on
+  long IDs only when every principal uses them.
+- **Amazon EC2 BYOIP and public IPv4 pools.** `ProvisionByoipCidr` places an
+  IPv4 CIDR's addresses, first and last included, in a public IPv4 pool of
+  its own, which `DeprovisionByoipCidr` removes. `ProvisionPublicIpv4PoolCidr`
+  carves its CIDR from the named IPAM pool and records the allocation to the
+  public IPv4 pool there; `DeprovisionPublicIpv4PoolCidr` drops that range
+  alone and releases the allocation. `MoveByoipCidrToIpam` provisions the CIDR
+  in the IPAM pool and allocates it to the public IPv4 pool that holds it, as
+  the vendored `ipam-byoip-transfer-ipv4.md.gz` tutorial shows; the first call
+  reports `pending-transfer` and a repeat reports `complete-transfer`.
+- **Amazon EC2 Elastic IP address sources.** `AllocateAddress` takes its
+  address from the pool the request names: the lowest free address of a
+  public IPv4 pool's ranges for `PublicIpv4Pool`, the next free /32 of a
+  public IPAM pool for `IpamPoolId` (recorded there as an `eip` allocation,
+  as the vendored `ipam-tutorials-eip-pool.md.gz` tutorial shows), or
+  Amazon's pool; `Address` chooses one address of the pool, and an address
+  another allocation holds is `InvalidAddress.NotFound`. A public IPv4 pool
+  counts its available addresses from the Elastic IP addresses that hold
+  them, so a release returns the address. `ReleaseAddress` refuses an
+  unknown allocation, an associated address (`InvalidIPAddress.InUse`) and an
+  address with a reverse DNS record (`InvalidAddress.Locked`, as the vendored
+  `eip-reverse-dns.md.gz` page states), and releases the IPAM allocation with
+  the address. An address a NAT gateway uses shows the gateway's association,
+  interface and private address in `DescribeAddresses` and stays allocated
+  until the gateway is gone; `AssociateAddress` refuses it, refuses an
+  associated address under `AllowReassociation` false, and disassociates the
+  address an interface or instance held before. `ModifyAddressAttribute` and
+  `ResetAddressAttribute` answer with the current record and the PENDING
+  update they start; `DescribeAddressesAttribute` lists, for the
+  `domain-name` attribute, the addresses with a record of their own, which is
+  what the Terraform `aws_eip_domain_name` destroy waits for. A zonal NAT
+  gateway owns a requester-managed network interface in its subnet (the
+  vendored `requester-managed-eni.md.gz` page): `DescribeNetworkInterfaces`
+  lists it with `InterfaceType` `nat_gateway` — the wire value the model's
+  `interface-type` filter documents, not the Smithy enum member
+  `natGateway` — `RequesterManaged` true, an attachment owned by
+  `amazon-aws`, the gateway's private addresses and each Elastic IP
+  address's association, and the gateway's deletion removes it.
+- **Amazon EC2 Reachability Analyzer.** StartNetworkInsightsAnalysis traces
+  the path from its source network interface through the simulator's own
+  state: the source's security group egress rules, its subnet's network ACL,
+  the subnet's route table, then a local route, a VPC peering connection, a
+  zonal public NAT gateway or an internet gateway, and on to the
+  destination's network ACL and security group ingress rules. A found path
+  lists each hop in `ForwardPathComponents`; a blocked one names the blocking
+  component in `Explanations` with the explanation code AWS documents
+  (`ENI_SG_RULES_MISMATCH`, `SUBNET_ACL_RESTRICTION`,
+  `NO_ROUTE_TO_DESTINATION`, `BAD_STATE_ROUTE`,
+  `IGW_PUBLIC_IP_ASSOCIATION_FOR_EGRESS`). A component the simulator does not
+  trace fails the analysis with a `StatusMessage` rather than a guessed
+  answer. An Amazon EC2 Query list parameter takes its wire name from the
+  Smithy `xmlName` (`NetworkInsightsAnalysisId.N`, not the member name), and
+  the Describe filters read those names.
 - **Elastic Load Balancing.** A Network Load Balancer holds
   `EnablePrefixForIpv6SourceNat`, `off` until set; the setting is `on` only on
   a dualstack load balancer, and a subnet mapping's `SourceNatIpv6Prefix` needs
@@ -1793,6 +4926,10 @@ fails once the row closes or the operation is served.
   `rebalance`. What the appliance returns leaves through a second rule as the
   endpoint's subnet routes it. The node long-polls the simulator for its
   targets' health and the group's stickiness, and the health sweep wakes it.
+  `ModifyTargetGroupAttributes` wakes the nodes too, and answers once each
+  has asked again holding the new state, so flows that follow the change see
+  it: it had woken none, and a stickiness change reached the nodes only at the
+  next health sweep, after a CI client's flows had crossed.
   Its health checks come from its own addresses, which the appliances'
   security groups must admit. The node reconciler starts with the other
   workload starters once every slice is registered: started inside
@@ -2553,6 +5690,16 @@ fails once the row closes or the operation is served.
   `outputVersionFormat`, and carry `createTime` and `updateTime`.
 - **Cloud KMS import jobs** expire three days after creation, and a key ring
   that still holds an unexpired import job refuses deletion.
+- **Cloud KMS automatic rotation and import-only keys.** At an
+  `ENCRYPT_DECRYPT` key's `nextRotationTime`, a `sim/deadline` queue creates
+  a version, makes it primary and advances `nextRotationTime` by
+  `rotationPeriod`, clearing it when the key has no period. A restarted
+  simulator re-arms from the keys it holds. Creates and updates hold the
+  rotation fields to the CryptoKey schema's rules: a period of 24 to 876,000
+  hours, `nextRotationTime` set whenever the period is, and neither on a key
+  of any other purpose. `importOnly` is stored and immutable, and an
+  import-only key takes no initial version, no generated version and no
+  rotation schedule.
 - **Compute Engine firewall policies.** Network firewall policies clone
   another policy's rules with `cloneRules`. Organization firewall policies
   take a numeric `name`, require `shortName` (gcloud's `displayName` stands
@@ -2679,7 +5826,14 @@ fails once the row closes or the operation is served.
   `NextExecutionTime`, `DescribeMaintenanceWindowSchedule` and
   `DescribeMaintenanceWindowsForTarget` read the schedule and the registered
   targets, and `SendCommand` resolves `tag:` and `tag-key` targets. The tests
-  schedule an at() window seconds ahead and wait for its run.
+  schedule an at() window seconds ahead and wait for its run. Each invocation
+  replaces the pseudo parameters the vendored
+  `ssm-maintenance-window-pseudo-parameters.md.gz` page lists — the window,
+  task, target, execution, task execution and invocation IDs, `TARGET_TYPE`,
+  and for every task type but Run Command `TARGET_ID` and `RESOURCE_ID` — in
+  its Run Command parameters and comment, Automation parameters, Step
+  Functions input and name, and Lambda qualifier and decoded payload, and
+  records the parameters it sent.
 - **AWS Systems Manager Automation.** `StartAutomationExecution` had
   recorded one settled `aws:runShellScript` step with status Success, so an
   execution and an `AUTOMATION` maintenance window task reported work nothing
@@ -2812,6 +5966,9 @@ that also runs the module unit tests ran out of budget in setup. Suites are shar
 test in exactly one shard; a matrix entry with a `placement:` is a deliberate
 second run. A push to `main` whose tree passed on its pull request skips the
 suites, because re-running every job per merge starved the account's runners.
+Lint runs one shard per simulator, because linting all three on one runner
+took ten minutes on a cold cache; the job `lint (simulators)` keeps the
+required check's name and passes when the three shards do.
 
 Nothing CI builds or runs pulls from Docker Hub: Docker's official images come
 from `mirror.gcr.io`, which serves them anonymously without Docker Hub's rate
@@ -2843,6 +6000,11 @@ Amazon RDS suite once spent five minutes of its fifteen downloading the AWS
 provider before its first request. The suites keep no lock file, so the job
 sets `TF_PLUGIN_CACHE_MAY_BREAK_DEPENDENCY_LOCK_FILE` for Terraform to use a
 cached provider at all.
+Terraform documents that cache as unsafe for concurrent inits, and on a cold
+cache two parallel Azure round trips once failed init when one linked the
+azurerm provider the other was still unpacking. Every suite's `runTimed`
+takes `testutil/tfplugincache`'s exclusive file lock on the cache for the
+length of an init, across goroutines and processes alike.
 The node agent's image build downloads Firecracker and its kernel with
 twelve retries fifteen seconds apart on any error, because GitHub's release
 host answered 504 past five quick retries and failed a cold build.
@@ -2880,7 +6042,13 @@ Dockerfiles, which no pull request job did, so `check-installable-build.sh`
 builds the platforms it is given and checks each Dockerfile's workspace;
 `build-gates` builds the runner's platform and one `release platform build`
 job each of the other three, since a cold cross-compile of the three
-simulators outruns the build gates' budget. Every login to ghcr.io goes through
+simulators outruns the build gates' budget. `check-installable-build.sh`
+builds the three simulators concurrently, because each one's main package is a
+single compile unit that leaves most cores idle; built in turn they ran the
+build gates past their eight minutes on a slow runner. The four shard-coverage
+gates match every test against every shard regex in one `awk` pass, which reads
+the same extended regular expressions `grep -E` does, where a `grep` per test
+and shard had taken a minute for the AWS CLI suite alone. Every login to ghcr.io goes through
 `.github/actions/ghcr-login`, which retries a login the registry does not
 answer: docker/login-action tries once, and one timeout on the Azure arm64
 runner skipped every manifest of v3.3.10, so its README image did not exist.
@@ -2910,6 +6078,10 @@ unprivileged user namespaces, which the runner image leaves in force.
 A job that only restores the base-image cache loads it with `--load-only`:
 the race job had spent three of its fifteen minutes writing a tarball it
 never saves, after a changed image set left it the nearest earlier archive.
+A Terraform job compiles its simulator and its stacks' test binary in a step
+of its own while the base images load, so the timed test step holds only the
+tests: the Amazon RDS parameter group stack, whose provider waits first poll a
+minute after each modification, had run out the job's 15 minutes compiling.
 Caddy, Terraform and Bun come from their release archives through the
 `install-caddy`, `install-terraform` and `install-bun` composite actions, which keep the
 verified archive in the Actions cache keyed on the pin. GitHub release
@@ -2923,12 +6095,17 @@ ranges let the resolver pick what the quarantine refuses. The check fails when
 the proxy refuses a version listing: it once skipped such a module as current
 and, on a full disk, reported everything current. Its self-test serves every
 registry from fixtures, and reading `GOPROXY` runs with `GOTOOLCHAIN=local`.
-The Terraform check retried incomplete or failed registry responses and reused
-each verified index and timestamp within a run. It still failed when the
-registry could not confirm publication.
+The Terraform check retries incomplete or failed registry responses for up to
+a minute and reuses each verified index and timestamp within a run, because the
+registry answers 502 in bursts that outlasted a few seconds of retries. It still
+fails when the registry cannot confirm publication, since a version of unknown
+age is never adopted.
 An npm release is as young as the youngest release it pins exactly, followed
 through those pins: the check had called `@playwright/test` 1.65.0 adoptable
 while bun refused it for the hour-old `playwright-core` 1.65.0 it pins.
+The quarantine hook's fixtures declare `go 1.21` and run with
+`GOTOOLCHAIN=local`: under `go 1.25`, a host with an older Go fetched a
+toolchain of about 250 MB into each fresh module cache on every commit.
 `scripts/check-repo-config-sane.sh` exists because a `git config` run without
 `-C` in a linked worktree wrote a test fixture's identity into the shared
 `.git/config`.

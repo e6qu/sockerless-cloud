@@ -10,6 +10,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// waitForEBReplayCLI polls describe-replay until the replay leaves STARTING,
+// RUNNING and CANCELLING, and answers its last description.
+func waitForEBReplayCLI(t *testing.T, name string) string {
+	t.Helper()
+	deadline := time.Now().Add(time.Minute)
+	for {
+		out := runCLI(t, awsCLI("events", "describe-replay", "--replay-name", name))
+		var replay struct{ State string }
+		parseJSON(t, out, &replay)
+		switch replay.State {
+		case "STARTING", "RUNNING", "CANCELLING":
+		default:
+			return out
+		}
+		require.True(t, time.Now().Before(deadline), "replay %s still %s", name, replay.State)
+	}
+}
+
 func assertEventBridgeCLIEnvelope(t *testing.T, body, source, detailType string, detail map[string]any) {
 	t.Helper()
 	var event map[string]any
@@ -186,8 +204,8 @@ func TestEventBridgeCLI_BusArchiveReplay(t *testing.T) {
 	out = runCLI(t, awsCLI("events", "start-replay",
 		"--replay-name", "eb-cli-replay",
 		"--event-source-arn", archive.ArchiveArn,
-		"--event-start-time", "2026-05-27T00:00:00Z",
-		"--event-end-time", "2026-05-29T00:00:00Z",
+		"--event-start-time", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+		"--event-end-time", time.Now().Add(time.Minute).UTC().Format(time.RFC3339),
 		"--destination", `{"Arn":"`+bus.EventBusArn+`"}`))
 	var replay struct {
 		ReplayArn string `json:"ReplayArn"`
@@ -195,16 +213,28 @@ func TestEventBridgeCLI_BusArchiveReplay(t *testing.T) {
 	}
 	parseJSON(t, out, &replay)
 	require.NotEmpty(t, replay.ReplayArn)
-	assert.Equal(t, "COMPLETED", replay.State)
+	assert.Equal(t, "STARTING", replay.State, "a replay runs after start-replay answers")
 
-	out = runCLI(t, awsCLI("events", "describe-replay", "--replay-name", "eb-cli-replay"))
+	out = waitForEBReplayCLI(t, "eb-cli-replay")
 	var describedReplay struct {
-		ReplayName string `json:"ReplayName"`
-		State      string `json:"State"`
+		ReplayName            string
+		State                 string
+		EventLastReplayedTime string
+		Destination           struct{ Arn string }
 	}
 	parseJSON(t, out, &describedReplay)
 	assert.Equal(t, "eb-cli-replay", describedReplay.ReplayName)
 	assert.Equal(t, "COMPLETED", describedReplay.State)
+	assert.Equal(t, bus.EventBusArn, describedReplay.Destination.Arn)
+	assert.NotEmpty(t, describedReplay.EventLastReplayedTime, "the replay sent the archived event")
+
+	errOut := runCLIExpectError(t, awsCLI("events", "start-replay",
+		"--replay-name", "eb-cli-replay",
+		"--event-source-arn", archive.ArchiveArn,
+		"--event-start-time", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+		"--event-end-time", time.Now().UTC().Format(time.RFC3339),
+		"--destination", `{"Arn":"`+bus.EventBusArn+`"}`))
+	assert.Contains(t, errOut, "ResourceAlreadyExistsException")
 
 	out = runCLI(t, awsCLI("events", "list-replays", "--event-source-arn", archive.ArchiveArn))
 	var replays struct {

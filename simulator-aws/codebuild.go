@@ -15,6 +15,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/idem"
 	"github.com/e6qu/sockerless-cloud/sim/listq"
 	"github.com/e6qu/sockerless-cloud/sim/signals"
 	"github.com/e6qu/sockerless-cloud/sim/workloadhost"
@@ -133,7 +134,7 @@ func cbLogsLocation(p CBProject, buildID string) map[string]any {
 		logs["streamName"] = stream
 		logs["deepLink"] = "https://console.aws.amazon.com/cloudwatch/home?region=" + awsRegion() +
 			"#logEvent:group=" + group + ";stream=" + stream
-		logs["cloudWatchLogsArn"] = "arn:aws:logs:" + awsRegion() + ":" + awsAccountID() + ":log-group:" + group + ":log-stream:" + stream
+		logs["cloudWatchLogsArn"] = awsRegionalARN("logs", "log-group:"+group+":log-stream:"+stream)
 	}
 	return logs
 }
@@ -245,7 +246,7 @@ func registerCodeBuild(r *AWSRouter, srv *sim.Server) {
 	cbReportResults = sim.MakeStore[CBReportResults](srv.DB(), "codebuild_report_results")
 	cbSourceCreds = sim.MakeStore[CBSourceCredential](srv.DB(), "codebuild_source_credentials")
 	cbSourceCredSecrets = sim.MakeStore[cbSourceCredentialSecret](srv.DB(), "codebuild_source_credential_secrets")
-	cbIdempotencyTokens = sim.MakeStore[cbIdempotencyRecord](srv.DB(), "codebuild_idempotency_tokens")
+	cbIdempotency = idem.New[string](srv.DB(), "codebuild_idempotency_ledger", cbIdempotencyWindow)
 	cbRebuildBuildSequence()
 	cbBuildCancelMu.Lock()
 	cbBuildCancels = make(map[string]func())
@@ -278,7 +279,7 @@ func registerCodeBuild(r *AWSRouter, srv *sim.Server) {
 }
 
 func cbARN(resource string) string {
-	return fmt.Sprintf("arn:aws:codebuild:%s:%s:%s", awsRegion(), awsAccountID(), resource)
+	return awsRegionalARN("codebuild", resource)
 }
 
 func cbEpochNow() float64 {
@@ -469,6 +470,10 @@ func handleCBCreateProject(w http.ResponseWriter, r *http.Request) {
 		LogsConfig:   req.LogsConfig,
 	}
 	req.apply(&p)
+	if err := cbValidateArtifactEncryption(p.Artifacts, p.SecondaryArtifacts); err != nil {
+		cbWriteError(w, "InvalidInputException", err.Error())
+		return
+	}
 	cbProjects.Put(req.Name, p)
 	cbWriteJSON(w, http.StatusOK, map[string]any{"project": p})
 }
@@ -581,6 +586,10 @@ func handleCBUpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		p.ServiceRole = req.ServiceRole
 	}
+	if err := cbValidateArtifactEncryption(p.Artifacts, p.SecondaryArtifacts); err != nil {
+		cbWriteError(w, "InvalidInputException", err.Error())
+		return
+	}
 	p.LastModified = cbEpochNow()
 	cbProjects.Put(req.Name, p)
 	cbWriteJSON(w, http.StatusOK, map[string]any{"project": p})
@@ -633,26 +642,29 @@ func handleCBStartBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	batchArn := cbCallerBuildBatchArn(r, p.Name)
-	token := req.IdempotencyToken
 	keyed := req
 	keyed.IdempotencyToken = ""
-	digest := cbRequestDigest(keyed)
 
 	cbMu.Lock()
 	defer cbMu.Unlock()
 
-	id, repeated, err := cbIdempotentID("StartBuild", token, digest)
-	if err != nil {
-		cbWriteError(w, "InvalidInputException", err.Error())
+	id, ok := cbIdempotent(w, "StartBuild", req.IdempotencyToken, keyed, func() (string, error) {
+		return cbLaunchBuild(effective, plan, reportSpecs, req.SourceVersion, cbDebugSession(req.DebugSessionEnabled),
+			batchArn, cbNewAutoRetryConfig(effective, 0, "")).ID, nil
+	})
+	if ok {
+		cbWriteBuild(w, id)
+	}
+}
+
+// cbWriteBuild answers with the build as it stands now: a retried request
+// reads the build its first request started.
+func cbWriteBuild(w http.ResponseWriter, id string) {
+	build, found := cbBuilds.Get(id)
+	if !found {
+		cbWriteError(w, "ResourceNotFoundException", "Build not found: "+id)
 		return
 	}
-	if build, found := cbBuilds.Get(id); repeated && found {
-		cbWriteJSON(w, http.StatusOK, map[string]any{"build": build})
-		return
-	}
-	build := cbLaunchBuild(effective, plan, reportSpecs, req.SourceVersion, cbDebugSession(req.DebugSessionEnabled),
-		batchArn, cbNewAutoRetryConfig(effective, 0, ""))
-	cbRecordIdempotencyToken("StartBuild", token, digest, build.ID)
 	cbWriteJSON(w, http.StatusOK, map[string]any{"build": build})
 }
 
@@ -793,24 +805,17 @@ func handleCBRetryBuild(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	batchArn := cbCallerBuildBatchArn(r, prior.ProjectName)
-	digest := cbRequestDigest(req.ID)
 
 	cbMu.Lock()
 	defer cbMu.Unlock()
 
-	id, repeated, err := cbIdempotentID("RetryBuild", req.IdempotencyToken, digest)
-	if err != nil {
-		cbWriteError(w, "InvalidInputException", err.Error())
-		return
+	id, ok := cbIdempotent(w, "RetryBuild", req.IdempotencyToken, req.ID, func() (string, error) {
+		return cbLaunchBuild(prior.Project, plan, prior.Reports, prior.SourceVersion, prior.DebugSession,
+			batchArn, cbNewAutoRetryConfig(prior.Project, 0, "")).ID, nil
+	})
+	if ok {
+		cbWriteBuild(w, id)
 	}
-	if build, found := cbBuilds.Get(id); repeated && found {
-		cbWriteJSON(w, http.StatusOK, map[string]any{"build": build})
-		return
-	}
-	build := cbLaunchBuild(prior.Project, plan, prior.Reports, prior.SourceVersion, prior.DebugSession,
-		batchArn, cbNewAutoRetryConfig(prior.Project, 0, ""))
-	cbRecordIdempotencyToken("RetryBuild", req.IdempotencyToken, digest, build.ID)
-	cbWriteJSON(w, http.StatusOK, map[string]any{"build": build})
 }
 
 type cbBuildspec struct {
@@ -818,7 +823,8 @@ type cbBuildspec struct {
 		Commands []string `yaml:"commands"`
 	} `yaml:"phases"`
 	// A build produces one Report per entry.
-	Reports map[string]cbReportSpec `yaml:"reports"`
+	Reports   map[string]cbReportSpec `yaml:"reports"`
+	Artifacts *cbArtifactSpec         `yaml:"artifacts"`
 }
 
 type cbBuildPlan struct {
@@ -826,6 +832,9 @@ type cbBuildPlan struct {
 	SourceVersion string
 	// Empty reads buildspec.yml.
 	BuildspecPath string
+	// The buildspec's artifacts section; a buildspec file sets it once the
+	// build has read the file.
+	Artifacts *cbArtifactSpec
 }
 
 // In report-group-key order.
@@ -868,19 +877,22 @@ func cbInlineBuildspec(buildspec string) (bool, error) {
 	return len(document.Content) == 1 && document.Content[0].Kind == yaml.MappingNode, nil
 }
 
-func cbBuildspecCommands(buildspec string) ([]string, error) {
+func cbBuildspecCommands(buildspec string) ([]string, *cbArtifactSpec, error) {
 	var spec cbBuildspec
 	if err := yaml.Unmarshal([]byte(buildspec), &spec); err != nil {
-		return nil, fmt.Errorf("invalid buildspec: %w", err)
+		return nil, nil, fmt.Errorf("invalid buildspec: %w", err)
 	}
 	var commands []string
 	for _, phase := range []string{"install", "pre_build", "build", "post_build"} {
 		commands = append(commands, spec.Phases[phase].Commands...)
 	}
 	if len(commands) == 0 {
-		return nil, fmt.Errorf("buildspec must contain at least one command")
+		return nil, nil, fmt.Errorf("buildspec must contain at least one command")
 	}
-	return commands, nil
+	if err := spec.Artifacts.validate(); err != nil {
+		return nil, nil, err
+	}
+	return commands, spec.Artifacts, nil
 }
 
 // Use an inline buildspec's commands, or the buildspec file in the source.
@@ -897,7 +909,7 @@ func cbBuildPlanForProject(project CBProject, sourceVersion string) (cbBuildPlan
 	noSource := strings.EqualFold(cbString(project.Source["type"]), "NO_SOURCE")
 	switch {
 	case inline:
-		plan.Commands, err = cbBuildspecCommands(buildspec)
+		plan.Commands, plan.Artifacts, err = cbBuildspecCommands(buildspec)
 		if err != nil {
 			return cbBuildPlan{}, err
 		}
@@ -942,10 +954,11 @@ func cbRunCommands(buildID string, project CBProject, plan cbBuildPlan, env map[
 		if err != nil {
 			return -1, fmt.Sprintf("read source %s: %v", path, err)
 		}
-		plan.Commands, err = cbBuildspecCommands(string(buildspec))
+		plan.Commands, plan.Artifacts, err = cbBuildspecCommands(string(buildspec))
 		if err != nil {
 			return -1, err.Error()
 		}
+		cbRecordBuildArtifacts(buildID, plan.Artifacts)
 	}
 	image := cbString(project.Environment["image"])
 	if image == "" {
@@ -983,6 +996,7 @@ func cbRunCommands(buildID string, project CBProject, plan cbBuildPlan, env map[
 		script.WriteString(command)
 		script.WriteByte('\n')
 	}
+	script.WriteString(cbArtifactNameScript(plan.Artifacts, env["CODEBUILD_SRC_DIR"]))
 	handle, err := services.place(context.Background(), cbEnvironmentBackend, sim.ContainerConfig{
 		Image:        image,
 		Architecture: architecture,
@@ -1145,6 +1159,16 @@ func cbSecretsManagerSourceCredential(resource, sourceType string) (cbDecryptedS
 	return cbDecryptedSourceCredential{Username: username, Password: value.Token}, true
 }
 
+func cbRecordBuildArtifacts(buildID string, artifacts *cbArtifactSpec) {
+	cbMu.Lock()
+	defer cbMu.Unlock()
+	cbBuilds.Update(buildID, func(build *CBBuild) {
+		if build.BuildPlan != nil {
+			build.BuildPlan.Artifacts = artifacts
+		}
+	})
+}
+
 func cbRecordBuildWorkspace(buildID, workspace string) {
 	cbMu.Lock()
 	defer cbMu.Unlock()
@@ -1179,6 +1203,13 @@ func cbCancelBuild(buildID string) {
 }
 
 func cbCompleteBuild(buildID string, exitCode int, reason string) {
+	buildEnd := cbEpochNow()
+	var upload cbArtifactUpload
+	uploaded := false
+	if build, ok := cbBuilds.Get(buildID); ok && build.BuildStatus == "IN_PROGRESS" && exitCode == 0 {
+		upload, uploaded = cbUploadBuildArtifacts(build)
+	}
+
 	cbMu.Lock()
 	defer cbMu.Unlock()
 
@@ -1198,9 +1229,7 @@ func cbCompleteBuild(buildID string, exitCode int, reason string) {
 	if exitCode != 0 {
 		status = "FAILED"
 	}
-	build.BuildStatus = status
-	build.EndTime = now
-	buildPhase := CBPhase{PhaseType: "BUILD", PhaseStatus: status, StartTime: build.StartTime, EndTime: now, DurationInSeconds: now - build.StartTime}
+	buildPhase := CBPhase{PhaseType: "BUILD", PhaseStatus: status, StartTime: build.StartTime, EndTime: buildEnd, DurationInSeconds: buildEnd - build.StartTime}
 	if reason != "" {
 		// Failure detail rides the phase's contexts; COMMAND_EXECUTION_ERROR is the
 		// service's code for a failed buildspec command.
@@ -1209,11 +1238,24 @@ func cbCompleteBuild(buildID string, exitCode int, reason string) {
 			Message:    reason,
 		}}
 	}
-	build.Phases = []CBPhase{
+	phases := []CBPhase{
 		{PhaseType: "SUBMITTED", PhaseStatus: "SUCCEEDED", StartTime: build.StartTime, EndTime: build.StartTime, DurationInSeconds: 0},
 		buildPhase,
-		{PhaseType: "COMPLETED", PhaseStatus: status, StartTime: now, EndTime: now, DurationInSeconds: 0},
 	}
+	if uploaded {
+		uploadPhase := CBPhase{PhaseType: "UPLOAD_ARTIFACTS", PhaseStatus: "SUCCEEDED", StartTime: buildEnd, EndTime: now, DurationInSeconds: now - buildEnd}
+		if upload.Failure != "" {
+			status = "FAILED"
+			uploadPhase.PhaseStatus = "FAILED"
+			uploadPhase.Contexts = []CBPhaseContext{{StatusCode: "CLIENT_ERROR", Message: upload.Failure}}
+		}
+		phases = append(phases, uploadPhase)
+		build.Artifacts = upload.Artifacts
+		build.SecondaryArtifacts = upload.SecondaryArtifacts
+	}
+	build.BuildStatus = status
+	build.EndTime = now
+	build.Phases = append(phases, CBPhase{PhaseType: "COMPLETED", PhaseStatus: status, StartTime: now, EndTime: now, DurationInSeconds: 0})
 
 	build = cbProduceBuildReports(build, now)
 	cbReleaseBuildWorkspace(&build)
@@ -1319,26 +1361,22 @@ func handleCBBatchGetBuilds(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
+	cbWriteBatchGet(w, req.IDs, cbBuilds.Get, "builds", "buildsNotFound")
+}
 
-	var found []CBBuild
-	var notFound []string
-	for _, id := range req.IDs {
-		if b, ok := cbBuilds.Get(id); ok {
-			found = append(found, b)
+// A caller that resolves keys through its own function passes a closure that calls it:
+// scripts/classify-sim-handlers.go follows calls, not function values, to the store a handler reads.
+func cbWriteBatchGet[T any](w http.ResponseWriter, keys []string, get func(string) (T, bool), foundField, missingField string) {
+	found := []T{}
+	missing := []string{}
+	for _, k := range keys {
+		if it, ok := get(k); ok {
+			found = append(found, it)
 		} else {
-			notFound = append(notFound, id)
+			missing = append(missing, k)
 		}
 	}
-	if found == nil {
-		found = []CBBuild{}
-	}
-	if notFound == nil {
-		notFound = []string{}
-	}
-	cbWriteJSON(w, http.StatusOK, map[string]any{
-		"builds":         found,
-		"buildsNotFound": notFound,
-	})
+	cbWriteJSON(w, http.StatusOK, map[string]any{foundField: found, missingField: missing})
 }
 
 func handleCBListBuildsForProject(w http.ResponseWriter, r *http.Request) {
@@ -1532,26 +1570,7 @@ func handleCBBatchGetReportGroups(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-
-	var found []CBReportGroup
-	var notFound []string
-	for _, arn := range req.ReportGroupArns {
-		if rg, ok := cbReportGrps.Get(arn); ok {
-			found = append(found, rg)
-		} else {
-			notFound = append(notFound, arn)
-		}
-	}
-	if found == nil {
-		found = []CBReportGroup{}
-	}
-	if notFound == nil {
-		notFound = []string{}
-	}
-	cbWriteJSON(w, http.StatusOK, map[string]any{
-		"reportGroups":         found,
-		"reportGroupsNotFound": notFound,
-	})
+	cbWriteBatchGet(w, req.ReportGroupArns, cbReportGrps.Get, "reportGroups", "reportGroupsNotFound")
 }
 
 func handleCBListReports(w http.ResponseWriter, r *http.Request) {
@@ -1619,26 +1638,7 @@ func handleCBBatchGetReports(w http.ResponseWriter, r *http.Request) {
 		cbWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-
-	var found []CBReport
-	var notFound []string
-	for _, arn := range req.ReportArns {
-		if rep, ok := cbReports.Get(arn); ok {
-			found = append(found, rep)
-		} else {
-			notFound = append(notFound, arn)
-		}
-	}
-	if found == nil {
-		found = []CBReport{}
-	}
-	if notFound == nil {
-		notFound = []string{}
-	}
-	cbWriteJSON(w, http.StatusOK, map[string]any{
-		"reports":         found,
-		"reportsNotFound": notFound,
-	})
+	cbWriteBatchGet(w, req.ReportArns, cbReports.Get, "reports", "reportsNotFound")
 }
 
 func handleCBImportSourceCredentials(w http.ResponseWriter, r *http.Request) {
@@ -1731,11 +1731,7 @@ func handleCBDeleteSourceCredentials(w http.ResponseWriter, r *http.Request) {
 }
 
 func cbNameFromARN(arn string) string {
-	parts := strings.Split(arn, "/")
-	if len(parts) >= 2 {
-		return parts[len(parts)-1]
-	}
-	return arn
+	return awsARNPathName(arn)
 }
 
 func cbString(v any) string {

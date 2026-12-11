@@ -690,7 +690,7 @@ func expressRegisterManagedTaskDef(serviceName, cpu, memory, execRole, taskRole 
 	ecsRevisionMu.Unlock()
 
 	td := ECSTaskDefinition{
-		TaskDefinitionArn:       fmt.Sprintf("arn:aws:ecs:"+awsRegion()+":"+awsAccountID()+":task-definition/%s:%d", family, revision),
+		TaskDefinitionArn:       awsRegionalARN("ecs", fmt.Sprintf("task-definition/%s:%d", family, revision)),
 		Family:                  family,
 		Revision:                revision,
 		ContainerDefinitions:    []ECSContainerDefinition{main},

@@ -1,11 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 
+	"cloud.google.com/go/run/apiv2/runpb"
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/revisions"
 )
@@ -91,28 +91,11 @@ type InstanceSplit struct {
 type instanceSplitTypeString string
 
 func (e *instanceSplitTypeString) UnmarshalJSON(data []byte) error {
-	if len(data) == 0 || string(data) == "null" {
-		*e = ""
-		return nil
+	name, err := protoEnumFieldOf(data, runpb.InstanceSplitAllocationType_name, "instance split allocation type", "unknown instance split allocation type enum")
+	if err != nil {
+		return err
 	}
-	if data[0] == '"' {
-		var s string
-		if err := json.Unmarshal(data, &s); err != nil {
-			return err
-		}
-		*e = instanceSplitTypeString(s)
-		return nil
-	}
-	switch strings.TrimSpace(string(data)) {
-	case "0":
-		*e = "INSTANCE_SPLIT_ALLOCATION_TYPE_UNSPECIFIED"
-	case "1":
-		*e = "INSTANCE_SPLIT_ALLOCATION_TYPE_LATEST"
-	case "2":
-		*e = "INSTANCE_SPLIT_ALLOCATION_TYPE_REVISION"
-	default:
-		return fmt.Errorf("unknown instance split allocation type enum %s", data)
-	}
+	*e = instanceSplitTypeString(name)
 	return nil
 }
 

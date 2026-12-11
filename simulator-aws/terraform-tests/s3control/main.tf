@@ -2,13 +2,9 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
-}
-
-variable "endpoint" {
-  type = string
 }
 
 provider "aws" {
@@ -18,14 +14,6 @@ provider "aws" {
   skip_credentials_validation = true
   # Every s3control operation carries the account id, which the provider learns
   # from sts:GetCallerIdentity, so this fixture lets the provider request it.
-
-  endpoints {
-    s3        = var.endpoint
-    s3control = var.endpoint
-    iam       = var.endpoint
-    lambda    = var.endpoint
-    sts       = var.endpoint
-  }
 }
 
 resource "aws_s3_bucket" "source" {

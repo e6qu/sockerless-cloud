@@ -37,6 +37,7 @@ type LambdaEventSourceMapping struct {
 	MaximumRecordAgeInSeconds  *int                     `json:"MaximumRecordAgeInSeconds,omitempty"`
 	BisectBatchOnFunctionError *bool                    `json:"BisectBatchOnFunctionError,omitempty"`
 	DestinationConfig          *lambdaDestinationConfig `json:"DestinationConfig,omitempty"`
+	TumblingWindowInSeconds    *int                     `json:"TumblingWindowInSeconds,omitempty"`
 }
 
 // lambdaESMStreamSettings are the stream settings CreateEventSourceMapping and
@@ -47,6 +48,7 @@ type lambdaESMStreamSettings struct {
 	MaximumRecordAgeInSeconds  *int                     `json:"MaximumRecordAgeInSeconds"`
 	BisectBatchOnFunctionError *bool                    `json:"BisectBatchOnFunctionError"`
 	DestinationConfig          *lambdaDestinationConfig `json:"DestinationConfig"`
+	TumblingWindowInSeconds    *int                     `json:"TumblingWindowInSeconds"`
 }
 
 func (s lambdaESMStreamSettings) apply(esm *LambdaEventSourceMapping) {
@@ -64,6 +66,9 @@ func (s lambdaESMStreamSettings) apply(esm *LambdaEventSourceMapping) {
 	}
 	if s.DestinationConfig != nil {
 		esm.DestinationConfig = s.DestinationConfig
+	}
+	if s.TumblingWindowInSeconds != nil {
+		esm.TumblingWindowInSeconds = s.TumblingWindowInSeconds
 	}
 }
 
@@ -105,7 +110,7 @@ var lambdaESMs sim.Store[LambdaEventSourceMapping] // keyed by UUID
 var lambdaESMTags sim.Store[map[string]string]
 
 func lambdaESMArn(uuid string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:event-source-mapping:%s", awsRegion(), awsAccountID(), uuid)
+	return awsRegionalARN("lambda", fmt.Sprintf("event-source-mapping:%s", uuid))
 }
 
 // lambdaResolveFunctionArn turns a FunctionName into the canonical function ARN;
@@ -182,7 +187,7 @@ func handleLambdaCreateEventSourceMapping(w http.ResponseWriter, r *http.Request
 		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
 		return
 	}
-	if strings.HasPrefix(req.EventSourceArn, "arn:aws:sqs:") {
+	if awsIsARNOf(req.EventSourceArn, "sqs") {
 		queueName := snsTopicNameFromARN(req.EventSourceArn)
 		if _, exists := sqsQueues.Get(queueName); !exists {
 			AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound,
@@ -190,9 +195,15 @@ func handleLambdaCreateEventSourceMapping(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	kinesis := strings.HasPrefix(req.EventSourceArn, "arn:aws:kinesis:")
+	kinesis := awsIsARNOf(req.EventSourceArn, "kinesis")
 	if kinesis {
-		if _, exists := kinesisStreamByNameOrARN("", req.EventSourceArn); !exists {
+		var exists bool
+		if lambdaKinesisConsumerARN(req.EventSourceArn) {
+			_, exists = kinesisConsumers.Get(kinesisConsumerKey(req.EventSourceArn))
+		} else {
+			_, exists = kinesisStreamByNameOrARN("", req.EventSourceArn)
+		}
+		if !exists {
 			AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound,
 				"Event source does not exist: %s", req.EventSourceArn)
 			return
@@ -202,6 +213,23 @@ func handleLambdaCreateEventSourceMapping(w http.ResponseWriter, r *http.Request
 		default:
 			AWSError(w, "InvalidParameterValueException",
 				"StartingPosition must be TRIM_HORIZON, LATEST or AT_TIMESTAMP for an Amazon Kinesis event source", http.StatusBadRequest)
+			return
+		}
+	}
+
+	dynamoDB := lambdaDynamoDBStreamARN(req.EventSourceArn)
+	if dynamoDB {
+		if _, exists := ddbStreams.Get(req.EventSourceArn); !exists {
+			AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound,
+				"Event source does not exist: %s", req.EventSourceArn)
+			return
+		}
+		// "StartingPosition: TRIM_HORIZON or LATEST" (services-ddb-params.md.gz).
+		switch req.StartingPosition {
+		case "TRIM_HORIZON", "LATEST":
+		default:
+			AWSError(w, "InvalidParameterValueException",
+				"StartingPosition must be TRIM_HORIZON or LATEST for an Amazon DynamoDB Streams event source", http.StatusBadRequest)
 			return
 		}
 	}
@@ -230,7 +258,7 @@ func handleLambdaCreateEventSourceMapping(w http.ResponseWriter, r *http.Request
 		FilterCriteria:                 req.FilterCriteria,
 	}
 	req.apply(&esm)
-	if kinesis {
+	if kinesis || dynamoDB {
 		lambdaESMStreamDefaults(&esm)
 	}
 	if len(req.Tags) > 0 {
@@ -396,19 +424,21 @@ type LambdaLayerVersion struct {
 	CodeSha256              string
 	CodeSize                int64
 	Content                 []byte
+	Resolved                *LambdaResolvedS3Object `json:",omitempty"`
 }
 
 type lambdaLayerContentInput struct {
-	S3Bucket        string `json:"S3Bucket,omitempty"`
-	S3Key           string `json:"S3Key,omitempty"`
-	S3ObjectVersion string `json:"S3ObjectVersion,omitempty"`
-	ZipFile         string `json:"ZipFile,omitempty"`
+	S3Bucket            string `json:"S3Bucket,omitempty"`
+	S3Key               string `json:"S3Key,omitempty"`
+	S3ObjectVersion     string `json:"S3ObjectVersion,omitempty"`
+	S3ObjectStorageMode string `json:"S3ObjectStorageMode,omitempty"`
+	ZipFile             string `json:"ZipFile,omitempty"`
 }
 
 var lambdaLayers sim.Store[[]LambdaLayerVersion] // keyed by layer name
 
 func lambdaLayerArn(name string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:layer:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("lambda", fmt.Sprintf("layer:%s", name))
 }
 
 func lambdaLayerVersionArn(name string, version int64) string {
@@ -416,6 +446,9 @@ func lambdaLayerVersionArn(name string, version int64) string {
 }
 
 func lambdaLayerContentOutput(r *http.Request, lv LambdaLayerVersion) (map[string]any, error) {
+	if lv.Resolved != nil {
+		return map[string]any{"ResolvedS3Object": lv.Resolved, "CodeSha256": lv.CodeSha256, "CodeSize": lv.CodeSize}, nil
+	}
 	key := fmt.Sprintf("layers/%s/%d.zip", lv.LayerName, lv.Version)
 	if err := lambdaPutArtifact(key, lv.Content); err != nil {
 		return nil, err
@@ -498,21 +531,29 @@ func handleLambdaPublishLayerVersion(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidParameterValueException", "Content is required", http.StatusBadRequest)
 		return
 	}
-	code := &LambdaFunctionCode{
-		S3Bucket:        req.Content.S3Bucket,
-		S3Key:           req.Content.S3Key,
-		S3ObjectVersion: req.Content.S3ObjectVersion,
-		ZipFile:         req.Content.ZipFile,
+	stored, content, err := lambdaFetchDeploymentPackage(r, &LambdaFunctionCode{
+		S3Bucket:            req.Content.S3Bucket,
+		S3Key:               req.Content.S3Key,
+		S3ObjectVersion:     req.Content.S3ObjectVersion,
+		S3ObjectStorageMode: req.Content.S3ObjectStorageMode,
+		ZipFile:             req.Content.ZipFile,
+	}, lambdaLayerArn(layerName))
+	if err == nil {
+		err = validateLambdaArchive(content)
 	}
-	content, err := lambdaDeploymentPackageBytes(code)
 	if err != nil {
 		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := validateLambdaDeploymentPackage(code); err != nil {
-		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
+	var added int64
+	if stored.Resolved == nil {
+		added = int64(len(content))
+	}
+	release, ok := lambdaReserveCodeStorage(w, added, 0)
+	if !ok {
 		return
 	}
+	defer release()
 
 	var lv LambdaLayerVersion
 	lambdaLayers.Upsert(layerName, func(existing *[]LambdaLayerVersion) {
@@ -524,9 +565,10 @@ func handleLambdaPublishLayerVersion(w http.ResponseWriter, r *http.Request) {
 			CompatibleRuntimes:      req.CompatibleRuntimes,
 			CompatibleArchitectures: req.CompatibleArchitectures,
 			LicenseInfo:             req.LicenseInfo,
-			CodeSha256:              lambdaCodeSha256(code),
+			CodeSha256:              lambdaArchiveSha256(content),
 			CodeSize:                int64(len(content)),
-			Content:                 append([]byte(nil), content...),
+			Content:                 content,
+			Resolved:                stored.Resolved,
 		}
 		*existing = append(*existing, lv)
 	})

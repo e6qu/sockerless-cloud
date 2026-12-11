@@ -210,29 +210,8 @@ func networkAclEntryXML(e EC2NetworkAclEntry) string {
 }
 
 func handleDescribeNetworkAcls(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "NetworkAclId")
-	for _, id := range ids {
-		if _, ok := ec2NetworkAcls.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidNetworkAclID.NotFound", fmt.Sprintf("The networkAcl ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, acl := range ec2NetworkAcls.List() {
-		if len(ids) > 0 && !ec2StrInValues(acl.NetworkAclId, ids) {
-			continue
-		}
-		if !networkAclMatchesFilters(acl, filters) {
-			continue
-		}
-		items.WriteString("<item>" + networkAclBodyXML(acl) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeNetworkAclsResponse %s>
-  <requestId>%s</requestId>
-  <networkAclSet>%s</networkAclSet>
-</DescribeNetworkAclsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeMatching(w, r, ec2NetworkAcls, "NetworkAclId", "InvalidNetworkAclID.NotFound", "The networkAcl ID '%s' does not exist",
+		func(it EC2NetworkAcl) string { return it.NetworkAclId }, networkAclMatchesFilters, networkAclBodyXML, "DescribeNetworkAcls", "networkAclSet")
 }
 
 func networkAclMatchesFilters(acl EC2NetworkAcl, filters map[string][]string) bool {
@@ -583,57 +562,17 @@ func vpcPeeringBodyXML(pcx EC2VpcPeeringConnection) string {
 }
 
 func handleDescribeVpcPeeringConnections(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "VpcPeeringConnectionId")
-	for _, id := range ids {
-		if _, ok := ec2VpcPeerings.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidVpcPeeringConnectionID.NotFound", fmt.Sprintf("The vpcPeeringConnection ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, pcx := range ec2VpcPeerings.List() {
-		if len(ids) > 0 && !ec2StrInValues(pcx.VpcPeeringConnectionId, ids) {
-			continue
-		}
-		if !vpcPeeringMatchesFilters(pcx, filters) {
-			continue
-		}
-		items.WriteString("<item>" + vpcPeeringBodyXML(pcx) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeVpcPeeringConnectionsResponse %s>
-  <requestId>%s</requestId>
-  <vpcPeeringConnectionSet>%s</vpcPeeringConnectionSet>
-</DescribeVpcPeeringConnectionsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeMatching(w, r, ec2VpcPeerings, "VpcPeeringConnectionId", "InvalidVpcPeeringConnectionID.NotFound", "The vpcPeeringConnection ID '%s' does not exist",
+		func(it EC2VpcPeeringConnection) string { return it.VpcPeeringConnectionId }, vpcPeeringMatchesFilters, vpcPeeringBodyXML, "DescribeVpcPeeringConnections", "vpcPeeringConnectionSet")
 }
 
 func vpcPeeringMatchesFilters(pcx EC2VpcPeeringConnection, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "vpc-peering-connection-id":
-			if !ec2StrInValues(pcx.VpcPeeringConnectionId, vals) {
-				return false
-			}
-		case "requester-vpc-info.vpc-id":
-			if !ec2StrInValues(pcx.RequesterVpcId, vals) {
-				return false
-			}
-		case "accepter-vpc-info.vpc-id":
-			if !ec2StrInValues(pcx.AccepterVpcId, vals) {
-				return false
-			}
-		case "status-code":
-			if !ec2StrInValues(pcx.StatusCode, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, pcx.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"vpc-peering-connection-id": pcx.VpcPeeringConnectionId,
+		"requester-vpc-info.vpc-id": pcx.RequesterVpcId,
+		"accepter-vpc-info.vpc-id":  pcx.AccepterVpcId,
+		"status-code":               pcx.StatusCode,
+	}, pcx.Tags)
 }
 
 func handleAcceptVpcPeeringConnection(w http.ResponseWriter, r *http.Request) {
@@ -683,7 +622,7 @@ func handleCreateManagedPrefixList(w http.ResponseWriter, r *http.Request) {
 	pl := EC2ManagedPrefixList{
 		PrefixListId:   id,
 		PrefixListName: name,
-		PrefixListArn:  fmt.Sprintf("arn:aws:ec2:%s:%s:prefix-list/%s", awsRegion(), ec2Owner(), id),
+		PrefixListArn:  awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("prefix-list/%s", id)),
 		AddressFamily:  af,
 		State:          "create-complete",
 		MaxEntries:     maxEntries,
@@ -706,53 +645,16 @@ func managedPrefixListBodyXML(pl EC2ManagedPrefixList) string {
 }
 
 func handleDescribeManagedPrefixLists(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "PrefixListId")
-	for _, id := range ids {
-		if _, ok := ec2ManagedPrefixLists.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidPrefixListID.NotFound", fmt.Sprintf("The prefix list ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, pl := range ec2ManagedPrefixLists.List() {
-		if len(ids) > 0 && !ec2StrInValues(pl.PrefixListId, ids) {
-			continue
-		}
-		if !managedPrefixListMatchesFilters(pl, filters) {
-			continue
-		}
-		items.WriteString("<item>" + managedPrefixListBodyXML(pl) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeManagedPrefixListsResponse %s>
-  <requestId>%s</requestId>
-  <prefixListSet>%s</prefixListSet>
-</DescribeManagedPrefixListsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeMatching(w, r, ec2ManagedPrefixLists, "PrefixListId", "InvalidPrefixListID.NotFound", "The prefix list ID '%s' does not exist",
+		func(it EC2ManagedPrefixList) string { return it.PrefixListId }, managedPrefixListMatchesFilters, managedPrefixListBodyXML, "DescribeManagedPrefixLists", "prefixListSet")
 }
 
 func managedPrefixListMatchesFilters(pl EC2ManagedPrefixList, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "prefix-list-id":
-			if !ec2StrInValues(pl.PrefixListId, vals) {
-				return false
-			}
-		case "prefix-list-name":
-			if !ec2StrInValues(pl.PrefixListName, vals) {
-				return false
-			}
-		case "owner-id":
-			if !ec2StrInValues(pl.OwnerId, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, pl.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"prefix-list-id":   pl.PrefixListId,
+		"prefix-list-name": pl.PrefixListName,
+		"owner-id":         pl.OwnerId,
+	}, pl.Tags)
 }
 
 func handleDeleteManagedPrefixList(w http.ResponseWriter, r *http.Request) {
@@ -869,51 +771,17 @@ func flowLogBodyXML(fl EC2FlowLog) string {
 }
 
 func handleDescribeFlowLogs(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "FlowLogId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, fl := range ec2FlowLogs.List() {
-		if len(ids) > 0 && !ec2StrInValues(fl.FlowLogId, ids) {
-			continue
-		}
-		if !flowLogMatchesFilters(fl, filters) {
-			continue
-		}
-		items.WriteString("<item>" + flowLogBodyXML(fl) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeFlowLogsResponse %s>
-  <requestId>%s</requestId>
-  <flowLogSet>%s</flowLogSet>
-</DescribeFlowLogsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2FlowLogs.List(), []ec2ParamKey[EC2FlowLog]{{"FlowLogId", func(it EC2FlowLog) string { return it.FlowLogId }, "", ""}},
+		flowLogMatchesFilters, func(it EC2FlowLog) string { return "<item>" + flowLogBodyXML(it) + "</item>" }, "DescribeFlowLogs", "flowLogSet")
 }
 
 func flowLogMatchesFilters(fl EC2FlowLog, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "flow-log-id":
-			if !ec2StrInValues(fl.FlowLogId, vals) {
-				return false
-			}
-		case "resource-id":
-			if !ec2StrInValues(fl.ResourceId, vals) {
-				return false
-			}
-		case "traffic-type":
-			if !ec2StrInValues(fl.TrafficType, vals) {
-				return false
-			}
-		case "log-destination-type":
-			if !ec2StrInValues(fl.LogDestinationType, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, fl.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"flow-log-id":          fl.FlowLogId,
+		"resource-id":          fl.ResourceId,
+		"traffic-type":         fl.TrafficType,
+		"log-destination-type": fl.LogDestinationType,
+	}, fl.Tags)
 }
 
 func handleDeleteFlowLogs(w http.ResponseWriter, r *http.Request) {
@@ -969,29 +837,8 @@ func egressOnlyGatewayBodyXML(eigw EC2EgressOnlyInternetGateway) string {
 }
 
 func handleDescribeEgressOnlyInternetGateways(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "EgressOnlyInternetGatewayId")
-	for _, id := range ids {
-		if _, ok := ec2EgressOnlyGateways.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidEgressOnlyInternetGatewayId.NotFound", fmt.Sprintf("The egress-only internet gateway ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, eigw := range ec2EgressOnlyGateways.List() {
-		if len(ids) > 0 && !ec2StrInValues(eigw.EgressOnlyInternetGatewayId, ids) {
-			continue
-		}
-		if !egressOnlyGatewayMatchesFilters(eigw, filters) {
-			continue
-		}
-		items.WriteString("<item>" + egressOnlyGatewayBodyXML(eigw) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeEgressOnlyInternetGatewaysResponse %s>
-  <requestId>%s</requestId>
-  <egressOnlyInternetGatewaySet>%s</egressOnlyInternetGatewaySet>
-</DescribeEgressOnlyInternetGatewaysResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeMatching(w, r, ec2EgressOnlyGateways, "EgressOnlyInternetGatewayId", "InvalidEgressOnlyInternetGatewayId.NotFound", "The egress-only internet gateway ID '%s' does not exist",
+		func(it EC2EgressOnlyInternetGateway) string { return it.EgressOnlyInternetGatewayId }, egressOnlyGatewayMatchesFilters, egressOnlyGatewayBodyXML, "DescribeEgressOnlyInternetGateways", "egressOnlyInternetGatewaySet")
 }
 
 func egressOnlyGatewayMatchesFilters(eigw EC2EgressOnlyInternetGateway, filters map[string][]string) bool {

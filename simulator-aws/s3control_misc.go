@@ -52,7 +52,7 @@ func s3ExpressAccessPointResource(r *http.Request) string {
 	if name == "" {
 		return ""
 	}
-	return fmt.Sprintf("arn:aws:s3express:%s:%s:accesspoint/%s", awsRegion(), s3ControlAccountID(r), name)
+	return awsARNOf("s3express", awsRegion(), s3ControlAccountID(r), fmt.Sprintf("accesspoint/%s", name))
 }
 
 func handleS3PutAccessPointScope(w http.ResponseWriter, r *http.Request) {
@@ -278,8 +278,9 @@ var s3ControlTaggingRoutes = []s3ControlRoute{
 // so the trio refuses their ARNs as it refuses a resource that does not exist.
 func s3ControlTaggedResourceExists(account, arn string) bool {
 	switch {
-	case strings.HasPrefix(arn, "arn:aws:s3:::"):
-		_, ok := s3Buckets_.Get(strings.TrimPrefix(arn, "arn:aws:s3:::"))
+	case s3IsBucketARN(arn):
+		bucket, _ := awsBareARNResource(arn, "s3")
+		_, ok := s3Buckets_.Get(bucket)
 		return ok
 	case strings.Contains(arn, ":storage-lens-group/"):
 		_, ok := s3StorageLensGroups.Get(s3AccessPointKey(account, arn[strings.LastIndex(arn, "/")+1:]))

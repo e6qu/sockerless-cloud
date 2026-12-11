@@ -13,11 +13,34 @@ import (
 // If-Match.
 
 type CFContentTypeProfileConfig struct {
-	ForwardWhenContentTypeIsUnknown bool `xml:"ForwardWhenContentTypeIsUnknown"`
+	ForwardWhenContentTypeIsUnknown bool                   `xml:"ForwardWhenContentTypeIsUnknown"`
+	ContentTypeProfiles             *CFContentTypeProfiles `xml:"ContentTypeProfiles,omitempty"`
+}
+
+type CFContentTypeProfiles struct {
+	Quantity int                    `xml:"Quantity"`
+	Items    []CFContentTypeProfile `xml:"Items>ContentTypeProfile,omitempty"`
+}
+
+type CFContentTypeProfile struct {
+	Format      string `xml:"Format"`
+	ProfileId   string `xml:"ProfileId,omitempty"`
+	ContentType string `xml:"ContentType"`
 }
 
 type CFQueryArgProfileConfig struct {
-	ForwardWhenQueryArgProfileIsUnknown bool `xml:"ForwardWhenQueryArgProfileIsUnknown"`
+	ForwardWhenQueryArgProfileIsUnknown bool                `xml:"ForwardWhenQueryArgProfileIsUnknown"`
+	QueryArgProfiles                    *CFQueryArgProfiles `xml:"QueryArgProfiles,omitempty"`
+}
+
+type CFQueryArgProfiles struct {
+	Quantity int                 `xml:"Quantity"`
+	Items    []CFQueryArgProfile `xml:"Items>QueryArgProfile,omitempty"`
+}
+
+type CFQueryArgProfile struct {
+	QueryArg  string `xml:"QueryArg"`
+	ProfileId string `xml:"ProfileId"`
 }
 
 type CFFieldLevelEncryptionConfig struct {
@@ -439,7 +462,7 @@ var (
 )
 
 func cfRealtimeLogARN(name string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:realtime-log-config/%s", awsAccountID(), name)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("realtime-log-config/%s", name))
 }
 
 func registerCloudFrontExtras2(srv *sim.Server) {
@@ -508,218 +531,60 @@ func registerCloudFrontExtras2(srv *sim.Server) {
 	mux.HandleFunc("DELETE /"+v+"/anycast-ip-list/{Id}", cloudTrailRecordedREST("DeleteAnycastIpList", "cloudfront.amazonaws.com", anycastRes, handleCFDeleteAnycastIpList))
 }
 
-func handleCFCreateFLE(w http.ResponseWriter, r *http.Request) {
-	var cfg CFFieldLevelEncryptionConfig
-	if !cfDecodeXML(w, r, "FieldLevelEncryptionConfig", &cfg) {
-		return
-	}
-	if cfg.CallerReference == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "CallerReference is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("FLE")
-	etag := cfETag()
-	fle := CFFieldLevelEncryption{
-		Xmlns:                      cfNamespace,
-		Id:                         id,
-		LastModifiedTime:           cfNowISO(),
-		FieldLevelEncryptionConfig: cfg,
-	}
-	cfFLEConfigs.Put(id, cfStoredFLE{FLE: fle, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/field-level-encryption/"+id)
-	cfWriteXML(w, http.StatusCreated, fle)
-}
+var handleCFCreateFLE = cfFLEResource.create
 
-func handleCFGetFLE(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEConfigs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionConfig", "The specified configuration for field-level encryption doesn't exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.FLE)
-}
+var handleCFGetFLE = cfFLEResource.get
 
-func handleCFGetFLEConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEConfigs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionConfig", "The specified configuration for field-level encryption doesn't exist.")
-		return
-	}
+var handleCFGetFLEConfig = cfFLEResource.getConfig
+
+var handleCFUpdateFLE = cfFLEResource.update
+
+var handleCFDeleteFLE = cfFLEResource.delete
+
+var handleCFListFLE = cfListHandler(&cfFLEConfigs, nil, func(s cfStoredFLE) string { return s.FLE.Id }, cfFLESummary,
+	func(p cfListPage[CFFieldLevelEncryptionSummary]) any {
+		return CFFieldLevelEncryptionList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
+	})
+
+func cfFLESummary(stored cfStoredFLE) CFFieldLevelEncryptionSummary {
 	cfg := stored.FLE.FieldLevelEncryptionConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
+	return CFFieldLevelEncryptionSummary{
+		Id:                       stored.FLE.Id,
+		LastModifiedTime:         stored.FLE.LastModifiedTime,
+		Comment:                  cfg.Comment,
+		QueryArgProfileConfig:    cfg.QueryArgProfileConfig,
+		ContentTypeProfileConfig: cfg.ContentTypeProfileConfig,
+	}
 }
 
-func handleCFUpdateFLE(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEConfigs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionConfig", "The specified configuration for field-level encryption doesn't exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFFieldLevelEncryptionConfig
-	if !cfDecodeXML(w, r, "FieldLevelEncryptionConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.FLE.FieldLevelEncryptionConfig = cfg
-	stored.FLE.LastModifiedTime = cfNowISO()
-	stored.ETag = newETag
-	cfFLEConfigs.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.FLE)
-}
+var handleCFCreateFLEProfile = cfFLEProfileResource.create
 
-func handleCFDeleteFLE(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEConfigs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionConfig", "The specified configuration for field-level encryption doesn't exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfFLEConfigs.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFGetFLEProfile = cfFLEProfileResource.get
 
-func handleCFListFLE(w http.ResponseWriter, _ *http.Request) {
-	items := []CFFieldLevelEncryptionSummary{}
-	for _, stored := range cfFLEConfigs.List() {
-		items = append(items, CFFieldLevelEncryptionSummary{
-			Id:                       stored.FLE.Id,
-			LastModifiedTime:         stored.FLE.LastModifiedTime,
-			Comment:                  stored.FLE.FieldLevelEncryptionConfig.Comment,
-			QueryArgProfileConfig:    stored.FLE.FieldLevelEncryptionConfig.QueryArgProfileConfig,
-			ContentTypeProfileConfig: stored.FLE.FieldLevelEncryptionConfig.ContentTypeProfileConfig,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFFieldLevelEncryptionList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+var handleCFGetFLEProfileConfig = cfFLEProfileResource.getConfig
+
+var handleCFUpdateFLEProfile = cfFLEProfileResource.update
+
+var handleCFDeleteFLEProfile = cfFLEProfileResource.delete
+
+var handleCFListFLEProfiles = cfListHandler(&cfFLEProfiles, nil, func(s cfStoredFLEProfile) string { return s.Profile.Id }, cfFLEProfileSummary,
+	func(p cfListPage[CFFieldLevelEncryptionProfileSummary]) any {
+		return CFFieldLevelEncryptionProfileList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
 	})
-}
 
-func handleCFCreateFLEProfile(w http.ResponseWriter, r *http.Request) {
-	var cfg CFFieldLevelEncryptionProfileConfig
-	if !cfDecodeXML(w, r, "FieldLevelEncryptionProfileConfig", &cfg) {
-		return
-	}
-	if cfg.CallerReference == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "CallerReference is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("FLEP")
-	etag := cfETag()
-	profile := CFFieldLevelEncryptionProfile{
-		Xmlns:                             cfNamespace,
-		Id:                                id,
-		LastModifiedTime:                  cfNowISO(),
-		FieldLevelEncryptionProfileConfig: cfg,
-	}
-	cfFLEProfiles.Put(id, cfStoredFLEProfile{Profile: profile, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/field-level-encryption-profile/"+id)
-	cfWriteXML(w, http.StatusCreated, profile)
-}
-
-func handleCFGetFLEProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEProfiles.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionProfile", "The specified profile for field-level encryption doesn't exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.Profile)
-}
-
-func handleCFGetFLEProfileConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEProfiles.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionProfile", "The specified profile for field-level encryption doesn't exist.")
-		return
-	}
+func cfFLEProfileSummary(stored cfStoredFLEProfile) CFFieldLevelEncryptionProfileSummary {
 	cfg := stored.Profile.FieldLevelEncryptionProfileConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
-
-func handleCFUpdateFLEProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEProfiles.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionProfile", "The specified profile for field-level encryption doesn't exist.")
-		return
+	return CFFieldLevelEncryptionProfileSummary{
+		Id:                 stored.Profile.Id,
+		LastModifiedTime:   stored.Profile.LastModifiedTime,
+		Name:               cfg.Name,
+		EncryptionEntities: cfg.EncryptionEntities,
+		Comment:            cfg.Comment,
 	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFFieldLevelEncryptionProfileConfig
-	if !cfDecodeXML(w, r, "FieldLevelEncryptionProfileConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.Profile.FieldLevelEncryptionProfileConfig = cfg
-	stored.Profile.LastModifiedTime = cfNowISO()
-	stored.ETag = newETag
-	cfFLEProfiles.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.Profile)
-}
-
-func handleCFDeleteFLEProfile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfFLEProfiles.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchFieldLevelEncryptionProfile", "The specified profile for field-level encryption doesn't exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfFLEProfiles.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleCFListFLEProfiles(w http.ResponseWriter, _ *http.Request) {
-	items := []CFFieldLevelEncryptionProfileSummary{}
-	for _, stored := range cfFLEProfiles.List() {
-		items = append(items, CFFieldLevelEncryptionProfileSummary{
-			Id:                 stored.Profile.Id,
-			LastModifiedTime:   stored.Profile.LastModifiedTime,
-			Name:               stored.Profile.FieldLevelEncryptionProfileConfig.Name,
-			EncryptionEntities: stored.Profile.FieldLevelEncryptionProfileConfig.EncryptionEntities,
-			Comment:            stored.Profile.FieldLevelEncryptionProfileConfig.Comment,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFFieldLevelEncryptionProfileList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	})
 }
 
 func cfKVSARN(name string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:key-value-store/%s", awsAccountID(), name)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("key-value-store/%s", name))
 }
 
 func handleCFCreateKVS(w http.ResponseWriter, r *http.Request) {
@@ -807,25 +672,20 @@ func handleCFDeleteKVS(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListKVS(w http.ResponseWriter, _ *http.Request) {
-	items := []CFKeyValueStoreSummary{}
-	for _, stored := range cfKeyValueStores.List() {
-		items = append(items, CFKeyValueStoreSummary{
+var handleCFListKVS = cfListHandler(&cfKeyValueStores, nil, func(s cfStoredKVS) string { return s.KVS.Name },
+	func(stored cfStoredKVS) CFKeyValueStoreSummary {
+		return CFKeyValueStoreSummary{
 			Name:             stored.KVS.Name,
 			Id:               stored.KVS.Id,
 			Comment:          stored.KVS.Comment,
 			ARN:              stored.KVS.ARN,
 			Status:           stored.KVS.Status,
 			LastModifiedTime: stored.KVS.LastModifiedTime,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFKeyValueStoreList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+		}
+	},
+	func(p cfListPage[CFKeyValueStoreSummary]) any {
+		return CFKeyValueStoreList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
 	})
-}
 
 // Returns the Name key, or "".
 func cfRealtimeLogKey(name, arn string) string {
@@ -920,28 +780,22 @@ func handleCFDeleteRealtimeLog(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListRealtimeLog(w http.ResponseWriter, _ *http.Request) {
-	items := []CFRealtimeLogConfigMember{}
-	for _, rlc := range cfRealtimeLogConfigs.List() {
-		items = append(items, CFRealtimeLogConfigMember{
+var handleCFListRealtimeLog = cfListHandler(&cfRealtimeLogConfigs, nil, func(rlc CFRealtimeLogConfig) string { return rlc.Name },
+	func(rlc CFRealtimeLogConfig) CFRealtimeLogConfigMember {
+		return CFRealtimeLogConfigMember{
 			ARN:          rlc.ARN,
 			Name:         rlc.Name,
 			SamplingRate: rlc.SamplingRate,
 			EndPoints:    rlc.EndPoints,
 			Fields:       rlc.Fields,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFRealtimeLogConfigs{
-		Xmlns:       cfNamespace,
-		MaxItems:    100,
-		IsTruncated: false,
-		Marker:      "",
-		Items:       items,
+		}
+	},
+	func(p cfListPage[CFRealtimeLogConfigMember]) any {
+		return CFRealtimeLogConfigs{Xmlns: cfNamespace, MaxItems: p.MaxItems, IsTruncated: p.Next != "", Marker: p.Marker, NextMarker: p.Next, Items: p.Items}
 	})
-}
 
 func cfStreamingARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:streaming-distribution/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("streaming-distribution/%s", id))
 }
 
 // One Signer entry per configured account number.
@@ -1065,15 +919,14 @@ func handleCFDeleteStreamingDist(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListStreamingDist(w http.ResponseWriter, _ *http.Request) {
-	items := []CFStreamingDistributionSummary{}
-	for _, stored := range cfStreamingDistributions.List() {
+var handleCFListStreamingDist = cfListHandler(&cfStreamingDistributions, nil, func(s cfStoredStreamingDist) string { return s.Dist.Id },
+	func(stored cfStoredStreamingDist) CFStreamingDistributionSummary {
 		c := stored.Dist.StreamingDistributionConfig
 		aliases := CFStreamingAliases{Quantity: 0}
 		if c.Aliases != nil {
 			aliases = *c.Aliases
 		}
-		items = append(items, CFStreamingDistributionSummary{
+		return CFStreamingDistributionSummary{
 			Id:               stored.Dist.Id,
 			ARN:              stored.Dist.ARN,
 			Status:           stored.Dist.Status,
@@ -1085,19 +938,14 @@ func handleCFListStreamingDist(w http.ResponseWriter, _ *http.Request) {
 			Comment:          c.Comment,
 			PriceClass:       c.PriceClass,
 			Enabled:          c.Enabled,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFStreamingDistributionList{
-		Xmlns:    cfNamespace,
-		Marker:   "",
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+		}
+	},
+	func(p cfListPage[CFStreamingDistributionSummary]) any {
+		return CFStreamingDistributionList{Xmlns: cfNamespace, Marker: p.Marker, NextMarker: p.Next, MaxItems: p.MaxItems, IsTruncated: p.Next != "", Quantity: len(p.Items), Items: p.Items}
 	})
-}
 
 func cfVpcOriginARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront:us-east-1:%s:vpcorigin/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", "vpcorigin/"+id)
 }
 
 func handleCFCreateVpcOrigin(w http.ResponseWriter, r *http.Request) {
@@ -1187,10 +1035,9 @@ func handleCFDeleteVpcOrigin(w http.ResponseWriter, r *http.Request) {
 	cfWriteXML(w, http.StatusAccepted, stored.Origin)
 }
 
-func handleCFListVpcOrigins(w http.ResponseWriter, _ *http.Request) {
-	items := []CFVpcOriginSummary{}
-	for _, stored := range cfVpcOrigins.List() {
-		items = append(items, CFVpcOriginSummary{
+var handleCFListVpcOrigins = cfListHandler(&cfVpcOrigins, nil, func(s cfStoredVpcOrigin) string { return s.Origin.Id },
+	func(stored cfStoredVpcOrigin) CFVpcOriginSummary {
+		return CFVpcOriginSummary{
 			Id:                stored.Origin.Id,
 			Name:              stored.Origin.VpcOriginEndpointConfig.Name,
 			Status:            stored.Origin.Status,
@@ -1199,19 +1046,14 @@ func handleCFListVpcOrigins(w http.ResponseWriter, _ *http.Request) {
 			Arn:               stored.Origin.Arn,
 			AccountId:         stored.Origin.AccountId,
 			OriginEndpointArn: stored.Origin.VpcOriginEndpointConfig.Arn,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFVpcOriginList{
-		Xmlns:    cfNamespace,
-		Marker:   "",
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
+		}
+	},
+	func(p cfListPage[CFVpcOriginSummary]) any {
+		return CFVpcOriginList{Xmlns: cfNamespace, Marker: p.Marker, NextMarker: p.Next, MaxItems: p.MaxItems, IsTruncated: p.Next != "", Quantity: len(p.Items), Items: p.Items}
 	})
-}
 
 func cfAnycastARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudfront::%s:anycast-ip-list/%s", awsAccountID(), id)
+	return awsGlobalARN("cloudfront", fmt.Sprintf("anycast-ip-list/%s", id))
 }
 
 func handleCFCreateAnycastIpList(w http.ResponseWriter, r *http.Request) {
@@ -1271,10 +1113,9 @@ func handleCFDeleteAnycastIpList(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleCFListAnycastIpLists(w http.ResponseWriter, _ *http.Request) {
-	items := []CFAnycastIpListSummary{}
-	for _, stored := range cfAnycastIpLists.List() {
-		items = append(items, CFAnycastIpListSummary{
+var handleCFListAnycastIpLists = cfListHandler(&cfAnycastIpLists, nil, func(s cfStoredAnycastIpList) string { return s.List.Id },
+	func(stored cfStoredAnycastIpList) CFAnycastIpListSummary {
+		return CFAnycastIpListSummary{
 			Id:               stored.List.Id,
 			Name:             stored.List.Name,
 			Status:           stored.List.Status,
@@ -1283,13 +1124,8 @@ func handleCFListAnycastIpLists(w http.ResponseWriter, _ *http.Request) {
 			LastModifiedTime: stored.List.LastModifiedTime,
 			IpAddressType:    stored.List.IpAddressType,
 			ETag:             stored.ETag,
-		})
-	}
-	cfWriteXML(w, http.StatusOK, CFAnycastIpListCollection{
-		Xmlns:    cfNamespace,
-		Items:    items,
-		Marker:   "",
-		MaxItems: 100,
-		Quantity: len(items),
+		}
+	},
+	func(p cfListPage[CFAnycastIpListSummary]) any {
+		return CFAnycastIpListCollection{Xmlns: cfNamespace, Items: p.Items, Marker: p.Marker, NextMarker: p.Next, MaxItems: p.MaxItems, IsTruncated: p.Next != "", Quantity: len(p.Items)}
 	})
-}

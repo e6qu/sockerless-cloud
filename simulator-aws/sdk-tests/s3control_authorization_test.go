@@ -135,7 +135,7 @@ func TestS3Control_BatchJobIsAuthorizedAgainstTheJob(t *testing.T) {
 	admin := s3ControlClient()
 	s3c := s3Client()
 	bucket := "batch-auth-bucket"
-	roleArn := s3ControlRole(t, "s3-batch-auth-role")
+	roleArn := s3BatchRole(t, "s3-batch-auth-role")
 
 	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	require.NoError(t, err)

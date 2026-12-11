@@ -245,6 +245,10 @@ func handleCWDescribeMetricFilters(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCWDeleteMetricFilter(w http.ResponseWriter, r *http.Request) {
+	cwDeleteGroupFilter(w, r, cwMetricFilters.Delete, "metric filter")
+}
+
+func cwDeleteGroupFilter(w http.ResponseWriter, r *http.Request, del func(string) bool, kind string) {
 	var req struct {
 		LogGroupName string `json:"logGroupName"`
 		FilterName   string `json:"filterName"`
@@ -262,9 +266,9 @@ func handleCWDeleteMetricFilter(w http.ResponseWriter, r *http.Request) {
 			"The specified log group does not exist: %s", req.LogGroupName)
 		return
 	}
-	if !cwMetricFilters.Delete(cwFilterKey(req.LogGroupName, req.FilterName)) {
+	if !del(cwFilterKey(req.LogGroupName, req.FilterName)) {
 		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"The specified metric filter does not exist: %s", req.FilterName)
+			"The specified %s does not exist: %s", kind, req.FilterName)
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})

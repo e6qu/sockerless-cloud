@@ -181,7 +181,7 @@ func fireSchedule(s Schedule) {
 // as the schedule's execution role.
 func schedulerAttemptTarget(ctx context.Context, scheduleArn string, t schedulerTarget) delivery.Outcome {
 	actor := awsActor{Service: "scheduler.amazonaws.com", Source: scheduleArn, Role: t.RoleArn}
-	if strings.HasPrefix(t.Arn, schedulerUniversalTargetPrefix) {
+	if _, universal := schedulerUniversalTarget(t.Arn); universal {
 		return fireUniversalTarget(ctx, actor, t)
 	}
 	switch {
@@ -189,47 +189,54 @@ func schedulerAttemptTarget(ctx context.Context, scheduleArn string, t scheduler
 		return fireECSTarget(ctx, actor, t)
 	case strings.Contains(t.Arn, ":lambda:"):
 		header := http.Header{"X-Amz-Invocation-Type": {"Event"}, "Content-Type": {"application/json"}}
-		status, body, err := awsCall(ctx, actor, "lambda", http.MethodPost,
+		status, header, body, err := awsCall(ctx, actor, "lambda", http.MethodPost,
 			"/2015-03-31/functions/"+url.PathEscape(t.Arn)+"/invocations", header, []byte(t.Input))
-		return ebCallResult(status, body, err, false)
+		return ebCallResult(status, header, body, err, false)
 	case strings.Contains(t.Arn, ":sqs:"):
 		input := map[string]any{"QueueUrl": sqsQueueURL(t.Arn[strings.LastIndex(t.Arn, ":")+1:]), "MessageBody": t.Input}
 		if t.SqsParameters != nil && t.SqsParameters.MessageGroupID != "" {
 			input["MessageGroupId"] = t.SqsParameters.MessageGroupID
 		}
-		status, body, err := awsCallJSON(ctx, actor, "sqs", "AmazonSQS.SendMessage", "application/x-amz-json-1.0", input)
-		return ebCallResult(status, body, err, false)
+		status, header, body, err := awsCallJSON(ctx, actor, "sqs", "AmazonSQS.SendMessage", "application/x-amz-json-1.0", input)
+		return ebCallResult(status, header, body, err, false)
 	case strings.Contains(t.Arn, ":sns:"):
-		status, body, err := awsCallQuery(ctx, actor, "sns", "Publish", "2010-03-31", url.Values{"TopicArn": {t.Arn}, "Message": {t.Input}})
-		return ebCallResult(status, body, err, true)
+		status, header, body, err := awsCallQuery(ctx, actor, "sns", "Publish", "2010-03-31", url.Values{"TopicArn": {t.Arn}, "Message": {t.Input}})
+		return ebCallResult(status, header, body, err, true)
 	case strings.Contains(t.Arn, ":states:"):
 		input := t.Input
 		if input == "" {
 			input = "{}"
 		}
-		status, body, err := awsCallJSON(ctx, actor, "states", "AWSStepFunctions.StartExecution", "application/x-amz-json-1.0",
+		status, header, body, err := awsCallJSON(ctx, actor, "states", "AWSStepFunctions.StartExecution", "application/x-amz-json-1.0",
 			map[string]any{"stateMachineArn": t.Arn, "input": input})
-		return ebCallResult(status, body, err, false)
+		return ebCallResult(status, header, body, err, false)
 	case strings.Contains(t.Arn, ":kinesis:") && t.KinesisParameters != nil:
-		status, body, err := awsCallJSON(ctx, actor, "kinesis", "Kinesis_20131202.PutRecord", "application/x-amz-json-1.1",
+		status, header, body, err := awsCallJSON(ctx, actor, "kinesis", "Kinesis_20131202.PutRecord", "application/x-amz-json-1.1",
 			map[string]any{"StreamARN": t.Arn, "PartitionKey": t.KinesisParameters.PartitionKey,
 				"Data": base64.StdEncoding.EncodeToString([]byte(t.Input))})
-		return ebCallResult(status, body, err, false)
-	case strings.HasPrefix(t.Arn, "arn:aws:events:") && strings.Contains(t.Arn, ":event-bus/") && t.EventBridgeParameters != nil:
+		return ebCallResult(status, header, body, err, false)
+	case awsIsARNOf(t.Arn, "events") && strings.Contains(t.Arn, ":event-bus/") && t.EventBridgeParameters != nil:
 		return fireEventBridgeTarget(ctx, actor, t)
 	}
 	return delivery.Permanent(ebTargetError{"UnsupportedTarget", "the simulator does not invoke targets of this service: " + t.Arn})
 }
 
-// schedulerUniversalTargetPrefix begins a universal target ARN,
-// arn:aws:scheduler:::aws-sdk:<service>:<apiAction>, which calls any API
-// action with the target's Input as the request.
-const schedulerUniversalTargetPrefix = "arn:aws:scheduler:::aws-sdk:"
+// schedulerUniversalTarget reads a universal target ARN,
+// arn:<partition>:scheduler:::aws-sdk:<service>:<apiAction>, which calls any
+// API action with the target's Input as the request.
+func schedulerUniversalTarget(arn string) (string, bool) {
+	resource, ok := awsBareARNResource(arn, "scheduler")
+	if !ok {
+		return "", false
+	}
+	return strings.CutPrefix(resource, "aws-sdk:")
+}
 
 // fireUniversalTarget calls the API action the target ARN names, as the
 // schedule's execution role, with the Input as its request parameters.
 func fireUniversalTarget(ctx context.Context, actor awsActor, t schedulerTarget) delivery.Outcome {
-	service, action, ok := strings.Cut(strings.TrimPrefix(t.Arn, schedulerUniversalTargetPrefix), ":")
+	integration, _ := schedulerUniversalTarget(t.Arn)
+	service, action, ok := strings.Cut(integration, ":")
 	if !ok || service == "" || action == "" || strings.Contains(action, ":") || !awsSDKImplemented(service) {
 		return delivery.Permanent(ebTargetError{"UnsupportedTarget", "the simulator does not invoke targets of this service: " + t.Arn})
 	}
@@ -256,14 +263,14 @@ func fireUniversalTarget(ctx context.Context, actor awsActor, t schedulerTarget)
 // fireEventBridgeTarget puts one event on the bus, with the target's Input as
 // its detail and its EventBridgeParameters as detail-type and source.
 func fireEventBridgeTarget(ctx context.Context, actor awsActor, t schedulerTarget) delivery.Outcome {
-	status, body, err := awsCallJSON(ctx, actor, "events", "AWSEvents.PutEvents", "application/x-amz-json-1.1",
+	status, header, body, err := awsCallJSON(ctx, actor, "events", "AWSEvents.PutEvents", "application/x-amz-json-1.1",
 		map[string]any{"Entries": []map[string]any{{
 			"EventBusName": t.Arn,
 			"Source":       t.EventBridgeParameters.Source,
 			"DetailType":   t.EventBridgeParameters.DetailType,
 			"Detail":       t.Input,
 		}}})
-	if outcome := ebCallResult(status, body, err, false); !outcome.OK() {
+	if outcome := ebCallResult(status, header, body, err, false); !outcome.OK() {
 		return outcome
 	}
 	var result struct {
@@ -305,8 +312,8 @@ func fireECSTarget(ctx context.Context, actor awsActor, t schedulerTarget) deliv
 			"subnets": a.Subnets, "securityGroups": a.SecurityGroups, "assignPublicIp": a.AssignPublicIp,
 		}}
 	}
-	status, body, err := awsCallJSON(ctx, actor, "ecs", "AmazonEC2ContainerServiceV20141113.RunTask", "application/x-amz-json-1.1", request)
-	if outcome := ebCallResult(status, body, err, false); !outcome.OK() {
+	status, header, body, err := awsCallJSON(ctx, actor, "ecs", "AmazonEC2ContainerServiceV20141113.RunTask", "application/x-amz-json-1.1", request)
+	if outcome := ebCallResult(status, header, body, err, false); !outcome.OK() {
 		return outcome
 	}
 	return ecsRunTaskFailuresOutcome(body)
@@ -321,7 +328,7 @@ func schedulerFinishDelivery(item delivery.Item[schedulerDelivery], reason deliv
 	target := schedulerParseTarget(item.Payload.Target)
 	cwEvalLogger.Info().Str("schedule", item.Payload.ScheduleArn).Str("target", target.Arn).Str("reason", string(reason)).
 		Str("error", item.LastError).Msg("EventBridge Scheduler could not invoke its target")
-	if target.DeadLetterConfig == nil || !strings.HasPrefix(target.DeadLetterConfig.Arn, "arn:aws:sqs:") {
+	if target.DeadLetterConfig == nil || !awsIsARNOf(target.DeadLetterConfig.Arn, "sqs") {
 		return
 	}
 	dlq := target.DeadLetterConfig.Arn
@@ -340,18 +347,19 @@ func schedulerFinishDelivery(item delivery.Item[schedulerDelivery], reason deliv
 		attributes["EXHAUSTED_RETRY_CONDITION"] = map[string]string{"DataType": "String", "StringValue": "MaximumEventAgeInSeconds"}
 	}
 	actor := awsActor{Service: "scheduler.amazonaws.com", Source: item.Payload.ScheduleArn, Role: target.RoleArn}
-	status, body, err := awsCallJSON(context.Background(), actor, "sqs", "AmazonSQS.SendMessage", "application/x-amz-json-1.0", map[string]any{
+	status, header, body, err := awsCallJSON(context.Background(), actor, "sqs", "AmazonSQS.SendMessage", "application/x-amz-json-1.0", map[string]any{
 		"QueueUrl": sqsQueueURL(dlq[strings.LastIndex(dlq, ":")+1:]), "MessageBody": target.Input, "MessageAttributes": attributes,
 	})
-	if outcome := ebCallResult(status, body, err, false); !outcome.OK() {
+	if outcome := ebCallResult(status, header, body, err, false); !outcome.OK() {
 		cwEvalLogger.Info().Str("schedule", item.Payload.ScheduleArn).Str("deadLetterQueue", dlq).Str("error", outcome.Err.Error()).
 			Msg("EventBridge Scheduler cannot send to its dead-letter queue")
 	}
 }
 
-// awsJSONError extracts the (__type, message) pair from an awsJson error body.
-// The short type ("InvalidParameterException") is the CloudTrail errorCode.
-func awsJSONError(body []byte) (code, message string) {
+// awsJSONError extracts the error code and message from an awsJson error
+// answer: the code an awsQueryCompatible service names in X-Amzn-Query-Error,
+// as the SDKs report it, else the short __type ("InvalidParameterException").
+func awsJSONError(header http.Header, body []byte) (code, message string) {
 	var e struct {
 		Type    string `json:"__type"`
 		TypeAlt string `json:"code"`
@@ -365,6 +373,9 @@ func awsJSONError(body []byte) (code, message string) {
 	}
 	if i := strings.LastIndex(code, "#"); i >= 0 { // strip "com.amazonaws...#Type" prefix
 		code = code[i+1:]
+	}
+	if queryCode, _, _ := strings.Cut(header.Get("X-Amzn-Query-Error"), ";"); queryCode != "" {
+		code = queryCode
 	}
 	message = e.Message
 	if message == "" {

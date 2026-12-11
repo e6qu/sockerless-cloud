@@ -97,6 +97,9 @@ type computeMetaResource struct {
 	// in line with the record here, so the record and the behaviour cannot
 	// drift apart.
 	reconcile func(key string)
+	// prepare settles the members an insert's server decides, and refuses
+	// a body the collection's own rules reject, before the insert stores it.
+	prepare func(project string, body map[string]any) error
 }
 
 // computeScopeSegment renders the scope path segment(s) for a request's
@@ -285,6 +288,12 @@ func (res computeMetaResource) register(srv *sim.Server) {
 			}
 			if !res.scopeless {
 				stampComputeScopeURL(body, res.scope, project, r)
+			}
+			if res.prepare != nil {
+				if err := res.prepare(project, body); err != nil {
+					computeFieldError(w, "invalid", err.Error())
+					return
+				}
 			}
 			res.store.Put(key, body)
 			if res.reconcile != nil {
@@ -652,7 +661,7 @@ func registerComputeMore(srv *sim.Server) {
 		{collection: "images", kind: "compute#image", scope: cScopeGlobal, store: gcpComputeImages, skipGet: true, skipList: true, skipInsert: true, skipDelete: true, patch: true, setLabels: true},
 		{collection: "snapshots", kind: "compute#snapshot", scope: cScopeGlobal, store: gcpComputeSnapshots, setLabels: true},
 		{collection: "machineImages", kind: "compute#machineImage", scope: cScopeGlobal, store: mk("compute_machine_images"), setLabels: true},
-		{collection: "disks", kind: "compute#disk", scope: cScopeRegion, store: gcpComputeRegionDisks, patch: true, setLabels: true},
+		{collection: "disks", kind: "compute#disk", scope: cScopeRegion, store: gcpComputeRegionDisks, patch: true, setLabels: true, prepare: computePrepareRegionDisk},
 		{collection: "addresses", kind: "compute#address", scope: cScopeGlobal, store: gcpComputeGlobalAddresses, setLabels: true},
 		{collection: "routes", kind: "compute#route", scope: cScopeGlobal, store: mk("compute_routes")},
 		{collection: "targetPools", kind: "compute#targetPool", scope: cScopeRegion, store: gcpComputeTargetPools, aggregated: true},
@@ -768,35 +777,13 @@ func registerComputeInstanceGroupManagers(srv *sim.Server) {
 }
 
 // registerComputeCatalogMore serves the read-only catalogs clients probe
-// before creating resources: regions, acceleratorTypes, and the diskTypes and
+// before creating resources: acceleratorTypes, and the diskTypes and
 // machineTypes lists and aggregated lists.
 func registerComputeCatalogMore(srv *sim.Server) {
-	regionsList := []string{"us-central1", "us-east1", "europe-west1"}
-	regionJSON := func(project, region string) map[string]any {
-		return map[string]any{
-			"kind":     "compute#region",
-			"id":       computeNumericID(),
-			"name":     region,
-			"status":   "UP",
-			"selfLink": computeSelfLink(fmt.Sprintf("projects/%s/regions/%s", project, region)),
-		}
-	}
-	srv.HandleFunc("GET /compute/v1/projects/{project}/regions/{region}", func(w http.ResponseWriter, r *http.Request) {
-		sim.WriteJSON(w, http.StatusOK, regionJSON(sim.PathParam(r, "project"), sim.PathParam(r, "region")))
-	})
-	srv.HandleFunc("GET /compute/v1/projects/{project}/regions", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		items := make([]map[string]any, 0, len(regionsList))
-		for _, region := range regionsList {
-			items = append(items, regionJSON(project, region))
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#regionList", "items": items})
-	})
-
 	accelJSON := func(project, zone, name string) map[string]any {
 		return map[string]any{
 			"kind":                    "compute#acceleratorType",
-			"id":                      computeNumericID(),
+			"id":                      computePublishedID(fmt.Sprintf("projects/%s/zones/%s/acceleratorTypes/%s", project, zone, name)),
 			"name":                    name,
 			"description":             "NVIDIA " + name,
 			"zone":                    computeSelfLink(fmt.Sprintf("projects/%s/zones/%s", project, zone)),
@@ -807,76 +794,109 @@ func registerComputeCatalogMore(srv *sim.Server) {
 	}
 	accelNames := []string{"nvidia-tesla-t4", "nvidia-tesla-v100"}
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/acceleratorTypes/{acceleratorType}", func(w http.ResponseWriter, r *http.Request) {
-		sim.WriteJSON(w, http.StatusOK, accelJSON(sim.PathParam(r, "project"), sim.PathParam(r, "zone"), sim.PathParam(r, "acceleratorType")))
+		project, zone, name := sim.PathParam(r, "project"), sim.PathParam(r, "zone"), sim.PathParam(r, "acceleratorType")
+		if computeCatalogMissing(w, accelNames, name, fmt.Sprintf("projects/%s/zones/%s/acceleratorTypes/%s", project, zone, name)) {
+			return
+		}
+		sim.WriteJSON(w, http.StatusOK, accelJSON(project, zone, name))
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/acceleratorTypes", func(w http.ResponseWriter, r *http.Request) {
 		project, zone := sim.PathParam(r, "project"), sim.PathParam(r, "zone")
-		items := make([]map[string]any, 0, len(accelNames))
-		for _, name := range accelNames {
-			items = append(items, accelJSON(project, zone, name))
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#acceleratorTypeList", "items": items})
+		computeWriteCatalogList(w, r, "compute#acceleratorTypeList", "projects/"+project+"/zones/"+zone+"/acceleratorTypes", accelNames,
+			func(name string) map[string]any { return accelJSON(project, zone, name) })
 	})
 
-	zones := []string{"us-central1-a", "us-central1-b", "europe-west1-b"}
+	zones := computeZones().zones
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/acceleratorTypes", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		items := map[string]map[string]any{}
-		for _, zone := range zones {
-			list := make([]map[string]any, 0, len(accelNames))
-			for _, name := range accelNames {
-				list = append(list, accelJSON(project, zone, name))
-			}
-			items["zones/"+zone] = map[string]any{"acceleratorTypes": list}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#acceleratorTypeAggregatedList", "items": items})
+		computeWriteCatalogAggregate(w, sim.PathParam(r, "project"), "acceleratorTypes", "compute#acceleratorTypeAggregatedList", zones, accelNames, accelJSON)
 	})
 
 	diskTypeJSON := func(project, zone, name string) map[string]any {
-		return map[string]any{
-			"kind":              "compute#diskType",
-			"id":                computeNumericID(),
-			"name":              name,
-			"zone":              computeSelfLink(fmt.Sprintf("projects/%s/zones/%s", project, zone)),
-			"selfLink":          computeSelfLink(fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", project, zone, name)),
-			"defaultDiskSizeGb": "100",
-		}
+		t, _ := computeLookupDiskType(name, false)
+		return computeDiskTypeJSON(project, "zones", zone, t)
 	}
-	diskTypeNames := []string{"pd-standard", "pd-balanced", "pd-ssd"}
+	diskTypeNames := computeDiskTypeNames(false)
+	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/diskTypes/{diskType}", func(w http.ResponseWriter, r *http.Request) {
+		project, zone, name := sim.PathParam(r, "project"), sim.PathParam(r, "zone"), sim.PathParam(r, "diskType")
+		if computeCatalogMissing(w, diskTypeNames, name, fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", project, zone, name)) {
+			return
+		}
+		sim.WriteJSON(w, http.StatusOK, diskTypeJSON(project, zone, name))
+	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/diskTypes", func(w http.ResponseWriter, r *http.Request) {
 		project, zone := sim.PathParam(r, "project"), sim.PathParam(r, "zone")
-		items := make([]map[string]any, 0, len(diskTypeNames))
-		for _, name := range diskTypeNames {
-			items = append(items, diskTypeJSON(project, zone, name))
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#diskTypeList", "items": items})
+		computeWriteCatalogList(w, r, "compute#diskTypeList", "projects/"+project+"/zones/"+zone+"/diskTypes", diskTypeNames,
+			func(name string) map[string]any { return diskTypeJSON(project, zone, name) })
 	})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/diskTypes", func(w http.ResponseWriter, r *http.Request) {
 		project := sim.PathParam(r, "project")
-		items := map[string]map[string]any{}
-		for _, zone := range zones {
-			list := make([]map[string]any, 0, len(diskTypeNames))
-			for _, name := range diskTypeNames {
-				list = append(list, diskTypeJSON(project, zone, name))
+		grouped := map[string]map[string]any{}
+		for _, scope := range []struct {
+			segment   string
+			locations []string
+			regional  bool
+		}{{"zones", zones, false}, {"regions", computeZones().regions, true}} {
+			for _, location := range scope.locations {
+				var items []map[string]any
+				for _, name := range computeDiskTypeNames(scope.regional) {
+					t, _ := computeLookupDiskType(name, scope.regional)
+					items = append(items, computeDiskTypeJSON(project, scope.segment, location, t))
+				}
+				grouped[scope.segment+"/"+location] = map[string]any{"diskTypes": items}
 			}
-			items["zones/"+zone] = map[string]any{"diskTypes": list}
 		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#diskTypeAggregatedList", "items": items})
+		sim.WriteJSON(w, http.StatusOK, map[string]any{
+			"kind": "compute#diskTypeAggregatedList", "id": computePublishedID("projects/" + project + "/aggregated/diskTypes"),
+			"items": grouped, "selfLink": computeSelfLink("projects/" + project + "/aggregated/diskTypes"),
+		})
 	})
 
 	srv.HandleFunc("GET /compute/v1/projects/{project}/aggregated/machineTypes", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		names := gcpMachineTypeNames()
-		items := map[string]map[string]any{}
-		for _, zone := range zones {
-			list := make([]map[string]any, 0, len(names))
-			for _, name := range names {
-				mt, _ := gcpLookupMachineType(name)
-				list = append(list, gcpMachineTypeJSON(project, zone, mt))
-			}
-			items["zones/"+zone] = map[string]any{"machineTypes": list}
+		computeWriteCatalogAggregate(w, sim.PathParam(r, "project"), "machineTypes", "compute#machineTypeAggregatedList", zones, gcpMachineTypeNames(),
+			func(project, zone, name string) map[string]any {
+				mt, ok := gcpZoneMachineType(name, zone)
+				if !ok {
+					return nil
+				}
+				return gcpMachineTypeJSON(project, zone, mt)
+			})
+	})
+}
+
+func computeCatalogEntries(names []string, entry func(name string) map[string]any) []map[string]any {
+	items := make([]map[string]any, 0, len(names))
+	for _, name := range names {
+		if item := entry(name); item != nil {
+			items = append(items, item)
 		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#machineTypeAggregatedList", "items": items})
+	}
+	return items
+}
+
+// computeWriteCatalogList answers the list of a published catalogue's entries
+// in one scope, whose path is scopePath, through the request's filter and
+// orderBy.
+func computeWriteCatalogList(w http.ResponseWriter, r *http.Request, kind, scopePath string, names []string, entry func(name string) map[string]any) {
+	items, ok := gcpApplyComputeListParams(w, r, computeCatalogEntries(names, entry))
+	if !ok {
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, map[string]any{
+		"kind": kind, "id": computePublishedID(scopePath), "items": items, "selfLink": computeSelfLink(scopePath),
+	})
+}
+
+// computeWriteCatalogAggregate answers the aggregatedList of a zonal published
+// catalogue, in which every zone offers every entry.
+func computeWriteCatalogAggregate(w http.ResponseWriter, project, collection, kind string, zones, names []string, entry func(project, zone, name string) map[string]any) {
+	grouped := map[string]map[string]any{}
+	for _, zone := range zones {
+		grouped["zones/"+zone] = map[string]any{collection: computeCatalogEntries(names, func(name string) map[string]any {
+			return entry(project, zone, name)
+		})}
+	}
+	sim.WriteJSON(w, http.StatusOK, map[string]any{
+		"kind": kind, "id": computePublishedID("projects/" + project + "/aggregated/" + collection), "items": grouped, "selfLink": computeSelfLink("projects/" + project + "/aggregated/" + collection),
 	})
 }
 
@@ -1025,9 +1045,19 @@ func registerComputeInstanceActions(srv *sim.Server) {
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 			return
 		}
+		zone := sim.PathParam(r, "zone")
+		if req.MachineType != "" {
+			if _, ok := gcpZoneMachineType(req.MachineType, zone); !ok {
+				computeFieldError(w, "invalid", fmt.Sprintf(
+					"Invalid value for field 'resource.machineType': '%s'. Machine type with name '%s' does not exist in zone '%s'.",
+					req.MachineType, req.MachineType[strings.LastIndex(req.MachineType, "/")+1:], zone))
+				return
+			}
+		}
 		gcpInstances.Update(instSelfLink(r), func(in *ComputeInstance) {
 			if req.MachineType != "" {
 				in.MachineType = req.MachineType
+				in.CpuPlatform = gcpInstanceCPUPlatform(*in)
 			}
 		})
 		zoneOp(w, r, "setMachineType")

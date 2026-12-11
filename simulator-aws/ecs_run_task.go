@@ -26,6 +26,19 @@ func (s ecsTaskLogSinks) For(container string) sim.LogSink {
 	return discardLogSink{}
 }
 
+// resuming is the task's sinks once the simulator adopts its containers
+// across a restart.
+func (s ecsTaskLogSinks) resuming() ecsTaskLogSinks {
+	out := ecsTaskLogSinks{}
+	for name, sink := range s {
+		if cw, ok := sink.(*cwLogSink); ok {
+			sink = cw.resuming()
+		}
+		out[name] = sink
+	}
+	return out
+}
+
 // Create each container's log stream, <prefix>/<container name>/<task ID>,
 // before the containers start so it exists once the task is RUNNING. The
 // awslogs driver creates the group only with awslogs-create-group "true"; a
@@ -91,7 +104,7 @@ type ecsRunTaskInput struct {
 }
 
 func ecsTaskArn(clusterName, taskID string) string {
-	return "arn:aws:ecs:" + awsRegion() + ":" + awsAccountID() + ":task/" + clusterName + "/" + taskID
+	return awsRegionalARN("ecs", "task/"+clusterName+"/"+taskID)
 }
 
 // The overrides' roles, else the task definition's.
@@ -143,8 +156,8 @@ func ecsUpdateContainerInstanceTaskCounts(key string, pendingDelta, runningDelta
 
 func ecsContainerInstanceKeyFromARN(arn string) string {
 	resource := arn
-	if i := strings.LastIndex(resource, ":"); i >= 0 {
-		resource = resource[i+1:]
+	if parsed, ok := parseAWSARN(arn); ok {
+		resource = parsed.Resource
 	}
 	parts := strings.Split(resource, "/")
 	if len(parts) < 3 {
@@ -322,7 +335,7 @@ func runECSTasks(ctx context.Context, in ecsRunTaskInput) ([]ECSTask, []ecsFailu
 		var containers []ECSTaskContainer
 		for _, cd := range td.ContainerDefinitions {
 			c := ECSTaskContainer{
-				ContainerArn: fmt.Sprintf("arn:aws:ecs:"+awsRegion()+":"+awsAccountID()+":container/%s", sim.NewUUID()),
+				ContainerArn: awsRegionalARN("ecs", "container/"+sim.NewUUID()),
 				TaskArn:      taskArn,
 				Name:         cd.Name,
 				Image:        cd.Image,

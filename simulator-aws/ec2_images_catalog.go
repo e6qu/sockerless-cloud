@@ -10,9 +10,9 @@ import (
 // Each public AMI names an OCI image on mirror.gcr.io pinned by digest;
 // scripts/check-latest-deps.sh keeps the pins current.
 const (
-	ec2AmazonLinux2023OCI = "mirror.gcr.io/library/amazonlinux:2023@sha256:3ccfbe800f864982b0a4e124a614b2382518cbd04b3c1cd35202bd46f392675b"
-	ec2Ubuntu2404OCI      = "mirror.gcr.io/library/ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852"
-	ec2Debian12OCI        = "mirror.gcr.io/library/debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8"
+	ec2AmazonLinux2023OCI = "mirror.gcr.io/library/amazonlinux:2023@sha256:386e13524bda53c8d004bb94298afa46ed683b5af2ffbda75f73912de14d6fb9"
+	ec2Ubuntu2404OCI      = "mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
+	ec2Debian12OCI        = "mirror.gcr.io/library/debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75"
 )
 
 const (

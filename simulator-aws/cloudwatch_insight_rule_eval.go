@@ -17,11 +17,23 @@ import (
 // aliases, up to four Keys, an optional ValueOf, up to four Filters joined by
 // AND, and AggregateOn Count or Sum.
 
-// CWInsightWindow is a span a rule was ENABLED, in epoch milliseconds; To 0
-// is still open.
+// CWInsightWindow is a span a rule was ENABLED, on the ingestion sequence
+// cwNextIngestSeq hands out, so an event ingested in the millisecond a rule
+// changes state still falls on the side of the change it reached first.
+// ToSeq 0 is still open. From and To are the epoch milliseconds a window
+// stored before sequencing carries.
 type CWInsightWindow struct {
-	From int64 `json:"From"`
-	To   int64 `json:"To,omitempty"`
+	From    int64 `json:"From,omitempty"`
+	To      int64 `json:"To,omitempty"`
+	FromSeq int64 `json:"FromSeq,omitempty"`
+	ToSeq   int64 `json:"ToSeq,omitempty"`
+}
+
+func (w CWInsightWindow) span() (from, to int64) {
+	if w.FromSeq != 0 {
+		return w.FromSeq, w.ToSeq
+	}
+	return w.From * int64(time.Millisecond), w.To * int64(time.Millisecond)
 }
 
 type cwInsightRuleDefinition struct {
@@ -326,9 +338,9 @@ func cwInsightFilterAdmits(f map[string]json.RawMessage, value string, present b
 	return false
 }
 
-func (ir CWInsightRule) enabledAt(ms int64) bool {
+func (ir CWInsightRule) enabledAt(seq int64) bool {
 	for _, w := range ir.EnabledWindows {
-		if ms >= w.From && (w.To == 0 || ms < w.To) {
+		if from, to := w.span(); seq >= from && (to == 0 || seq < to) {
 			return true
 		}
 	}
@@ -349,7 +361,7 @@ func cwInsightContributions(ir CWInsightRule, d cwInsightRuleDefinition, start, 
 		for _, stream := range cwLogStreams.Filter(func(s CWLogStream) bool { return s.LogGroupName == group }) {
 			events, _ := cwStreamEvents(cwEventsKey(group, stream.LogStreamName))
 			for _, e := range events {
-				if e.Timestamp < start*1000 || e.Timestamp >= end*1000 || !ir.enabledAt(e.IngestionTime) {
+				if e.Timestamp < start*1000 || e.Timestamp >= end*1000 || !ir.enabledAt(e.ingestedSeq()) {
 					continue
 				}
 				message := e.Message

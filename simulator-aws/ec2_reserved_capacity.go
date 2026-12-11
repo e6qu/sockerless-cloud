@@ -147,17 +147,21 @@ func registerEC2ReservedCapacity(r *AWSQueryRouter, srv *sim.Server) {
 	ec2CapResCancellationQuotes = sim.MakeStore[EC2CapacityReservationCancellationQuote](srv.DB(), "ec2_capres_cancellation_quotes")
 
 	for action, h := range map[string]http.HandlerFunc{
-		"DescribeReservedInstances":                     handleDescribeReservedInstances,
-		"DescribeReservedInstancesOfferings":            handleDescribeReservedInstancesOfferings,
-		"DescribeReservedInstancesListings":             handleDescribeReservedInstancesListings,
-		"DescribeReservedInstancesModifications":        handleDescribeReservedInstancesModifications,
-		"PurchaseReservedInstancesOffering":             handlePurchaseReservedInstancesOffering,
-		"ModifyReservedInstances":                       handleModifyReservedInstances,
-		"CreateReservedInstancesListing":                handleCreateReservedInstancesListing,
-		"CancelReservedInstancesListing":                handleCancelReservedInstancesListing,
-		"DeleteQueuedReservedInstances":                 handleDeleteQueuedReservedInstances,
-		"GetReservedInstancesExchangeQuote":             handleGetReservedInstancesExchangeQuote,
-		"AcceptReservedInstancesExchangeQuote":          handleAcceptReservedInstancesExchangeQuote,
+		"DescribeReservedInstances":              handleDescribeReservedInstances,
+		"DescribeReservedInstancesOfferings":     handleDescribeReservedInstancesOfferings,
+		"DescribeReservedInstancesListings":      handleDescribeReservedInstancesListings,
+		"DescribeReservedInstancesModifications": handleDescribeReservedInstancesModifications,
+		"PurchaseReservedInstancesOffering":      handlePurchaseReservedInstancesOffering,
+		"ModifyReservedInstances":                handleModifyReservedInstances,
+		"CreateReservedInstancesListing":         handleCreateReservedInstancesListing,
+		"CancelReservedInstancesListing":         handleCancelReservedInstancesListing,
+		"DeleteQueuedReservedInstances":          handleDeleteQueuedReservedInstances,
+		"GetReservedInstancesExchangeQuote":      handleGetReservedInstancesExchangeQuote,
+		"AcceptReservedInstancesExchangeQuote":   handleAcceptReservedInstancesExchangeQuote,
+	} {
+		r.Register(action, h)
+	}
+	for action, h := range map[string]http.HandlerFunc{
 		"DescribeCapacityReservationBillingRequests":    handleDescribeCapacityReservationBillingRequests,
 		"AcceptCapacityReservationBillingOwnership":     handleAcceptCapacityReservationBillingOwnership,
 		"RejectCapacityReservationBillingOwnership":     handleRejectCapacityReservationBillingOwnership,
@@ -169,13 +173,17 @@ func registerEC2ReservedCapacity(r *AWSQueryRouter, srv *sim.Server) {
 		"ModifyInstanceCapacityReservationAttributes":   handleModifyInstanceCapacityReservationAttributes,
 		"CreateCapacityReservationCancellationQuote":    handleCreateCapacityReservationCancellationQuote,
 		"DescribeCapacityReservationCancellationQuotes": handleDescribeCapacityReservationCancellationQuotes,
-		"DescribeCapacityBlockOfferings":                handleDescribeCapacityBlockOfferings,
-		"DescribeCapacityBlocks":                        handleDescribeCapacityBlocks,
-		"DescribeCapacityBlockStatus":                   handleDescribeCapacityBlockStatus,
-		"DescribeCapacityBlockExtensionOfferings":       handleDescribeCapacityBlockExtensionOfferings,
-		"DescribeCapacityBlockExtensionHistory":         handleDescribeCapacityBlockExtensionHistory,
-		"PurchaseCapacityBlock":                         handlePurchaseCapacityBlock,
-		"PurchaseCapacityBlockExtension":                handlePurchaseCapacityBlockExtension,
+	} {
+		r.Register(action, h)
+	}
+	for action, h := range map[string]http.HandlerFunc{
+		"DescribeCapacityBlockOfferings":          handleDescribeCapacityBlockOfferings,
+		"DescribeCapacityBlocks":                  handleDescribeCapacityBlocks,
+		"DescribeCapacityBlockStatus":             handleDescribeCapacityBlockStatus,
+		"DescribeCapacityBlockExtensionOfferings": handleDescribeCapacityBlockExtensionOfferings,
+		"DescribeCapacityBlockExtensionHistory":   handleDescribeCapacityBlockExtensionHistory,
+		"PurchaseCapacityBlock":                   handlePurchaseCapacityBlock,
+		"PurchaseCapacityBlockExtension":          handlePurchaseCapacityBlockExtension,
 	} {
 		r.Register(action, h)
 	}
@@ -400,35 +408,13 @@ func handleDescribeReservedInstances(w http.ResponseWriter, r *http.Request) {
 }
 
 func ec2RIMatchesFilters(ri EC2ReservedInstances, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "instance-type":
-			if !ec2StrInValues(ri.InstanceType, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(ri.State, vals) {
-				return false
-			}
-		case "availability-zone":
-			if !ec2StrInValues(ri.AvailabilityZone, vals) {
-				return false
-			}
-		case "scope":
-			if !ec2StrInValues(ri.Scope, vals) {
-				return false
-			}
-		case "product-description":
-			if !ec2StrInValues(ri.ProductDescription, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, ri.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"instance-type":       ri.InstanceType,
+		"state":               ri.State,
+		"availability-zone":   ri.AvailabilityZone,
+		"scope":               ri.Scope,
+		"product-description": ri.ProductDescription,
+	}, ri.Tags)
 }
 
 func handleModifyReservedInstances(w http.ResponseWriter, r *http.Request) {

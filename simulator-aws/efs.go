@@ -247,7 +247,7 @@ var (
 )
 
 func efsArn(resourceType, id string) string {
-	return fmt.Sprintf("arn:aws:elasticfilesystem:"+awsRegion()+":"+awsAccountID()+":%s/%s", resourceType, id)
+	return awsRegionalARN("elasticfilesystem", resourceType+"/"+id)
 }
 
 func registerEFS(srv *sim.Server) {
@@ -334,24 +334,6 @@ func efsResourceTags(id string) (func() []EFSTag, func([]EFSTag), bool) {
 		return get, set, true
 	}
 	return nil, nil, false
-}
-
-// TagResource and CreateTags overwrite an existing key's value.
-func efsMergeTags(existing, incoming []EFSTag) []EFSTag {
-	idx := map[string]int{}
-	out := append([]EFSTag(nil), existing...)
-	for i, t := range out {
-		idx[t.Key] = i
-	}
-	for _, t := range incoming {
-		if i, ok := idx[t.Key]; ok {
-			out[i].Value = t.Value
-		} else {
-			idx[t.Key] = len(out)
-			out = append(out, t)
-		}
-	}
-	return out
 }
 
 func handleEFSPutFileSystemPolicy(w http.ResponseWriter, r *http.Request) {
@@ -640,7 +622,7 @@ func handleEFSTagResource(w http.ResponseWriter, r *http.Request) {
 		efsError(w, "BadRequest", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	set(efsMergeTags(get(), req.Tags))
+	set(awsMergeTags(get(), req.Tags))
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -682,13 +664,7 @@ func handleEFSUntagResource(w http.ResponseWriter, r *http.Request) {
 	for _, k := range r.URL.Query()["tagKeys"] {
 		remove[k] = true
 	}
-	var kept []EFSTag
-	for _, t := range get() {
-		if !remove[t.Key] {
-			kept = append(kept, t)
-		}
-	}
-	set(kept)
+	set(awsRemoveTags(get(), remove))
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -707,7 +683,7 @@ func handleEFSCreateTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	efsFileSystems.Update(fsId, func(fs *EFSFileSystem) {
-		fs.Tags = efsMergeTags(fs.Tags, req.Tags)
+		fs.Tags = awsMergeTags(fs.Tags, req.Tags)
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -754,18 +730,13 @@ func handleEFSDeleteTags(w http.ResponseWriter, r *http.Request) {
 		remove[k] = true
 	}
 	efsFileSystems.Update(fsId, func(fs *EFSFileSystem) {
-		kept := []EFSTag{}
-		for _, t := range fs.Tags {
-			if !remove[t.Key] {
-				kept = append(kept, t)
-			}
-		}
-		fs.Tags = kept
+		fs.Tags = awsRemoveTags(fs.Tags, remove)
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// efsCreateMu makes the creation-token check and the insert one step.
+// efsCreateMu makes a creation-token or client-token check and the insert one
+// step.
 var efsCreateMu sync.Mutex
 
 // efsEncryptionKey resolves the key an encrypted file system uses to its ARN:
@@ -1183,6 +1154,21 @@ func handleEFSCreateAccessPoint(w http.ResponseWriter, r *http.Request) {
 		efsErrorf(w, "FileSystemNotFound", http.StatusNotFound,
 			"File system '%s' does not exist", req.FileSystemId)
 		return
+	}
+
+	if req.ClientToken == "" {
+		req.ClientToken = sim.NewUUID()
+	}
+	efsCreateMu.Lock()
+	defer efsCreateMu.Unlock()
+	for _, existing := range efsAccessPoints.List() {
+		if existing.ClientToken == req.ClientToken {
+			body := awsJSONErrorBody(w, "efs", "AccessPointAlreadyExists",
+				fmt.Sprintf("Access point '%s' already exists with client token '%s'", existing.AccessPointId, req.ClientToken))
+			body["AccessPointId"] = existing.AccessPointId
+			awsWriteJSONErrorBody(w, awsRestJSON1, http.StatusConflict, "AccessPointAlreadyExists", body)
+			return
+		}
 	}
 
 	apId := "fsap-" + sim.NewUUID()[:8]

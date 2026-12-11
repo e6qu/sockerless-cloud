@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
@@ -46,7 +47,7 @@ func TestCloudWatch_AwsJsonMetrics(t *testing.T) {
 	stats := cw("GetMetricStatistics", map[string]any{
 		"Namespace": namespace, "MetricName": "Requests",
 		"Dimensions": []map[string]any{{"Name": "svc", "Value": "api"}},
-		"StartTime":  0, "EndTime": 0, "Period": 60,
+		"StartTime":  time.Now().Add(-time.Hour).Unix(), "EndTime": time.Now().Add(time.Minute).Unix(), "Period": 60,
 		"Statistics": []string{"Sum", "Average"},
 	})
 	dps, ok := stats["Datapoints"].([]any)

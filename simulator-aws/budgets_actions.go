@@ -460,10 +460,7 @@ func budgetsReverseActionDefinition(definition budgetsActionDef) string {
 }
 
 func budgetsPolicyNameFromARN(arn string) string {
-	if i := strings.LastIndex(arn, "/"); i >= 0 {
-		return arn[i+1:]
-	}
-	return arn
+	return awsNameOrARN(arn)
 }
 
 func registerBudgetsNotificationExtras(r *AWSRouter) {

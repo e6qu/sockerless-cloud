@@ -273,7 +273,13 @@ func TestS3ControlCLI_BatchJob(t *testing.T) {
 	runCLI(t, awsCLI("iam", "create-role", "--role-name", roleName,
 		"--assume-role-policy-document",
 		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`))
-	t.Cleanup(func() { _ = awsCLI("iam", "delete-role", "--role-name", roleName).Run() })
+	runCLI(t, awsCLI("iam", "put-role-policy", "--role-name", roleName, "--policy-name", "batch-operations",
+		"--policy-document", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",`+
+			`"Action":["s3:GetObject","s3:GetObjectVersion","s3:PutObject","s3:PutObjectTagging"],"Resource":"*"}]}`))
+	t.Cleanup(func() {
+		_ = awsCLI("iam", "delete-role-policy", "--role-name", roleName, "--policy-name", "batch-operations").Run()
+		_ = awsCLI("iam", "delete-role", "--role-name", roleName).Run()
+	})
 
 	const encodedKey = "beta+report%2C%C3%A9.txt"
 	for i, key := range []string{"alpha.txt", "beta report,é.txt"} {
@@ -342,6 +348,7 @@ type cliS3BatchJob struct {
 	ProgressSummary struct {
 		TotalNumberOfTasks     int `json:"TotalNumberOfTasks"`
 		NumberOfTasksSucceeded int `json:"NumberOfTasksSucceeded"`
+		NumberOfTasksFailed    int `json:"NumberOfTasksFailed"`
 	} `json:"ProgressSummary"`
 }
 
@@ -365,4 +372,168 @@ func TestS3ControlCLI_ListRegionalBuckets(t *testing.T) {
 	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
 	listed := s3ControlCLI(t, "list-regional-buckets")
 	assert.Contains(t, listed, bucket)
+}
+
+// TestS3ControlCLI_BatchJobInvokesLambdaAsItsRole runs a LambdaInvoke job
+// whose role may read the manifest but not call lambda:InvokeFunction:
+// Batch Operations calls Lambda as the role, so the task fails.
+func TestS3ControlCLI_BatchJobInvokesLambdaAsItsRole(t *testing.T) {
+	t.Parallel()
+	bucket, roleName, fnName := "cli-batch-lambda-bucket", "cli-batch-lambda-role", "cli-batch-lambda-fn"
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	var function struct {
+		FunctionArn string `json:"FunctionArn"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("lambda", "create-function",
+		"--function-name", fnName,
+		"--package-type", "Image",
+		"--code", "ImageUri="+lambdaHandlerImageName,
+		"--architectures", nativeLambdaArchitecture(),
+		"--role", cliServiceRole(t, "lambda.amazonaws.com")))), &function))
+	t.Cleanup(func() { _ = awsCLI("lambda", "delete-function", "--function-name", fnName).Run() })
+	runCLI(t, awsCLI("iam", "create-role", "--role-name", roleName,
+		"--assume-role-policy-document",
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`))
+	runCLI(t, awsCLI("iam", "put-role-policy", "--role-name", roleName, "--policy-name", "batch-operations",
+		"--policy-document", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",`+
+			`"Action":["s3:GetObject","s3:GetObjectVersion"],"Resource":"*"}]}`))
+	t.Cleanup(func() {
+		_ = awsCLI("iam", "delete-role-policy", "--role-name", roleName, "--policy-name", "batch-operations").Run()
+		_ = awsCLI("iam", "delete-role", "--role-name", roleName).Run()
+	})
+
+	manifestLocal := filepath.Join(tmpDir, "batch-lambda-manifest.csv")
+	require.NoError(t, os.WriteFile(manifestLocal, []byte(bucket+",object.txt\n"), 0o644))
+	var manifestPut struct {
+		ETag string `json:"ETag"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket,
+		"--key", "manifest.csv", "--body", manifestLocal))), &manifestPut))
+
+	var created struct {
+		JobId string `json:"JobId"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(s3ControlCLI(t, "create-job",
+		"--client-request-token", "cli-batch-lambda-token",
+		"--priority", "10",
+		"--role-arn", "arn:aws:iam::"+s3ControlCLIAccount+":role/"+roleName,
+		"--operation", fmt.Sprintf(`{"LambdaInvoke":{"FunctionArn":%q}}`, function.FunctionArn),
+		"--report", `{"Enabled":false}`,
+		"--no-confirmation-required",
+		"--manifest", fmt.Sprintf(
+			`{"Spec":{"Format":"S3BatchOperations_CSV_20180820","Fields":["Bucket","Key"]},`+
+				`"Location":{"ObjectArn":"arn:aws:s3:::%s/manifest.csv","ETag":%q}}`,
+			bucket, manifestPut.ETag))), &created))
+
+	var described struct {
+		Job cliS3BatchJob `json:"Job"`
+	}
+	require.Eventually(t, func() bool {
+		require.NoError(t, json.Unmarshal([]byte(s3ControlCLI(t, "describe-job", "--job-id", created.JobId)), &described))
+		return described.Job.Status == "Complete" || described.Job.Status == "Failed"
+	}, 90*time.Second, 200*time.Millisecond)
+	assert.Equal(t, 1, described.Job.ProgressSummary.NumberOfTasksFailed)
+	assert.Equal(t, 0, described.Job.ProgressSummary.NumberOfTasksSucceeded)
+}
+
+// TestS3ControlCLI_BatchCopyCarriesItsSettings runs an S3PutObjectCopy job
+// whose operation names a TargetKeyPrefix, a storage class and new tags: the
+// copy lands under the prefix with them.
+func TestS3ControlCLI_BatchCopyCarriesItsSettings(t *testing.T) {
+	t.Parallel()
+	bucket, target, roleName := "cli-batch-copy-src", "cli-batch-copy-dst", "cli-batch-copy-role"
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", target))
+	runCLI(t, awsCLI("iam", "create-role", "--role-name", roleName,
+		"--assume-role-policy-document",
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`))
+	runCLI(t, awsCLI("iam", "put-role-policy", "--role-name", roleName, "--policy-name", "batch-operations",
+		"--policy-document", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",`+
+			`"Action":["s3:GetObject","s3:GetObjectVersion","s3:PutObject","s3:PutObjectTagging"],"Resource":"*"}]}`))
+	t.Cleanup(func() {
+		_ = awsCLI("iam", "delete-role-policy", "--role-name", roleName, "--policy-name", "batch-operations").Run()
+		_ = awsCLI("iam", "delete-role", "--role-name", roleName).Run()
+	})
+	local := filepath.Join(tmpDir, "batch-copy-object")
+	require.NoError(t, os.WriteFile(local, []byte("copied"), 0o644))
+	runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket, "--key", "object.txt", "--body", local, "--tagging", "team=source"))
+	manifestLocal := filepath.Join(tmpDir, "batch-copy-manifest.csv")
+	require.NoError(t, os.WriteFile(manifestLocal, []byte(bucket+",object.txt\n"), 0o644))
+	var manifestPut struct {
+		ETag string `json:"ETag"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket,
+		"--key", "manifest.csv", "--body", manifestLocal))), &manifestPut))
+
+	var created struct {
+		JobId string `json:"JobId"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(s3ControlCLI(t, "create-job",
+		"--client-request-token", "cli-batch-copy-token",
+		"--priority", "10",
+		"--role-arn", "arn:aws:iam::"+s3ControlCLIAccount+":role/"+roleName,
+		"--operation", `{"S3PutObjectCopy":{"TargetResource":"arn:aws:s3:::`+target+`","TargetKeyPrefix":"archive",`+
+			`"StorageClass":"STANDARD_IA","NewObjectTagging":[{"Key":"stage","Value":"archived"}]}}`,
+		"--report", `{"Enabled":false}`,
+		"--no-confirmation-required",
+		"--manifest", fmt.Sprintf(
+			`{"Spec":{"Format":"S3BatchOperations_CSV_20180820","Fields":["Bucket","Key"]},`+
+				`"Location":{"ObjectArn":"arn:aws:s3:::%s/manifest.csv","ETag":%q}}`,
+			bucket, manifestPut.ETag))), &created))
+	job := awaitCLIS3BatchJob(t, created.JobId, "Complete")
+	assert.Equal(t, 1, job.ProgressSummary.NumberOfTasksSucceeded)
+
+	assert.Contains(t, runCLI(t, awsCLI("s3api", "head-object", "--bucket", target, "--key", "archive/object.txt")), `"StorageClass": "STANDARD_IA"`)
+	tags := runCLI(t, awsCLI("s3api", "get-object-tagging", "--bucket", target, "--key", "archive/object.txt"))
+	assert.Contains(t, tags, `"stage"`)
+	assert.NotContains(t, tags, `"team"`)
+}
+
+// TestS3ControlCLI_BatchJobSetsEventHold expects an S3PutObjectRetention job
+// to put its Retention, event hold included, on each object in its manifest.
+func TestS3ControlCLI_BatchJobSetsEventHold(t *testing.T) {
+	t.Parallel()
+	bucket, roleName := "cli-batch-event-hold", "cli-batch-event-hold-role"
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket, "--object-lock-enabled-for-bucket"))
+	runCLI(t, awsCLI("iam", "create-role", "--role-name", roleName,
+		"--assume-role-policy-document",
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"batchoperations.s3.amazonaws.com"},"Action":"sts:AssumeRole"}]}`))
+	runCLI(t, awsCLI("iam", "put-role-policy", "--role-name", roleName, "--policy-name", "batch-operations",
+		"--policy-document", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",`+
+			`"Action":["s3:GetObject","s3:GetObjectVersion","s3:PutObjectRetention"],"Resource":"*"}]}`))
+	t.Cleanup(func() {
+		_ = awsCLI("iam", "delete-role-policy", "--role-name", roleName, "--policy-name", "batch-operations").Run()
+		_ = awsCLI("iam", "delete-role", "--role-name", roleName).Run()
+	})
+	local := filepath.Join(tmpDir, "batch-event-hold-object")
+	require.NoError(t, os.WriteFile(local, []byte("held"), 0o644))
+	runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket, "--key", "object.txt", "--body", local))
+	manifestLocal := filepath.Join(tmpDir, "batch-event-hold-manifest.csv")
+	require.NoError(t, os.WriteFile(manifestLocal, []byte(bucket+",object.txt\n"), 0o644))
+	var manifestPut struct {
+		ETag string `json:"ETag"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket,
+		"--key", "manifest.csv", "--body", manifestLocal))), &manifestPut))
+
+	var created struct {
+		JobId string `json:"JobId"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(s3ControlCLI(t, "create-job",
+		"--client-request-token", "cli-batch-event-hold-token",
+		"--priority", "10",
+		"--role-arn", "arn:aws:iam::"+s3ControlCLIAccount+":role/"+roleName,
+		"--operation", `{"S3PutObjectRetention":{"Retention":{"Mode":"COMPLIANCE","EventHold":"ON","EventHoldDuration":{"Days":7}}}}`,
+		"--report", `{"Enabled":false}`,
+		"--no-confirmation-required",
+		"--manifest", fmt.Sprintf(
+			`{"Spec":{"Format":"S3BatchOperations_CSV_20180820","Fields":["Bucket","Key"]},`+
+				`"Location":{"ObjectArn":"arn:aws:s3:::%s/manifest.csv","ETag":%q}}`,
+			bucket, manifestPut.ETag))), &created))
+	job := awaitCLIS3BatchJob(t, created.JobId, "Complete")
+	assert.Equal(t, 1, job.ProgressSummary.NumberOfTasksSucceeded)
+
+	retention := runCLI(t, awsCLI("s3api", "get-object-retention", "--bucket", bucket, "--key", "object.txt"))
+	assert.Contains(t, retention, `"EventHold": "ON"`)
+	assert.Contains(t, retention, `"Days": 7`)
 }

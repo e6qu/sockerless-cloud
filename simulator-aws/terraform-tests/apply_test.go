@@ -2,7 +2,9 @@ package aws_tf_test
 
 import (
 	"bytes"
+	"encoding/asn1"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"os/exec"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/e6qu/sockerless-cloud/testutil/tfplugincache"
 	"github.com/stretchr/testify/require"
 )
 
@@ -175,6 +178,34 @@ func TestStackProductionShape(t *testing.T) {
 		"Lambda alias ARN must point at the function alias")
 	require.Contains(t, outputs.must(t, "lambda_function_url"), ".lambda-url.us-east-1.on.aws/",
 		"Lambda function URL must use AWS's regional lambda-url host shape")
+	require.Equal(t, "2880", outputs.must(t, "glue_job_timeout"),
+		"a Glue 4.0 job without a timeout runs for at most 2,880 minutes")
+	require.Equal(t, "ACTIVATED", outputs.must(t, "glue_conditional_trigger_state"),
+		"an enabled CONDITIONAL trigger starts on creation")
+	require.Equal(t, "CREATED", outputs.must(t, "glue_on_demand_trigger_state"),
+		"an ON_DEMAND trigger stays CREATED")
+	require.Equal(t, "ACTIVATED", outputs.must(t, "glue_scheduled_trigger_state"),
+		"an enabled SCHEDULED trigger starts on creation")
+	require.Equal(t, "1", outputs.must(t, "glue_workflow_max_concurrent_runs"),
+		"a Glue workflow keeps its MaxConcurrentRuns")
+	require.Equal(t, "ACTIVATED", outputs.must(t, "glue_workflow_then_state"),
+		"an enabled CONDITIONAL trigger in a workflow starts on creation")
+	require.Equal(t, "REGIONAL,ipv4", outputs.must(t, "apigw_regional_endpoint"),
+		"a REST API keeps its endpoint type and defaults a public endpoint to IPv4")
+	require.Equal(t, "image/png,1024,AUTHORIZER,true", outputs.must(t, "apigw_regional_settings"),
+		"a REST API keeps its binary media types, compression size, API key source and execute-api switch")
+	require.Equal(t, "/tf/{id},GetItem,validated,own-namespace,INTERNET,WHEN_NO_MATCH,29000", outputs.must(t, "apigw_item_method"),
+		"a method keeps its operation name and validator, and its integration takes the documented defaults")
+	require.Equal(t, "{id},nested,under-root", outputs.must(t, "apigw_openapi_widget"),
+		"a REST API body builds its resource tree one path segment at a time")
+	require.Equal(t, "application/json,GetWidget,mock,v1", outputs.must(t, "apigw_openapi_export"),
+		"a stage exports the API its deployment froze, with its integrations")
+	require.Equal(t, "1,tf-customer-key,valued", outputs.must(t, "apigw_customer_keys"),
+		"GetApiKeys filters on the customer and answers values when asked")
+	require.Equal(t, "3", outputs.must(t, "glue_event_trigger_batch_size"),
+		"a Glue EVENT trigger keeps its EventBatchingCondition")
+	require.Equal(t, "true", outputs.must(t, "glue_event_target_is_workflow"),
+		"an EventBridge rule targets a Glue workflow by the workflow's ARN")
 	require.JSONEq(t, `{"source":"terraform"}`, outputs.must(t, "lambda_invocation_result"),
 		"Lambda Terraform invocation must round-trip through the Runtime API handler")
 	require.Equal(t, "5", outputs.must(t, "lambda_reserved_concurrent_executions"),
@@ -294,6 +325,8 @@ func TestStackProductionShape(t *testing.T) {
 	cwAlarmARN := outputs.must(t, "cloudwatch_alarm_arn")
 	require.Contains(t, cwAlarmARN, ":alarm:tf-alarm",
 		"CloudWatch metric alarm ARN must use the alarm resource path; got %s", cwAlarmARN)
+	require.Equal(t, "2", outputs.must(t, "cloudwatch_alarm_p99_datapoints_to_alarm"),
+		"aws_cloudwatch_metric_alarm datapoints_to_alarm must round-trip through DescribeAlarms")
 	require.Contains(t, outputs.must(t, "cloudwatch_composite_alarm_arn"), ":alarm:tf-composite-alarm",
 		"CloudWatch composite alarm ARN must use the alarm resource path")
 	cwDashARN := outputs.must(t, "cloudwatch_dashboard_arn")
@@ -379,6 +412,19 @@ func TestStackProductionShape(t *testing.T) {
 	require.Equal(t, "ED25519_SHA_512,ED25519_PH_SHA_512", outputs.must(t, "kms_ed25519_signing_algorithms"))
 	require.Contains(t, outputs.must(t, "kms_ed25519_public_key_pem"), "BEGIN PUBLIC KEY")
 	require.Equal(t, "ML_DSA_SHAKE_256", outputs.must(t, "kms_mldsa_signing_algorithms"))
+	require.Equal(t, "SM2PKE", outputs.must(t, "kms_sm2_encryption_algorithms"))
+	secp256k1Block, _ := pem.Decode([]byte(outputs.must(t, "kms_secp256k1_public_key_pem")))
+	require.NotNil(t, secp256k1Block, "public_key_pem must hold a PEM block")
+	var secp256k1SPKI struct {
+		Algorithm struct{ Algorithm, Curve asn1.ObjectIdentifier }
+		PublicKey asn1.BitString
+	}
+	_, err = asn1.Unmarshal(secp256k1Block.Bytes, &secp256k1SPKI)
+	require.NoError(t, err)
+	require.True(t, secp256k1SPKI.Algorithm.Curve.Equal(asn1.ObjectIdentifier{1, 3, 132, 0, 10}),
+		"an ECC_SECG_P256K1 key lies on secp256k1, got curve %v", secp256k1SPKI.Algorithm.Curve)
+	require.Equal(t, "bound to its encryption context", outputs.must(t, "kms_bound_plaintext"),
+		"aws_kms_secrets decrypts aws_kms_ciphertext under the same encryption context")
 	require.True(t, strings.HasPrefix(kmsKeyARN, "arn:aws:kms:"),
 		"KMS key ARN must include arn:aws:kms; got %s", kmsKeyARN)
 
@@ -434,10 +480,28 @@ func TestStackProductionShape(t *testing.T) {
 		"Secrets Manager ARN must include :secret:<name>-<6char-suffix>; got %s", smARN)
 	require.Equal(t, "us-west-2", outputs.must(t, "secretsmanager_secret_replica_region"),
 		"Secrets Manager must round-trip the provider-managed replica Region")
+	require.Equal(t, outputs.must(t, "secretsmanager_v1_version_id"), outputs.must(t, "secretsmanager_current_version_id"),
+		"a version staged AWSPENDING must leave AWSCURRENT on the first version")
+	require.Equal(t, "tf-test-runner-secret-payload", outputs.must(t, "secretsmanager_current_secret_string"))
+	require.Equal(t, []any{"AWSPENDING"}, outputs["secretsmanager_pending_version_stages"].Value,
+		"PutSecretValue VersionStages must round-trip through GetSecretValue")
 
 	ssmARN := outputs.must(t, "ssm_parameter_arn")
 	require.Contains(t, ssmARN, ":parameter/tf-test/runner/config",
 		"SSM Parameter ARN must include :parameter<leading-slash><name>; got %s", ssmARN)
+	require.Equal(t, "tf-test-config-value", outputs.must(t, "ssm_parameter_selected_value"),
+		"GetParameter must read the version a name:version selector names")
+	require.Equal(t, "1", fmt.Sprint(outputs["ssm_parameter_selected_version"].Value))
+	require.Equal(t, "alias/aws/ssm", outputs.must(t, "ssm_secure_parameter_key_id"),
+		"a SecureString created without a key takes the default key, which DescribeParameters reports")
+	require.Equal(t, "token the runner reads", outputs.must(t, "ssm_secure_parameter_description"))
+	require.Equal(t, true, outputs["ssm_secure_parameter_read_sealed"].Value,
+		"a SecureString read without decryption answers its ciphertext")
+	require.Equal(t, true, outputs["ssm_secure_parameter_read_opened"].Value,
+		"a SecureString read with decryption answers its plaintext")
+	require.Equal(t, "Advanced", outputs.must(t, "ssm_advanced_parameter_tier"),
+		"a value over 4 KB fits the advanced tier, which DescribeParameters reports")
+	require.Equal(t, "6000", fmt.Sprint(outputs["ssm_advanced_parameter_length"].Value))
 
 	// The provider reads each bucket subresource back after setting it; a
 	// missing or misshapen subresource leaves its output empty or wrong.
@@ -489,6 +553,11 @@ func TestStackProductionShape(t *testing.T) {
 // starve later ones.
 func runTimed(t *testing.T, label string, cmd *exec.Cmd) ([]byte, error) {
 	t.Helper()
+	if len(cmd.Args) > 1 && cmd.Args[1] == "init" {
+		unlock, err := tfplugincache.Lock()
+		require.NoError(t, err)
+		defer unlock()
+	}
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf

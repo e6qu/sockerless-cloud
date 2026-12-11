@@ -185,13 +185,7 @@ func registerNetworkWatcherFlowLogs(srv *sim.Server) {
 
 	srv.HandleFunc("PATCH "+base+"/{flowLogName}", func(w http.ResponseWriter, r *http.Request) {
 		id := flowLogID(r)
-		if !azureApplyTagsPatch(w, r, func(set map[string]string) bool {
-			return azureNetworkWatcherFlowLogs.Update(id, func(f *NetworkWatcherFlowLog) { f.Tags = set })
-		}) {
-			return
-		}
-		flowLog, _ := azureNetworkWatcherFlowLogs.Get(id)
-		sim.WriteJSON(w, http.StatusOK, flowLog)
+		azurePatchTags(w, r, azureNetworkWatcherFlowLogs, id, func(f *NetworkWatcherFlowLog, set map[string]string) { f.Tags = set })
 	})
 
 	srv.HandleFunc("DELETE "+base+"/{flowLogName}", func(w http.ResponseWriter, r *http.Request) {
@@ -338,13 +332,7 @@ func registerNetworkWatcherConnectionMonitors(srv *sim.Server) {
 
 	srv.HandleFunc("PATCH "+base+"/{connectionMonitorName}", func(w http.ResponseWriter, r *http.Request) {
 		id := monitorID(r)
-		if !azureApplyTagsPatch(w, r, func(set map[string]string) bool {
-			return azureConnectionMonitors.Update(id, func(m *NetworkWatcherConnectionMonitor) { m.Tags = set })
-		}) {
-			return
-		}
-		monitor, _ := azureConnectionMonitors.Get(id)
-		sim.WriteJSON(w, http.StatusOK, monitor)
+		azurePatchTags(w, r, azureConnectionMonitors, id, func(m *NetworkWatcherConnectionMonitor, set map[string]string) { m.Tags = set })
 	})
 
 	srv.HandleFunc("POST "+base+"/{connectionMonitorName}/stop", func(w http.ResponseWriter, r *http.Request) {

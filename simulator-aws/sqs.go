@@ -218,8 +218,7 @@ func sqsQueueURL(name string) string {
 }
 
 func sqsQueueARN(name string) string {
-	return fmt.Sprintf("arn:aws:sqs:%s:%s:%s",
-		awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("sqs", name)
 }
 
 // sqsEnqueueByARN delivers a plain-body message to the queue an ARN names and
@@ -274,10 +273,7 @@ func sqsParseRedrivePolicy(attrs map[string]string) (dlqARN string, maxReceiveCo
 }
 
 func sqsNameFromARN(arn string) string {
-	if i := strings.LastIndex(arn, ":"); i >= 0 {
-		return arn[i+1:]
-	}
-	return arn
+	return awsNameOrARN(arn)
 }
 
 // sqsEnqueueRedrives moves each message to the dead-letter queue dlqARN names,
@@ -1029,7 +1025,6 @@ func handleSQSDeleteMessage(w http.ResponseWriter, r *http.Request) {
 // sqsReceiptHandleInvalid writes ReceiptHandleIsInvalid, which SQS raises for a
 // handle that matches no message the queue holds.
 func sqsReceiptHandleInvalid(w http.ResponseWriter, handle string) {
-	w.Header().Set("x-amzn-query-error", "ReceiptHandleIsInvalid;Sender")
 	sqsErrorJSON(w, "ReceiptHandleIsInvalid",
 		`The input receipt handle "`+handle+`" is not a valid receipt handle.`,
 		http.StatusBadRequest)
@@ -1325,7 +1320,7 @@ func handleSQSAddPermission(w http.ResponseWriter, r *http.Request) {
 	}
 	principals := make([]string, 0, len(req.AWSAccountIds))
 	for _, acct := range req.AWSAccountIds {
-		principals = append(principals, "arn:aws:iam::"+acct+":root")
+		principals = append(principals, awsARNOf("iam", "", acct, "root"))
 	}
 	actions := make([]string, 0, len(req.Actions))
 	for _, a := range req.Actions {

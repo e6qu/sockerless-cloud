@@ -56,6 +56,7 @@ func main() {
 // the raw Service Bus AMQP listener an operator configured, and adopts the
 // virtual machines a previous process of a persistent simulator left running.
 func startAzureListeners(_ *sim.Server, cfg sim.Config) (func(context.Context) error, error) {
+	azureRestorePublicAddressLeases()
 	ctx, cancel := context.WithCancel(context.Background())
 	var dnsServers []*dnsserver.Server
 	stop := func(ctx context.Context) error {
@@ -83,6 +84,7 @@ func startAzureListeners(_ *sim.Server, cfg sim.Config) (func(context.Context) e
 	}
 	azureAdoptVMWorkloads(ctx)
 	adoptACAAppReplicas(ctx)
+	adoptACIContainerGroups(ctx)
 	resumeACAJobExecutions(ctx)
 	if amqpAddr := os.Getenv("SIM_SERVICEBUS_AMQP_LISTEN_ADDR"); amqpAddr != "" {
 		certFile := sim.EnvOr("SIM_SERVICEBUS_AMQP_TLS_CERT", cfg.TLSCert)

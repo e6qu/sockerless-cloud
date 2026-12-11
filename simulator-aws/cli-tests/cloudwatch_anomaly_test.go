@@ -65,7 +65,8 @@ func TestCloudWatchCLI_AnomalyBandAlarmAndGraph(t *testing.T) {
 	t.Cleanup(func() { _ = awsCLI("cloudwatch", "delete-alarms", "--alarm-names", name).Run() })
 	assert.Equal(t, "ad1", strings.TrimSpace(runCLI(t, awsCLI("cloudwatch", "describe-alarms", "--alarm-names", name,
 		"--query", "MetricAlarms[0].ThresholdMetricId", "--output", "text"))))
-	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns, "--metric-name", "Errors", "--value", "500"))
+	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns, "--metric-name", "Errors", "--value", "500",
+		"--timestamp", time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)))
 	require.Eventually(t, func() bool {
 		return strings.TrimSpace(runCLI(t, awsCLI("cloudwatch", "describe-alarms", "--alarm-names", name,
 			"--query", "MetricAlarms[0].StateValue", "--output", "text"))) == "ALARM"

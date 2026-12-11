@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	pkcs12 "software.sslmate.com/src/go-pkcs12"
 )
 
 // TestTerraformWebAppKeyVaultCertificateAndContainerAppSecrets: the imported
@@ -40,8 +41,19 @@ func TestTerraformWebAppKeyVaultCertificateAndContainerAppSecrets(t *testing.T) 
 	run("terraform plan", "plan", "-detailed-exitcode")
 
 	outputs := readOutputs(t, dir)
+	require.Equal(t, "2024-01-01T00:00:00Z/2035-01-01T00:00:00Z", outputs.must(t, "db_secret_window"),
+		"the secret keeps its nbf and exp")
 	require.Equal(t, thumbprint, outputs.must(t, "certificate_thumbprint"),
 		"App Service reads the certificate as the service principal the vault grants")
+
+	require.Equal(t, "application/x-pkcs12", outputs.must(t, "managed_secret_content_type"))
+	pfx, err := base64.StdEncoding.DecodeString(outputs.must(t, "managed_secret_pfx"))
+	require.NoError(t, err)
+	_, managedLeaf, _, err := pkcs12.DecodeChain(pfx, "")
+	require.NoError(t, err, "the certificate's managed secret holds its PFX and exportable key")
+	managedSum := sha1.Sum(managedLeaf.Raw)
+	require.Equal(t, strings.ToUpper(hex.EncodeToString(managedSum[:])), outputs.must(t, "managed_certificate_thumbprint"),
+		"the managed secret serves the certificate the vault issued")
 
 	want := []string{
 		outputs.must(t, "app_service_principal_id"),

@@ -192,7 +192,7 @@ func writeKinesisJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func kinesisStreamARN(name string) string {
-	return fmt.Sprintf("arn:aws:kinesis:%s:%s:stream/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("kinesis", fmt.Sprintf("stream/%s", name))
 }
 
 func kinesisShardRecordKey(streamName, shardID string) string {

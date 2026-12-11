@@ -1,8 +1,10 @@
 package aws_cli_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -97,4 +99,53 @@ func TestFirehoseCLI_DeliveryStreamWritesS3(t *testing.T) {
 	data, err := os.ReadFile(output)
 	require.NoError(t, err)
 	assert.Equal(t, "from-cli\n", string(data))
+
+	// A role that cannot write leaves the record buffered: put-record still
+	// succeeds, and Firehose delivers once the role can write again.
+	queueURL := strings.TrimSpace(runCLI(t, awsCLI("sqs", "create-queue", "--queue-name", "cli-firehose-retry-q",
+		"--query", "QueueUrl", "--output", "text")))
+	t.Cleanup(func() { runCLI(t, awsCLI("sqs", "delete-queue", "--queue-url", queueURL)) })
+	queueARN := strings.TrimSpace(runCLI(t, awsCLI("sqs", "get-queue-attributes", "--queue-url", queueURL,
+		"--attribute-names", "QueueArn", "--query", "Attributes.QueueArn", "--output", "text")))
+	queuePolicy, err := json.Marshal(map[string]string{"Policy": `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",` +
+		`"Principal":{"Service":"s3.amazonaws.com"},"Action":"sqs:SendMessage","Resource":"` + queueARN + `",` +
+		`"Condition":{"ArnLike":{"aws:SourceArn":"arn:aws:s3:::` + bucket + `"}}}]}`})
+	require.NoError(t, err)
+	runCLI(t, awsCLI("sqs", "set-queue-attributes", "--queue-url", queueURL, "--attributes", string(queuePolicy)))
+	runCLI(t, awsCLI("s3api", "put-bucket-notification-configuration", "--bucket", bucket,
+		"--notification-configuration", `{"QueueConfigurations":[{"QueueArn":"`+queueARN+`","Events":["s3:ObjectCreated:*"]}]}`))
+	receive := func() string {
+		return runCLI(t, awsCLI("sqs", "receive-message", "--queue-url", queueURL, "--wait-time-seconds", "20",
+			"--query", "Messages[0].Body", "--output", "text"))
+	}
+	require.Contains(t, receive(), "s3:TestEvent")
+
+	deliveryPolicy := func(actions string) {
+		runCLI(t, awsCLI("iam", "put-role-policy", "--role-name", role, "--policy-name", "delivery", "--policy-document",
+			`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":[`+actions+`],"Resource":"*"}]}`))
+	}
+	deliveryPolicy(`"s3:GetBucketLocation","s3:ListBucket"`)
+	runCLI(t, awsCLI("firehose", "put-record", "--delivery-stream-name", name,
+		"--record", `Data=aGVsZAo=`, "--output", "json"))
+	out := runCLIExpectError(t, awsCLI("firehose", "delete-delivery-stream", "--delivery-stream-name", name))
+	assert.Contains(t, out, "ResourceInUseException", "the stream still holds the record")
+
+	deliveryPolicy(`"s3:GetBucketLocation","s3:ListBucket","s3:PutObject"`)
+	event := receive()
+	require.Contains(t, event, "ObjectCreated", "Firehose delivers the held record once the role can write")
+	var notified struct {
+		Records []struct {
+			S3 struct {
+				Object struct {
+					Key string `json:"key"`
+				} `json:"object"`
+			} `json:"s3"`
+		} `json:"Records"`
+	}
+	parseJSON(t, event, &notified)
+	require.Len(t, notified.Records, 1)
+	runCLI(t, awsCLI("s3api", "get-object", "--bucket", bucket, "--key", notified.Records[0].S3.Object.Key, output))
+	data, err = os.ReadFile(output)
+	require.NoError(t, err)
+	assert.Equal(t, "held\n", string(data))
 }

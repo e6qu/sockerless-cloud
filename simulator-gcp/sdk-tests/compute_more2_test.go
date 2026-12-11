@@ -1,6 +1,7 @@
 package gcp_sdk_test
 
 import (
+	"net/http"
 	"strconv"
 	"testing"
 
@@ -642,6 +643,9 @@ func TestCompute2_NodeTypes_Catalog(t *testing.T) {
 	got, err := svc.NodeTypes.Get(more2Project, more2Zone, name).Do()
 	require.NoError(t, err)
 	assert.Equal(t, name, got.Name)
+	assert.Equal(t, list.Items[0].Id, got.Id, "a published entry keeps its id across reads")
+	_, err = svc.NodeTypes.Get(more2Project, more2Zone, "no-such-entry").Do()
+	requireGoogleAPICode(t, err, http.StatusNotFound)
 	agg, err := svc.NodeTypes.AggregatedList(more2Project).Do()
 	require.NoError(t, err)
 	assert.Contains(t, agg.Items, "zones/"+more2Zone)
@@ -657,6 +661,9 @@ func TestCompute2_StoragePoolTypes_Catalog(t *testing.T) {
 	got, err := svc.StoragePoolTypes.Get(more2Project, more2Zone, name).Do()
 	require.NoError(t, err)
 	assert.Equal(t, name, got.Name)
+	assert.Equal(t, list.Items[0].Id, got.Id, "a published entry keeps its id across reads")
+	_, err = svc.StoragePoolTypes.Get(more2Project, more2Zone, "no-such-entry").Do()
+	requireGoogleAPICode(t, err, http.StatusNotFound)
 	agg, err := svc.StoragePoolTypes.AggregatedList(more2Project).Do()
 	require.NoError(t, err)
 	assert.Contains(t, agg.Items, "zones/"+more2Zone)
@@ -672,6 +679,9 @@ func TestCompute2_NetworkProfiles_Catalog(t *testing.T) {
 	got, err := svc.NetworkProfiles.Get(more2Project, name).Do()
 	require.NoError(t, err)
 	assert.Equal(t, name, got.Name)
+	assert.Equal(t, list.Items[0].Id, got.Id, "a published entry keeps its id across reads")
+	_, err = svc.NetworkProfiles.Get(more2Project, "no-such-entry").Do()
+	requireGoogleAPICode(t, err, http.StatusNotFound)
 }
 
 func TestCompute2_RegionDiskTypes_Catalog(t *testing.T) {
@@ -684,4 +694,7 @@ func TestCompute2_RegionDiskTypes_Catalog(t *testing.T) {
 	got, err := svc.RegionDiskTypes.Get(more2Project, more2Region, name).Do()
 	require.NoError(t, err)
 	assert.Equal(t, name, got.Name)
+	assert.Equal(t, list.Items[0].Id, got.Id, "a published entry keeps its id across reads")
+	_, err = svc.RegionDiskTypes.Get(more2Project, more2Region, "no-such-entry").Do()
+	requireGoogleAPICode(t, err, http.StatusNotFound)
 }

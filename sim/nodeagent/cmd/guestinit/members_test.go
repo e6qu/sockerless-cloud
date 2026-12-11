@@ -137,3 +137,36 @@ func TestStopSignalsAsANamespaceInit(t *testing.T) {
 		t.Fatalf("a process with no SIGTERM handler exited %d, want 137 from the SIGKILL", got.code)
 	}
 }
+
+// A kill sends SIGKILL at once: a process that would exit cleanly on SIGTERM
+// ends with 137, long before its grace has passed.
+func TestKillEndsTheProcessWithoutItsGrace(t *testing.T) {
+	children := make(chan os.Signal, 1)
+	signal.Notify(children, syscall.SIGCHLD)
+	defer signal.Stop(children)
+	go exits.reap(children)
+	logs := newLogBook()
+	_, lines, stopFollowing := logs.follow()
+	defer stopFollowing()
+	p := newProcess("", "", processSpec{Command: []string{"sh", "-c", `trap 'exit 143' TERM; echo ready; while :; do sleep 0.1; done`}, StopGrace: time.Hour}, logs)
+	if err := p.start(); err != nil {
+		t.Fatal(err)
+	}
+	for ready := false; !ready; {
+		select {
+		case line := <-lines:
+			ready = line.Text == "ready"
+		case <-time.After(10 * time.Second):
+			t.Fatal("the process never reported ready")
+		}
+	}
+	p.kill()
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the process outlived its kill")
+	}
+	if got := p.wait(); got.code != 137 {
+		t.Fatalf("a killed process exited %d, want 137 from the SIGKILL", got.code)
+	}
+}

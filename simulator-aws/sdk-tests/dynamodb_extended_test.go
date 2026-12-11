@@ -1,11 +1,15 @@
 package aws_sdk_test
 
 import (
+	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/kinesis"
+	kinesistypes "github.com/aws/aws-sdk-go-v2/service/kinesis/types"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -118,8 +122,9 @@ func TestDDB_RestoreToPointInTime(t *testing.T) {
 	target := "ddb-pitr-restored"
 	t.Cleanup(func() { _, _ = c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(target)}) })
 	out, err := c.RestoreTableToPointInTime(ctx, &dynamodb.RestoreTableToPointInTimeInput{
-		SourceTableName: aws.String(table),
-		TargetTableName: aws.String(target),
+		SourceTableName:         aws.String(table),
+		TargetTableName:         aws.String(target),
+		UseLatestRestorableTime: aws.Bool(true),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, out.TableDescription)
@@ -223,12 +228,16 @@ func TestDDB_ResourcePolicy(t *testing.T) {
 	requireAWSErrorCode(t, err, "PolicyNotFoundException")
 }
 
+// TestDDB_KinesisStreaming replicates a table's item modifications to a
+// Kinesis data stream, each record carrying the item's images and its
+// ApproximateCreationDateTime in the destination's precision (ddb-kds.md.gz).
 func TestDDB_KinesisStreaming(t *testing.T) {
 	t.Parallel()
 	c := ddbClient()
+	kc := kinesisClient()
 	table := "ddb-kinesis"
 	ddbMakeTable(t, c, table)
-	streamArn := "arn:aws:kinesis:us-east-1:000000000000:stream/ddb-changes"
+	streamArn := ddbKinesisStream(t, "ddb-changes")
 
 	en, err := c.EnableKinesisStreamingDestination(ctx, &dynamodb.EnableKinesisStreamingDestinationInput{
 		TableName: aws.String(table),
@@ -236,6 +245,8 @@ func TestDDB_KinesisStreaming(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, table, aws.ToString(en.TableName))
+	assert.Equal(t, ddbtypes.ApproximateCreationDateTimePrecisionMillisecond,
+		en.EnableKinesisStreamingConfiguration.ApproximateCreationDateTimePrecision, "milliseconds by default")
 
 	dk, err := c.DescribeKinesisStreamingDestination(ctx, &dynamodb.DescribeKinesisStreamingDestinationInput{
 		TableName: aws.String(table),
@@ -243,85 +254,105 @@ func TestDDB_KinesisStreaming(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, dk.KinesisDataStreamDestinations, 1)
 	assert.Equal(t, streamArn, aws.ToString(dk.KinesisDataStreamDestinations[0].StreamArn))
+	assert.Equal(t, ddbtypes.DestinationStatusActive, dk.KinesisDataStreamDestinations[0].DestinationStatus)
+
+	_, err = c.EnableKinesisStreamingDestination(ctx, &dynamodb.EnableKinesisStreamingDestinationInput{
+		TableName: aws.String(table),
+		StreamArn: aws.String(ddbKinesisStream(t, "ddb-changes-second")),
+	})
+	requireAWSErrorCode(t, err, "ValidationException")
+
+	putStreamItem(t, table, "a", "1")
+	putStreamItem(t, table, "a", "2")
+	shards, err := kc.ListShards(ctx, &kinesis.ListShardsInput{StreamARN: aws.String(streamArn)})
+	require.NoError(t, err)
+	require.Len(t, shards.Shards, 1)
+	iterator, err := kc.GetShardIterator(ctx, &kinesis.GetShardIteratorInput{
+		StreamARN: aws.String(streamArn), ShardId: shards.Shards[0].ShardId,
+		ShardIteratorType: kinesistypes.ShardIteratorTypeTrimHorizon,
+	})
+	require.NoError(t, err)
+	page, err := kc.GetRecords(ctx, &kinesis.GetRecordsInput{StreamARN: aws.String(streamArn), ShardIterator: iterator.ShardIterator})
+	require.NoError(t, err)
+	require.Len(t, page.Records, 2)
+	inserted, modified := ddbKinesisChange(t, page.Records[0].Data), ddbKinesisChange(t, page.Records[1].Data)
+	assert.Equal(t, "INSERT", inserted.EventName)
+	assert.Equal(t, table, inserted.TableName)
+	assert.Equal(t, "aws:dynamodb", inserted.EventSource)
+	assert.Equal(t, "1", inserted.DynamoDB.NewImage["v"]["S"])
+	assert.Nil(t, inserted.DynamoDB.OldImage)
+	assert.Equal(t, "MILLISECOND", inserted.DynamoDB.ApproximateCreationDateTimePrecision)
+	assert.InDelta(t, time.Now().UnixMilli(), inserted.DynamoDB.ApproximateCreationDateTime, float64(time.Minute.Milliseconds()))
+	assert.Equal(t, "MODIFY", modified.EventName)
+	assert.Equal(t, "1", modified.DynamoDB.OldImage["v"]["S"], "a record carries the item before the modification")
+	assert.Equal(t, "2", modified.DynamoDB.NewImage["v"]["S"])
 
 	uk, err := c.UpdateKinesisStreamingDestination(ctx, &dynamodb.UpdateKinesisStreamingDestinationInput{
 		TableName: aws.String(table),
 		StreamArn: aws.String(streamArn),
 		UpdateKinesisStreamingConfiguration: &ddbtypes.UpdateKinesisStreamingConfiguration{
-			ApproximateCreationDateTimePrecision: ddbtypes.ApproximateCreationDateTimePrecisionMillisecond,
+			ApproximateCreationDateTimePrecision: ddbtypes.ApproximateCreationDateTimePrecisionMicrosecond,
 		},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, table, aws.ToString(uk.TableName))
+	putStreamItem(t, table, "a", "3")
+	page, err = kc.GetRecords(ctx, &kinesis.GetRecordsInput{StreamARN: aws.String(streamArn), ShardIterator: page.NextShardIterator})
+	require.NoError(t, err)
+	require.Len(t, page.Records, 1)
+	micro := ddbKinesisChange(t, page.Records[0].Data)
+	assert.Equal(t, "MICROSECOND", micro.DynamoDB.ApproximateCreationDateTimePrecision)
+	assert.InDelta(t, time.Now().UnixMicro(), micro.DynamoDB.ApproximateCreationDateTime, float64(time.Minute.Microseconds()))
 
 	_, err = c.DisableKinesisStreamingDestination(ctx, &dynamodb.DisableKinesisStreamingDestinationInput{
 		TableName: aws.String(table),
 		StreamArn: aws.String(streamArn),
 	})
 	require.NoError(t, err)
-
 	dk2, err := c.DescribeKinesisStreamingDestination(ctx, &dynamodb.DescribeKinesisStreamingDestinationInput{
 		TableName: aws.String(table),
 	})
 	require.NoError(t, err)
-	assert.Empty(t, dk2.KinesisDataStreamDestinations, "disabled destination must be gone")
+	require.Len(t, dk2.KinesisDataStreamDestinations, 1)
+	assert.Equal(t, ddbtypes.DestinationStatusDisabled, dk2.KinesisDataStreamDestinations[0].DestinationStatus)
+	putStreamItem(t, table, "a", "4")
+	page, err = kc.GetRecords(ctx, &kinesis.GetRecordsInput{StreamARN: aws.String(streamArn), ShardIterator: page.NextShardIterator})
+	require.NoError(t, err)
+	assert.Empty(t, page.Records, "a disabled destination receives nothing")
 }
 
-func TestDDB_ExportImport(t *testing.T) {
-	t.Parallel()
-	c := ddbClient()
-	table := "ddb-export"
-	arn := ddbMakeTable(t, c, table)
-
-	ex, err := c.ExportTableToPointInTime(ctx, &dynamodb.ExportTableToPointInTimeInput{
-		TableArn: aws.String(arn),
-		S3Bucket: aws.String("my-export-bucket"),
-		S3Prefix: aws.String("exports/ddb"),
-	})
+// ddbKinesisStream creates a one-shard Kinesis data stream and gives its ARN.
+func ddbKinesisStream(t *testing.T, name string) string {
+	t.Helper()
+	kc := kinesisClient()
+	_, err := kc.CreateStream(ctx, &kinesis.CreateStreamInput{StreamName: aws.String(name), ShardCount: aws.Int32(1)})
 	require.NoError(t, err)
-	require.NotNil(t, ex.ExportDescription)
-	exportArn := aws.ToString(ex.ExportDescription.ExportArn)
-	assert.Equal(t, ddbtypes.ExportStatusCompleted, ex.ExportDescription.ExportStatus)
-
-	de, err := c.DescribeExport(ctx, &dynamodb.DescribeExportInput{ExportArn: aws.String(exportArn)})
+	t.Cleanup(func() { _, _ = kc.DeleteStream(ctx, &kinesis.DeleteStreamInput{StreamName: aws.String(name)}) })
+	require.NoError(t, kinesis.NewStreamExistsWaiter(kc, func(o *kinesis.StreamExistsWaiterOptions) {
+		o.MinDelay, o.MaxDelay = waiterMinDelay, waiterMaxDelay
+	}).Wait(ctx, &kinesis.DescribeStreamInput{StreamName: aws.String(name)}, 2*time.Minute))
+	described, err := kc.DescribeStreamSummary(ctx, &kinesis.DescribeStreamSummaryInput{StreamName: aws.String(name)})
 	require.NoError(t, err)
-	assert.Equal(t, arn, aws.ToString(de.ExportDescription.TableArn))
+	return aws.ToString(described.StreamDescriptionSummary.StreamARN)
+}
 
-	le, err := c.ListExports(ctx, &dynamodb.ListExportsInput{TableArn: aws.String(arn)})
-	require.NoError(t, err)
-	require.NotEmpty(t, le.ExportSummaries)
+type ddbKinesisRecord struct {
+	EventName   string `json:"eventName"`
+	EventSource string `json:"eventSource"`
+	TableName   string `json:"tableName"`
+	DynamoDB    struct {
+		ApproximateCreationDateTime          float64                      `json:"ApproximateCreationDateTime"`
+		ApproximateCreationDateTimePrecision string                       `json:"ApproximateCreationDateTimePrecision"`
+		NewImage                             map[string]map[string]string `json:"NewImage"`
+		OldImage                             map[string]map[string]string `json:"OldImage"`
+	} `json:"dynamodb"`
+}
 
-	importTable := "ddb-imported"
-	t.Cleanup(func() { _, _ = c.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(importTable)}) })
-	im, err := c.ImportTable(ctx, &dynamodb.ImportTableInput{
-		InputFormat:    ddbtypes.InputFormatDynamodbJson,
-		S3BucketSource: &ddbtypes.S3BucketSource{S3Bucket: aws.String("my-import-bucket"), S3KeyPrefix: aws.String("imports/")},
-		TableCreationParameters: &ddbtypes.TableCreationParameters{
-			TableName: aws.String(importTable),
-			AttributeDefinitions: []ddbtypes.AttributeDefinition{
-				{AttributeName: aws.String("pk"), AttributeType: ddbtypes.ScalarAttributeTypeS},
-			},
-			KeySchema: []ddbtypes.KeySchemaElement{
-				{AttributeName: aws.String("pk"), KeyType: ddbtypes.KeyTypeHash},
-			},
-			BillingMode: ddbtypes.BillingModePayPerRequest,
-		},
-	})
-	require.NoError(t, err)
-	require.NotNil(t, im.ImportTableDescription)
-	importArn := aws.ToString(im.ImportTableDescription.ImportArn)
-	importedTableArn := aws.ToString(im.ImportTableDescription.TableArn)
-
-	di, err := c.DescribeImport(ctx, &dynamodb.DescribeImportInput{ImportArn: aws.String(importArn)})
-	require.NoError(t, err)
-	assert.Equal(t, ddbtypes.ImportStatusCompleted, di.ImportTableDescription.ImportStatus)
-
-	li, err := c.ListImports(ctx, &dynamodb.ListImportsInput{TableArn: aws.String(importedTableArn)})
-	require.NoError(t, err)
-	require.NotEmpty(t, li.ImportSummaryList)
-
-	_, err = c.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: aws.String(importTable)})
-	require.NoError(t, err)
+func ddbKinesisChange(t *testing.T, data []byte) ddbKinesisRecord {
+	t.Helper()
+	var record ddbKinesisRecord
+	require.NoError(t, json.Unmarshal(data, &record))
+	return record
 }
 
 func TestDDB_ContributorInsights(t *testing.T) {

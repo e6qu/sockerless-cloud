@@ -133,3 +133,65 @@ func TestIPAMWithReservedRefusesToForgetNetworkOrBroadcast(t *testing.T) {
 		t.Fatal("a reservation without the network address was accepted")
 	}
 }
+
+func TestRestoredAddressIsNotHandedOutAgain(t *testing.T) {
+	ipam, err := NewIPAM("10.43.0.0/29", net.ParseIP("10.43.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ipam.restore("stored", net.ParseIP("10.43.0.2").To4())
+	ipam.restore("outside", net.ParseIP("10.44.0.2").To4())
+	ipam.restore("gateway", net.ParseIP("10.43.0.1").To4())
+	next, err := ipam.Reserve("new", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.String() != "10.43.0.3" {
+		t.Fatalf("a reservation after the restore leased %s, want 10.43.0.3", next)
+	}
+	if _, err := ipam.Reserve("other", net.ParseIP("10.43.0.2")); !errors.Is(err, ErrAddressInUse) {
+		t.Fatalf("requesting the restored address = %v, want ErrAddressInUse", err)
+	}
+	ipam.restore("borrower", net.ParseIP("10.43.0.2").To4())
+	ipam.Release(net.ParseIP("10.43.0.2"))
+	if again, err := ipam.Reserve("after", net.ParseIP("10.43.0.2")); err != nil || again.String() != "10.43.0.2" {
+		t.Fatalf("the released address = %v, %v", again, err)
+	}
+}
+
+func TestIPAMReserveBlockLeasesAnAlignedFreeBlock(t *testing.T) {
+	ipam, err := NewIPAM("10.43.0.0/27", net.ParseIP("10.43.0.1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ipam.Reserve("eip", net.ParseIP("10.43.0.9")); err != nil {
+		t.Fatal(err)
+	}
+	block, err := ipam.ReserveBlock("pool-cidr", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 10.43.0.0/30 holds the network address and the gateway; .9 sits in .8/30.
+	if block.String() != "10.43.0.4/30" {
+		t.Fatalf("block = %s, want 10.43.0.4/30", block)
+	}
+	if next, err := ipam.ReserveBlock("pool-cidr-2", 30); err != nil || next.String() != "10.43.0.12/30" {
+		t.Fatalf("next block = %v, %v; want 10.43.0.12/30", next, err)
+	}
+	if _, err := ipam.Reserve("other", net.ParseIP("10.43.0.5")); !errors.Is(err, ErrAddressInUse) {
+		t.Fatalf("reserving an address of the block: %v, want ErrAddressInUse", err)
+	}
+	if _, err := ipam.ReserveBlock("too-big", 26); err == nil {
+		t.Fatal("a /26 block was leased from a /27 range")
+	}
+	// The broadcast address keeps the last /28 from being free.
+	if _, err := ipam.ReserveBlock("full", 28); !errors.Is(err, ErrNoAvailableIP) {
+		t.Fatalf("a /28 block: %v, want ErrNoAvailableIP", err)
+	}
+	for _, a := range []string{"10.43.0.4", "10.43.0.5", "10.43.0.6", "10.43.0.7"} {
+		ipam.Release(net.ParseIP(a))
+	}
+	if again, err := ipam.ReserveBlock("again", 30); err != nil || again.String() != "10.43.0.4/30" {
+		t.Fatalf("released block = %v, %v; want 10.43.0.4/30", again, err)
+	}
+}

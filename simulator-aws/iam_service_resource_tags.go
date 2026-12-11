@@ -73,6 +73,8 @@ func iamPopulateServiceResourceTags(r *http.Request, service string, ctx map[str
 		tags, ok = iamBatchResourceTags(r)
 	case "s3":
 		tags, ok = iamS3ResourceTags(r)
+	case "rbin":
+		tags, ok = iamRbinResourceTags(r)
 	default:
 		return false
 	}
@@ -407,7 +409,7 @@ func iamPopulateARNResourceTags(r *http.Request, action string, ctx map[string][
 // names. A command, a session or an association aimed at a machine names the
 // Amazon EC2 instance itself, whose tags are the instance's own.
 func iamSSMTagsForARN(arn string) (map[string]string, bool) {
-	if i := strings.Index(arn, ":instance/"); i >= 0 && strings.HasPrefix(arn, "arn:aws:ec2:") {
+	if i := strings.Index(arn, ":instance/"); i >= 0 && awsIsARNOf(arn, "ec2") {
 		instance, ok := ec2Instances.Get(arn[i+len(":instance/"):])
 		if !ok {
 			return nil, false

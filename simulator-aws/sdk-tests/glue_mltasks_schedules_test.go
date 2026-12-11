@@ -226,20 +226,20 @@ func TestGlue_WorkflowRunProperties_SDK(t *testing.T) {
 	assert.Equal(t, "v2", props.RunProperties["k"])
 	assert.Equal(t, "1", props.RunProperties["extra"])
 
-	resume, err := c.ResumeWorkflowRun(ctx, &glue.ResumeWorkflowRunInput{
+	_, err = c.ResumeWorkflowRun(ctx, &glue.ResumeWorkflowRunInput{
 		Name:    aws.String(wf),
 		RunId:   aws.String(runID),
 		NodeIds: []string{"node-1"},
 	})
-	require.NoError(t, err)
-	require.NotEmpty(t, aws.ToString(resume.RunId))
-	assert.Equal(t, []string{"node-1"}, resume.NodeIds)
+	var invalid *gluetypes.InvalidInputException
+	require.ErrorAs(t, err, &invalid, "a node outside the run's graph has no run attempt to resume")
 
 	_, err = c.StopWorkflowRun(ctx, &glue.StopWorkflowRunInput{
 		Name:  aws.String(wf),
 		RunId: aws.String(runID),
 	})
-	require.NoError(t, err)
+	var illegal *gluetypes.IllegalWorkflowStateException
+	require.ErrorAs(t, err, &illegal, "a workflow without triggers completes its run at once")
 
 	upd, err := c.UpdateWorkflow(ctx, &glue.UpdateWorkflowInput{
 		Name:                 aws.String(wf),

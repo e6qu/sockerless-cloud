@@ -64,6 +64,7 @@ func handleAbortCopyBlob(w http.ResponseWriter, r *http.Request, account, contai
 	b.CopyStatus = "aborted"
 	b.CopyStatusDescription = "The copy operation was aborted by the client."
 	putBlobObject(b)
+	blobRehydrations.Cancel(blobObjectKeyOf(b))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -220,7 +221,7 @@ func blobReadCopySourceRange(w http.ResponseWriter, r *http.Request, sourceURL, 
 			"The specified copy source is invalid.", http.StatusNotFound)
 		return nil, false
 	}
-	source, ok := blobObjects.Get(blobSnapshotKey(srcAccount, srcContainer, srcBlob, blobCopySourceSnapshot(sourceURL)))
+	source, ok := blobObjects.Get(blobCopySourceKey(sourceURL, srcAccount, srcContainer, srcBlob))
 	if !ok || source.Deleted {
 		writeCopySourceBlobNotFound(w)
 		return nil, false

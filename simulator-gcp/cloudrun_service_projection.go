@@ -66,40 +66,42 @@ func cloudRunV1EnvToV2(value CREnvVar) EnvVar {
 	return converted
 }
 
-func cloudRunV2ContainerToV1(container Container) CRContainer {
-	env := convertEach(container.Env, cloudRunV2EnvToV1)
-	ports := convertEach(container.Ports, func(port ContainerPort) CRPort { return CRPort(port) })
-	mounts := convertEach(container.VolumeMounts, func(m VolumeMount) CRVolumeMount { return CRVolumeMount(m) })
-	converted := CRContainer{
-		Name: container.Name, Image: container.Image, Command: container.Command,
-		Args: container.Args, Env: env, Ports: ports, WorkingDir: container.WorkingDir,
-		StartupProbe: container.StartupProbe,
+func cloudRunV2ContainerToV1(c Container) CRContainer {
+	return CRContainer{
+		Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, WorkingDir: c.WorkingDir,
+		StartupProbe: c.StartupProbe, LivenessProbe: c.LivenessProbe, ReadinessProbe: c.ReadinessProbe,
+		Env:          convertEach(c.Env, cloudRunV2EnvToV1),
+		Ports:        convertEach(c.Ports, cloudRunPortToV1),
+		VolumeMounts: convertEachOrNil(c.VolumeMounts, cloudRunMountToV1),
+		Resources:    convertPtr(c.Resources, cloudRunResourcesToV1),
 	}
-	if len(mounts) > 0 {
-		converted.VolumeMounts = mounts
-	}
-	if container.Resources != nil {
-		converted.Resources = &CRResourceRequirements{Limits: container.Resources.Limits}
-	}
-	return converted
 }
 
-func cloudRunV1ContainerToV2(container CRContainer) Container {
-	env := convertEach(container.Env, cloudRunV1EnvToV2)
-	ports := convertEach(container.Ports, func(port CRPort) ContainerPort { return ContainerPort(port) })
-	mounts := convertEach(container.VolumeMounts, func(m CRVolumeMount) VolumeMount { return VolumeMount(m) })
-	converted := Container{
-		Name: container.Name, Image: container.Image, Command: container.Command,
-		Args: container.Args, Env: env, Ports: ports, WorkingDir: container.WorkingDir,
-		StartupProbe: container.StartupProbe,
+func convertPtr[S, D any](src *S, convert func(S) D) *D {
+	if src == nil {
+		return nil
 	}
-	if len(mounts) > 0 {
-		converted.VolumeMounts = mounts
+	d := convert(*src)
+	return &d
+}
+
+// convertEachOrNil converts a list, answering nil for an empty one so the member stays out of the JSON.
+func convertEachOrNil[S, D any](src []S, convert func(S) D) []D {
+	if len(src) == 0 {
+		return nil
 	}
-	if container.Resources != nil {
-		converted.Resources = &ResourceRequirements{Limits: container.Resources.Limits}
+	return convertEach(src, convert)
+}
+
+func cloudRunV1ContainerToV2(c CRContainer) Container {
+	return Container{
+		Name: c.Name, Image: c.Image, Command: c.Command, Args: c.Args, WorkingDir: c.WorkingDir,
+		StartupProbe: c.StartupProbe, LivenessProbe: c.LivenessProbe, ReadinessProbe: c.ReadinessProbe,
+		Env:          convertEach(c.Env, cloudRunV1EnvToV2),
+		Ports:        convertEach(c.Ports, cloudRunPortToV2),
+		VolumeMounts: convertEachOrNil(c.VolumeMounts, cloudRunMountToV2),
+		Resources:    convertPtr(c.Resources, cloudRunResourcesToV2),
 	}
-	return converted
 }
 
 func cloudRunV2ToV1(service ServiceV2, project, serviceID string) CRService {
@@ -589,4 +591,15 @@ func cloudRunFoldVpcAccess(annotations map[string]string, vpc *VpcAccess) map[st
 		folded[cloudRunNetworkInterfaceAnnotation] = string(encoded)
 	}
 	return folded
+}
+
+func cloudRunPortToV1(p ContainerPort) CRPort       { return CRPort(p) }
+func cloudRunPortToV2(p CRPort) ContainerPort       { return ContainerPort(p) }
+func cloudRunMountToV1(m VolumeMount) CRVolumeMount { return CRVolumeMount(m) }
+func cloudRunMountToV2(m CRVolumeMount) VolumeMount { return VolumeMount(m) }
+func cloudRunResourcesToV1(r ResourceRequirements) CRResourceRequirements {
+	return CRResourceRequirements{Limits: r.Limits}
+}
+func cloudRunResourcesToV2(r CRResourceRequirements) ResourceRequirements {
+	return ResourceRequirements{Limits: r.Limits}
 }

@@ -56,7 +56,7 @@ func takeXtraBackup(t *testing.T, name string, statements ...string) []byte {
 // RestoreDBClusterFromS3 imports a Percona XtraBackup of a MySQL 8.0 server from
 // Amazon S3 into an Aurora MySQL cluster serving the backup's data to the named
 // master user. A bucket the ingestion role cannot read, or an empty prefix, is
-// refused.
+// refused, and a bucket policy that denies the role the read fails the import.
 func TestRDS_AuroraClusterRestoresFromS3XtraBackup(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -150,4 +150,23 @@ func TestRDS_AuroraClusterRestoresFromS3XtraBackup(t *testing.T) {
 	require.NoError(t, shopper.QueryRowContext(ctx, `SELECT COUNT(*) FROM orders`).Scan(&count),
 		"a user the backup holds signs in under its own password")
 	assert.Equal(t, 3, count)
+
+	// Aurora reads the backup through GetObject as the ingestion role, so a
+	// bucket policy that denies the role fails the same import.
+	_, err = s3c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String(bucket), Policy: aws.String(
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Principal":{"AWS":"` + aws.ToString(role.Role.Arn) + `"},` +
+			`"Action":"s3:GetObject","Resource":"arn:aws:s3:::` + bucket + `/*"}]}`)})
+	require.NoError(t, err)
+	deniedID := "sdk-s3-import-bucket-denied"
+	_, err = client.RestoreDBClusterFromS3(ctx, request(deniedID, "backups/"))
+	require.NoError(t, err)
+	f.cleanupCluster(deniedID)
+	// No waiter covers migration-failed; poll the cluster's own status.
+	for status := "creating"; status != "migration-failed"; {
+		require.Equal(t, "creating", status)
+		time.Sleep(waiterMinDelay)
+		described, err := client.DescribeDBClusters(ctx, &rds.DescribeDBClustersInput{DBClusterIdentifier: aws.String(deniedID)})
+		require.NoError(t, err)
+		status = aws.ToString(described.DBClusters[0].Status)
+	}
 }

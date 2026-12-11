@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // registerIAMCatalog mounts the read-only catalogs: allowed locations,
@@ -336,13 +337,12 @@ func registerCustomRoles(srv *sim.Server, store sim.Store[GCPCustomRole], scope,
 		}
 		// An empty updateMask updates every mutable field present in the body
 		// (matches real GCP, which treats a missing mask as "full update").
-		mask := r.URL.Query().Get("updateMask")
-		fields := strings.Split(mask, ",")
-		if mask == "" {
-			fields = []string{"title", "description", "includedPermissions", "stage"}
+		fields := fieldmask.Parse(r.URL.Query().Get("updateMask"))
+		if fields.Empty() {
+			fields = fieldmask.Mask{"title", "description", "includedPermissions", "stage"}
 		}
 		for _, field := range fields {
-			switch strings.TrimSpace(field) {
+			switch field {
 			case "title":
 				role.Title = req.Title
 			case "description":

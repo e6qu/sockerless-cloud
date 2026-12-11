@@ -4,19 +4,20 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"net/http"
-	"path"
+	"net/url"
 	"sort"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
 	"github.com/golang/snappy"
+	"github.com/rs/zerolog"
 )
 
 type FirehoseBufferingHints struct {
@@ -33,6 +34,16 @@ type FirehoseS3Destination struct {
 	CompressionFormat string                 `json:"CompressionFormat"`
 	FileExtension     string                 `json:"FileExtension,omitempty"`
 	S3BackupMode      string                 `json:"S3BackupMode"`
+	// KMSKeyARN is the key the destination's EncryptionConfiguration names
+	// for the objects Firehose delivers; empty under NoEncryption.
+	KMSKeyARN string `json:"KMSKeyARN,omitempty"`
+}
+
+type firehoseS3EncryptionConfiguration struct {
+	NoEncryptionConfig  string `json:"NoEncryptionConfig"`
+	KMSEncryptionConfig *struct {
+		AWSKMSKeyARN string `json:"AWSKMSKeyARN"`
+	} `json:"KMSEncryptionConfig"`
 }
 
 type FirehoseEncryption struct {
@@ -42,9 +53,16 @@ type FirehoseEncryption struct {
 }
 
 type FirehoseBufferedRecord struct {
-	Data      []byte `json:"Data"`
-	Encrypted bool   `json:"Encrypted"`
+	Data      []byte    `json:"Data"`
+	Encrypted bool      `json:"Encrypted"`
+	Size      int       `json:"Size,omitempty"`
+	ArrivedAt time.Time `json:"ArrivedAt,omitempty"`
 }
+
+// firehoseRecordRetention is how long Firehose keeps a record it cannot
+// deliver: "Data records sent to Firehose are stored for 24 hours"
+// (firehose.smithy.json.gz, PutRecord).
+const firehoseRecordRetention = 24 * time.Hour
 
 const firehoseAWSOwnedKeyID = "aws-owned-firehose"
 
@@ -140,8 +158,9 @@ type firehoseS3Create struct {
 	DynamicPartitioningConfiguration struct {
 		Enabled bool `json:"Enabled"`
 	} `json:"DynamicPartitioningConfiguration"`
-	FileExtension string `json:"FileExtension"`
-	S3BackupMode  string `json:"S3BackupMode"`
+	FileExtension           string                             `json:"FileExtension"`
+	S3BackupMode            string                             `json:"S3BackupMode"`
+	EncryptionConfiguration *firehoseS3EncryptionConfiguration `json:"EncryptionConfiguration"`
 }
 
 type firehoseTag struct {
@@ -153,12 +172,19 @@ var (
 	firehoseStreams      sim.Store[FirehoseDeliveryStream]
 	firehoseStreamsByARN sim.GenerationIndex[FirehoseDeliveryStream]
 	firehoseRecordsMu    sync.Mutex
-	firehoseTimersMu     sync.Mutex
-	firehoseTimers       = map[string]*bg.Timer{}
+	// firehoseDelivering holds the streams with a delivery under way, guarded
+	// by firehoseRecordsMu. A delivery runs outside that lock: its PutObject
+	// can feed records back into a stream, as an Amazon S3 request metric
+	// does through a CloudWatch metric stream.
+	firehoseDelivering = map[string]bool{}
+	firehoseTimersMu   sync.Mutex
+	firehoseTimers     = map[string]*bg.Timer{}
+	firehoseLogger     zerolog.Logger
 )
 
 func registerFirehose(r *AWSRouter, srv *sim.Server) {
 	firehoseStreams = sim.MakeStore[FirehoseDeliveryStream](srv.DB(), "firehose_delivery_streams")
+	firehoseLogger = srv.Logger()
 	r.Register("Firehose_20150804.CreateDeliveryStream", handleFirehoseCreateDeliveryStream)
 	r.Register("Firehose_20150804.DeleteDeliveryStream", handleFirehoseDeleteDeliveryStream)
 	r.Register("Firehose_20150804.DescribeDeliveryStream", handleFirehoseDescribeDeliveryStream)
@@ -180,7 +206,7 @@ func registerFirehose(r *AWSRouter, srv *sim.Server) {
 }
 
 func firehoseARN(name string) string {
-	return "arn:aws:firehose:" + awsRegion() + ":" + awsAccountID() + ":deliverystream/" + name
+	return awsRegionalARN("firehose", "deliverystream/"+name)
 }
 
 func firehoseStreamByARN(arn string) (FirehoseDeliveryStream, bool) {
@@ -198,11 +224,19 @@ func firehosePutServiceRecord(arn string, data []byte) (string, error) {
 }
 
 func firehoseBucketName(arn string) string {
-	return strings.TrimPrefix(arn, "arn:aws:s3:::")
+	bucket, _ := awsBareARNResource(arn, "s3")
+	return bucket
 }
 
+// firehoseError answers code with the status firehose.smithy.json.gz gives
+// it: 503 for the one server error, ServiceUnavailableException, and 400 for
+// the client errors.
 func firehoseError(w http.ResponseWriter, code, message string) {
-	AWSError(w, code, message, http.StatusBadRequest)
+	status := http.StatusBadRequest
+	if code == "ServiceUnavailableException" {
+		status = http.StatusServiceUnavailable
+	}
+	AWSError(w, code, message, status)
 }
 
 func firehoseGet(w http.ResponseWriter, name string) (FirehoseDeliveryStream, bool) {
@@ -214,7 +248,7 @@ func firehoseGet(w http.ResponseWriter, name string) (FirehoseDeliveryStream, bo
 }
 
 func firehoseNormalizeS3(input firehoseS3Create) (FirehoseS3Destination, error) {
-	if input.BucketARN == "" || !strings.HasPrefix(input.BucketARN, "arn:aws:s3:::") {
+	if input.BucketARN == "" || !s3IsBucketARN(input.BucketARN) {
 		return FirehoseS3Destination{}, fmt.Errorf("BucketARN must identify an Amazon S3 bucket")
 	}
 	bucketName := firehoseBucketName(input.BucketARN)
@@ -257,7 +291,18 @@ func firehoseNormalizeS3(input firehoseS3Create) (FirehoseS3Destination, error) 
 	default:
 		return FirehoseS3Destination{}, fmt.Errorf("compression format %q is not available for this destination", compression)
 	}
+	var kmsKeyARN string
+	if enc := input.EncryptionConfiguration; enc != nil && enc.KMSEncryptionConfig != nil {
+		if enc.NoEncryptionConfig != "" {
+			return FirehoseS3Destination{}, fmt.Errorf("EncryptionConfiguration takes NoEncryptionConfig or KMSEncryptionConfig, not both")
+		}
+		kmsKeyARN = enc.KMSEncryptionConfig.AWSKMSKeyARN
+		if _, ok := resolveKMSKey(kmsKeyARN); !ok {
+			return FirehoseS3Destination{}, fmt.Errorf("KMS key %q does not exist", kmsKeyARN)
+		}
+	}
 	return FirehoseS3Destination{
+		KMSKeyARN:         kmsKeyARN,
 		RoleARN:           input.RoleARN,
 		BucketARN:         input.BucketARN,
 		Prefix:            input.Prefix,
@@ -371,6 +416,9 @@ func firehoseDescription(stream FirehoseDeliveryStream) map[string]any {
 		"CompressionFormat":       stream.S3.CompressionFormat,
 		"S3BackupMode":            stream.S3.S3BackupMode,
 		"EncryptionConfiguration": map[string]any{"NoEncryptionConfig": "NoEncryption"},
+	}
+	if stream.S3.KMSKeyARN != "" {
+		s3["EncryptionConfiguration"] = map[string]any{"KMSEncryptionConfig": map[string]string{"AWSKMSKeyARN": stream.S3.KMSKeyARN}}
 	}
 	if stream.S3.Prefix != "" {
 		s3["Prefix"] = stream.S3.Prefix
@@ -502,40 +550,57 @@ func firehoseAddRecord(name string, data []byte) (string, bool, error) {
 		return "", false, err
 	}
 	firehoseRecordsMu.Lock()
-	defer firehoseRecordsMu.Unlock()
+	recordID, encrypted, due, err := firehoseBufferRecord(name, data)
+	firehoseRecordsMu.Unlock()
+	if due {
+		// A failed delivery stays buffered for a retry; the record is accepted.
+		_ = firehoseFlush(name)
+	}
+	return recordID, encrypted, err
+}
 
+// firehoseBufferRecord adds a record to the stream's buffer and reports
+// whether the buffer is due for delivery now. The caller holds
+// firehoseRecordsMu.
+func firehoseBufferRecord(name string, data []byte) (string, bool, bool, error) {
 	stream, ok := firehoseStreams.Get(name)
 	if !ok {
-		return "", false, fmt.Errorf("not found")
+		return "", false, false, fmt.Errorf("not found")
 	}
 	if stream.Encryption.Status == "ENABLED" {
 		if _, err := firehoseNormalizeEncryption(stream.Encryption.KeyType, stream.Encryption.KeyARN); err != nil {
-			return "", true, err
+			return "", true, false, err
 		}
 	}
 	if err := firehoseAuthorizeCustomerKeyUse(stream, "kms:GenerateDataKey"); err != nil {
-		return "", true, err
+		return "", true, false, err
 	}
 	buffered, err := firehoseEncryptBufferedRecord(stream.Encryption, data)
 	if err != nil {
-		return "", stream.Encryption.Status == "ENABLED", err
+		return "", stream.Encryption.Status == "ENABLED", false, err
 	}
 	recordID := sim.NewUUID()
+	buffered.Size = len(data)
+	buffered.ArrivedAt = time.Now()
 	if len(stream.BufferedRecords) == 0 {
 		stream.BufferDeadline = time.Now().Add(time.Duration(stream.S3.BufferingHints.IntervalInSeconds) * time.Second)
 	}
 	stream.BufferedRecords = append(stream.BufferedRecords, buffered)
 	stream.BufferedBytes += len(data)
 	firehoseStreams.Put(name, stream)
-	threshold := stream.S3.BufferingHints.SizeInMBs * 1024 * 1024
-	if stream.S3.BufferingHints.IntervalInSeconds == 0 || stream.BufferedBytes >= threshold {
-		if err := firehoseFlushLocked(name); err != nil {
-			return "", stream.Encryption.Status == "ENABLED", err
-		}
-	} else {
+	due := firehoseBufferDue(stream)
+	if !due {
 		firehoseScheduleFlush(name, time.Until(stream.BufferDeadline))
 	}
-	return recordID, stream.Encryption.Status == "ENABLED", nil
+	// The delivery under way delivers the buffer when it ends.
+	return recordID, stream.Encryption.Status == "ENABLED", due && !firehoseDelivering[name], nil
+}
+
+// firehoseBufferDue reports whether the stream's buffer has reached its
+// size hint, or the stream buffers nothing.
+func firehoseBufferDue(stream FirehoseDeliveryStream) bool {
+	threshold := stream.S3.BufferingHints.SizeInMBs * 1024 * 1024
+	return stream.S3.BufferingHints.IntervalInSeconds == 0 || stream.BufferedBytes >= threshold
 }
 
 func handleFirehosePutRecord(w http.ResponseWriter, r *http.Request) {
@@ -554,8 +619,6 @@ func handleFirehosePutRecord(w http.ResponseWriter, r *http.Request) {
 		code := "InvalidArgumentException"
 		if err.Error() == "not found" {
 			code = "ResourceNotFoundException"
-		} else if strings.Contains(err.Error(), "delivery failed") {
-			code = "ServiceUnavailableException"
 		}
 		firehoseError(w, code, err.Error())
 		return
@@ -637,18 +700,97 @@ func firehoseCancelTimer(name string) {
 	firehoseTimersMu.Unlock()
 }
 
+// firehoseFlush delivers the stream's buffer. Records older than the
+// retention are lost; a failed delivery puts its records back at the head of
+// the buffer and retries, as firehose-retry.md.gz describes for an Amazon S3
+// destination. One delivery runs per stream at a time, outside
+// firehoseRecordsMu, and records that arrive meanwhile wait for the next.
 func firehoseFlush(name string) error {
 	firehoseRecordsMu.Lock()
+	stream, ok := firehoseTakeBuffer(name)
+	firehoseRecordsMu.Unlock()
+	if !ok {
+		return nil
+	}
+	now := time.Now()
+	err := firehoseDeliver(name, stream, now.UTC())
+
+	firehoseRecordsMu.Lock()
 	defer firehoseRecordsMu.Unlock()
-	return firehoseFlushLocked(name)
+	delete(firehoseDelivering, name)
+	current, exists := firehoseStreams.Get(name)
+	if !exists {
+		return err
+	}
+	if err != nil {
+		current.BufferedRecords = append(stream.BufferedRecords, current.BufferedRecords...)
+		current.BufferedBytes += stream.BufferedBytes
+		retry := firehoseRetryDelay(current)
+		current.BufferDeadline = now.Add(retry)
+		firehoseStreams.Put(name, current)
+		firehoseScheduleFlush(name, retry)
+		firehoseLogger.Info().Err(err).Str("deliveryStream", name).Dur("retryIn", retry).
+			Msg("Firehose delivery to Amazon S3 failed")
+		return err
+	}
+	current.UpdatedAt = float64(now.UnixMilli()) / 1000
+	firehoseStreams.Put(name, current)
+	switch {
+	case len(current.BufferedRecords) == 0:
+	case firehoseBufferDue(current):
+		firehoseScheduleFlush(name, 0)
+	default:
+		firehoseScheduleFlush(name, time.Until(current.BufferDeadline))
+	}
+	return nil
 }
 
-func firehoseFlushLocked(name string) error {
+// firehoseTakeBuffer takes the stream's deliverable records out of its buffer
+// for a delivery, dropping those past the retention, and marks the delivery
+// under way. It reports false when a delivery is already under way or there
+// is nothing to deliver. The caller holds firehoseRecordsMu.
+func firehoseTakeBuffer(name string) (FirehoseDeliveryStream, bool) {
+	if firehoseDelivering[name] {
+		return FirehoseDeliveryStream{}, false
+	}
 	firehoseCancelTimer(name)
 	stream, ok := firehoseStreams.Get(name)
 	if !ok || len(stream.BufferedRecords) == 0 {
-		return nil
+		return FirehoseDeliveryStream{}, false
 	}
+	now := time.Now()
+	var kept []FirehoseBufferedRecord
+	taken := stream
+	taken.BufferedBytes = 0
+	for _, record := range stream.BufferedRecords {
+		if !record.ArrivedAt.IsZero() && now.Sub(record.ArrivedAt) > firehoseRecordRetention {
+			continue
+		}
+		kept = append(kept, record)
+		taken.BufferedBytes += record.Size
+	}
+	if dropped := len(stream.BufferedRecords) - len(kept); dropped > 0 {
+		firehoseLogger.Warn().Str("deliveryStream", name).Int("records", dropped).
+			Msg("Firehose dropped records it could not deliver within 24 hours")
+	}
+	taken.BufferedRecords = kept
+	stream.BufferedRecords, stream.BufferedBytes, stream.BufferDeadline = nil, 0, time.Time{}
+	firehoseStreams.Put(name, stream)
+	if len(kept) == 0 {
+		return FirehoseDeliveryStream{}, false
+	}
+	firehoseDelivering[name] = true
+	return taken, true
+}
+
+// firehoseRetryDelay is how long a failed delivery waits for its retry: the
+// stream's buffering interval, or a second on a stream that buffers nothing.
+func firehoseRetryDelay(stream FirehoseDeliveryStream) time.Duration {
+	return max(time.Duration(stream.S3.BufferingHints.IntervalInSeconds)*time.Second, time.Second)
+}
+
+// firehoseDeliver writes the buffer to the stream's bucket as one object.
+func firehoseDeliver(name string, stream FirehoseDeliveryStream, now time.Time) error {
 	if err := iamValidateServiceRole(stream.S3.RoleARN, "firehose.amazonaws.com", map[string]string{
 		"s3:GetBucketLocation": stream.S3.BucketARN,
 		"s3:ListBucket":        stream.S3.BucketARN,
@@ -719,24 +861,47 @@ func firehoseFlushLocked(name string) error {
 			extension = ".snappy"
 		}
 	}
-	now := time.Now().UTC()
+	return firehosePutObject(name, stream, firehoseObjectKey(name, stream, now, extension), data)
+}
+
+// firehosePutObject delivers an object through Amazon S3's PutObject as the
+// stream's role, so the bucket's policy, its default encryption and the role's
+// AWS KMS permissions apply as they do to Firehose (firehose-controlling-access
+// grants the role kms:GenerateDataKey through s3.<region>.amazonaws.com). A
+// destination whose EncryptionConfiguration names a key asks for SSE-KMS under
+// it.
+func firehosePutObject(name string, stream FirehoseDeliveryStream, key string, data []byte) error {
+	header := http.Header{
+		"Content-Type":                        {"application/octet-stream"},
+		"X-Amz-Meta-Firehose-Delivery-Stream": {name},
+	}
+	if stream.S3.KMSKeyARN != "" {
+		header.Set(s3SSEHeader, s3SSEKMSAlgorithm)
+		header.Set(s3SSEKMSKeyHeader, stream.S3.KMSKeyARN)
+	}
+	actor := awsActor{Service: "firehose.amazonaws.com", Source: stream.ARN, Role: stream.S3.RoleARN}
+	bucket := firehoseBucketName(stream.S3.BucketARN)
+	status, _, response, err := awsCall(context.Background(), actor, "s3", http.MethodPut,
+		"/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), header, data)
+	if err != nil {
+		return fmt.Errorf("delivery failed: %w", err)
+	}
+	if status >= http.StatusBadRequest {
+		code, message := awsXMLError(response)
+		return fmt.Errorf("delivery failed: %s: %s", code, message)
+	}
+	return nil
+}
+
+// firehoseObjectKey names a delivered object as firehose-s3-object-name.md.gz
+// gives it: the prefix, by default the UTC hour as YYYY/MM/dd/HH/, then the
+// stream's name and version, the delivery time to the second and a UUID.
+func firehoseObjectKey(name string, stream FirehoseDeliveryStream, now time.Time, extension string) string {
 	prefix := stream.S3.Prefix
 	if prefix == "" {
 		prefix = now.Format("2006/01/02/15/")
 	}
-	key := path.Clean(prefix + "/" + name + "-" + strconv.FormatInt(now.UnixNano(), 10) + extension)
-	key = strings.TrimPrefix(key, "/")
-	if _, err := s3PutServiceObject(firehoseBucketName(stream.S3.BucketARN), key, data, "application/octet-stream", map[string]string{
-		"firehose-delivery-stream": name,
-	}); err != nil {
-		return fmt.Errorf("delivery failed: %w", err)
-	}
-	stream.BufferedRecords = nil
-	stream.BufferedBytes = 0
-	stream.BufferDeadline = time.Time{}
-	stream.UpdatedAt = float64(now.UnixMilli()) / 1000
-	firehoseStreams.Put(name, stream)
-	return nil
+	return prefix + name + "-" + stream.VersionID + "-" + now.Format("2006-01-02-15-04-05") + "-" + sim.NewUUID() + extension
 }
 
 // firehoseHadoopSnappy emits the framing used by Hadoop's SnappyCodec: each

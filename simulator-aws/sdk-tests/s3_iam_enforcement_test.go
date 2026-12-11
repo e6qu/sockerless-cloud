@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,5 +95,30 @@ func TestS3_BucketPolicyDenyEnforced(t *testing.T) {
 
 	_, err = restricted.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: aws.String("k")})
 	require.Error(t, err, "the bucket policy explicitly denies GetObject")
+	assert.Equal(t, "AccessDenied", errCodeOf(err))
+}
+
+// TestS3_BucketOwnerFullControlNeedsOnlyPutObject: a user granted s3:PutObject
+// alone, on the condition that the write carries the
+// bucket-owner-full-control canned ACL, writes with that ACL, as the
+// s3-object-ownership-acl-prerequisites example policy shows, and is refused
+// any other.
+func TestS3_BucketOwnerFullControlNeedsOnlyPutObject(t *testing.T) {
+	t.Parallel()
+	bucket := uniquename.New("s3-bofc")
+	_, err := s3Client().CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+	require.NoError(t, err)
+	akid, secret := restrictedCredential(t, "s3-bofc-writer", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow",
+		"Action":"s3:PutObject","Resource":"arn:aws:s3:::`+bucket+`/*",
+		"Condition":{"StringEquals":{"s3:x-amz-acl":"bucket-owner-full-control"}}}]}`)
+	writer := s3.NewFromConfig(aws.Config{Region: "us-east-1",
+		Credentials: credentials.NewStaticCredentialsProvider(akid, secret, "")}, simS3)
+
+	_, err = writer.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("owned"),
+		Body: strings.NewReader("v"), ACL: s3types.ObjectCannedACLBucketOwnerFullControl})
+	require.NoError(t, err)
+	_, err = writer.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(bucket), Key: aws.String("public"),
+		Body: strings.NewReader("v"), ACL: s3types.ObjectCannedACLPublicRead})
+	require.Error(t, err)
 	assert.Equal(t, "AccessDenied", errCodeOf(err))
 }

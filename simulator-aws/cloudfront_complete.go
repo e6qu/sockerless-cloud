@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/xml"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -52,10 +53,9 @@ type cfUpdateConnectionFunctionRequest struct {
 }
 
 type cfListConnectionFunctionsRequest struct {
-	XMLName  xml.Name `xml:"ListConnectionFunctionsRequest"`
-	Marker   string   `xml:"Marker,omitempty"`
-	MaxItems *int     `xml:"MaxItems,omitempty"`
-	Stage    string   `xml:"Stage,omitempty"`
+	XMLName xml.Name `xml:"ListConnectionFunctionsRequest"`
+	cfBodyPage
+	Stage string `xml:"Stage,omitempty"`
 }
 
 type cfTestConnectionFunctionRequest struct {
@@ -108,7 +108,7 @@ type cfStoredConnectionFunction struct {
 var cfConnectionFunctions sim.Store[cfStoredConnectionFunction]
 
 func cfConnectionFunctionARN(id string) string {
-	return "arn:aws:cloudfront::" + awsAccountID() + ":connection-function/" + id
+	return awsGlobalARN("cloudfront", "connection-function/"+id)
 }
 
 // encoding/xml leaves the SDK's base64 text verbatim in a []byte, so decode
@@ -338,32 +338,29 @@ func handleCFTestConnectionFunction(w http.ResponseWriter, r *http.Request) {
 
 func handleCFListConnectionFunctions(w http.ResponseWriter, r *http.Request) {
 	var req cfListConnectionFunctionsRequest
-	if r.ContentLength != 0 {
-		// The body is optional.
-		_ = xml.NewDecoder(r.Body).Decode(&req)
+	page, ok := cfDecodeListRequest(w, r, "ListConnectionFunctionsRequest", &req, &req.cfBodyPage)
+	if !ok {
+		return
 	}
-	items := []CFConnectionFunctionSummary{}
-	for _, stored := range cfConnectionFunctions.List() {
-		if req.Stage != "" && !strings.EqualFold(stored.Summary.Stage, req.Stage) {
-			continue
-		}
-		items = append(items, stored.Summary)
-	}
-	list := CFConnectionFunctionList{
-		Xmlns:               cfNamespace,
-		ConnectionFunctions: items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
+	items, next := cfPaged(slices.DeleteFunc(cfConnectionFunctions.List(), func(s cfStoredConnectionFunction) bool {
+		return req.Stage != "" && !strings.EqualFold(s.Summary.Stage, req.Stage)
+	}), func(s cfStoredConnectionFunction) string { return s.Summary.Id }, page,
+		func(s cfStoredConnectionFunction) CFConnectionFunctionSummary { return s.Summary })
+	cfWriteXML(w, http.StatusOK, CFConnectionFunctionList{Xmlns: cfNamespace, NextMarker: next, ConnectionFunctions: items})
 }
 
 func handleCFListDistributionsByConnectionFunction(w http.ResponseWriter, r *http.Request) {
+	page, ok := cfReadPage(w, r)
+	if !ok {
+		return
+	}
 	identifier := r.URL.Query().Get("ConnectionFunctionIdentifier")
 	if identifier == "" {
 		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "ConnectionFunctionIdentifier query parameter is required")
 		return
 	}
-	fn, ok := cfResolveConnectionFunction(identifier)
-	if !ok {
+	fn, found := cfResolveConnectionFunction(identifier)
+	if !found {
 		cfWriteError(w, http.StatusNotFound, "EntityNotFound", "The specified connection function does not exist.")
 		return
 	}
@@ -374,7 +371,7 @@ func handleCFListDistributionsByConnectionFunction(w http.ResponseWriter, r *htt
 			matches = append(matches, d)
 		}
 	}
-	cfWriteDistributionList(w, matches)
+	cfWriteDistributionList(w, page, matches)
 }
 
 type cfTestFunctionRequest struct {

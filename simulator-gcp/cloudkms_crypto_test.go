@@ -214,7 +214,7 @@ func TestKMSHPKEImportUnwrapsWhatHPKESealWrapped(t *testing.T) {
 }
 
 func TestKMSUnservedAlgorithmsAreRefused(t *testing.T) {
-	for _, algorithm := range []string{"KEM_XWING", "KEM_ECDH_P256", "PQ_SIGN_ML_DSA_65", "EC_SIGN_SECP256K1_SHA256"} {
+	for _, algorithm := range []string{"KEM_XWING", "KEM_ECDH_P256", "PQ_SIGN_ML_DSA_65_EXTERNAL_MU", "PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256"} {
 		_, err := kmsGenerateMaterial(algorithm)
 		requireKMSCode(t, err, codes.Unimplemented)
 	}

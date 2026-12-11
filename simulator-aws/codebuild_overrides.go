@@ -1,15 +1,14 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"strings"
 	"time"
 
-	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/idem"
 )
 
 type cbBuildOverrides struct {
@@ -63,45 +62,24 @@ type cbStartBuildBatchInput struct {
 // The idempotencyToken window the members' documentation gives.
 const cbIdempotencyWindow = 5 * time.Minute
 
-type cbIdempotencyRecord struct {
-	Digest  string    `json:"digest"`
-	ID      string    `json:"id"`
-	Created time.Time `json:"created"`
-}
+var cbIdempotency *idem.Ledger[string]
 
-var cbIdempotencyTokens sim.Store[cbIdempotencyRecord]
+// errCBAnswered marks a create that wrote its own refusal.
+var errCBAnswered = errors.New("answered")
 
-// A repeated request must match the members, the token left out.
-func cbRequestDigest(request any) string {
-	encoded, err := json.Marshal(request)
-	if err != nil {
-		panic(fmt.Sprintf("encode AWS CodeBuild request: %v", err))
+// cbIdempotent runs create once per operation and idempotencyToken and returns
+// the ID of the build or batch it started, or the one a retry repeats. false
+// when it answered the request itself.
+func cbIdempotent(w http.ResponseWriter, operation, token string, request any, create func() (string, error)) (string, bool) {
+	id, _, err := cbIdempotency.Do(operation, token, request, create)
+	switch {
+	case errors.Is(err, idem.ErrMismatch):
+		cbWriteError(w, "InvalidInputException", fmt.Sprintf("idempotencyToken %s was used with different parameters", token))
+		return "", false
+	case err != nil:
+		return "", false
 	}
-	sum := sha256.Sum256(encoded)
-	return hex.EncodeToString(sum[:])
-}
-
-// false when the token is new or expired; an error when it arrived with
-// different parameters. The caller serializes the operation's requests.
-func cbIdempotentID(operation, token, digest string) (string, bool, error) {
-	if token == "" {
-		return "", false, nil
-	}
-	record, ok := cbIdempotencyTokens.Get(operation + "\x00" + token)
-	if !ok || time.Since(record.Created) > cbIdempotencyWindow {
-		return "", false, nil
-	}
-	if record.Digest != digest {
-		return "", false, fmt.Errorf("idempotencyToken %s was used with different parameters", token)
-	}
-	return record.ID, true, nil
-}
-
-func cbRecordIdempotencyToken(operation, token, digest, id string) {
-	if token == "" {
-		return
-	}
-	cbIdempotencyTokens.Put(operation+"\x00"+token, cbIdempotencyRecord{Digest: digest, ID: id, Created: time.Now()})
+	return id, true
 }
 
 // reportBuildStatusOverride rejects any other provider.
@@ -218,6 +196,9 @@ func cbApplyOverrides(project CBProject, o cbBuildOverrides) (CBProject, error) 
 	if o.LogsConfigOverride != nil {
 		effective.LogsConfig = o.LogsConfigOverride
 	}
+	if err := cbValidateArtifactEncryption(effective.Artifacts, effective.SecondaryArtifacts); err != nil {
+		return CBProject{}, err
+	}
 	return effective, nil
 }
 
@@ -289,8 +270,7 @@ func cbMergeEnvironmentVariables(project any, overrides []map[string]any) []any 
 	return merged
 }
 
-// The simulator uploads no artifacts, so the build reports settings without
-// location or checksums.
+// cbUploadBuildArtifacts adds location and checksums once it uploads.
 func cbBuildArtifacts(artifacts map[string]any) map[string]any {
 	reported := map[string]any{}
 	for _, member := range []string{"artifactIdentifier", "overrideArtifactName", "encryptionDisabled", "bucketOwnerAccess"} {

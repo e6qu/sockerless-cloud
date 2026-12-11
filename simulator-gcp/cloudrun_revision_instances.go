@@ -53,8 +53,9 @@ type cloudRunRevisionRun struct {
 	// starting counts the instances being started for requests that found
 	// none free, and waiting the requests that wait for one of them.
 	starting, waiting int
-	// changed closes, and is replaced, when an instance starts or a request
-	// finishes, which may free a place for a waiting request.
+	// changed closes, and is replaced, when an instance starts, a request
+	// finishes or an instance's readiness changes, which may free a place for
+	// a waiting request.
 	changed  chan struct{}
 	startups []time.Duration
 	// holds is the regional CPU each started instance holds, and retired
@@ -291,7 +292,7 @@ func newCloudRunRevisionRun(rev RevisionV2, specSig string, concurrency int) *cl
 		Start: func(ctx context.Context, id string) (*workload.Group, func(), error) {
 			began := time.Now()
 			sink := cloudRunRevisionLogSink(rev.Name, id)
-			inst, err := startCloudRunServiceInstance(ctx, rev.Name, serviceID, id, rev.VpcAccess, rev.Containers, rev.Volumes, sink)
+			inst, err := startCloudRunServiceInstance(ctx, rev.Name, serviceID, id, rev.VpcAccess, rev.Containers, rev.Volumes, sink, run.signal)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -390,7 +391,8 @@ func (run *cloudRunRevisionRun) acquire(ctx context.Context) (inst *cloudRunServ
 	for {
 		run.mu.Lock()
 		r, _, ok := run.set.Pick(func(r *replicas.Replica) bool {
-			return run.instances[r.ID] != nil && run.inflight[r.ID] < run.concurrency
+			candidate := run.instances[r.ID]
+			return candidate != nil && candidate.serving() && run.inflight[r.ID] < run.concurrency
 		})
 		if ok {
 			run.inflight[r.ID]++

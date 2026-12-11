@@ -32,6 +32,9 @@ type smithyOp struct {
 	// admits no "/" — the label is greedy in the model but can only ever match
 	// one segment, so a plain label serves every value the service accepts.
 	SlashFreeLabels map[string]bool
+	// IdempotencyTokens names the input members with the idempotencyToken
+	// trait or whose documentation says the service uses them for idempotency.
+	IdempotencyTokens []string
 }
 
 // patternForbidsSlash reports whether a shape's pattern rejects every value
@@ -135,6 +138,15 @@ func loadSmithyModels(t *testing.T) []*smithyService {
 				}
 				op.SlashFreeLabels = map[string]bool{}
 				for name, member := range doc.Shapes[shape.Input.Target].Members {
+					var documentation string
+					if raw, ok := member.Traits["smithy.api#documentation"]; ok {
+						if err := json.Unmarshal(raw, &documentation); err != nil {
+							t.Fatalf("%s: bad documentation on %s.%s: %v", p, id, name, err)
+						}
+					}
+					if _, ok := member.Traits["smithy.api#idempotencyToken"]; ok || strings.Contains(strings.ToLower(documentation), "idempotency") {
+						op.IdempotencyTokens = append(op.IdempotencyTokens, name)
+					}
 					if _, isLabel := member.Traits["smithy.api#httpLabel"]; !isLabel {
 						continue
 					}

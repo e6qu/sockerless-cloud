@@ -147,14 +147,17 @@ func handleGlueGetCustomEntityType(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Custom entity type not found: "+req.Name)
 		return
 	}
-	resp := map[string]any{
-		"Name":        cet.Name,
-		"RegexString": cet.RegexString,
-	}
+	glueWriteJSON(w, http.StatusOK, glueCustomEntityTypeWire(cet))
+}
+
+// glueCustomEntityTypeWire drops the persistence-only Tags: the
+// CustomEntityType structure has none.
+func glueCustomEntityTypeWire(cet GlueCustomEntityType) map[string]any {
+	out := map[string]any{"Name": cet.Name, "RegexString": cet.RegexString}
 	if len(cet.ContextWords) > 0 {
-		resp["ContextWords"] = cet.ContextWords
+		out["ContextWords"] = cet.ContextWords
 	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	return out
 }
 
 func handleGlueListCustomEntityTypes(w http.ResponseWriter, r *http.Request) {
@@ -202,15 +205,7 @@ func handleGlueDeleteCustomEntityType(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueCustomEntityTypes.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Custom entity type not found: "+req.Name)
-		return
-	}
-	glueCustomEntityTypes.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
+	glueDeleteEntity(w, glueCustomEntityTypes, req.Name, "Custom entity type", "Name")
 }
 
 func handleGlueCreateUsageProfile(w http.ResponseWriter, r *http.Request) {
@@ -351,15 +346,7 @@ func handleGlueDeleteUsageProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueUsageProfiles.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Usage profile not found: "+req.Name)
-		return
-	}
-	glueUsageProfiles.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueUsageProfiles, req.Name, "Usage profile", "")
 }
 
 func handleGlueCreateIdentityCenter(w http.ResponseWriter, r *http.Request) {

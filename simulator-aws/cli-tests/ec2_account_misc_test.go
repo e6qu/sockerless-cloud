@@ -8,7 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestEC2CLI_IdFormatRoundTrip(t *testing.T) {
+// TestEC2CLI_IdFormatPerPrincipal expects modify-identity-id-format to change
+// only the named principal's ID format, and "all" to reach every principal.
+func TestEC2CLI_IdFormatPerPrincipal(t *testing.T) {
 	t.Parallel()
 	useLong := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-id-format",
 		"--resource", "vpc",
@@ -17,32 +19,33 @@ func TestEC2CLI_IdFormatRoundTrip(t *testing.T) {
 		t.Fatalf("describe-id-format UseLongIds: got %q, want True", useLong)
 	}
 
-	runCLI(t, awsCLI("ec2", "modify-id-format", "--resource", "instance", "--use-long-ids"))
-
-	res := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-identity-id-format",
-		"--principal-arn", "arn:aws:iam::000000000000:role/r",
-		"--resource", "subnet",
-		"--query", "Statuses[0].Resource", "--output", "text")))
-	if res != "subnet" {
-		t.Fatalf("describe-identity-id-format Resource: got %q, want subnet", res)
-	}
-
+	account := strings.TrimSpace(runCLI(t, awsCLI("sts", "get-caller-identity", "--query", "Account", "--output", "text")))
+	role := "arn:aws:iam::" + account + ":role/cli-idformat-role"
 	runCLI(t, awsCLI("ec2", "modify-identity-id-format",
-		"--principal-arn", "arn:aws:iam::000000000000:role/r",
-		"--resource", "subnet", "--use-long-ids"))
+		"--principal-arn", role, "--resource", "subnet", "--no-use-long-ids"))
+
+	roleView := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-identity-id-format",
+		"--principal-arn", role, "--resource", "subnet",
+		"--query", "Statuses[0].[Resource,UseLongIds]", "--output", "text")))
+	assert.Equal(t, "subnet\tFalse", roleView)
+	mine := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-id-format", "--resource", "subnet",
+		"--query", "Statuses[0].UseLongIds", "--output", "text")))
+	assert.Equal(t, "True", mine, "the caller keeps its own ID format")
 
 	agg := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-aggregate-id-format",
-		"--query", "UseLongIdsAggregated", "--output", "text")))
-	if agg != "True" {
-		t.Fatalf("describe-aggregate-id-format UseLongIdsAggregated: got %q, want True", agg)
-	}
+		"--query", "[UseLongIdsAggregated, Statuses[?Resource=='subnet'].UseLongIds | [0]]", "--output", "text")))
+	assert.Equal(t, "False\tFalse", agg)
 
-	arn := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-principal-id-format",
-		"--resources", "vpc",
-		"--query", "Principals[0].Arn", "--output", "text")))
-	if arn == "" || arn == "None" {
-		t.Fatalf("describe-principal-id-format Arn: got %q", arn)
-	}
+	principals := runCLI(t, awsCLI("ec2", "describe-principal-id-format", "--resources", "subnet",
+		"--query", "Principals[].Arn", "--output", "text"))
+	assert.Contains(t, principals, role)
+	assert.Contains(t, principals, "arn:aws:iam::"+account+":root")
+
+	runCLI(t, awsCLI("ec2", "modify-identity-id-format",
+		"--principal-arn", "all", "--resource", "subnet", "--use-long-ids"))
+	agg = strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-aggregate-id-format",
+		"--query", "UseLongIdsAggregated", "--output", "text")))
+	assert.Equal(t, "True", agg)
 }
 
 func TestEC2CLI_AddressAttributeRoundTrip(t *testing.T) {
@@ -58,9 +61,18 @@ func TestEC2CLI_AddressAttributeRoundTrip(t *testing.T) {
 
 	ptr := strings.TrimSpace(runCLI(t, awsCLI("ec2", "modify-address-attribute",
 		"--allocation-id", allocID, "--domain-name", "example.com",
-		"--query", "Address.PtrRecord", "--output", "text")))
+		"--query", "Address.PtrRecordUpdate.Value", "--output", "text")))
 	if ptr != "example.com." {
-		t.Fatalf("modify-address-attribute PtrRecord: got %q, want example.com.", ptr)
+		t.Fatalf("modify-address-attribute PtrRecordUpdate: got %q, want example.com.", ptr)
+	}
+	described := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-addresses-attribute",
+		"--allocation-ids", allocID, "--attribute", "domain-name",
+		"--query", "Addresses[0].[PublicIp,PtrRecord]", "--output", "text")))
+	if described != publicIP+"\texample.com." {
+		t.Fatalf("describe-addresses-attribute: got %q, want %s and example.com.", described, publicIP)
+	}
+	if out := runCLIExpectError(t, awsCLI("ec2", "release-address", "--allocation-id", allocID)); !strings.Contains(out, "InvalidAddress.Locked") {
+		t.Fatalf("releasing an address with a reverse DNS record: %s", out)
 	}
 
 	gotAlloc := strings.TrimSpace(runCLI(t, awsCLI("ec2", "reset-address-attribute",
@@ -68,6 +80,12 @@ func TestEC2CLI_AddressAttributeRoundTrip(t *testing.T) {
 		"--query", "Address.AllocationId", "--output", "text")))
 	if gotAlloc != allocID {
 		t.Fatalf("reset-address-attribute AllocationId: got %q, want %q", gotAlloc, allocID)
+	}
+	left := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-addresses-attribute",
+		"--allocation-ids", allocID, "--attribute", "domain-name",
+		"--query", "length(Addresses)", "--output", "text")))
+	if left != "0" {
+		t.Fatalf("describe-addresses-attribute after reset: got %s addresses, want 0", left)
 	}
 
 	rcStatus := strings.TrimSpace(runCLI(t, awsCLI("ec2", "restore-address-to-classic",

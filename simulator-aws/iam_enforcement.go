@@ -69,7 +69,7 @@ func iamEnforceServicePrincipal(w http.ResponseWriter, r *http.Request, src iamS
 	if !ok || iamPermissionlessAction(action) {
 		return true
 	}
-	if denied, ok := iamServicePrincipalAllowed(src, iamAuthorizationTargets(r, action)); !ok {
+	if denied, ok := iamServicePrincipalAllowed(r, src, iamAuthorizationTargets(r, action)); !ok {
 		iamWriteDeny(w, r, iamServicePrincipalDenial(src, denied))
 		return false
 	}
@@ -119,13 +119,26 @@ func iamResourceMissing(arn string) bool {
 }
 
 // iamServicePrincipalAllowed reports whether each target's resource policy
-// admits the service src names, and the first action one refuses.
-func iamServicePrincipalAllowed(src iamServiceSource, targets []iamAuthorizationTarget) (string, bool) {
+// admits the service src names, and the first action one refuses. The policy
+// sees the request's own condition keys as well as the source's, as a key
+// policy's kms:EncryptionContext condition on a service principal expects.
+func iamServicePrincipalAllowed(r *http.Request, src iamServiceSource, targets []iamAuthorizationTarget) (string, bool) {
 	for _, target := range targets {
 		if iamResourceMissing(target.resource) {
 			continue
 		}
-		if !iamAuthorizeServiceDelivery(target.resource, target.action, src) {
+		docs := iamResourcePolicyDocsForARN(target.resource)
+		if len(docs) == 0 {
+			return target.action, false
+		}
+		ctx := iamRequestConditionContext(r, "", "", "", target.action)
+		for name, values := range iamServiceInitiatedConditionContext(src) {
+			ctx[name] = values
+		}
+		for name, values := range target.context {
+			ctx[name] = values
+		}
+		if decision, _ := iamEvalDecisionForPrincipal(docs, target.action, target.resource, "service:"+src.Service, ctx); decision != "allowed" {
 			return target.action, false
 		}
 	}
@@ -168,7 +181,9 @@ func iamEnforcePassRole(w http.ResponseWriter, r *http.Request, action string) b
 
 // iamUnreadableRoleARN stands for a role the gate could not read from an
 // oversized body. No policy names it, so the PassRole check denies.
-const iamUnreadableRoleARN = "arn:aws:iam::unreadable-request-body:role/unreadable"
+func iamUnreadableRoleARN() string {
+	return awsARNOf("iam", "", "unreadable-request-body", "role/unreadable")
+}
 
 func iamEnforcePassRoleWith(w http.ResponseWriter, r *http.Request, action string,
 	deny func(http.ResponseWriter, *http.Request, iamDenial)) bool {
@@ -230,7 +245,7 @@ func iamPassedRoleARNs(r *http.Request) []string {
 		// The body did not fit, so the scan cannot rule out a role. No operation that
 		// passes a role carries an upload, so treat an oversized body as naming a role
 		// no policy grants.
-		roles = append(roles, iamUnreadableRoleARN)
+		roles = append(roles, iamUnreadableRoleARN())
 	}
 	// Query-protocol services carry the role as a form parameter.
 	_ = r.ParseForm()
@@ -244,7 +259,8 @@ func iamPassedRoleARNs(r *http.Request) []string {
 }
 
 func iamIsRoleARN(v string) bool {
-	return strings.HasPrefix(v, "arn:aws:iam::") && strings.Contains(v, ":role/")
+	role, ok := awsARNOfService(v, "iam")
+	return ok && role.Region == "" && strings.HasPrefix(role.Resource, "role/")
 }
 
 func iamWalkXMLText(body []byte, visit func(string)) {
@@ -364,14 +380,15 @@ func iamAuthorizeDenial(r *http.Request, action, resource string, extra map[stri
 	// assumed from grants only within the session's boundary and session
 	// policies.
 	resourceAllows, resourceDirect := false, false
+	kmsKey, keyPolicyDelegates := false, false
 	if resource != "*" {
 		// An S3 bucket policy is attached at the bucket and governs its objects,
 		// so look the policy up under the bucket ARN while still evaluating it
 		// against the object ARN.
 		policyARN := resource
-		if strings.HasPrefix(resource, "arn:aws:s3:::") {
-			if i := strings.IndexByte(resource[len("arn:aws:s3:::"):], '/'); i >= 0 {
-				policyARN = resource[:len("arn:aws:s3:::")+i]
+		if path, ok := awsBareARNResource(resource, "s3"); ok {
+			if bucket, _, object := strings.Cut(path, "/"); object {
+				policyARN = strings.TrimSuffix(resource, path) + bucket
 			}
 		}
 		rdocs := iamResourcePolicyDocsForARN(policyARN)
@@ -393,6 +410,8 @@ func iamAuthorizeDenial(r *http.Request, action, resource string, extra map[stri
 				return refuse(iamResourcePolicyKindFor(action), true)
 			}
 			resourceAllows, resourceDirect = rdec == "allowed", direct
+			kmsKey = iamIsKMSKeyARN(resource)
+			keyPolicyDelegates = kmsKey && iamResourcePolicyAdmitsAccount(rdocs, action, resource, principalArn, ctx)
 			// Across accounts, a statement that names the caller's account
 			// admits it, and the caller's own policies decide.
 			if !resourceAllows && iamCrossAccount(principalArn, resource) {
@@ -431,6 +450,10 @@ func iamAuthorizeDenial(r *http.Request, action, resource string, extra map[stri
 		return refuse(iamResourcePolicyKindFor(action), false)
 	case !crossAccount && resourceDirect:
 		return permit, true, true
+	case kmsKey && !resourceAllows && !keyPolicyDelegates:
+		// An identity policy allows nothing on a KMS key whose key policy
+		// neither allows the caller nor enables IAM policies.
+		return refuse(iamResourceBasedPolicy, false)
 	case !identityAllows && !resourceAllows:
 		return refuse(iamIdentityBasedPolicy, false)
 	case !boundaryAllows:
@@ -439,6 +462,11 @@ func iamAuthorizeDenial(r *http.Request, action, resource string, extra map[stri
 		return refuse(iamSessionPolicy, false)
 	}
 	return permit, true, true
+}
+
+func iamIsKMSKeyARN(arn string) bool {
+	parts := strings.SplitN(arn, ":", 6)
+	return len(parts) == 6 && parts[2] == "kms" && strings.HasPrefix(parts[5], "key/")
 }
 
 // iamArnAccount is the account an ARN names, empty for an ARN that names
@@ -459,7 +487,7 @@ func iamResourceOwnerAccount(arn string) string {
 	if acct := iamArnAccount(arn); acct != "" {
 		return acct
 	}
-	bucket, ok := strings.CutPrefix(arn, "arn:aws:s3:::")
+	bucket, ok := awsBareARNResource(arn, "s3")
 	if !ok {
 		return ""
 	}
@@ -485,8 +513,8 @@ func iamCrossAccount(principalArn, resource string) bool {
 	// AWS Organizations admits a member account to its organization's
 	// resources, and a handshake's parties to the handshake, by its own rules
 	// (orgAdmitCaller, orgHandshakeRespond), not as a cross-account request.
-	if organizations, ok := strings.CutPrefix(resource, "arn:aws:organizations::"); ok &&
-		(iamOrganizationMember(caller) || strings.Contains(organizations, ":handshake/")) {
+	if organizations, ok := awsARNOfService(resource, "organizations"); ok && organizations.Region == "" &&
+		(iamOrganizationMember(caller) || strings.HasPrefix(organizations.Resource, "handshake/")) {
 		return false
 	}
 	owner := iamResourceOwnerAccount(resource)
@@ -526,7 +554,7 @@ func iamResourcePolicyAdmitsAccount(docs []iamPolicyDoc, action, resource, calle
 // serve.
 func iamRootManagesOwnPolicy(r *http.Request, action, resource, principalArn string) bool {
 	owner := iamResourceOwnerAccount(resource)
-	if owner == "" || principalArn != "arn:aws:iam::"+owner+":root" {
+	if owner == "" || principalArn != iamRootArn(owner) {
 		return false
 	}
 	switch action {
@@ -616,8 +644,14 @@ func iamActionForRequest(r *http.Request) (string, bool) {
 	// Amazon CloudWatch records monitoring.amazonaws.com as its CloudTrail
 	// event source, but its IAM service prefix is cloudwatch. CloudTrail source
 	// names and IAM namespaces are separate AWS contracts.
-	if service == "monitoring" {
+	switch service {
+	case "monitoring":
 		service = "cloudwatch"
+	case "dynamodbstreams":
+		// DynamoDB Streams records dynamodbstreams.amazonaws.com and
+		// authorizes its actions under dynamodb (dynamodb-streams.smithy.json.gz,
+		// the AWS Service Reference's dynamodb:GetRecords).
+		service = "dynamodb"
 	}
 	op := iamRequestWireOperation(r)
 	if service == "" || op == "" {
@@ -653,11 +687,17 @@ func iamResourceARNsForRequest(r *http.Request, action string) []string {
 	}
 	acct := iamRequestAccount(r)
 	arn := func(svc, resource string) string {
-		return "arn:aws:" + svc + ":" + region + ":" + acct + ":" + resource
+		return awsARNOf(svc, region, acct, resource)
 	}
 	one := func(s string) []string { return []string{s} }
 	switch service {
 	case "dynamodb":
+		// A shard iterator leads with its stream's ARN.
+		if iterator := iamJSONBodyField(r, "ShardIterator"); iterator != "" {
+			if streamARN, _, ok := strings.Cut(iterator, "|"); ok && strings.HasPrefix(streamARN, "arn:") {
+				return one(streamARN)
+			}
+		}
 		// A transaction carries its tables per item, and the AWS Service Reference lists
 		// neither TransactWriteItems nor TransactGetItems, so the table-driven derivation
 		// never sees them. AWS authorizes every table a transaction touches; read them

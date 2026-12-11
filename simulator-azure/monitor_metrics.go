@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/metricstat"
 )
 
 // Azure Monitor platform metrics: the points a resource's data plane records,
@@ -378,20 +379,23 @@ func azureWriteMetrics(w http.ResponseWriter, query azureMetricsQuery, scope, re
 			aggregations = []string{m.Primary}
 		}
 		series := func(resource string) map[string]any {
-			buckets := map[int64][]float64{}
+			buckets := map[int64]*metricstat.Period{}
 			for _, p := range points {
 				if p.Metric != m.Name || (resource != "" && p.ResourceID != strings.ToLower(resource)) {
 					continue
 				}
 				slot := int64(p.At.Sub(query.start) / query.interval)
-				buckets[slot] = append(buckets[slot], p.Value)
+				if buckets[slot] == nil {
+					buckets[slot] = &metricstat.Period{}
+				}
+				buckets[slot].Add(p.Value, 1)
 			}
 			data := []map[string]any{}
 			for at := query.start; at.Before(query.end); at = at.Add(query.interval) {
 				point := map[string]any{"timeStamp": at.Format(time.RFC3339)}
-				if values, ok := buckets[int64(at.Sub(query.start)/query.interval)]; ok {
+				if period, ok := buckets[int64(at.Sub(query.start)/query.interval)]; ok {
 					for _, a := range aggregations {
-						point[strings.ToLower(a)] = azureAggregate(a, values)
+						point[strings.ToLower(a)] = azureAggregate(a, period)
 					}
 				}
 				data = append(data, point)
@@ -433,22 +437,16 @@ func azureWriteMetrics(w http.ResponseWriter, query azureMetricsQuery, scope, re
 	})
 }
 
-func azureAggregate(aggregation string, values []float64) float64 {
-	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
-	total := 0.0
-	for _, v := range values {
-		total += v
-	}
+func azureAggregate(aggregation string, period *metricstat.Period) float64 {
 	switch strings.ToLower(aggregation) {
 	case "average":
-		return total / float64(len(values))
+		return period.Mean()
 	case "count":
-		return float64(len(values))
+		return period.Count()
 	case "minimum":
-		return sorted[0]
+		return period.Min()
 	case "maximum":
-		return sorted[len(sorted)-1]
+		return period.Max()
 	}
-	return total
+	return period.Sum()
 }

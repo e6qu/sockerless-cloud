@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"hash/fnv"
 	"io"
 	"net/http"
@@ -59,10 +60,11 @@ type FileDirectoryData struct {
 	Created       string
 }
 
-// FileLeaseData is a lease held on a share or on a single file. Path is empty
-// for a share lease. A lease with a finite duration expires on its own; the
-// simulator resolves that when the lease is next read, which is when the
-// expiry can first make a difference to a caller.
+// FileLeaseData is a lease on a share, a share snapshot or a single file. Path
+// is empty for a share lease and filesSnapshotLeasePath(snapshot) for a
+// snapshot's. A lease stays recorded after it expires or breaks, so the
+// resource reports the expired or broken state and the holder can still renew
+// or release it, until a release or a new acquisition replaces it.
 type FileLeaseData struct {
 	Account   string
 	Share     string
@@ -71,6 +73,7 @@ type FileLeaseData struct {
 	Duration  int   // seconds; -1 is an infinite lease
 	ExpiresAt int64 // Unix seconds; 0 for an infinite lease
 	BreakAt   int64 // Unix seconds a breaking lease becomes broken; 0 when not breaking
+	Broken    bool
 }
 
 // FilePermissionData is a security descriptor stored on a share by Create
@@ -99,13 +102,18 @@ type FilesServiceConfig struct {
 // stay on disk under the account's deleted-share root until Restore Share puts
 // them back.
 type FileDeletedShareData struct {
-	Account  string
-	Share    string
-	Version  string
-	Deleted  string
-	Quota    int
-	Metadata map[string]string
-	ACLs     []TableSignedIdentifier
+	Account    string
+	Share      string
+	Version    string
+	Deleted    string
+	Quota      int
+	AccessTier string
+	RootSquash string
+	Metadata   map[string]string
+	ACLs       []TableSignedIdentifier
+	// RetentionDays is the policy's period when the share was deleted, which
+	// fixes its expiry (storage-files-soft-delete.md.gz).
+	RetentionDays int
 }
 
 var (
@@ -312,225 +320,6 @@ func filesCopyTree(src, dst string) error {
 	})
 }
 
-// ── Leases ──────────────────────────────────────────────────────────
-
-// filesActiveLease returns the lease currently held on a share or file, having
-// first retired a lease whose duration has run out or whose break period has
-// elapsed. A lease the service has let go of is not a lease.
-func filesActiveLease(account, share, entryPath string) (FileLeaseData, bool) {
-	key := fileLeaseKey(account, share, entryPath)
-	lease, ok := fileLeases.Get(key)
-	if !ok {
-		return FileLeaseData{}, false
-	}
-	now := time.Now().Unix()
-	if lease.ExpiresAt != 0 && now >= lease.ExpiresAt {
-		fileLeases.Delete(key)
-		return FileLeaseData{}, false
-	}
-	if lease.BreakAt != 0 && now >= lease.BreakAt {
-		fileLeases.Delete(key)
-		return FileLeaseData{}, false
-	}
-	return lease, true
-}
-
-// filesLeaseState names the lease state Azure reports on the resource: a lease
-// counting down to a break is "breaking", any other live lease is "leased", and
-// a resource with no lease is "available".
-func filesLeaseState(lease FileLeaseData, held bool) string {
-	switch {
-	case !held:
-		return "available"
-	case lease.BreakAt != 0:
-		return "breaking"
-	default:
-		return "leased"
-	}
-}
-
-// filesRequireLease enforces a lease on a write. A leased resource accepts a
-// write only from the holder of the lease id, exactly as Azure Files requires;
-// `resource` selects between the file-operation and share-operation mismatch
-// codes the service distinguishes.
-func filesRequireLease(w http.ResponseWriter, r *http.Request, account, share, entryPath, resource string) bool {
-	lease, held := filesActiveLease(account, share, entryPath)
-	if !held {
-		return true
-	}
-	supplied := r.Header.Get("x-ms-lease-id")
-	if supplied == "" {
-		writeStorageError(w, "LeaseIdMissing",
-			"There is currently a lease on the resource and no lease ID was specified in the request.",
-			http.StatusPreconditionFailed)
-		return false
-	}
-	if !strings.EqualFold(supplied, lease.LeaseID) {
-		code := "LeaseIdMismatchWithFileOperation"
-		if resource == "share" {
-			code = "LeaseIdMismatchWithShareOperation"
-		}
-		writeStorageError(w, code,
-			"The lease ID specified did not match the lease ID for the resource.",
-			http.StatusPreconditionFailed)
-		return false
-	}
-	return true
-}
-
-// filesHandleLease serves the five lease actions Azure Files documents for both
-// shares and files. The action arrives in x-ms-lease-action; the Swagger's
-// `&acquire` / `&release` query spellings are a documentation device for the
-// generated clients, not something a request carries.
-func filesHandleLease(w http.ResponseWriter, r *http.Request, account, share, entryPath, resource string, etag, lastModified string) {
-	action := strings.ToLower(strings.TrimSpace(r.Header.Get("x-ms-lease-action")))
-	if action == "" {
-		writeStorageError(w, "MissingRequiredHeader",
-			"An HTTP header that's mandatory for this request is not specified: x-ms-lease-action.",
-			http.StatusBadRequest)
-		return
-	}
-	key := fileLeaseKey(account, share, entryPath)
-	lease, held := filesActiveLease(account, share, entryPath)
-	supplied := r.Header.Get("x-ms-lease-id")
-
-	setCommonHeaders := func() {
-		w.Header().Set("ETag", etag)
-		w.Header().Set("Last-Modified", lastModified)
-	}
-
-	switch action {
-	case "acquire":
-		duration := -1
-		if raw := r.Header.Get("x-ms-lease-duration"); raw != "" {
-			n, err := strconv.Atoi(raw)
-			if err != nil || (n != -1 && (n < 15 || n > 60)) {
-				writeStorageError(w, "InvalidHeaderValue",
-					"The value for one of the HTTP headers is not in the correct format: x-ms-lease-duration.",
-					http.StatusBadRequest)
-				return
-			}
-			duration = n
-		}
-		proposed := r.Header.Get("x-ms-proposed-lease-id")
-		if held {
-			if proposed == "" || !strings.EqualFold(proposed, lease.LeaseID) {
-				writeStorageError(w, "LeaseAlreadyPresent",
-					"There is already a lease present.", http.StatusConflict)
-				return
-			}
-		}
-		if proposed == "" {
-			proposed = sim.NewUUID()
-		}
-		newLease := FileLeaseData{
-			Account: account, Share: share, Path: entryPath,
-			LeaseID: proposed, Duration: duration,
-		}
-		if duration > 0 {
-			newLease.ExpiresAt = time.Now().Add(time.Duration(duration) * time.Second).Unix()
-		}
-		fileLeases.Put(key, newLease)
-		setCommonHeaders()
-		w.Header().Set("x-ms-lease-id", newLease.LeaseID)
-		w.WriteHeader(http.StatusCreated)
-	case "renew":
-		if !held {
-			writeStorageError(w, "LeaseNotPresentWithLeaseOperation",
-				"There is currently no lease on the resource.", http.StatusConflict)
-			return
-		}
-		if !strings.EqualFold(supplied, lease.LeaseID) {
-			writeStorageError(w, "LeaseIdMismatchWithLeaseOperation",
-				"The lease ID specified did not match the lease ID for the resource.", http.StatusConflict)
-			return
-		}
-		lease.BreakAt = 0
-		if lease.Duration > 0 {
-			lease.ExpiresAt = time.Now().Add(time.Duration(lease.Duration) * time.Second).Unix()
-		}
-		fileLeases.Put(key, lease)
-		setCommonHeaders()
-		w.Header().Set("x-ms-lease-id", lease.LeaseID)
-		w.WriteHeader(http.StatusOK)
-	case "change":
-		if !held {
-			writeStorageError(w, "LeaseNotPresentWithLeaseOperation",
-				"There is currently no lease on the resource.", http.StatusConflict)
-			return
-		}
-		if !strings.EqualFold(supplied, lease.LeaseID) {
-			writeStorageError(w, "LeaseIdMismatchWithLeaseOperation",
-				"The lease ID specified did not match the lease ID for the resource.", http.StatusConflict)
-			return
-		}
-		proposed := r.Header.Get("x-ms-proposed-lease-id")
-		if proposed == "" {
-			writeStorageError(w, "MissingRequiredHeader",
-				"An HTTP header that's mandatory for this request is not specified: x-ms-proposed-lease-id.",
-				http.StatusBadRequest)
-			return
-		}
-		lease.LeaseID = proposed
-		fileLeases.Put(key, lease)
-		setCommonHeaders()
-		w.Header().Set("x-ms-lease-id", lease.LeaseID)
-		w.WriteHeader(http.StatusOK)
-	case "release":
-		if !held {
-			writeStorageError(w, "LeaseNotPresentWithLeaseOperation",
-				"There is currently no lease on the resource.", http.StatusConflict)
-			return
-		}
-		if !strings.EqualFold(supplied, lease.LeaseID) {
-			writeStorageError(w, "LeaseIdMismatchWithLeaseOperation",
-				"The lease ID specified did not match the lease ID for the resource.", http.StatusConflict)
-			return
-		}
-		fileLeases.Delete(key)
-		setCommonHeaders()
-		w.WriteHeader(http.StatusOK)
-	case "break":
-		if !held {
-			writeStorageError(w, "LeaseNotPresentWithLeaseOperation",
-				"There is currently no lease on the resource.", http.StatusConflict)
-			return
-		}
-		breakPeriod := 0
-		if raw := r.Header.Get("x-ms-lease-break-period"); raw != "" {
-			n, err := strconv.Atoi(raw)
-			if err != nil || n < 0 || n > 60 {
-				writeStorageError(w, "InvalidHeaderValue",
-					"The value for one of the HTTP headers is not in the correct format: x-ms-lease-break-period.",
-					http.StatusBadRequest)
-				return
-			}
-			breakPeriod = n
-		}
-		if breakPeriod == 0 {
-			fileLeases.Delete(key)
-		} else {
-			lease.BreakAt = time.Now().Add(time.Duration(breakPeriod) * time.Second).Unix()
-			fileLeases.Put(key, lease)
-		}
-		setCommonHeaders()
-		w.Header().Set("x-ms-lease-time", strconv.Itoa(breakPeriod))
-		w.WriteHeader(http.StatusAccepted)
-	default:
-		writeStorageError(w, "InvalidHeaderValue",
-			"The value for one of the HTTP headers is not in the correct format: x-ms-lease-action.",
-			http.StatusBadRequest)
-	}
-}
-
-// filesDropLeases removes every lease recorded under a share, which is what
-// destroying the share does to the locks held on it and on its files.
-func filesDropLeases(account, share string) {
-	for _, lease := range fileLeasesUnder(filesSharePrefix(account, share)) {
-		fileLeases.Delete(fileLeaseKey(lease.Account, lease.Share, lease.Path))
-	}
-}
-
 // ── Share-level dispatch ────────────────────────────────────────────
 
 // handleFilesShareOperation serves every operation addressed at
@@ -560,7 +349,16 @@ func handleFilesShareOperation(w http.ResponseWriter, r *http.Request, account, 
 			writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
 			return
 		}
-		filesHandleLease(w, r, account, share, "", "share", s.ETag, s.Created)
+		leasePath := ""
+		if snapshot := r.URL.Query().Get("sharesnapshot"); snapshot != "" {
+			snap, ok := fileShareSnapshots.Get(fileShareSnapshotKey(account, share, snapshot))
+			if !ok {
+				writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
+				return
+			}
+			leasePath, s.ETag, s.Created = filesSnapshotLeasePath(snapshot), snap.ETag, snap.Created
+		}
+		filesHandleLease(w, r, account, share, leasePath, "share", s.ETag, s.Created)
 	case "snapshot":
 		if r.Method != http.MethodPut {
 			writeStorageOperationNotImplemented(w, r, "Files")
@@ -610,32 +408,38 @@ func handleFilesShareOperation(w http.ResponseWriter, r *http.Request, account, 
 // identifier, so a later read with `?sharesnapshot=` sees those bytes even
 // after the share itself has moved on.
 func handleFilesCreateShareSnapshot(w http.ResponseWriter, r *http.Request, account, share string) {
-	s, ok := fileShareData.Get(fileShareKey(account, share))
-	if !ok {
-		writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
+	entry, err := filesCreateShareSnapshot(account, share, collectMetadata(r))
+	if err != nil {
+		writeFilesRefusal(w, err)
 		return
 	}
+	w.Header().Set("x-ms-snapshot", entry.Snapshot)
+	w.Header().Set("ETag", entry.ETag)
+	w.Header().Set("Last-Modified", entry.Created)
+	w.WriteHeader(http.StatusCreated)
+}
+
+// filesCreateShareSnapshot is Snapshot Share: a read-only copy of the share's
+// files now, carrying metadata or, with none given, the share's own.
+func filesCreateShareSnapshot(account, share string, metadata map[string]string) (FileShareSnapshotData, error) {
+	s, ok := fileShareData.Get(fileShareKey(account, share))
+	if !ok {
+		return FileShareSnapshotData{}, &filesRefusal{"ShareNotFound", "The specified share does not exist.", http.StatusNotFound}
+	}
 	if !isStoragePathSegment(account) || !isStoragePathSegment(share) {
-		writeStorageError(w, "InvalidResourceName",
-			"The specified resource name contains invalid characters.", http.StatusBadRequest)
-		return
+		return FileShareSnapshotData{}, &filesRefusal{"InvalidResourceName", "The specified resource name contains invalid characters.", http.StatusBadRequest}
 	}
 	snapshot := time.Now().UTC().Format("2006-01-02T15:04:05.0000000Z")
 	dir := fileShareSnapshotHostDir(account, share, snapshot)
 	if _, err := os.Stat(dir); err == nil {
-		writeStorageError(w, "ShareSnapshotInProgress",
-			"A previous snapshot operation for the specified share is in progress.", http.StatusConflict)
-		return
+		return FileShareSnapshotData{}, &filesRefusal{"ShareSnapshotInProgress", "A previous snapshot operation for the specified share is in progress.", http.StatusConflict}
 	}
 	if err := os.MkdirAll(dir, 0o777); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
+		return FileShareSnapshotData{}, err
 	}
 	if err := filesCopyTree(FileShareHostDir(account, share), dir); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
+		return FileShareSnapshotData{}, err
 	}
-	metadata := collectMetadata(r)
 	if len(metadata) == 0 {
 		metadata = s.Metadata
 	}
@@ -647,10 +451,17 @@ func handleFilesCreateShareSnapshot(w http.ResponseWriter, r *http.Request, acco
 		ETag:     `"` + sim.NewUUID() + `"`,
 	}
 	fileShareSnapshots.Put(fileShareSnapshotKey(account, share, snapshot), entry)
-	w.Header().Set("x-ms-snapshot", snapshot)
-	w.Header().Set("ETag", entry.ETag)
-	w.Header().Set("Last-Modified", entry.Created)
-	w.WriteHeader(http.StatusCreated)
+	return entry, nil
+}
+
+// writeFilesRefusal answers err on the Files data plane.
+func writeFilesRefusal(w http.ResponseWriter, err error) {
+	var refusal *filesRefusal
+	if errors.As(err, &refusal) {
+		writeStorageError(w, refusal.code, refusal.message, refusal.status)
+		return
+	}
+	writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
 }
 
 // handleFilesSetShareProperties is Set Share Properties: the quota, access tier
@@ -859,40 +670,61 @@ func handleFilesRestoreShare(w http.ResponseWriter, r *http.Request, account, sh
 			http.StatusBadRequest)
 		return
 	}
-	deleted, ok := fileDeletedShares.Get(fileDeletedShareKey(account, name, version))
-	if !ok {
-		writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
+	restored, err := filesRestoreShare(account, share, name, version)
+	if err != nil {
+		writeFilesRefusal(w, err)
 		return
 	}
-	if _, ok := fileShareData.Get(fileShareKey(account, share)); ok {
-		writeStorageError(w, "ShareAlreadyExists",
-			"The specified share already exists.", http.StatusConflict)
-		return
-	}
-	target := FileShareHostDir(account, share)
-	if err := os.RemoveAll(target); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if err := os.Rename(fileDeletedShareHostDir(account, name, version), target); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
-	}
-	restored := FileShareData{
-		Account: account, Name: share,
-		Quota:    deleted.Quota,
-		Metadata: deleted.Metadata,
-		ACLs:     deleted.ACLs,
-		Created:  time.Now().UTC().Format(http.TimeFormat),
-		ETag:     `"` + sim.NewUUID() + `"`,
-	}
-	fileShareData.Put(fileShareKey(account, share), restored)
-	fileDeletedShares.Delete(fileDeletedShareKey(account, name, version))
-	upsertFileShareARMProjection(account, share, restored.Quota, restored.Metadata)
 	w.Header().Set("ETag", restored.ETag)
 	w.Header().Set("Last-Modified", restored.Created)
 	w.Header().Set("x-ms-share-quota", strconv.Itoa(restored.Quota))
 	w.WriteHeader(http.StatusCreated)
+}
+
+// filesRefusal is a Files request the service refuses, in the code both the
+// data plane and the resource provider answer with.
+type filesRefusal struct {
+	code, message string
+	status        int
+}
+
+func (e *filesRefusal) Error() string { return e.message }
+
+// filesRestoreShare puts the soft-deleted share name at version back as share,
+// with its contents, quota, metadata and stored access policies.
+func filesRestoreShare(account, share, name, version string) (FileShareData, error) {
+	deleted, ok := fileDeletedShares.Get(fileDeletedShareKey(account, name, version))
+	if !ok {
+		return FileShareData{}, &filesRefusal{"ShareNotFound", "The specified share does not exist.", http.StatusNotFound}
+	}
+	if _, ok := fileShareData.Get(fileShareKey(account, share)); ok {
+		return FileShareData{}, &filesRefusal{"ShareAlreadyExists", "The specified share already exists.", http.StatusConflict}
+	}
+	target := FileShareHostDir(account, share)
+	if err := os.RemoveAll(target); err != nil {
+		return FileShareData{}, err
+	}
+	if err := os.Rename(fileDeletedShareHostDir(account, name, version), target); err != nil {
+		return FileShareData{}, err
+	}
+	if err := filesMoveShareRecords(account, filesDeletedShareLabel(name, version), share); err != nil {
+		return FileShareData{}, err
+	}
+	restored := FileShareData{
+		Account: account, Name: share,
+		Quota:      deleted.Quota,
+		AccessTier: deleted.AccessTier,
+		RootSquash: deleted.RootSquash,
+		Metadata:   deleted.Metadata,
+		ACLs:       deleted.ACLs,
+		Created:    time.Now().UTC().Format(http.TimeFormat),
+		ETag:       `"` + sim.NewUUID() + `"`,
+	}
+	fileShareData.Put(fileShareKey(account, share), restored)
+	fileDeletedShares.Delete(fileDeletedShareKey(account, name, version))
+	storageDeletions.Cancel(storageExpireShare + fileDeletedShareKey(account, name, version))
+	upsertFileShareARMProjection(account, share, restored.Quota, restored.Metadata)
+	return restored, nil
 }
 
 // ── Service level ───────────────────────────────────────────────────
@@ -968,16 +800,8 @@ func handleFilesGetServiceProperties(w http.ResponseWriter, r *http.Request, acc
 // the request carries becomes the account's File service configuration, and Get
 // Service Properties reads back exactly what was written.
 func handleFilesSetServiceProperties(w http.ResponseWriter, r *http.Request, account string) {
-	defer r.Body.Close()
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
-	}
 	var props filesServiceProperties
-	if err := xml.Unmarshal(body, &props); err != nil {
-		writeStorageError(w, "InvalidXmlDocument",
-			"The XML specified is not syntactically valid.", http.StatusBadRequest)
+	if !readStorageXML(w, r, &props) {
 		return
 	}
 	filesServiceConfigs.Put(account, FilesServiceConfig{
@@ -1006,20 +830,12 @@ type filesUserDelegationKey struct {
 // which is what a client that signs a shared access signature with it depends
 // on.
 func handleFilesGetUserDelegationKey(w http.ResponseWriter, r *http.Request, account string) {
-	defer r.Body.Close()
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
-	}
 	var keyInfo struct {
 		XMLName xml.Name `xml:"KeyInfo"`
 		Start   string   `xml:"Start"`
 		Expiry  string   `xml:"Expiry"`
 	}
-	if err := xml.Unmarshal(body, &keyInfo); err != nil {
-		writeStorageError(w, "InvalidXmlDocument",
-			"The XML specified is not syntactically valid.", http.StatusBadRequest)
+	if !readStorageXML(w, r, &keyInfo) {
 		return
 	}
 	if keyInfo.Expiry == "" {

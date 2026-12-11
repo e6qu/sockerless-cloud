@@ -4,13 +4,9 @@ terraform {
       source = "hashicorp/aws"
       # aws_ecs_express_gateway_service first shipped in terraform-provider-aws
       # v6.23.0.
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
-}
-
-variable "endpoint" {
-  type = string
 }
 
 provider "aws" {
@@ -19,14 +15,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    ecs            = var.endpoint
-    ec2            = var.endpoint
-    elbv2          = var.endpoint
-    appautoscaling = var.endpoint
-    iam            = var.endpoint
-  }
 }
 
 resource "aws_ecs_cluster" "express" {

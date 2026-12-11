@@ -178,7 +178,7 @@ func TestCloudWatch_CompositeAlarmEvaluatesItsRule(t *testing.T) {
 
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace:  aws.String(ns),
-		MetricData: []cwtypes.MetricDatum{{MetricName: aws.String(cpu), Value: aws.Float64(1), Timestamp: aws.Time(time.Now().UTC())}},
+		MetricData: []cwtypes.MetricDatum{{MetricName: aws.String(cpu), Value: aws.Float64(1), Timestamp: aws.Time(completedMinute())}},
 	})
 	require.NoError(t, err)
 

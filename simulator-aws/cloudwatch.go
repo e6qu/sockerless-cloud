@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -104,10 +106,13 @@ type CWLogEvent struct {
 	UnmaskedTransformed string `json:"unmaskedTransformed,omitempty"`
 	// IndexedFields holds the value of each field index the event matched
 	// when it was ingested.
-	IndexedFields  map[string]string `json:"indexedFields,omitempty"`
-	DataSourceName string            `json:"dataSourceName,omitempty"`
-	DataSourceType string            `json:"dataSourceType,omitempty"`
-	DataFormat     string            `json:"dataFormat,omitempty"`
+	IndexedFields map[string]string `json:"indexedFields,omitempty"`
+	// IngestedSeq orders the event against Contributor Insights rule state
+	// changes, finer than IngestionTime's millisecond.
+	IngestedSeq    int64  `json:"ingestedSeq,omitempty"`
+	DataSourceName string `json:"dataSourceName,omitempty"`
+	DataSourceType string `json:"dataSourceType,omitempty"`
+	DataFormat     string `json:"dataFormat,omitempty"`
 }
 
 func (e CWLogEvent) processedMessage() string {
@@ -150,11 +155,11 @@ var (
 )
 
 func cwLogGroupArn(name string) string {
-	return fmt.Sprintf("arn:aws:logs:"+awsRegion()+":"+awsAccountID()+":log-group:%s", name)
+	return awsRegionalARN("logs", "log-group:"+name)
 }
 
 func cwLogStreamArn(group, stream string) string {
-	return fmt.Sprintf("arn:aws:logs:"+awsRegion()+":"+awsAccountID()+":log-group:%s:log-stream:%s", group, stream)
+	return awsRegionalARN("logs", "log-group:"+group+":log-stream:"+stream)
 }
 
 func cwEventsKey(group, stream string) string {
@@ -191,6 +196,50 @@ func cwIngestWorkloadLogLine(logGroup, logStream, message string, writtenAt time
 	cwAppendLogEvents(key, events, func(stream *CWLogStream) {
 		stream.UploadSequenceToken = nextSequenceToken
 	})
+}
+
+// cwResumeFilter passes on the lines of an adopted workload's log that its
+// stream does not hold yet: the engine replays a container's whole log to the
+// process that adopts it, so a line written before a restart arrives again.
+// Docker hands the lines over in write order and the stream keeps each line's
+// write time to the millisecond, so a line from before the last held
+// millisecond is held, and so are as many from that millisecond as the stream
+// holds.
+type cwResumeFilter struct {
+	mu     sync.Mutex
+	lastMs int64
+	atLast int
+}
+
+func cwResumeFrom(logGroup, logStream string) *cwResumeFilter {
+	f := &cwResumeFilter{lastMs: -1}
+	events, _ := cwStreamEvents(cwEventsKey(logGroup, logStream))
+	for _, e := range events {
+		switch {
+		case e.Timestamp > f.lastMs:
+			f.lastMs, f.atLast = e.Timestamp, 1
+		case e.Timestamp == f.lastMs:
+			f.atLast++
+		}
+	}
+	return f
+}
+
+func (f *cwResumeFilter) held(line sim.LogLine) bool {
+	if line.Timestamp.IsZero() {
+		return false
+	}
+	ms := line.Timestamp.UnixMilli()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case ms < f.lastMs:
+		return true
+	case ms == f.lastMs && f.atLast > 0:
+		f.atLast--
+		return true
+	}
+	return false
 }
 
 // Create the stream before the workload starts, as the writing service does,
@@ -243,8 +292,9 @@ func cwAppendLogEvents(key string, events []CWLogEvent, touch func(*CWLogStream)
 		cwIndexIngested(groupName, stream, events)
 	}
 	items := make([]logstore.Item[CWLogEvent], 0, len(events))
-	for _, e := range events {
-		items = append(items, logstore.Item[CWLogEvent]{Time: e.Timestamp, Value: e})
+	for i := range events {
+		events[i].IngestedSeq = cwNextIngestSeq()
+		items = append(items, logstore.Item[CWLogEvent]{Time: events[i].Timestamp, Value: events[i]})
 	}
 	cwLogEvents.Append(key, time.Now(), items...)
 	cwDiscoverSchema(groupName, source, events)
@@ -391,6 +441,10 @@ func registerCloudWatchLogs(r *AWSRouter, srv *sim.Server) {
 		log.Fatalf("cloudwatch logs: %v", err)
 	}
 
+	// logs-cloudtrail-logged-actions leaves PutLogEvents off the actions
+	// CloudTrail logs, which also keeps a trail's own delivery to a log group
+	// from logging itself.
+	cloudTrailDeclareUnlogged("logs.amazonaws.com", "PutLogEvents")
 	r.Register("Logs_20140328.CreateLogGroup", handleCWCreateLogGroup)
 	r.Register("Logs_20140328.DescribeLogGroups", handleCWDescribeLogGroups)
 	r.Register("Logs_20140328.DeleteLogGroup", handleCWDeleteLogGroup)
@@ -427,6 +481,29 @@ func cwAssignEventIDs(events []CWLogEvent) {
 		id.Or(id, big.NewInt(int64(i&0xffff)))
 		events[i].ID = id.String()
 	}
+}
+
+var cwIngestSeq atomic.Int64
+
+// cwNextIngestSeq never falls below the clock in nanoseconds, so a restart
+// resumes above every sequence handed out before it without a scan.
+func cwNextIngestSeq() int64 {
+	for {
+		last := cwIngestSeq.Load()
+		next := max(last+1, time.Now().UnixNano())
+		if cwIngestSeq.CompareAndSwap(last, next) {
+			return next
+		}
+	}
+}
+
+// ingestedSeq places an event ingested before sequencing at its ingestion
+// millisecond.
+func (e CWLogEvent) ingestedSeq() int64 {
+	if e.IngestedSeq != 0 {
+		return e.IngestedSeq
+	}
+	return e.IngestionTime * int64(time.Millisecond)
 }
 
 func cwNextSequenceToken() string {

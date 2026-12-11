@@ -39,6 +39,9 @@ var mutatingMethods = map[string]bool{
 	"Add": true, "Store": true, "Remove": true, "Clear": true, "Reset": true,
 	"Insert": true, "Swap": true, "CompareAndSwap": true,
 	"Inc": true, "Dec": true,
+	// sim/lro's Tracker writes its store, in a package the detector does not
+	// follow calls into.
+	"Record": true, "Run": true, "Finish": true,
 }
 
 type finding struct {

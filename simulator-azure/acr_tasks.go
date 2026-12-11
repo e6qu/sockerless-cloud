@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/buildrun"
 	"github.com/e6qu/sockerless-cloud/sim/workload"
 	"github.com/rs/zerolog"
 )
@@ -55,6 +56,7 @@ type acrImageDescriptor struct {
 	Registry   string `json:"registry,omitempty"`
 	Repository string `json:"repository,omitempty"`
 	Tag        string `json:"tag,omitempty"`
+	Digest     string `json:"digest,omitempty"`
 }
 
 type acrPlatform struct {
@@ -393,9 +395,7 @@ func acrExecuteRun(serverCtx, stop context.Context, active *acrActiveRun, runID 
 
 	outcome := acrRunOutcome(serverCtx, context.Cause(buildCtx), runErr)
 	if outcome.status == "Succeeded" {
-		for _, img := range images {
-			outcome.outputImages = append(outcome.outputImages, parseACRImage(img))
-		}
+		outcome.outputImages = images
 		_, _ = fmt.Fprintf(log, "\r\nRun ID: %s was successful after %s\r\n", runID, time.Since(started).Round(time.Second))
 	} else {
 		_, _ = fmt.Fprintf(log, "\r\nRun ID: %s failed after %s. Error: %s\r\n", runID, time.Since(started).Round(time.Second), outcome.message)
@@ -411,7 +411,7 @@ func acrExecuteRun(serverCtx, stop context.Context, active *acrActiveRun, runID 
 	acrFinishRun(runID, outcome)
 }
 
-func acrExecuteSpec(ctx context.Context, spec acrRunSpec, reg Registry, runID string, runLog io.Writer) ([]string, error) {
+func acrExecuteSpec(ctx context.Context, spec acrRunSpec, reg Registry, runID string, runLog io.Writer) ([]acrImageDescriptor, error) {
 	// The run pushes and pulls as itself, with an identity token the engine
 	// exchanges through the registry's refresh-token grant, as an ACR Tasks run
 	// holds its registry's scopes. Cmd and push steps present it through the
@@ -429,6 +429,7 @@ func acrExecuteSpec(ctx context.Context, spec acrRunSpec, reg Registry, runID st
 	if _, err := exec.LookPath("docker"); err != nil {
 		return nil, fmt.Errorf("docker CLI not available for ACR Tasks run: %w", err)
 	}
+	push := acrRunPush{engine: sim.DockerClient(), registryHost: acrBareHost(acrLoginServer(reg)), registryAuth: sim.RegistryIdentityToken(refreshToken)}
 
 	vars := acrRunVariables{
 		ID:           runID,
@@ -463,7 +464,7 @@ func acrExecuteSpec(ctx context.Context, spec acrRunSpec, reg Registry, runID st
 		if source == nil {
 			return nil, fmt.Errorf("sourceLocation is required: a docker build needs a source context")
 		}
-		return executeACRBuild(ctx, *spec.docker, source, vars, spec.platform, dockerEnv, runLog)
+		return executeACRBuild(ctx, *spec.docker, source, vars, spec.platform, dockerEnv, push, runLog)
 	}
 
 	workDir, err := os.MkdirTemp("", "acr-run-workspace-*")
@@ -499,16 +500,14 @@ func acrExecuteSpec(ctx context.Context, spec acrRunSpec, reg Registry, runID st
 		return nil, err
 	}
 	x := &acrTaskRun{
-		runID:        runID,
-		log:          runLog,
-		engine:       sim.DockerClient(),
-		dockerEnv:    dockerEnv,
-		platform:     acrDockerPlatform(spec.platform),
-		network:      acrTaskDefaultNetwork + "_" + runID,
-		volume:       vars.SharedVolume,
-		registryHost: acrBareHost(acrLoginServer(reg)),
-		registryAuth: sim.RegistryIdentityToken(refreshToken),
-		workDir:      workDir,
+		acrRunPush: push,
+		runID:      runID,
+		log:        runLog,
+		dockerEnv:  dockerEnv,
+		platform:   acrDockerPlatform(spec.platform),
+		network:    acrTaskDefaultNetwork + "_" + runID,
+		volume:     vars.SharedVolume,
+		workDir:    workDir,
 	}
 	err = acrRunTaskFile(ctx, task, x)
 	return x.pushed, err
@@ -669,7 +668,7 @@ func handleACRGetRun(w http.ResponseWriter, r *http.Request) {
 // executeACRBuild streams the source tar to `docker build -` on the host
 // engine and, unless isPushEnabled is false, pushes each image and removes the
 // local copy, as ACR Tasks does.
-func executeACRBuild(ctx context.Context, req acrDockerBuildSpec, source io.Reader, vars acrRunVariables, platform *acrPlatform, dockerEnv []string, runLog io.Writer) ([]string, error) {
+func executeACRBuild(ctx context.Context, req acrDockerBuildSpec, source io.Reader, vars acrRunVariables, platform *acrPlatform, dockerEnv []string, push acrRunPush, runLog io.Writer) ([]acrImageDescriptor, error) {
 	logf := func(format string, args ...any) {
 		_, _ = fmt.Fprintf(runLog, format+"\n", args...)
 	}
@@ -710,20 +709,22 @@ func executeACRBuild(ctx context.Context, req acrDockerBuildSpec, source io.Read
 		}
 		return nil, nil
 	}
+	var pushed []acrImageDescriptor
 	for _, img := range images {
 		logf("The push refers to repository [%s]", img)
-		push := workload.DockerCommand(ctx, dockerEnv, "push", img)
-		push.Stdout = runLog
-		push.Stderr = runLog
-		if err := push.Run(); err != nil {
+		digest, err := buildrun.Push(ctx, push.engine, img, push.credentialFor(img), runLog)
+		if err != nil {
 			return nil, fmt.Errorf("docker push %s failed: %w", img, err)
 		}
+		descriptor := parseACRImage(img)
+		descriptor.Digest = digest
+		pushed = append(pushed, descriptor)
 		if out, err := workload.DockerCommand(ctx, dockerEnv, "rmi", "-f", img).CombinedOutput(); err != nil {
 			acrTasksLogger.Warn().Str("image", img).Str("out", strings.TrimSpace(string(out))).
 				Msg("could not remove local ACR Task build output after push")
 		}
 	}
-	return images, nil
+	return pushed, nil
 }
 
 // acrDockerBuild reads the context from stdin when the arguments name `-`.

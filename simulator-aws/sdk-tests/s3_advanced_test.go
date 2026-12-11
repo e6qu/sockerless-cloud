@@ -206,7 +206,7 @@ func TestS3_ObjectEncryption(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	kmsArn := "arn:aws:kms:us-east-1:000000000000:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+	kmsArn := s3SSEKey(t)
 	_, err = client.UpdateObjectEncryption(ctx, &s3.UpdateObjectEncryptionInput{
 		Bucket: aws.String(bucket),
 		Key:    aws.String("secret.txt"),

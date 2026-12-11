@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/mergepatch"
 	"github.com/e6qu/sockerless-cloud/sim/workload"
 	"github.com/e6qu/sockerless-cloud/sim/workloadhost"
 )
@@ -437,37 +438,23 @@ func registerContainerAppsApps(srv *sim.Server) {
 		all := apps.Filter(func(a ContainerApp) bool {
 			return strings.HasPrefix(a.ID, prefix)
 		})
-		page, next, pageOK := armPage(w, r, all, func(a ContainerApp) string { return a.Name })
-		if !pageOK {
-			return
-		}
-		out := map[string]any{"value": page}
-		if next != "" {
-			out["nextLink"] = armNextLink(r, next)
-		}
-		sim.WriteJSON(w, http.StatusOK, out)
+		armWritePage(w, r, all, func(a ContainerApp) string { return a.Name })
 	})
 
 	// GET omits secrets; listsecrets returns them, and terraform-provider-azurerm
 	// reads it on every plan. AzurePathNormalizationMiddleware lowercases the
 	// action.
 	srv.HandleFunc("POST "+basePath+"/containerApps/{appName}/listsecrets", func(w http.ResponseWriter, r *http.Request) {
-		sub := sim.PathParam(r, "subscriptionId")
-		rg := sim.PathParam(r, "resourceGroupName")
-		name := sim.PathParam(r, "appName")
-		resourceID := armResourceID(sub, rg, "Microsoft.App", "containerApps", name)
-		app, ok := apps.Get(resourceID)
+		app, ok := acaResourceOr404(w, r, apps, "containerApps", "appName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The Resource 'Microsoft.App/containerApps/%s' under resource group '%s' was not found.", name, rg)
 			return
 		}
-		secrets := []ContainerAppSecret{}
-		// SecretsCollection.value is required: keep [] rather than null.
-		if app.Properties.Configuration != nil && app.Properties.Configuration.Secrets != nil {
+		var secrets []ContainerAppSecret
+		if app.Properties.Configuration != nil {
 			secrets = app.Properties.Configuration.Secrets
 		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": secrets})
+		// SecretsCollection.value is required: keep [] rather than null.
+		azureWriteList(w, secrets)
 	})
 
 	// Azure answers 202 with the operation headers and an empty body; the app
@@ -504,15 +491,7 @@ func registerContainerAppsApps(srv *sim.Server) {
 		all := apps.Filter(func(a ContainerApp) bool {
 			return strings.HasPrefix(a.ID, prefix) && strings.Contains(a.ID, "/providers/Microsoft.App/containerApps/")
 		})
-		page, next, pageOK := armPage(w, r, all, func(a ContainerApp) string { return azureNameIDKey(a.Name, a.ID) })
-		if !pageOK {
-			return
-		}
-		out := map[string]any{"value": page}
-		if next != "" {
-			out["nextLink"] = armNextLink(r, next)
-		}
-		sim.WriteJSON(w, http.StatusOK, out)
+		armWritePage(w, r, all, func(a ContainerApp) string { return azureNameIDKey(a.Name, a.ID) })
 	})
 
 	// 202 with the operation while a revision the patch creates provisions, else
@@ -548,7 +527,7 @@ func registerContainerAppsApps(srv *sim.Server) {
 			AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if err := applyARMMergePatch(&app, patch); err != nil {
+		if err := mergepatch.Into(&app, patch); err != nil {
 			AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}

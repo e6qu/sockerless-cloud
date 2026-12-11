@@ -115,7 +115,7 @@ func TestCompute_RegionDisks_CRUD(t *testing.T) {
 	t.Parallel()
 	svc := computeService(t)
 	const region = "us-central1"
-	_, err := svc.RegionDisks.Insert(moreProject, region, &compute.Disk{Name: "sdk-rdisk-1", SizeGb: 20}).Do()
+	_, err := svc.RegionDisks.Insert(moreProject, region, &compute.Disk{Name: "sdk-rdisk-1", SizeGb: 20, Type: "regions/" + region + "/diskTypes/pd-balanced"}).Do()
 	require.NoError(t, err)
 	got, err := svc.RegionDisks.Get(moreProject, region, "sdk-rdisk-1").Do()
 	require.NoError(t, err)
@@ -385,6 +385,15 @@ func TestCompute_Catalog_Regions_DiskTypes_Accelerators(t *testing.T) {
 	accGet, err := svc.AcceleratorTypes.Get(moreProject, zone, "nvidia-tesla-t4").Do()
 	require.NoError(t, err)
 	assert.Equal(t, "nvidia-tesla-t4", accGet.Name)
+	_, err = svc.AcceleratorTypes.Get(moreProject, zone, "nvidia-no-such-card").Do()
+	requireGoogleAPICode(t, err, http.StatusNotFound)
+	dtGet, err := svc.DiskTypes.Get(moreProject, zone, "pd-balanced").Do()
+	require.NoError(t, err)
+	dtAgain, err := svc.DiskTypes.Get(moreProject, zone, "pd-balanced").Do()
+	require.NoError(t, err)
+	assert.Equal(t, dtGet.Id, dtAgain.Id, "a published entry keeps its id across reads")
+	_, err = svc.DiskTypes.Get(moreProject, zone, "pd-no-such-type").Do()
+	requireGoogleAPICode(t, err, http.StatusNotFound)
 	accAgg, err := svc.AcceleratorTypes.AggregatedList(moreProject).Do()
 	require.NoError(t, err)
 	assert.NotNil(t, accAgg.Items)
@@ -403,7 +412,7 @@ func TestCompute_Operations_ListDelete(t *testing.T) {
 	zoneOp, err := svc.Disks.Insert(moreProject, zone, &compute.Disk{Name: "op-scope-disk", SizeGb: 10}).Do()
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = svc.Disks.Delete(moreProject, zone, "op-scope-disk").Do() })
-	regionOp, err := svc.RegionDisks.Insert(moreProject, region, &compute.Disk{Name: "op-scope-rdisk", SizeGb: 10}).Do()
+	regionOp, err := svc.RegionDisks.Insert(moreProject, region, &compute.Disk{Name: "op-scope-rdisk", SizeGb: 10, Type: "regions/" + region + "/diskTypes/pd-balanced"}).Do()
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = svc.RegionDisks.Delete(moreProject, region, "op-scope-rdisk").Do() })
 	globalOp, err := svc.Images.Insert(moreProject, &compute.Image{Name: "op-scope-image", SourceType: "RAW", SourceImage: "projects/debian-cloud/global/images/family/debian-12"}).Do()
@@ -600,7 +609,11 @@ func TestCompute_InstanceActions(t *testing.T) {
 	bootDisks := len(afterReset.Disks)
 	require.NotZero(t, bootDisks, "an instance always carries its boot disk")
 
-	const resizedMachineType = "projects/test-project/zones/" + zone + "/machineTypes/e2-small"
+	_, err = svc.Instances.SetMachineType(moreProject, zone, name, &compute.InstancesSetMachineTypeRequest{
+		MachineType: "projects/test-project/zones/" + zone + "/machineTypes/x9-enormous-64",
+	}).Do()
+	requireGoogleAPICode(t, err, http.StatusBadRequest)
+	const resizedMachineType = "projects/test-project/zones/" + zone + "/machineTypes/n2d-standard-2"
 	_, err = svc.Instances.SetMachineType(moreProject, zone, name, &compute.InstancesSetMachineTypeRequest{
 		MachineType: resizedMachineType,
 	}).Do()
@@ -612,8 +625,9 @@ func TestCompute_InstanceActions(t *testing.T) {
 
 	mutated, err := svc.Instances.Get(moreProject, zone, name).Do()
 	require.NoError(t, err)
-	assert.Contains(t, mutated.MachineType, "/machineTypes/e2-small",
+	assert.Contains(t, mutated.MachineType, "/machineTypes/n2d-standard-2",
 		"setMachineType must move the instance off the machine type it was created with")
+	assert.Equal(t, "AMD Milan", mutated.CpuPlatform, "an N2D instance runs on AMD Milan")
 	require.NotNil(t, mutated.Metadata, "setMetadata must leave metadata on the instance")
 	assert.Equal(t, "compute#metadata", mutated.Metadata.Kind)
 	assert.NotEmpty(t, mutated.Metadata.Fingerprint, "metadata carries the fingerprint the next write must present")

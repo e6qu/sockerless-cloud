@@ -73,6 +73,9 @@ func cliMigrateToAllFeatures(t *testing.T) {
 	runCLI(t, session.asSession(awsCLI("organizations", "leave-organization")))
 	invitation := text("organizations", "invite-account-to-organization", "--target", "Id="+invited+",Type=ACCOUNT", "--query", "Handshake.Id")
 	runCLI(t, session.asSession(awsCLI("organizations", "accept-handshake", "--handshake-id", invitation)))
+	runCLI(t, session.asSession(awsCLI("iam", "get-role", "--role-name", "AWSServiceRoleForOrganizations")))
+	created := cliMemberAdmin(t, cliMemberAccount(t, "cli-created"), "OrganizationAccountAccessRole")
+	runCLI(t, created.asSession(awsCLI("iam", "delete-service-linked-role", "--role-name", "AWSServiceRoleForOrganizations")))
 
 	root := text("organizations", "list-roots", "--query", "Roots[0].Id")
 	assert.Contains(t, runCLIExpectError(t, awsCLI("organizations", "enable-policy-type", "--root-id", root,
@@ -86,13 +89,25 @@ func cliMigrateToAllFeatures(t *testing.T) {
 	approval := strings.TrimSpace(runCLI(t, session.asSession(awsCLI("organizations", "list-handshakes-for-account",
 		"--filter", "ActionType=APPROVE_ALL_FEATURES", "--query", "Handshakes[].Id", "--output", "text"))))
 	require.True(t, strings.HasPrefix(approval, "h-"), approval)
-	assert.Equal(t, approval, text("organizations", "list-handshakes-for-organization",
-		"--filter", "ParentHandshakeId="+parent, "--query", "Handshakes[].Id"))
+	recreate := strings.Fields(runCLI(t, created.asSession(awsCLI("organizations", "list-handshakes-for-account",
+		"--query", "Handshakes[?Action=='ADD_ORGANIZATIONS_SERVICE_LINKED_ROLE'].Id", "--output", "text"))))
+	require.Len(t, recreate, 1, "the created account that deleted the role is asked to recreate it")
+	assert.ElementsMatch(t, []string{approval, recreate[0]}, strings.Fields(text("organizations", "list-handshakes-for-organization",
+		"--filter", "ParentHandshakeId="+parent, "--query", "Handshakes[].Id")))
+	runCLI(t, created.asSession(awsCLI("organizations", "accept-handshake", "--handshake-id", recreate[0])))
+	runCLI(t, created.asSession(awsCLI("iam", "get-role", "--role-name", "AWSServiceRoleForOrganizations")))
 	runCLI(t, session.asSession(awsCLI("organizations", "accept-handshake", "--handshake-id", approval)))
 	assert.Equal(t, "OPEN", text("organizations", "describe-handshake", "--handshake-id", parent, "--query", "Handshake.State"))
 
 	assert.Equal(t, "ACCEPTED", text("organizations", "accept-handshake", "--handshake-id", parent, "--query", "Handshake.State"))
 	assert.Equal(t, "ALL", text("organizations", "describe-organization", "--query", "Organization.FeatureSet"))
+	task := strings.TrimSpace(runCLI(t, created.asSession(awsCLI("iam", "delete-service-linked-role",
+		"--role-name", "AWSServiceRoleForOrganizations", "--query", "DeletionTaskId", "--output", "text"))))
+	assert.Equal(t, "FAILED\t"+text("organizations", "describe-organization", "--query", "Organization.Arn"),
+		strings.TrimSpace(runCLI(t, created.asSession(awsCLI("iam", "get-service-linked-role-deletion-status", "--deletion-task-id", task,
+			"--query", "[Status, Reason.RoleUsageList[0].Resources[0]]", "--output", "text")))),
+		"all features keep the role in use")
+	runCLI(t, created.asSession(awsCLI("iam", "get-role", "--role-name", "AWSServiceRoleForOrganizations")))
 	// The default organization the other tests read enables SCPs.
 	runCLI(t, awsCLI("organizations", "enable-policy-type", "--root-id", root, "--policy-type", "SERVICE_CONTROL_POLICY"))
 }

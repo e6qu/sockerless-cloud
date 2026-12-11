@@ -127,6 +127,29 @@ func TestChangeLogReadsAfterASequenceAndKeepsDeletes(t *testing.T) {
 	}
 }
 
+func TestChangeLogTrimsOneStreamUpToACutoff(t *testing.T) {
+	log := NewChangeLog[string](sim.NewStateStore[Change[string]](), time.Hour)
+	at := time.Unix(1000, 0)
+	v := "v"
+	log.Append("s", Change[string]{Seq: 2, Key: "x", Op: OpCreate, Current: &v, At: at})
+	log.Append("s", Change[string]{Seq: 5, Key: "x", Op: OpReplace, Current: &v, At: at.Add(time.Minute)})
+	log.Append("s", Change[string]{Seq: 9, Key: "x", Op: OpDelete, Previous: &v, At: at.Add(time.Hour)})
+	log.Append("t", Change[string]{Seq: 3, Key: "y", Op: OpCreate, Current: &v, At: at})
+
+	if last := log.Trim("s", at.Add(30*time.Minute)); last != 5 {
+		t.Fatalf("trim reports the highest sequence it removed: %d", last)
+	}
+	if kept := log.Read("s", 0, 0); len(kept) != 1 || kept[0].Seq != 9 {
+		t.Fatalf("trim keeps the changes made at or after the cutoff: %+v", kept)
+	}
+	if other := log.Read("t", 0, 0); len(other) != 1 {
+		t.Fatalf("trim leaves other streams alone: %+v", other)
+	}
+	if last := log.Trim("s", at.Add(30*time.Minute)); last != 0 {
+		t.Fatalf("a trim that removes nothing reports 0: %d", last)
+	}
+}
+
 func TestStartSweeperSweepsUntilTheServerStops(t *testing.T) {
 	t.Setenv("SIM_RUNTIME", "process")
 	srv, err := sim.NewServer(sim.Config{Provider: "kvstore-sweeper-test"})

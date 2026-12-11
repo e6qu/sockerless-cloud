@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/ipam"
 )
 
 // An IPAM comes with public and private default scopes and a default resource
@@ -85,9 +86,12 @@ type EC2IpamPool struct {
 type EC2IpamPoolCidr struct {
 	Cidr           string
 	State          string
-	FailureReason  string
+	FailureCode    string
+	FailureMessage string
 	IpamPoolCidrId string
 	NetmaskLength  int
+	// AmazonOwned marks a block the CIDR leases from Amazon's public range.
+	AmazonOwned bool
 }
 
 type EC2IpamPoolAllocation struct {
@@ -188,7 +192,7 @@ func registerEC2IPAM(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func ipamArn(resource string) string {
-	return fmt.Sprintf("arn:aws:ec2::%s:%s", awsAccountID(), resource)
+	return awsGlobalARN("ec2", resource)
 }
 
 func ec2ParseOperatingRegions(r *http.Request, prefix string) []EC2IpamOperatingRegion {
@@ -316,51 +320,17 @@ func ipamBodyXML(ipam EC2Ipam) string {
 }
 
 func ipamMatchesFilters(ipam EC2Ipam, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "ipam-id":
-			if !ec2StrInValues(ipam.IpamId, vals) {
-				return false
-			}
-		case "ipam-region":
-			if !ec2StrInValues(ipam.IpamRegion, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(ipam.State, vals) {
-				return false
-			}
-		case "tier":
-			if !ec2StrInValues(ipam.Tier, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, ipam.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"ipam-id":     ipam.IpamId,
+		"ipam-region": ipam.IpamRegion,
+		"state":       ipam.State,
+		"tier":        ipam.Tier,
+	}, ipam.Tags)
 }
 
 func handleDescribeIpams(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, ipam := range ec2Ipams.List() {
-		if len(ids) > 0 && !ec2StrInValues(ipam.IpamId, ids) {
-			continue
-		}
-		if !ipamMatchesFilters(ipam, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamBodyXML(ipam) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamsResponse %s>
-  <requestId>%s</requestId>
-  <ipamSet>%s</ipamSet>
-</DescribeIpamsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2Ipams.List(), []ec2ParamKey[EC2Ipam]{{"IpamId", func(it EC2Ipam) string { return it.IpamId }, "", ""}},
+		ipamMatchesFilters, func(it EC2Ipam) string { return "<item>" + ipamBodyXML(it) + "</item>" }, "DescribeIpams", "ipamSet")
 }
 
 func handleModifyIpam(w http.ResponseWriter, r *http.Request) {
@@ -515,23 +485,8 @@ func ipamScopeMatchesFilters(s EC2IpamScope, filters map[string][]string) bool {
 }
 
 func handleDescribeIpamScopes(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamScopeId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, s := range ec2IpamScopes.List() {
-		if len(ids) > 0 && !ec2StrInValues(s.IpamScopeId, ids) {
-			continue
-		}
-		if !ipamScopeMatchesFilters(s, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamScopeBodyXML(s) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamScopesResponse %s>
-  <requestId>%s</requestId>
-  <ipamScopeSet>%s</ipamScopeSet>
-</DescribeIpamScopesResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2IpamScopes.List(), []ec2ParamKey[EC2IpamScope]{{"IpamScopeId", func(it EC2IpamScope) string { return it.IpamScopeId }, "", ""}},
+		ipamScopeMatchesFilters, func(it EC2IpamScope) string { return "<item>" + ipamScopeBodyXML(it) + "</item>" }, "DescribeIpamScopes", "ipamScopeSet")
 }
 
 func handleModifyIpamScope(w http.ResponseWriter, r *http.Request) {
@@ -707,55 +662,18 @@ func ipamPoolBodyXML(p EC2IpamPool) string {
 }
 
 func ipamPoolMatchesFilters(p EC2IpamPool, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "ipam-pool-id":
-			if !ec2StrInValues(p.IpamPoolId, vals) {
-				return false
-			}
-		case "ipam-scope-id":
-			if !ec2StrInValues(p.IpamScopeId, vals) {
-				return false
-			}
-		case "ipam-scope-type":
-			if !ec2StrInValues(p.IpamScopeType, vals) {
-				return false
-			}
-		case "address-family":
-			if !ec2StrInValues(p.AddressFamily, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(p.State, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, p.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"ipam-pool-id":    p.IpamPoolId,
+		"ipam-scope-id":   p.IpamScopeId,
+		"ipam-scope-type": p.IpamScopeType,
+		"address-family":  p.AddressFamily,
+		"state":           p.State,
+	}, p.Tags)
 }
 
 func handleDescribeIpamPools(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamPoolId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, p := range ec2IpamPools.List() {
-		if len(ids) > 0 && !ec2StrInValues(p.IpamPoolId, ids) {
-			continue
-		}
-		if !ipamPoolMatchesFilters(p, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamPoolBodyXML(p) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamPoolsResponse %s>
-  <requestId>%s</requestId>
-  <ipamPoolSet>%s</ipamPoolSet>
-</DescribeIpamPoolsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2IpamPools.List(), []ec2ParamKey[EC2IpamPool]{{"IpamPoolId", func(it EC2IpamPool) string { return it.IpamPoolId }, "", ""}},
+		ipamPoolMatchesFilters, func(it EC2IpamPool) string { return "<item>" + ipamPoolBodyXML(it) + "</item>" }, "DescribeIpamPools", "ipamPoolSet")
 }
 
 func handleModifyIpamPool(w http.ResponseWriter, r *http.Request) {
@@ -825,6 +743,9 @@ func handleDeleteIpamPool(w http.ResponseWriter, r *http.Request) {
 			s.PoolCount--
 		}
 	})
+	for _, c := range p.Cidrs {
+		ec2IpamReturnToSource(p, c)
+	}
 	p.State = "delete-complete"
 	ec2IpamPools.Delete(id)
 	w.Header().Set("Content-Type", "text/xml")
@@ -836,9 +757,12 @@ func handleDeleteIpamPool(w http.ResponseWriter, r *http.Request) {
 
 func ipamPoolCidrBodyXML(c EC2IpamPoolCidr) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<cidr>%s</cidr><state>%s</state>", c.Cidr, c.State)
-	if c.FailureReason != "" {
-		fmt.Fprintf(&b, "<failureReason>%s</failureReason>", c.FailureReason)
+	if c.Cidr != "" {
+		fmt.Fprintf(&b, "<cidr>%s</cidr>", c.Cidr)
+	}
+	fmt.Fprintf(&b, "<state>%s</state>", c.State)
+	if c.FailureCode != "" {
+		fmt.Fprintf(&b, "<failureReason><code>%s</code><message>%s</message></failureReason>", c.FailureCode, c.FailureMessage)
 	}
 	if c.IpamPoolCidrId != "" {
 		fmt.Fprintf(&b, "<ipamPoolCidrId>%s</ipamPoolCidrId>", c.IpamPoolCidrId)
@@ -851,7 +775,8 @@ func ipamPoolCidrBodyXML(c EC2IpamPoolCidr) string {
 
 func handleProvisionIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
 	poolID := r.FormValue("IpamPoolId")
-	if _, ok := ec2IpamPools.Get(poolID); !ok {
+	pool, ok := ec2IpamPools.Get(poolID)
+	if !ok {
 		ec2ErrorXML(w, "InvalidIpamPoolId.NotFound", fmt.Sprintf("The ipam pool ID '%s' does not exist", poolID), http.StatusBadRequest)
 		return
 	}
@@ -873,16 +798,105 @@ func handleProvisionIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
 		IpamPoolCidrId: ec2ID("ipam-pool-cidr"),
 		NetmaskLength:  netmask,
 	}
+	ec2IpamProvisionFromSource(pool, &c)
 	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
 		next := append([]EC2IpamPoolCidr{}, p.Cidrs...)
 		next = append(next, c)
 		p.Cidrs = next
 	})
+	reply := c
+	if cidr == "" {
+		// The provisioning process fills the CIDR in; GetIpamPoolCidrs reads it.
+		reply = EC2IpamPoolCidr{State: "pending-provision", IpamPoolCidrId: c.IpamPoolCidrId, NetmaskLength: netmask}
+	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<ProvisionIpamPoolCidrResponse %s>
   <requestId>%s</requestId>
   <ipamPoolCidr>%s</ipamPoolCidr>
-</ProvisionIpamPoolCidrResponse>`, ec2Xmlns(), sim.NewUUID(), ipamPoolCidrBodyXML(c))
+</ProvisionIpamPoolCidrResponse>`, ec2Xmlns(), sim.NewUUID(), ipamPoolCidrBodyXML(reply))
+}
+
+// ec2IpamProvisionFromSource takes the space a CIDR of pool needs from where
+// the pool draws it: an allocation in its source pool, or, for a public IPv4
+// pool whose PublicIpSource is amazon, a contiguous block of Amazon's public
+// range. A CIDR whose space is not free fails provisioning with
+// cidr-not-available.
+func ec2IpamProvisionFromSource(pool EC2IpamPool, c *EC2IpamPoolCidr) {
+	ec2PoolAddressMu.Lock()
+	defer ec2PoolAddressMu.Unlock()
+	fail := func() {
+		c.State, c.Cidr = "failed-provision", ""
+		c.FailureCode, c.FailureMessage = "cidr-not-available", "The requested CIDR is not available."
+	}
+	switch {
+	case pool.SourceIpamPoolId != "":
+		source, ok := ec2IpamPools.Get(pool.SourceIpamPoolId)
+		if !ok {
+			fail()
+			return
+		}
+		if c.Cidr == "" {
+			c.Cidr = ipamCarveCidr(source, c.NetmaskLength)
+		} else if !ec2IpamPoolProvisionsCidr(source, c.Cidr) || ipamCidrTaken(source, c.Cidr) {
+			c.Cidr = ""
+		}
+		if c.Cidr == "" {
+			fail()
+			return
+		}
+		ec2IpamAllocateTo(source.IpamPoolId, c.Cidr, "ipam-pool", pool.IpamPoolId)
+	case pool.PublicIpSource == "amazon" && pool.AddressFamily == "ipv4" && c.Cidr == "":
+		block, err := ipam.ReserveAWSPublicIPv4Block(c.IpamPoolCidrId, c.NetmaskLength)
+		if err != nil {
+			fail()
+			return
+		}
+		c.Cidr, c.AmazonOwned = block.String(), true
+	}
+	if c.Cidr != "" && c.NetmaskLength == 0 {
+		_, n, _ := net.ParseCIDR(c.Cidr)
+		c.NetmaskLength, _ = n.Mask.Size()
+	}
+}
+
+func ec2IpamPoolProvisionsCidr(pool EC2IpamPool, cidr string) bool {
+	_, want, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return false
+	}
+	wantLen, _ := want.Mask.Size()
+	for _, c := range pool.Cidrs {
+		if _, n, err := net.ParseCIDR(c.Cidr); err == nil && n.Contains(want.IP) {
+			if nLen, _ := n.Mask.Size(); nLen <= wantLen {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ec2IpamReturnToSource gives a deprovisioned CIDR's space back to where the
+// pool drew it.
+func ec2IpamReturnToSource(pool EC2IpamPool, c EC2IpamPoolCidr) {
+	if c.Cidr == "" || c.State != "provisioned" {
+		return
+	}
+	if pool.SourceIpamPoolId != "" {
+		if source, ok := ec2IpamPools.Get(pool.SourceIpamPoolId); ok {
+			for _, a := range source.Allocations {
+				if a.ResourceType == "ipam-pool" && a.ResourceId == pool.IpamPoolId && a.Cidr == c.Cidr {
+					ec2IpamReleaseAllocation(source.IpamPoolId, a.IpamPoolAllocationId)
+				}
+			}
+		}
+		return
+	}
+	if !c.AmazonOwned {
+		return
+	}
+	for _, ip := range ec2IPv4CidrAddresses(c.Cidr) {
+		ipam.ReleasePublicIPv4(ip)
+	}
 }
 
 func handleDeprovisionIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
@@ -906,6 +920,11 @@ func handleDeprovisionIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
 	if found == nil {
 		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("CIDR %s is not provisioned in pool %s", cidr, poolID), http.StatusBadRequest)
 		return
+	}
+	for _, c := range pool.Cidrs {
+		if cidr == "" || c.Cidr == cidr {
+			ec2IpamReturnToSource(pool, c)
+		}
 	}
 	found.State = "deprovisioned"
 	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
@@ -955,6 +974,10 @@ func ipamPoolCidrMatchesFilters(c EC2IpamPoolCidr, filters map[string][]string) 
 			}
 		case "state":
 			if !ec2StrInValues(c.State, vals) {
+				return false
+			}
+		case "ipam-pool-cidr-id":
+			if !ec2StrInValues(c.IpamPoolCidrId, vals) {
 				return false
 			}
 		}
@@ -1030,6 +1053,35 @@ func ipamCidrTaken(pool EC2IpamPool, cidr string) bool {
 	return false
 }
 
+func ec2IpamReleaseAllocation(poolID, allocID string) {
+	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
+		next := p.Allocations[:0:0]
+		for _, a := range p.Allocations {
+			if a.IpamPoolAllocationId != allocID {
+				next = append(next, a)
+			}
+		}
+		p.Allocations = next
+	})
+}
+
+// ec2IpamAllocateTo records cidr in the IPAM pool as allocated to an AWS
+// resource of the caller's and returns the allocation ID.
+func ec2IpamAllocateTo(poolID, cidr, resourceType, resourceID string) string {
+	alloc := EC2IpamPoolAllocation{
+		Cidr:                 cidr,
+		IpamPoolAllocationId: ec2ID("ipam-pool-alloc"),
+		ResourceId:           resourceID,
+		ResourceType:         resourceType,
+		ResourceOwner:        ec2Owner(),
+		ResourceRegion:       awsRegion(),
+	}
+	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
+		p.Allocations = append(append([]EC2IpamPoolAllocation{}, p.Allocations...), alloc)
+	})
+	return alloc.IpamPoolAllocationId
+}
+
 func handleAllocateIpamPoolCidr(w http.ResponseWriter, r *http.Request) {
 	poolID := r.FormValue("IpamPoolId")
 	pool, ok := ec2IpamPools.Get(poolID)
@@ -1095,15 +1147,7 @@ func handleReleaseIpamPoolAllocation(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "IpamAllocationNotFound", fmt.Sprintf("The allocation '%s' does not exist in pool %s", allocID, poolID), http.StatusBadRequest)
 		return
 	}
-	ec2IpamPools.Update(poolID, func(p *EC2IpamPool) {
-		next := p.Allocations[:0:0]
-		for _, a := range p.Allocations {
-			if a.IpamPoolAllocationId != allocID {
-				next = append(next, a)
-			}
-		}
-		p.Allocations = next
-	})
+	ec2IpamReleaseAllocation(poolID, allocID)
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<ReleaseIpamPoolAllocationResponse %s>
   <requestId>%s</requestId>
@@ -1258,23 +1302,10 @@ func ipamResourceDiscoveryMatchesFilters(rd EC2IpamResourceDiscovery, filters ma
 }
 
 func handleDescribeIpamResourceDiscoveries(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamResourceDiscoveryId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, rd := range ec2IpamResourceDiscos.List() {
-		if len(ids) > 0 && !ec2StrInValues(rd.IpamResourceDiscoveryId, ids) {
-			continue
-		}
-		if !ipamResourceDiscoveryMatchesFilters(rd, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamResourceDiscoveryBodyXML(rd) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamResourceDiscoveriesResponse %s>
-  <requestId>%s</requestId>
-  <ipamResourceDiscoverySet>%s</ipamResourceDiscoverySet>
-</DescribeIpamResourceDiscoveriesResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2IpamResourceDiscos.List(), []ec2ParamKey[EC2IpamResourceDiscovery]{{"IpamResourceDiscoveryId", func(it EC2IpamResourceDiscovery) string { return it.IpamResourceDiscoveryId }, "", ""}},
+		ipamResourceDiscoveryMatchesFilters, func(it EC2IpamResourceDiscovery) string {
+			return "<item>" + ipamResourceDiscoveryBodyXML(it) + "</item>"
+		}, "DescribeIpamResourceDiscoveries", "ipamResourceDiscoverySet")
 }
 
 func handleModifyIpamResourceDiscovery(w http.ResponseWriter, r *http.Request) {
@@ -1407,23 +1438,10 @@ func handleDisassociateIpamResourceDiscovery(w http.ResponseWriter, r *http.Requ
 }
 
 func handleDescribeIpamResourceDiscoveryAssociations(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "IpamResourceDiscoveryAssociationId")
-	filters := ec2Filters(r)
-	var items strings.Builder
-	for _, a := range ec2IpamResourceDiscoAsns.List() {
-		if len(ids) > 0 && !ec2StrInValues(a.IpamResourceDiscoveryAssociationId, ids) {
-			continue
-		}
-		if !ipamResourceDiscoveryAssociationMatchesFilters(a, filters) {
-			continue
-		}
-		items.WriteString("<item>" + ipamResourceDiscoveryAssociationBodyXML(a) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpamResourceDiscoveryAssociationsResponse %s>
-  <requestId>%s</requestId>
-  <ipamResourceDiscoveryAssociationSet>%s</ipamResourceDiscoveryAssociationSet>
-</DescribeIpamResourceDiscoveryAssociationsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2IpamResourceDiscoAsns.List(), []ec2ParamKey[EC2IpamResourceDiscoveryAssociation]{{"IpamResourceDiscoveryAssociationId", func(it EC2IpamResourceDiscoveryAssociation) string { return it.IpamResourceDiscoveryAssociationId }, "", ""}},
+		ipamResourceDiscoveryAssociationMatchesFilters, func(it EC2IpamResourceDiscoveryAssociation) string {
+			return "<item>" + ipamResourceDiscoveryAssociationBodyXML(it) + "</item>"
+		}, "DescribeIpamResourceDiscoveryAssociations", "ipamResourceDiscoveryAssociationSet")
 }
 
 func ipamResourceDiscoveryAssociationMatchesFilters(a EC2IpamResourceDiscoveryAssociation, filters map[string][]string) bool {

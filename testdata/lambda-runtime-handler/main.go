@@ -2,7 +2,9 @@
 // Runtime API. It polls /next in a loop, as every runtime's bootstrap does,
 // echoes each payload back via /response, or emits /error when the payload
 // contains `"cause":"error"`. A count it keeps in a global variable lasts as
-// long as its execution environment, which `"action":"count"` reports.
+// long as its runtime process, which `"action":"count"` reports;
+// `"action":"crash"` leaves a note in /tmp and exits, and `"action":"recall"`
+// reads the note back.
 //
 // Implements the real AWS Lambda Runtime API contract
 // (docs.aws.amazon.com/lambda/latest/dg/runtimes-api.html), so it
@@ -88,6 +90,29 @@ func serve(client *http.Client, base string) {
 			break
 		}
 		postResponse(base, requestID, body)
+	case strings.Contains(payloadStr, `"action":"crash"`):
+		// Leave a note in /tmp, then die without answering.
+		var request struct {
+			Note string `json:"note"`
+		}
+		err := json.Unmarshal(payload, &request)
+		if err == nil {
+			err = os.WriteFile("/tmp/note", []byte(request.Note), 0o644)
+		}
+		if err != nil {
+			errorPayload, _ := json.Marshal(map[string]string{"errorMessage": err.Error(), "errorType": "HandlerError"})
+			postError(base, requestID, errorPayload)
+			break
+		}
+		os.Exit(2)
+	case strings.Contains(payloadStr, `"action":"recall"`):
+		note, err := os.ReadFile("/tmp/note")
+		if err != nil {
+			errorPayload, _ := json.Marshal(map[string]string{"errorMessage": err.Error(), "errorType": "HandlerError"})
+			postError(base, requestID, errorPayload)
+			break
+		}
+		postResponse(base, requestID, []byte(fmt.Sprintf(`{"note":%q,"invocations":%d}`, note, invocations)))
 	case strings.Contains(payloadStr, `"action":"count"`):
 		postResponse(base, requestID, []byte(fmt.Sprintf(`{"invocations":%d,"initializationType":%q}`,
 			invocations, os.Getenv("AWS_LAMBDA_INITIALIZATION_TYPE"))))
@@ -279,8 +304,9 @@ func postObjectLambdaHandlerError(base, requestID, message string) {
 
 // handleBatchOperationsTask answers an Amazon S3 Batch Operations task event
 // in either invocation schema: a key naming "permanent" fails permanently, one
-// naming "temporary" asks to be redriven, and any other succeeds with a result
-// string naming the object and the job's "label" user argument.
+// naming "temporary" asks to be redriven, one naming "unanswered" gets no
+// result and leaves treatMissingKeysAs unset, and any other succeeds with a
+// result string naming the object and the job's "label" user argument.
 func handleBatchOperationsTask(base, requestID string, payload []byte) {
 	var event struct {
 		InvocationSchemaVersion string `json:"invocationSchemaVersion"`
@@ -305,6 +331,7 @@ func handleBatchOperationsTask(base, requestID string, payload []byte) {
 		ResultString string `json:"resultString"`
 	}
 	var results []result
+	treatMissingKeysAs := "PermanentFailure"
 	for _, task := range event.Tasks {
 		bucket := task.S3Bucket
 		if bucket == "" {
@@ -312,6 +339,8 @@ func handleBatchOperationsTask(base, requestID string, payload []byte) {
 		}
 		object := bucket + "/" + task.S3Key
 		switch {
+		case strings.Contains(task.S3Key, "unanswered"):
+			treatMissingKeysAs = ""
 		case strings.Contains(task.S3Key, "permanent"):
 			results = append(results, result{task.TaskID, "PermanentFailure", "refused " + object})
 		case strings.Contains(task.S3Key, "temporary"):
@@ -324,11 +353,14 @@ func handleBatchOperationsTask(base, requestID string, payload []byte) {
 			results = append(results, result{task.TaskID, "Succeeded", message})
 		}
 	}
-	response, _ := json.Marshal(map[string]any{
+	answer := map[string]any{
 		"invocationSchemaVersion": event.InvocationSchemaVersion,
-		"treatMissingKeysAs":      "PermanentFailure",
 		"invocationId":            event.InvocationID,
 		"results":                 results,
-	})
+	}
+	if treatMissingKeysAs != "" {
+		answer["treatMissingKeysAs"] = treatMissingKeysAs
+	}
+	response, _ := json.Marshal(answer)
 	postResponse(base, requestID, response)
 }

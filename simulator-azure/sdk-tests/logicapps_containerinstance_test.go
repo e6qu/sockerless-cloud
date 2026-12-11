@@ -191,9 +191,96 @@ func TestContainerInstances_GroupLogsExecSDK(t *testing.T) {
 		return resp.Status
 	}(), string(respBody), ptrVal(execResp.WebSocketURI))
 	defer conn.Close()
+	// The Azure CLI sends the password as the session's first message.
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(ptrVal(execResp.Password))))
 	_, msg, err := conn.ReadMessage()
 	require.NoError(t, err)
 	assert.Contains(t, string(msg), "aci-sdk-exec")
+
+	// The command runs on a terminal of the requested size: the terminal
+	// echoes the input, the command copies it, and an end-of-file character
+	// ends its input.
+	echo, err := containers.ExecuteCommand(ctx, "sdk-rg", "sdk-aci", "main", armcontainerinstance.ContainerExecRequest{
+		Command:      to.Ptr("/usr/local/bin/container-command stdin-echo"),
+		TerminalSize: &armcontainerinstance.ContainerExecRequestTerminalSize{Rows: to.Ptr[int32](24), Cols: to.Ptr[int32](80)},
+	}, nil)
+	require.NoError(t, err)
+	session, _, err := websocket.DefaultDialer.Dial(ptrVal(echo.WebSocketURI), nil)
+	require.NoError(t, err)
+	defer session.Close()
+	require.NoError(t, session.WriteMessage(websocket.TextMessage, []byte(ptrVal(echo.Password))))
+	require.NoError(t, session.WriteMessage(websocket.BinaryMessage, []byte("typed-line\n\x04")))
+	var output strings.Builder
+	for {
+		_, chunk, err := session.ReadMessage()
+		if err != nil {
+			var closed *websocket.CloseError
+			require.ErrorAs(t, err, &closed, "the session ended without a close; output %q", output.String())
+			require.Equal(t, websocket.CloseNormalClosure, closed.Code, "output %q", output.String())
+			break
+		}
+		output.WriteString(string(chunk))
+	}
+	assert.Equal(t, 2, strings.Count(output.String(), "typed-line"), "the terminal's echo and the command's copy: %q", output.String())
+	assert.NotContains(t, output.String(), ptrVal(echo.Password), "the password reached the command's input")
+
+	// A wrong password closes the session before any command runs.
+	refused, err := containers.ExecuteCommand(ctx, "sdk-rg", "sdk-aci", "main", armcontainerinstance.ContainerExecRequest{
+		Command: to.Ptr("/usr/local/bin/container-command print never-runs"),
+	}, nil)
+	require.NoError(t, err)
+	wrong, _, err := websocket.DefaultDialer.Dial(ptrVal(refused.WebSocketURI), nil)
+	require.NoError(t, err)
+	defer wrong.Close()
+	require.NoError(t, wrong.WriteMessage(websocket.TextMessage, []byte("not-the-password")))
+	_, _, err = wrong.ReadMessage()
+	var closed *websocket.CloseError
+	require.ErrorAs(t, err, &closed)
+	assert.Equal(t, websocket.ClosePolicyViolation, closed.Code)
+
+	// An attach session streams what the container writes after the client
+	// attached, and closes once the container exits.
+	createACIGroup("sdk-aci-attach", []*string{to.Ptr("/usr/local/bin/container-command"), to.Ptr("log-after"), to.Ptr("/attach-go"), to.Ptr("aci-sdk-attached")})
+	t.Cleanup(func() {
+		deletePoller, err := groups.BeginDelete(ctx, "sdk-rg", "sdk-aci-attach", nil)
+		if err == nil {
+			_, _ = deletePoller.PollUntilDone(ctx, nil)
+		}
+	})
+	attach, err := containers.Attach(ctx, "sdk-rg", "sdk-aci-attach", "main", nil)
+	require.NoError(t, err)
+	attached, _, err := websocket.DefaultDialer.Dial(ptrVal(attach.WebSocketURI), nil)
+	require.NoError(t, err)
+	defer attached.Close()
+	require.NoError(t, attached.WriteMessage(websocket.TextMessage, []byte(ptrVal(attach.Password))))
+
+	release, err := containers.ExecuteCommand(ctx, "sdk-rg", "sdk-aci-attach", "main", armcontainerinstance.ContainerExecRequest{
+		Command: to.Ptr("/usr/local/bin/container-command touch /attach-go"),
+	}, nil)
+	require.NoError(t, err)
+	releaser, _, err := websocket.DefaultDialer.Dial(ptrVal(release.WebSocketURI), nil)
+	require.NoError(t, err)
+	defer releaser.Close()
+	require.NoError(t, releaser.WriteMessage(websocket.TextMessage, []byte(ptrVal(release.Password))))
+	for {
+		if _, _, err := releaser.ReadMessage(); err != nil {
+			require.ErrorAs(t, err, &closed)
+			require.Equal(t, websocket.CloseNormalClosure, closed.Code)
+			break
+		}
+	}
+
+	var streamed strings.Builder
+	for {
+		_, chunk, err := attached.ReadMessage()
+		if err != nil {
+			require.ErrorAs(t, err, &closed, "the attach ended without a close; streamed %q", streamed.String())
+			require.Equal(t, websocket.CloseNormalClosure, closed.Code)
+			break
+		}
+		streamed.WriteString(string(chunk))
+	}
+	assert.Equal(t, "aci-sdk-attached\n", streamed.String())
 }
 
 func ptrVal[T any](p *T) T {

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,12 +34,16 @@ func registerComputeDisks(srv *sim.Server) {
 		d.Zone = fmt.Sprintf("projects/%s/zones/%s", project, zone)
 		d.CreationTimestamp = time.Now().UTC().Format(time.RFC3339)
 		d.Status = "READY"
-		if d.SizeGb == "" {
-			d.SizeGb = "10"
+		d.Type = gcpCanonicalComputeRef(d.Type, project, "zones/"+zone, "diskTypes", "pd-standard")
+		_, size, err := computeDiskSize{
+			typeRef: d.Type, sizeGb: d.SizeGb, sourceGb: computeDiskSourceGb(project, d.SourceImage, d.SourceSnapshot),
+			typeField: "resource.type", sizeField: "resource.sizeGb",
+		}.settle()
+		if err != nil {
+			computeFieldError(w, "invalid", err.Error())
+			return
 		}
-		if d.Type == "" {
-			d.Type = fmt.Sprintf("projects/%s/zones/%s/diskTypes/pd-standard", project, zone)
-		}
+		d.SizeGb = gcpInt64(strconv.FormatInt(size, 10))
 		d.LabelFingerprint = sim.NewUUID()[:8]
 		disks.Put(d.SelfLink, d)
 		sim.WriteJSON(w, http.StatusOK, computeZoneOp(project, zone, d.SelfLink, "insert"))

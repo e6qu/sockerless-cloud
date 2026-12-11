@@ -55,15 +55,7 @@ func registerVirtualMachineStateOperations(srv *sim.Server, armBase string) {
 			all := azureVMs.Filter(func(vm VirtualMachine) bool {
 				return strings.HasPrefix(vm.ID, prefix) && strings.EqualFold(vm.Location, location)
 			})
-			page, next, pageOK := armPage(w, r, all, func(vm VirtualMachine) string { return vm.ID })
-			if !pageOK {
-				return
-			}
-			out := map[string]any{"value": page}
-			if next != "" {
-				out["nextLink"] = armNextLink(r, next)
-			}
-			sim.WriteJSON(w, http.StatusOK, out)
+			armWritePage(w, r, all, func(vm VirtualMachine) string { return vm.ID })
 		})
 
 	// Azure requires the machine to be stopped: generalizing a running system

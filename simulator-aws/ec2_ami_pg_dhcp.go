@@ -336,9 +336,8 @@ func handleDeregisterImage(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidAMIID.NotFound", fmt.Sprintf("The image id %q does not exist", imageID), http.StatusBadRequest)
 		return
 	}
-	ec2Images.Delete(imageID)
-	if img.ImageLocation == ec2CapturedImageReference(imageID) {
-		ec2RemoveCapturedImage(img.ImageLocation)
+	if ec2Images.Delete(imageID) {
+		ec2DiscardImage(img)
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DeregisterImageResponse %s><requestId>%s</requestId><return>true</return></DeregisterImageResponse>`, ec2Xmlns(), sim.NewUUID())
@@ -494,7 +493,7 @@ func ec2PlacementGroupFieldsXML(pg EC2PlacementGroup) string {
 	if pg.SpreadLevel != "" {
 		spread = fmt.Sprintf("<spreadLevel>%s</spreadLevel>", pg.SpreadLevel)
 	}
-	arn := fmt.Sprintf("arn:aws:ec2:%s:%s:placement-group/%s", awsRegion(), pg.GroupId, pg.GroupName)
+	arn := awsARNOf("ec2", awsRegion(), pg.GroupId, fmt.Sprintf("placement-group/%s", pg.GroupName))
 	return fmt.Sprintf("<groupName>%s</groupName><state>%s</state><strategy>%s</strategy>%s<groupId>%s</groupId><groupArn>%s</groupArn>%s%s",
 		pg.GroupName, pg.State, pg.Strategy, partition, pg.GroupId, arn, spread, writeTagSetXML(pg.Tags))
 }
@@ -531,7 +530,7 @@ func ec2PlacementGroupMatchesFilters(pg EC2PlacementGroup, filters map[string][]
 				return false
 			}
 		case "group-arn":
-			arn := fmt.Sprintf("arn:aws:ec2:%s:%s:placement-group/%s", awsRegion(), pg.GroupId, pg.GroupName)
+			arn := awsARNOf("ec2", awsRegion(), pg.GroupId, fmt.Sprintf("placement-group/%s", pg.GroupName))
 			if !ec2StrInValues(arn, vals) {
 				return false
 			}

@@ -63,14 +63,16 @@ func ec2AmazonProvidedIpv6Block() string {
 	}
 }
 
-func ec2AssociateVpcIpv6Block(vpcID, block string) EC2VpcCidrAssoc {
+// ec2AssociateVpcIpv6Block associates a block with the VPC, from the pool
+// that holds it: "Amazon" for one Amazon provides.
+func ec2AssociateVpcIpv6Block(vpcID, block, pool string) EC2VpcCidrAssoc {
 	assoc := EC2VpcCidrAssoc{
 		AssociationId:      ec2ID("vpc-cidr-assoc"),
 		VpcId:              vpcID,
 		Ipv6CidrBlock:      block,
 		State:              "associated",
 		NetworkBorderGroup: awsRegion(),
-		Ipv6Pool:           "Amazon",
+		Ipv6Pool:           pool,
 	}
 	ec2VpcCidrAssocs.Put(assoc.AssociationId, assoc)
 	return assoc

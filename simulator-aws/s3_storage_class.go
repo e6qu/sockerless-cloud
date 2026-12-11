@@ -68,7 +68,8 @@ func (o S3Object) restoreExpiry() time.Time {
 
 // s3SetObjectStateHeaders writes the headers GetObject and HeadObject share:
 // x-amz-storage-class for every class but STANDARD, x-amz-restore once a
-// restore has been requested, and the version's Object Lock settings.
+// restore has been requested, the version's Object Lock settings, and
+// x-amz-expiration when a lifecycle rule expires it.
 func s3SetObjectStateHeaders(w http.ResponseWriter, obj S3Object) {
 	if class := obj.storageClassOf(); class != "STANDARD" {
 		w.Header().Set("x-amz-storage-class", class)
@@ -83,6 +84,8 @@ func s3SetObjectStateHeaders(w http.ResponseWriter, obj S3Object) {
 	}
 	s3SetObjectEncryptionHeaders(w, obj)
 	s3SetObjectLockHeaders(w, obj)
+	s3SetReplicationStatusHeader(w, obj)
+	s3SetExpirationHeader(w, obj)
 }
 
 // s3InvalidObjectState refuses a read of an archived object, naming its class

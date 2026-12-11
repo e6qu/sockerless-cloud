@@ -196,38 +196,30 @@ func cwExpressionError(id string, err error) error {
 }
 
 // cwStatSeries aggregates a stored metric over [start, end) into period
-// buckets with stat, which may be a percentile such as p99.
-func cwStatSeries(ref CWMetricRef, period int32, stat string, start, end int64) cwMetricSeries {
+// buckets with stat; a period whose statistic has no value has no point.
+func cwStatSeries(ref CWMetricRef, period int32, stat string, start, end int64, now time.Time) cwMetricSeries {
 	if period <= 0 {
 		period = 60
 	}
 	metric := ref
 	out := cwMetricSeries{Label: ref.MetricName, Period: period, Points: map[int64]float64{}, Metric: &metric, Stat: stat}
 	data, _ := cwMetrics.Get(metricsKey(ref.Namespace, ref.MetricName, ref.Dimensions))
-	buckets := map[int64][]float64{}
-	p := int64(period)
 	for _, d := range data {
-		ts := int64(d.Timestamp)
-		if ts < start || ts >= end {
-			continue
-		}
-		if out.Unit == "" {
+		if ts := int64(d.Timestamp); ts >= start && ts < end && d.Unit != "" {
 			out.Unit = d.Unit
+			break
 		}
-		b := (ts / p) * p
-		buckets[b] = append(buckets[b], d.Value)
 	}
-	for b, vals := range buckets {
-		out.Points[b] = cwStatValue(stat, vals)
+	statistic, ok := cwParseStatistic(stat)
+	if !ok {
+		return out
+	}
+	for b, p := range cwPeriods(data, start, end, int64(period), now) {
+		if v, ok := statistic.of(p); ok {
+			out.Points[b] = v
+		}
 	}
 	return out
-}
-
-func cwStatValue(stat string, vals []float64) float64 {
-	if p, ok := cwParsePercentile(stat); ok {
-		return cwPercentile(vals, p)
-	}
-	return cwApplyStat(stat, vals)
 }
 
 // cwMathOptions carries what differs between callers: an alarm gives a
@@ -237,6 +229,9 @@ type cwMathOptions struct {
 	ctx   context.Context
 	alarm bool
 	now   time.Time
+	// retention applies a GetMetricData request's rule that a period too
+	// short for the age of its start returns no data.
+	retention bool
 }
 
 type cwMetricEvaluator struct {
@@ -333,6 +328,16 @@ func (ev *cwMetricEvaluator) periodOf(q CWMetricDataQuery) int32 {
 	return 60
 }
 
+// statSeries aggregates a stored metric over the request's range, with no
+// points where the request's period is too short for the age of its start.
+func (ev *cwMetricEvaluator) statSeries(ref CWMetricRef, period int32, stat string) cwMetricSeries {
+	if ev.opts.retention && !cwPeriodReachesStart(int64(period), time.Unix(ev.start, 0), ev.opts.now) {
+		metric := ref
+		return cwMetricSeries{Label: ref.MetricName, Period: period, Points: map[int64]float64{}, Metric: &metric, Stat: stat}
+	}
+	return cwStatSeries(ref, period, stat, ev.start, ev.end, ev.opts.now)
+}
+
 // grid answers the period starts that cover the request's time range.
 func (ev *cwMetricEvaluator) grid(period int32) []int64 {
 	if period <= 0 {
@@ -363,7 +368,7 @@ func (ev *cwMetricEvaluator) value(id string) (cwMathValue, error) {
 	switch {
 	case q.MetricStat != nil:
 		ms := q.MetricStat
-		v = cwSeriesValue(cwStatSeries(ms.Metric, ms.Period, ms.Stat, ev.start, ev.end))
+		v = cwSeriesValue(ev.statSeries(ms.Metric, ms.Period, ms.Stat))
 	case cwIsMetricsInsightsQuery(q.Expression):
 		var err error
 		v, err = ev.metricsInsights(q)

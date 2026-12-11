@@ -25,7 +25,6 @@ func registerComputeLoadBalancing(srv *sim.Server) {
 	gcpForwardingRules = forwardingRules
 
 	registerGCPComputeLoadBalancerDataPlane(srv)
-	startGCPHealthChecker(srv)
 
 	srv.HandleFunc("POST /compute/v1/projects/{project}/global/healthChecks", func(w http.ResponseWriter, r *http.Request) {
 		project := sim.PathParam(r, "project")
@@ -299,7 +298,9 @@ func registerComputeLoadBalancing(srv *sim.Server) {
 		if computeNotFound(w, ok, "forwardingRules", name) {
 			return
 		}
-		ipam.ReleasePublicIPv4(net.ParseIP(fr.IPAddress))
+		if !gcpStaticAddressHeld(fr.IPAddress) {
+			ipam.ReleasePublicIPv4(net.ParseIP(fr.IPAddress))
+		}
 		forwardingRules.Delete(selfLink)
 		sim.WriteJSON(w, http.StatusOK, computeGlobalOp(project, selfLink, "delete"))
 	})

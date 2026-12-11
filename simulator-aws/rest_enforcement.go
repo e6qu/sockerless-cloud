@@ -50,6 +50,7 @@ var awsRESTGates = map[string]awsRESTGate{
 	"batch.amazonaws.com":             {models: []string{"batch"}, service: "batch", deny: restWriteJSONDeny("batch"), refuse: restRefuseJSON("batch")},
 	"elasticfilesystem.amazonaws.com": {models: []string{"efs"}, service: "elasticfilesystem", deny: restWriteJSONDeny("efs"), refuse: restRefuseJSON("efs")},
 	"scheduler.amazonaws.com":         {models: []string{"scheduler"}, service: "scheduler", deny: restWriteJSONDeny("scheduler"), refuse: restRefuseJSON("scheduler")},
+	"rbin.amazonaws.com":              {models: []string{"rbin"}, service: "rbin", deny: restWriteJSONDeny("rbin"), refuse: restRefuseJSON("rbin")},
 	"cloudfront.amazonaws.com":        {models: []string{"cloudfront"}, service: "cloudfront", deny: cloudfrontWriteIAMDeny, refuse: cloudfrontRefuse, restXML: true},
 	"route53.amazonaws.com":           {models: []string{"route53"}, service: "route53", deny: route53WriteIAMDeny, refuse: route53Refuse, restXML: true},
 }
@@ -153,7 +154,7 @@ func iamEnforceRESTRoute(w http.ResponseWriter, r *http.Request, source string) 
 			gate.refuseUnsigned(w, routed)
 			return false
 		}
-		if denied, allowed := iamServicePrincipalAllowed(*src, iamRESTAuthorizationTargets(routed, gate.service, operation, labels)); !allowed {
+		if denied, allowed := iamServicePrincipalAllowed(routed, *src, iamRESTAuthorizationTargets(routed, gate.service, operation, labels)); !allowed {
 			gate.deny(w, routed, iamServicePrincipalDenial(*src, denied))
 			return false
 		}
@@ -231,7 +232,7 @@ var iamAPIGatewayAdditionalActions = map[string][]string{
 func iamAPIGatewayAuthorizationTargets(r *http.Request, operation string, labels map[string][]string) []iamAuthorizationTarget {
 	method := iamAuthorizationTarget{
 		action:   "apigateway:" + r.Method,
-		resource: "arn:aws:apigateway:" + iamRESTRegion(r) + "::" + r.URL.Path,
+		resource: awsARNOf("apigateway", iamRESTRegion(r), "", r.URL.Path),
 	}
 	action := iamRESTAction("apigateway", operation)
 	if _, declared := iamActionResourceTypes["apigateway:"+action]; !declared || iamAPIGatewayMethodActions[action] {
@@ -349,6 +350,9 @@ var iamRESTLabelAliases = map[string]map[string][]string{
 		"delegationset.Id":      {"Id", "DelegationSetId"},
 		"hostedzone.Id":         {"Id", "HostedZoneId"},
 		"queryloggingconfig.Id": {"Id"},
+	},
+	"rbin": {
+		"rule.ResourceName": {"Identifier"},
 	},
 	"scheduler": {
 		"schedule.ScheduleName":    {"Name"},

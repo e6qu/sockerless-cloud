@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 	"github.com/e6qu/sockerless-cloud/sim/simjwt"
 )
 
@@ -30,7 +31,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 		saName := fmt.Sprintf("projects/%s/serviceAccounts/%s", project, email)
 		sa, ok := serviceAccounts.Get(saName)
 		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "Service account %s not found", email)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys.create", "Service account "+email+" not found")
 			return
 		}
 		if crmOrgPolicyBooleanEnforced("projects/"+project, crmConstraintDisableServiceAccountKeyCreation) {
@@ -87,7 +88,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 		project, email := iamServiceAccountRef(serviceAccounts, sim.PathParam(r, "project"), sim.PathParam(r, "email"))
 		saName := fmt.Sprintf("projects/%s/serviceAccounts/%s", project, email)
 		if _, ok := serviceAccounts.Get(saName); !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "Service account %s not found", email)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys.create", "Service account "+email+" not found")
 			return
 		}
 		if crmOrgPolicyBooleanEnforced("projects/"+project, crmConstraintDisableServiceAccountKeyUpload) {
@@ -197,7 +198,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 					"Request contains an invalid argument.", "INVALID_ARGUMENT")
 				return
 			}
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "key %s not found", keyID)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys."+verb, "key "+keyID+" not found")
 			return
 		}
 		saKeys.Update(keyName, func(k *GCPServiceAccountKey) {
@@ -235,7 +236,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 
 		system, systemOK := serviceAccountSystemManagedKey(serviceAccounts, saName, email)
 		if !systemOK || system.Name != keyName {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "key %s not found", keyID)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys.get", "key "+keyID+" not found")
 			return
 		}
 		if publicKeyType != "" {
@@ -289,7 +290,7 @@ func registerIAMServiceAccountKeys(srv *sim.Server, serviceAccounts sim.Store[GC
 					"Request contains an invalid argument.", "INVALID_ARGUMENT")
 				return
 			}
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "key %s not found", keyID)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccountKeys.delete", "key "+keyID+" not found")
 			return
 		}
 		// A deleted key is revoked: the token endpoint stops accepting
@@ -464,11 +465,11 @@ func serviceAccountCertificatePEM(key *rsa.PrivateKey, email string) (string, er
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	cert, err := simca.SelfSign(template, key)
 	if err != nil {
 		return "", fmt.Errorf("certify service-account key: %w", err)
 	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), nil
+	return cert.PEM(), nil
 }
 
 // gcpMakeSAKeyJSON generates a real RSA-2048 key pair and returns the private

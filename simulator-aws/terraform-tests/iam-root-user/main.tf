@@ -2,13 +2,9 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
-}
-
-variable "endpoint" {
-  type = string
 }
 
 # The management account's root user signs every request.
@@ -18,11 +14,6 @@ provider "aws" {
   secret_key                  = "root"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    iam = var.endpoint
-    sts = var.endpoint
-  }
 }
 
 data "aws_caller_identity" "root" {}

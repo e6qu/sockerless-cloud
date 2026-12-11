@@ -320,7 +320,7 @@ func cwSubscriptionSource(logGroupName string) string {
 // hours and stops on any other refusal. Kinesis throttles with
 // ProvisionedThroughputExceededException, Lambda with 429
 // TooManyRequestsException, and Firehose with 503 ServiceUnavailableException.
-func cwSubscriptionCallResult(status int, body []byte, err error) (delivery.Outcome, bool) {
+func cwSubscriptionCallResult(status int, header http.Header, body []byte, err error) (delivery.Outcome, bool) {
 	if err != nil {
 		if callErr, ok := err.(*awsCallError); ok {
 			return delivery.Permanent(ebTargetError{callErr.Code, callErr.Message}).WithStatus(callErr.Status), false
@@ -330,7 +330,7 @@ func cwSubscriptionCallResult(status int, body []byte, err error) (delivery.Outc
 	if status < 400 {
 		return delivery.Delivered(), false
 	}
-	code, message := awsJSONError(body)
+	code, message := awsJSONError(header, body)
 	failure := ebTargetError{code, message}
 	switch {
 	case status == http.StatusTooManyRequests || cwThrottlingErrors[code] || code == "ServiceUnavailableException":
@@ -346,25 +346,25 @@ func cwSendToSubscriptionTarget(ctx context.Context, source string, target cwSub
 	encoded := base64.StdEncoding.EncodeToString(data)
 	switch target.Kind {
 	case cwTargetKinesis:
-		status, body, err := awsCallJSON(ctx, actor, "kinesis", "Kinesis_20131202.PutRecord", "application/x-amz-json-1.1",
+		status, header, body, err := awsCallJSON(ctx, actor, "kinesis", "Kinesis_20131202.PutRecord", "application/x-amz-json-1.1",
 			map[string]any{"StreamARN": target.Arn, "PartitionKey": partitionKey, "Data": encoded})
-		return cwSubscriptionCallResult(status, body, err)
+		return cwSubscriptionCallResult(status, header, body, err)
 	case cwTargetFirehose:
-		status, body, err := awsCallJSON(ctx, actor, "firehose", "Firehose_20150804.PutRecord", "application/x-amz-json-1.1",
+		status, header, body, err := awsCallJSON(ctx, actor, "firehose", "Firehose_20150804.PutRecord", "application/x-amz-json-1.1",
 			map[string]any{
 				"DeliveryStreamName": target.Arn[strings.LastIndex(target.Arn, "/")+1:],
 				"Record":             map[string]any{"Data": encoded},
 			})
-		return cwSubscriptionCallResult(status, body, err)
+		return cwSubscriptionCallResult(status, header, body, err)
 	default:
 		event, err := json.Marshal(map[string]any{"awslogs": map[string]string{"data": encoded}})
 		if err != nil {
 			return delivery.Permanent(err), false
 		}
 		header := http.Header{"X-Amz-Invocation-Type": {"Event"}, "Content-Type": {"application/json"}}
-		status, body, err := awsCall(ctx, actor, "lambda", http.MethodPost,
+		status, header, body, err := awsCall(ctx, actor, "lambda", http.MethodPost,
 			"/2015-03-31/functions/"+url.PathEscape(target.Arn)+"/invocations", header, event)
-		return cwSubscriptionCallResult(status, body, err)
+		return cwSubscriptionCallResult(status, header, body, err)
 	}
 }
 
@@ -376,7 +376,7 @@ func cwSendToSubscriptionTarget(ctx context.Context, source string, target cwSub
 func cwCheckSubscriptionTarget(ctx context.Context, source string, target cwSubscriptionTarget) *awsCallError {
 	if target.Kind == cwTargetLambda {
 		header := http.Header{"X-Amz-Invocation-Type": {"DryRun"}, "Content-Type": {"application/json"}}
-		status, _, err := awsCall(ctx, awsActor{Service: "logs.amazonaws.com", Source: source}, "lambda", http.MethodPost,
+		status, _, _, err := awsCall(ctx, awsActor{Service: "logs.amazonaws.com", Source: source}, "lambda", http.MethodPost,
 			"/2015-03-31/functions/"+url.PathEscape(target.Arn)+"/invocations", header, []byte("{}"))
 		if err != nil || status >= 400 {
 			return cwInvalidParameter("Could not execute the lambda function. Make sure you have given CloudWatch Logs permission to execute your function.")
@@ -720,27 +720,5 @@ func handleCWDescribeSubscriptionFilters(w http.ResponseWriter, r *http.Request)
 }
 
 func handleCWDeleteSubscriptionFilter(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		LogGroupName string `json:"logGroupName"`
-		FilterName   string `json:"filterName"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.LogGroupName == "" || req.FilterName == "" {
-		AWSError(w, "InvalidParameterException", "logGroupName and filterName are required", http.StatusBadRequest)
-		return
-	}
-	if _, ok := cwLogGroups.Get(req.LogGroupName); !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"The specified log group does not exist: %s", req.LogGroupName)
-		return
-	}
-	if !cwSubscriptionFilters.Delete(cwFilterKey(req.LogGroupName, req.FilterName)) {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"The specified subscription filter does not exist: %s", req.FilterName)
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{})
+	cwDeleteGroupFilter(w, r, cwSubscriptionFilters.Delete, "subscription filter")
 }

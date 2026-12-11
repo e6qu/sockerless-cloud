@@ -280,35 +280,13 @@ func vpceDnsEntrySetXML(entries []EC2DnsEntry) string {
 }
 
 func ec2VpcEndpointMatchesFilters(ep EC2VpcEndpoint, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "vpc-endpoint-id":
-			if !ec2StrInValues(ep.VpcEndpointId, vals) {
-				return false
-			}
-		case "vpc-id":
-			if !ec2StrInValues(ep.VpcId, vals) {
-				return false
-			}
-		case "service-name":
-			if !ec2StrInValues(ep.ServiceName, vals) {
-				return false
-			}
-		case "vpc-endpoint-state":
-			if !ec2StrInValues(ep.State, vals) {
-				return false
-			}
-		case "vpc-endpoint-type":
-			if !ec2StrInValues(ep.VpcEndpointType, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, ep.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"vpc-endpoint-id":    ep.VpcEndpointId,
+		"vpc-id":             ep.VpcId,
+		"service-name":       ep.ServiceName,
+		"vpc-endpoint-state": ep.State,
+		"vpc-endpoint-type":  ep.VpcEndpointType,
+	}, ep.Tags)
 }
 
 // The policy document is the only field that can carry XML-special

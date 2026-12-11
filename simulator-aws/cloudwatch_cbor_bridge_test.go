@@ -25,3 +25,22 @@ func TestCloudWatchServesEveryModelOperationOverCBOR(t *testing.T) {
 		}
 	}
 }
+
+func TestAWSQueryCompatibleErrorResolvesCodesToShapes(t *testing.T) {
+	for _, c := range []struct{ code, shape, header string }{
+		{"InvalidParameterCombination", "InvalidParameterCombinationException", "InvalidParameterCombination;Sender"},
+		{"InvalidParameterValueException", "InvalidParameterValueException", "InvalidParameterValue;Sender"},
+		{"ResourceNotFound", "ResourceNotFound", "ResourceNotFound;Sender"},
+		{"DashboardNotFoundError", "DashboardNotFoundError", "ResourceNotFound;Sender"},
+		{"InternalServiceError", "InternalServiceFault", "InternalServiceError;Receiver"},
+		{"SerializationException", "SerializationException", ""},
+	} {
+		shape, header := awsQueryCompatibleError("cloudwatch", c.code)
+		if shape != c.shape || header != c.header {
+			t.Errorf("%s resolved to %s, %q; want %s, %q", c.code, shape, header, c.shape, c.header)
+		}
+	}
+	if shape, header := awsQueryCompatibleError("pi", "NotAuthorizedException"); shape != "NotAuthorizedException" || header != "" {
+		t.Errorf("a model that is not query compatible resolved NotAuthorizedException to %s, %q", shape, header)
+	}
+}

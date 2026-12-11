@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"path"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -268,24 +267,6 @@ func staticSiteBuildOr404(w http.ResponseWriter, r *http.Request) (StaticSiteBui
 }
 
 func staticSiteNow() string { return time.Now().UTC().Format(time.RFC3339) }
-
-// The Azure CLI sends numHoursToExpiration="12", and Azure accepts a number
-// or a quoted string.
-type staticSiteFlexInt int
-
-func (f *staticSiteFlexInt) UnmarshalJSON(b []byte) error {
-	s := strings.Trim(strings.TrimSpace(string(b)), `"`)
-	if s == "" || s == "null" {
-		*f = 0
-		return nil
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return fmt.Errorf("numHoursToExpiration: %w", err)
-	}
-	*f = staticSiteFlexInt(n)
-	return nil
-}
 
 // Static Web Apps deployment tokens are long lowercase hex strings.
 func staticSiteAPIKey() string {
@@ -998,11 +979,11 @@ func handleStaticSiteCreateUserInvitation(w http.ResponseWriter, r *http.Request
 	}
 	var req struct {
 		Properties struct {
-			Domain               string            `json:"domain"`
-			Provider             string            `json:"provider"`
-			UserDetails          string            `json:"userDetails"`
-			Roles                string            `json:"roles"`
-			NumHoursToExpiration staticSiteFlexInt `json:"numHoursToExpiration"`
+			Domain               string     `json:"domain"`
+			Provider             string     `json:"provider"`
+			UserDetails          string     `json:"userDetails"`
+			Roles                string     `json:"roles"`
+			NumHoursToExpiration armFlexInt `json:"numHoursToExpiration"`
 		} `json:"properties"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
@@ -1380,14 +1361,7 @@ func registerStaticSiteDatabaseConnections(srv *sim.Server, pattern, scope strin
 	if buildScoped {
 		resType = "Microsoft.Web/staticSites/builds/databaseConnections"
 	}
-	scopeOr404 := func(w http.ResponseWriter, r *http.Request) (string, bool) {
-		if buildScoped {
-			b, ok := staticSiteBuildOr404(w, r)
-			return b.ID, ok
-		}
-		ss, ok := staticSiteOr404(w, r)
-		return ss.ID, ok
-	}
+	scopeOr404 := staticSiteScopeOr404(buildScoped)
 	redact := func(c DatabaseConnection) DatabaseConnection {
 		c.Properties.ConnectionString = ""
 		return c
@@ -1533,26 +1507,13 @@ func registerStaticSiteLinkedBackends(srv *sim.Server, pattern, scope string) {
 	if buildScoped {
 		resType = "Microsoft.Web/staticSites/builds/linkedBackends"
 	}
-	scopeOr404 := func(w http.ResponseWriter, r *http.Request) (string, bool) {
-		if buildScoped {
-			b, ok := staticSiteBuildOr404(w, r)
-			return b.ID, ok
-		}
-		ss, ok := staticSiteOr404(w, r)
-		return ss.ID, ok
-	}
+	scopeOr404 := staticSiteScopeOr404(buildScoped)
 	srv.HandleFunc("GET "+pattern+"/linkedBackends", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
 		if !ok {
 			return
 		}
-		prefix := scopeID + "/linkedBackends/"
-		out := webStaticSiteBackends.Filter(func(b StaticSiteLinkedBackendARMResource) bool { return strings.HasPrefix(b.ID, prefix) })
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		if out == nil {
-			out = []StaticSiteLinkedBackendARMResource{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+		armWriteChildren(w, webStaticSiteBackends, scopeID+"/linkedBackends/", func(b StaticSiteLinkedBackendARMResource) string { return b.ID })
 	})
 	srv.HandleFunc("GET "+pattern+"/linkedBackends/{linkedBackendName}", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
@@ -1640,26 +1601,13 @@ func registerStaticSiteUserProvidedFunctionApps(srv *sim.Server, pattern, scope 
 	if buildScoped {
 		resType = "Microsoft.Web/staticSites/builds/userProvidedFunctionApps"
 	}
-	scopeOr404 := func(w http.ResponseWriter, r *http.Request) (string, bool) {
-		if buildScoped {
-			b, ok := staticSiteBuildOr404(w, r)
-			return b.ID, ok
-		}
-		ss, ok := staticSiteOr404(w, r)
-		return ss.ID, ok
-	}
+	scopeOr404 := staticSiteScopeOr404(buildScoped)
 	srv.HandleFunc("GET "+pattern+"/userProvidedFunctionApps", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
 		if !ok {
 			return
 		}
-		prefix := scopeID + "/userProvidedFunctionApps/"
-		out := webStaticSiteFnApps.Filter(func(f StaticSiteUserProvidedFunctionAppARMResource) bool { return strings.HasPrefix(f.ID, prefix) })
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		if out == nil {
-			out = []StaticSiteUserProvidedFunctionAppARMResource{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+		armWriteChildren(w, webStaticSiteFnApps, scopeID+"/userProvidedFunctionApps/", func(f StaticSiteUserProvidedFunctionAppARMResource) string { return f.ID })
 	})
 	srv.HandleFunc("GET "+pattern+"/userProvidedFunctionApps/{functionAppName}", func(w http.ResponseWriter, r *http.Request) {
 		scopeID, ok := scopeOr404(w, r)
@@ -1731,13 +1679,7 @@ func handleStaticSitePECList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	prefix := ss.ID + "/privateEndpointConnections/"
-	out := webStaticSitePECs.Filter(func(c StaticSiteRemotePrivateEndpointConnection) bool { return strings.HasPrefix(c.ID, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	if out == nil {
-		out = []StaticSiteRemotePrivateEndpointConnection{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+	armWriteChildren(w, webStaticSitePECs, ss.ID+"/privateEndpointConnections/", func(c StaticSiteRemotePrivateEndpointConnection) string { return c.ID })
 }
 
 func handleStaticSitePECGet(w http.ResponseWriter, r *http.Request) {
@@ -1899,4 +1841,17 @@ jobs:
 			"contents": contents,
 		},
 	})
+}
+
+// staticSiteScopeOr404 resolves the static site, or its build when
+// buildScoped, that owns a child resource.
+func staticSiteScopeOr404(buildScoped bool) func(http.ResponseWriter, *http.Request) (string, bool) {
+	return func(w http.ResponseWriter, r *http.Request) (string, bool) {
+		if buildScoped {
+			b, ok := staticSiteBuildOr404(w, r)
+			return b.ID, ok
+		}
+		ss, ok := staticSiteOr404(w, r)
+		return ss.ID, ok
+	}
 }

@@ -318,7 +318,7 @@ func adoptCloudRunInstance(inst InstanceV2, run bool) {
 // adoptCloudRunServiceInstance records the running containers byName holds as
 // the Cloud Run instance name, serving already.
 func adoptCloudRunServiceInstance(name, specSig string, containers []Container, volumes []Volume, vpc *VpcAccess, byName map[string]placement.Existing, sink sim.LogSink) error {
-	inst, err := adoptCloudRunInstanceContainers(name, specSig, containers, volumes, vpc, byName, sink)
+	inst, err := adoptCloudRunInstanceContainers(name, specSig, containers, volumes, vpc, byName, sink, func() {})
 	if err != nil {
 		return err
 	}
@@ -332,8 +332,8 @@ func adoptCloudRunServiceInstance(name, specSig string, containers []Container, 
 
 // adoptCloudRunInstanceContainers takes over the running containers byName
 // holds as one instance of name: they started and passed their startup probes
-// under the earlier process.
-func adoptCloudRunInstanceContainers(name, specSig string, containers []Container, volumes []Volume, vpc *VpcAccess, byName map[string]placement.Existing, sink sim.LogSink) (*cloudRunServiceInstance, error) {
+// under the earlier process, so their readiness probes run from now.
+func adoptCloudRunInstanceContainers(name, specSig string, containers []Container, volumes []Volume, vpc *VpcAccess, byName map[string]placement.Existing, sink sim.LogSink, readinessChanged func()) (*cloudRunServiceInstance, error) {
 	order, err := cloudRunContainerStartOrder(containers)
 	if err != nil {
 		return nil, err
@@ -391,12 +391,23 @@ func adoptCloudRunInstanceContainers(name, specSig string, containers []Containe
 			mounts()
 			cpu.release()
 		},
-		cpu:     cpu,
-		ingress: byIndex[0],
-		handles: handles,
-		group:   &workload.Group{Main: byIndex[0], Sidecars: byIndex[1:]},
+		cpu:              cpu,
+		ingress:          byIndex[0],
+		handles:          handles,
+		group:            &workload.Group{Main: byIndex[0], Sidecars: byIndex[1:]},
+		unready:          map[int]bool{},
+		servingChanged:   make(chan struct{}),
+		readinessChanged: readinessChanged,
 	}
 	close(inst.ready)
+	for i, c := range containers {
+		if c.ReadinessProbe != nil {
+			inst.watchReadiness(i, c, byIndex[i], owner)
+		}
+		if c.LivenessProbe != nil {
+			inst.watchLiveness(i, c, byIndex[i], owner)
+		}
+	}
 	return inst, nil
 }
 
@@ -461,7 +472,7 @@ func adoptCloudRunServiceInstanceGroup(name, groupID string, group []placement.E
 	if len(run.set.Replicas()) >= run.max {
 		return false
 	}
-	inst, err := adoptCloudRunInstanceContainers(name, specSig, containers, volumes, rev.VpcAccess, byName, sink)
+	inst, err := adoptCloudRunInstanceContainers(name, specSig, containers, volumes, rev.VpcAccess, byName, sink, run.signal)
 	if err != nil {
 		log.Printf("Cloud Run service %s: adopt instance %s: %v", name, groupID, err)
 		return false

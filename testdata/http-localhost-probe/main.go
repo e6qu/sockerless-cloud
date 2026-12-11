@@ -1,19 +1,24 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: http-localhost-probe server|probe|probe-retry|probe-once|after-sidecar|relay-local|echo-request|echo-headers|log-request|metadata|teapot|cut-short [MESSAGE]")
+		fmt.Fprintln(os.Stderr, "usage: http-localhost-probe server|probe|probe-retry|readiness|liveness|probe-once|after-sidecar|relay-local|echo-request|echo-headers|log-request|metadata|teapot|cut-short [MESSAGE]")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -38,6 +43,78 @@ func main() {
 			_, _ = io.WriteString(w, "cloudrun-sidecar-ok")
 		})
 		if err := http.ListenAndServe(":8080", nil); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "readiness":
+		// An HTTP server on :8080 whose /ready readiness endpoint passes until
+		// a request to /unready makes it fail the next three probes. /unready
+		// answers once two of those failures went out, and any other path
+		// answers with the probes passed since the last /unready.
+		var mu sync.Mutex
+		failed := sync.NewCond(&mu)
+		pending, failures, passes := 0, 0, 0
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch r.URL.Path {
+			case "/ready":
+				if pending > 0 {
+					pending--
+					failures++
+					failed.Broadcast()
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				passes++
+				_, _ = io.WriteString(w, "ready")
+			case "/unready":
+				pending, failures, passes = 3, 0, 0
+				for failures < 2 {
+					failed.Wait()
+				}
+				_, _ = io.WriteString(w, "unready")
+			default:
+				_, _ = fmt.Fprintf(w, "passes=%d", passes)
+			}
+		})
+		if err := http.ListenAndServe(":8080", handler); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "liveness":
+		// An HTTP server on :8080 whose /healthz liveness endpoint passes until
+		// a request to /wedge wedges it. /wedge answers only once the process
+		// receives SIGTERM, with "terminated", so a SIGKILL leaves it
+		// unanswered; any other path answers with the process's own ID.
+		raw := make([]byte, 8)
+		_, _ = rand.Read(raw)
+		id := hex.EncodeToString(raw)
+		terminated := make(chan os.Signal, 1)
+		signal.Notify(terminated, syscall.SIGTERM)
+		var mu sync.Mutex
+		wedged := false
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/healthz":
+				mu.Lock()
+				defer mu.Unlock()
+				if wedged {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				_, _ = io.WriteString(w, "alive")
+			case "/wedge":
+				mu.Lock()
+				wedged = true
+				mu.Unlock()
+				<-terminated
+				_, _ = io.WriteString(w, "terminated")
+			default:
+				_, _ = io.WriteString(w, id)
+			}
+		})
+		if err := http.ListenAndServe(":8080", handler); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

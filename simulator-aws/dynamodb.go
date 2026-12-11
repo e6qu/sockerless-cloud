@@ -43,6 +43,11 @@ type DDBTable struct {
 	// VectorIndexes are the table's vector indexes, which DescribeTable
 	// reports and SearchVectors searches.
 	VectorIndexes []DDBVectorIndexDescription `json:"VectorIndexes,omitempty"`
+	// StreamSpecification is present while a stream is enabled; the latest
+	// stream's label and ARN stay after it is disabled.
+	StreamSpecification *DDBStreamSpecification `json:"StreamSpecification,omitempty"`
+	LatestStreamLabel   string                  `json:"LatestStreamLabel,omitempty"`
+	LatestStreamArn     string                  `json:"LatestStreamArn,omitempty"`
 }
 
 // Keep state DynamoDB exposes outside DescribeTable (TTL, point-in-time
@@ -50,6 +55,8 @@ type DDBTable struct {
 // DescribeTable response.
 type DDBTableSettings struct {
 	PITRStatus       string  `json:"pitrStatus,omitempty"`
+	PITREnabledAt    int64   `json:"pitrEnabledAt,omitempty"`
+	PITRRecoveryDays int     `json:"pitrRecoveryDays,omitempty"`
 	TTLStatus        string  `json:"ttlStatus,omitempty"`
 	TTLAttributeName string  `json:"ttlAttributeName,omitempty"`
 	Tags             []SMTag `json:"tags,omitempty"`
@@ -163,11 +170,11 @@ func writeDDBConditionalCheckFailed(w http.ResponseWriter, returnValues string, 
 }
 
 func ddbTableArn(name string) string {
-	return fmt.Sprintf("arn:aws:dynamodb:%s:%s:table/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("dynamodb", fmt.Sprintf("table/%s", name))
 }
 
 func ddbIndexArn(table, index string) string {
-	return fmt.Sprintf("arn:aws:dynamodb:%s:%s:table/%s/index/%s", awsRegion(), awsAccountID(), table, index)
+	return awsRegionalARN("dynamodb", fmt.Sprintf("table/%s/index/%s", table, index))
 }
 
 // Tagging operations address a table by ResourceArn.
@@ -193,7 +200,7 @@ func registerDynamoDB(r *AWSRouter, srv *sim.Server, startBackgroundEvaluators b
 		"BatchGetItem", "BatchWriteItem", "TransactWriteItems", "TransactGetItems",
 		"ExecuteStatement", "ExecuteTransaction", "BatchExecuteStatement")
 	ddbTables = sim.MakeStore[DDBTable](srv.DB(), "ddb_tables")
-	ddbTableSettings = sim.MakeStore[DDBTableSettings](srv.DB(), "ddb_table_settings")
+	ddbTableSettings = sim.MakeCachedStore[DDBTableSettings](srv.DB(), "ddb_table_settings")
 	// Index queries, scans, the usage refresh and the TTL sweep read every item of
 	// a table, so serve items from memory and write through to SQLite: a SQLite
 	// read per item held the table lock long enough to stall writes.
@@ -242,6 +249,7 @@ func registerDynamoDB(r *AWSRouter, srv *sim.Server, startBackgroundEvaluators b
 	reg("DynamoDB_20120810.DescribeLimits", handleDDBDescribeLimits)
 	registerDDBPartiQL(r)
 	registerDynamoDBExtended(r, srv)
+	registerDynamoDBStreams(r, srv)
 }
 
 func handleDDBDescribeLimits(w http.ResponseWriter, r *http.Request) {
@@ -260,35 +268,54 @@ func handleDDBUpdateContinuousBackups(w http.ResponseWriter, r *http.Request) {
 		TableName                        string `json:"TableName"`
 		PointInTimeRecoverySpecification struct {
 			PointInTimeRecoveryEnabled bool `json:"PointInTimeRecoveryEnabled"`
+			RecoveryPeriodInDays       *int `json:"RecoveryPeriodInDays"`
 		} `json:"PointInTimeRecoverySpecification"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	_, ok := ddbTables.Get(req.TableName)
-	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"Requested resource not found: Table: %s not found", req.TableName)
+	spec := req.PointInTimeRecoverySpecification
+	if days := spec.RecoveryPeriodInDays; days != nil && (*days < 1 || *days > ddbPITRMaxRecoveryDays) {
+		AWSErrorf(w, "ValidationException", http.StatusBadRequest,
+			"1 validation error detected: Value '%d' at 'pointInTimeRecoverySpecification.recoveryPeriodInDays' failed to satisfy constraint: Member must have value between 1 and %d",
+			*days, ddbPITRMaxRecoveryDays)
 		return
 	}
-	status := "DISABLED"
-	if req.PointInTimeRecoverySpecification.PointInTimeRecoveryEnabled {
-		status = "ENABLED"
+	t, ok := ddbTables.Get(req.TableName)
+	if !ok {
+		AWSErrorf(w, "TableNotFoundException", http.StatusBadRequest, "Table not found: %s", req.TableName)
+		return
 	}
+	now := time.Now().UTC()
 	ddbTableSettingsMu.Lock()
 	settings, _ := ddbTableSettings.Get(req.TableName)
-	settings.PITRStatus = status
+	switch {
+	case spec.PointInTimeRecoveryEnabled && !ddbPITREnabled(settings):
+		settings.PITRStatus = "ENABLED"
+		settings.PITREnabledAt = now.UnixMilli()
+	case !spec.PointInTimeRecoveryEnabled && ddbPITREnabled(settings):
+		settings.PITRStatus = "DISABLED"
+		settings.PITREnabledAt = 0
+		ddbPITRChanges.Drop(t.TableId + "/")
+	}
+	if spec.RecoveryPeriodInDays != nil {
+		settings.PITRRecoveryDays = *spec.RecoveryPeriodInDays
+	}
 	ddbTableSettings.Put(req.TableName, settings)
 	ddbTableSettingsMu.Unlock()
-	writeDDBJSON(w, http.StatusOK, map[string]any{
+	writeDDBJSON(w, http.StatusOK, ddbContinuousBackups(t, settings, now))
+}
+
+// ContinuousBackupsStatus is always ENABLED; PointInTimeRecoveryStatus says
+// whether the table can be restored to a point in time (ddb-pitr-how.md.gz).
+func ddbContinuousBackups(t DDBTable, settings DDBTableSettings, now time.Time) map[string]any {
+	return map[string]any{
 		"ContinuousBackupsDescription": map[string]any{
-			"ContinuousBackupsStatus": "ENABLED",
-			"PointInTimeRecoveryDescription": map[string]any{
-				"PointInTimeRecoveryStatus": status,
-			},
+			"ContinuousBackupsStatus":        "ENABLED",
+			"PointInTimeRecoveryDescription": ddbPITRDescription(t, settings, now),
 		},
-	})
+	}
 }
 
 func handleDDBUpdateTimeToLive(w http.ResponseWriter, r *http.Request) {
@@ -392,13 +419,7 @@ func handleDDBUntagResource(w http.ResponseWriter, r *http.Request) {
 	}
 	ddbTableSettingsMu.Lock()
 	settings, _ := ddbTableSettings.Get(name)
-	filtered := make([]SMTag, 0, len(settings.Tags))
-	for _, tag := range settings.Tags {
-		if !remove[tag.Key] {
-			filtered = append(filtered, tag)
-		}
-	}
-	settings.Tags = filtered
+	settings.Tags = awsRemoveTags(settings.Tags, remove)
 	ddbTableSettings.Put(name, settings)
 	ddbTableSettingsMu.Unlock()
 	writeDDBJSON(w, http.StatusOK, map[string]any{})
@@ -413,25 +434,13 @@ func handleDDBDescribeContinuousBackups(w http.ResponseWriter, r *http.Request) 
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	_, ok := ddbTables.Get(req.TableName)
+	t, ok := ddbTables.Get(req.TableName)
 	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"Requested resource not found: Table: %s not found", req.TableName)
+		AWSErrorf(w, "TableNotFoundException", http.StatusBadRequest, "Table not found: %s", req.TableName)
 		return
 	}
 	settings, _ := ddbTableSettings.Get(req.TableName)
-	pitr := settings.PITRStatus
-	if pitr == "" {
-		pitr = "DISABLED"
-	}
-	writeDDBJSON(w, http.StatusOK, map[string]any{
-		"ContinuousBackupsDescription": map[string]any{
-			"ContinuousBackupsStatus": "ENABLED",
-			"PointInTimeRecoveryDescription": map[string]any{
-				"PointInTimeRecoveryStatus": pitr,
-			},
-		},
-	})
+	writeDDBJSON(w, http.StatusOK, ddbContinuousBackups(t, settings, time.Now().UTC()))
 }
 
 func handleDDBDescribeTimeToLive(w http.ResponseWriter, r *http.Request) {
@@ -506,10 +515,15 @@ func handleDDBCreateTable(w http.ResponseWriter, r *http.Request) {
 			SSEType        string `json:"SSEType"`
 			KMSMasterKeyId string `json:"KMSMasterKeyId"`
 		} `json:"SSESpecification"`
-		Tags []SMTag `json:"Tags"`
+		Tags                []SMTag                 `json:"Tags"`
+		StreamSpecification *DDBStreamSpecification `json:"StreamSpecification"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
+		return
+	}
+	if msg := ddbValidateStreamSpecification(req.StreamSpecification); msg != "" {
+		AWSError(w, "ValidationException", msg, http.StatusBadRequest)
 		return
 	}
 	if req.TableName == "" {
@@ -641,6 +655,9 @@ func handleDDBCreateTable(w http.ResponseWriter, r *http.Request) {
 		}
 		table.VectorIndexes = append(table.VectorIndexes, idx)
 	}
+	if req.StreamSpecification != nil && req.StreamSpecification.StreamEnabled {
+		ddbOpenStream(&table, req.StreamSpecification.StreamViewType, time.Now())
+	}
 	ddbTables.Put(req.TableName, table)
 	// Store create-time tags; dropping them makes every plan re-add them.
 	ddbTableSettings.Put(req.TableName, DDBTableSettings{Tags: req.Tags})
@@ -709,6 +726,8 @@ func handleDDBUpdateTable(w http.ResponseWriter, r *http.Request) {
 
 		VectorIndexUpdates []map[string]any `json:"VectorIndexUpdates"`
 
+		StreamSpecification *DDBStreamSpecification `json:"StreamSpecification"`
+
 		GlobalSecondaryIndexUpdates []struct {
 			Create *DDBGlobalSecondaryIndex `json:"Create"`
 			Update *struct {
@@ -729,6 +748,25 @@ func handleDDBUpdateTable(w http.ResponseWriter, r *http.Request) {
 		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
 			"Requested resource not found: Table: %s not found", req.TableName)
 		return
+	}
+	if msg := ddbValidateStreamSpecification(req.StreamSpecification); msg != "" {
+		AWSError(w, "ValidationException", msg, http.StatusBadRequest)
+		return
+	}
+	// "You receive a ValidationException if you try to enable a stream on a
+	// table that already has a stream. You also receive a ValidationException
+	// if you try to disable a stream on a table that doesn't have a stream."
+	if spec := req.StreamSpecification; spec != nil {
+		switch {
+		case spec.StreamEnabled && ddbStreamEnabled(t):
+			AWSErrorf(w, "ValidationException", http.StatusBadRequest,
+				"Table already has an enabled stream: TableName: %s, StreamLabel: %s", t.TableName, t.LatestStreamLabel)
+			return
+		case !spec.StreamEnabled && !ddbStreamEnabled(t):
+			AWSErrorf(w, "ValidationException", http.StatusBadRequest,
+				"Table does not have an enabled stream: TableName: %s", t.TableName)
+			return
+		}
 	}
 	if len(req.VectorIndexUpdates) > 0 {
 		if err := ddbApplyVectorIndexUpdates(&t, req.VectorIndexUpdates); err != nil {
@@ -773,6 +811,15 @@ func handleDDBUpdateTable(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if spec := req.StreamSpecification; spec != nil {
+		now := time.Now()
+		if spec.StreamEnabled {
+			ddbOpenStream(&t, spec.StreamViewType, now)
+		} else {
+			ddbCloseStream(t.LatestStreamArn, now)
+			t.StreamSpecification = nil
+		}
+	}
 	ddbTables.Put(req.TableName, t)
 	if len(req.GlobalSecondaryIndexUpdates) > 0 {
 		func() {
@@ -797,7 +844,15 @@ func handleDDBDeleteTable(w http.ResponseWriter, r *http.Request) {
 			"Requested resource not found: Table: %s not found", req.TableName)
 		return
 	}
+	settings, _ := ddbTableSettings.Get(req.TableName)
+	if ddbPITREnabled(settings) {
+		ddbPITRSystemBackup(t)
+	}
+	ddbPITRChanges.Drop(t.TableId + "/")
 	ddbTables.Delete(req.TableName)
+	if ddbStreamEnabled(t) {
+		ddbCloseStream(t.LatestStreamArn, time.Now())
+	}
 	ddbForgetBuckets(req.TableName)
 	ddbForgetUsage(req.TableName)
 	ddbTableSettings.Delete(req.TableName)

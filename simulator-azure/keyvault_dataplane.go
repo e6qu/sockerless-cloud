@@ -110,31 +110,7 @@ func handleKeyVaultDataPlane(w http.ResponseWriter, r *http.Request, vault strin
 		}
 		handleKVListDeletedSecrets(w, r, vault)
 	case strings.HasPrefix(path, "deletedsecrets/"):
-		segs := strings.Split(path, "/")
-		// segs:
-		//   ["deletedsecrets", "<name>"]            → soft-deleted secret Get / Purge
-		//   ["deletedsecrets", "<name>", "recover"] → POST recover
-		if len(segs) < 2 {
-			AzureError(w, "BadRequest", "Missing secret name", http.StatusBadRequest)
-			return
-		}
-		name := segs[1]
-		if len(segs) == 3 && segs[2] == "recover" {
-			if r.Method != http.MethodPost {
-				AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
-				return
-			}
-			handleKVRecoverDeletedSecret(w, r, vault, name)
-			return
-		}
-		switch r.Method {
-		case http.MethodGet:
-			handleKVGetDeletedSecret(w, r, vault, name)
-		case http.MethodDelete:
-			handleKVPurgeDeletedSecret(w, r, vault, name)
-		default:
-			AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
-		}
+		kvServeDeleted(w, r, vault, path, handleKVGetDeletedSecret, handleKVPurgeDeletedSecret, handleKVRecoverDeletedSecret)
 	case path == "deletedkeys" || path == "deletedkeys/":
 		if r.Method != http.MethodGet {
 			AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
@@ -142,30 +118,7 @@ func handleKeyVaultDataPlane(w http.ResponseWriter, r *http.Request, vault strin
 		}
 		handleKVListDeletedKeys(w, r, vault)
 	case strings.HasPrefix(path, "deletedkeys/"):
-		segs := strings.Split(path, "/")
-		// segs:
-		//   ["deletedkeys", "<name>"]            → soft-deleted key Get / Purge
-		//   ["deletedkeys", "<name>", "recover"] → POST recover
-		if len(segs) < 2 {
-			AzureError(w, "BadRequest", "Missing key name", http.StatusBadRequest)
-			return
-		}
-		if len(segs) == 3 && segs[2] == "recover" {
-			if r.Method != http.MethodPost {
-				AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
-				return
-			}
-			handleKVRecoverDeletedKey(w, r, vault, segs[1])
-			return
-		}
-		switch r.Method {
-		case http.MethodGet:
-			handleKVGetDeletedKey(w, r, vault, segs[1])
-		case http.MethodDelete:
-			handleKVPurgeDeletedKey(w, r, vault, segs[1])
-		default:
-			AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
-		}
+		kvServeDeleted(w, r, vault, path, handleKVGetDeletedKey, handleKVPurgeDeletedKey, handleKVRecoverDeletedKey)
 	case path == "deletedcertificates" || path == "deletedcertificates/":
 		if r.Method != http.MethodGet {
 			AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
@@ -173,30 +126,7 @@ func handleKeyVaultDataPlane(w http.ResponseWriter, r *http.Request, vault strin
 		}
 		handleKVListDeletedCertificates(w, r, vault)
 	case strings.HasPrefix(path, "deletedcertificates/"):
-		segs := strings.Split(path, "/")
-		// segs:
-		//   ["deletedcertificates", "<name>"]            → soft-deleted certificate Get / Purge
-		//   ["deletedcertificates", "<name>", "recover"] → POST recover
-		if len(segs) < 2 {
-			AzureError(w, "BadRequest", "Missing certificate name", http.StatusBadRequest)
-			return
-		}
-		if len(segs) == 3 && segs[2] == "recover" {
-			if r.Method != http.MethodPost {
-				AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
-				return
-			}
-			handleKVRecoverDeletedCertificate(w, r, vault, segs[1])
-			return
-		}
-		switch r.Method {
-		case http.MethodGet:
-			handleKVGetDeletedCertificate(w, r, vault, segs[1])
-		case http.MethodDelete:
-			handleKVPurgeDeletedCertificate(w, r, vault, segs[1])
-		default:
-			AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
-		}
+		kvServeDeleted(w, r, vault, path, handleKVGetDeletedCertificate, handleKVPurgeDeletedCertificate, handleKVRecoverDeletedCertificate)
 	case path == "rng" || path == "rng/":
 		// GetRandomBytes (POST /rng): random bytes drawn from the platform's
 		// CSPRNG, the operation a managed HSM's RNG serves.
@@ -212,6 +142,30 @@ func handleKeyVaultDataPlane(w http.ResponseWriter, r *http.Request, vault strin
 	default:
 		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
 			"Key Vault data plane path %q not implemented", path)
+	}
+}
+
+// kvServeDeleted routes a soft-deleted object's path: deleted<kind>/<name>
+// reads (GET) or purges (DELETE) it, and deleted<kind>/<name>/recover (POST)
+// recovers it.
+func kvServeDeleted(w http.ResponseWriter, r *http.Request, vault, path string, get, purge, recoverDeleted func(http.ResponseWriter, *http.Request, string, string)) {
+	segs := strings.Split(path, "/")
+	name := segs[1]
+	if len(segs) == 3 && segs[2] == "recover" {
+		if r.Method != http.MethodPost {
+			AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
+			return
+		}
+		recoverDeleted(w, r, vault, name)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		get(w, r, vault, name)
+	case http.MethodDelete:
+		purge(w, r, vault, name)
+	default:
+		AzureError(w, "MethodNotAllowed", "Method not supported", http.StatusMethodNotAllowed)
 	}
 }
 

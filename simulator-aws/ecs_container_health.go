@@ -178,6 +178,7 @@ func ecsSetContainerHealth(taskID, container, status string) bool {
 		return false
 	}
 	live := true
+	var updated ECSTask
 	ecsTasks.Update(taskID, func(t *ECSTask) {
 		if t.LastStatus == ECSTaskStatusStopped {
 			live = false
@@ -189,9 +190,11 @@ func ecsSetContainerHealth(taskID, container, status string) bool {
 			}
 		}
 		t.HealthStatus = ecsTaskHealthStatus(td, t.Containers)
+		updated = *t
 	})
 	if live {
 		fmt.Fprintf(os.Stderr, "[sim-ecs] task %s: container %s is %s\n", taskID, container, status)
+		ecsRequestServiceReconcileForHealth(updated)
 	}
 	return live
 }

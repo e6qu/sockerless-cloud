@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -43,10 +42,12 @@ type DeletedKeyVault struct {
 }
 
 type DeletedKeyVaultProperties struct {
-	VaultID            string `json:"vaultId"`
-	Location           string `json:"location"`
-	DeletionDate       string `json:"deletionDate"`
-	ScheduledPurgeDate string `json:"scheduledPurgeDate"`
+	VaultID                string            `json:"vaultId"`
+	Location               string            `json:"location"`
+	DeletionDate           string            `json:"deletionDate"`
+	ScheduledPurgeDate     string            `json:"scheduledPurgeDate"`
+	Tags                   map[string]string `json:"tags,omitempty"`
+	PurgeProtectionEnabled bool              `json:"purgeProtectionEnabled,omitempty"`
 }
 
 // KeyVaultProperties holds the per-vault settings.
@@ -58,13 +59,14 @@ type KeyVaultProperties struct {
 	EnabledForDeployment         bool                   `json:"enabledForDeployment,omitempty"`
 	EnabledForDiskEncryption     bool                   `json:"enabledForDiskEncryption,omitempty"`
 	EnabledForTemplateDeployment bool                   `json:"enabledForTemplateDeployment,omitempty"`
-	EnableSoftDelete             bool                   `json:"enableSoftDelete,omitempty"`
+	EnableSoftDelete             *bool                  `json:"enableSoftDelete,omitempty"`
 	EnablePurgeProtection        bool                   `json:"enablePurgeProtection,omitempty"`
 	EnableRbacAuthorization      bool                   `json:"enableRbacAuthorization,omitempty"`
 	SoftDeleteRetentionInDays    int                    `json:"softDeleteRetentionInDays,omitempty"`
 	NetworkAcls                  *KeyVaultNetworkAcls   `json:"networkAcls,omitempty"`
 	PublicNetworkAccess          string                 `json:"publicNetworkAccess,omitempty"`
 	ProvisioningState            string                 `json:"provisioningState,omitempty"`
+	CreateMode                   string                 `json:"createMode,omitempty"`
 }
 
 type KeyVaultSku struct {
@@ -110,6 +112,30 @@ type KeyVaultVNetRule struct {
 }
 
 // KeyVaultAttrs mirrors the data-plane SecretAttributes shape.
+// kvAttrsPatch is the attributes a create or update request carries: an
+// attribute the request omits keeps its value, so sending only exp leaves
+// the object enabled.
+type kvAttrsPatch struct {
+	Enabled   *bool  `json:"enabled"`
+	NotBefore *int64 `json:"nbf"`
+	Expires   *int64 `json:"exp"`
+}
+
+func (p *kvAttrsPatch) apply(a *KeyVaultAttrs) {
+	if p == nil {
+		return
+	}
+	if p.Enabled != nil {
+		a.Enabled = *p.Enabled
+	}
+	if p.NotBefore != nil {
+		a.NotBefore = *p.NotBefore
+	}
+	if p.Expires != nil {
+		a.Expires = *p.Expires
+	}
+}
+
 type KeyVaultAttrs struct {
 	Enabled         bool   `json:"enabled"`
 	Created         int64  `json:"created,omitempty"`
@@ -120,52 +146,51 @@ type KeyVaultAttrs struct {
 	RecoverableDays *int   `json:"recoverableDays,omitempty"`
 }
 
-func (a KeyVaultAttrs) MarshalJSON() ([]byte, error) {
-	type keyVaultAttrsWire struct {
-		Enabled         bool   `json:"enabled"`
-		Created         int64  `json:"created,omitempty"`
-		Updated         int64  `json:"updated,omitempty"`
-		NotBefore       int64  `json:"nbf,omitempty"`
-		Expires         int64  `json:"exp,omitempty"`
-		RecoveryLevel   string `json:"recoveryLevel,omitempty"`
-		RecoverableDays *int   `json:"recoverableDays,omitempty"`
+// inVault sets the recovery level and recoverable days in force in vault
+// now: its softDeleteRetentionInDays, Recoverable at the 90-day default and
+// CustomizedRecoverable below it, and Purgeable while purge protection is off
+// (DeletionRecoveryLevel, keyvault-dataplane-secrets-2025-07-01).
+func (a KeyVaultAttrs) inVault(vault string) KeyVaultAttrs {
+	days := kvDefaultSoftDeleteRetentionInDays
+	purgeProtected := false
+	if v, ok := keyVaultByName(vault); ok {
+		if v.Properties.SoftDeleteRetentionInDays > 0 {
+			days = v.Properties.SoftDeleteRetentionInDays
+		}
+		purgeProtected = v.Properties.EnablePurgeProtection
 	}
-	recoveryLevel := a.RecoveryLevel
-	if recoveryLevel == "" {
-		recoveryLevel = "Recoverable+Purgeable"
+	a.RecoveryLevel = "Recoverable"
+	if days < kvDefaultSoftDeleteRetentionInDays {
+		a.RecoveryLevel = "CustomizedRecoverable"
 	}
-	recoverableDays := a.RecoverableDays
-	if recoverableDays == nil {
-		days := 90
-		recoverableDays = &days
+	if !purgeProtected {
+		a.RecoveryLevel += "+Purgeable"
 	}
-	return json.Marshal(keyVaultAttrsWire{
-		Enabled:         a.Enabled,
-		Created:         a.Created,
-		Updated:         a.Updated,
-		NotBefore:       a.NotBefore,
-		Expires:         a.Expires,
-		RecoveryLevel:   recoveryLevel,
-		RecoverableDays: recoverableDays,
-	})
+	a.RecoverableDays = &days
+	return a
 }
 
 var (
-	keyVaults        sim.Store[KeyVault]
-	deletedVaults    sim.Store[DeletedKeyVault]
-	keyVaultData     sim.Store[kvSecretStored] // key: <vault>/<secretName>
-	keyVaultPrivConn sim.Store[KeyVaultPrivateEndpointConnection]
+	keyVaults     sim.Store[KeyVault]
+	deletedVaults sim.Store[DeletedKeyVault]
+	// deletedVaultStates holds each soft-deleted vault as it stood when
+	// deleted, keyed like deletedVaults, for `createMode: recover`.
+	deletedVaultStates sim.Store[KeyVault]
+	keyVaultData       sim.Store[kvSecretStored] // key: <vault>/<secretName>
+	keyVaultPrivConn   sim.Store[KeyVaultPrivateEndpointConnection]
 )
 
 func registerKeyVault(srv *sim.Server) {
 	keyVaults = sim.MakeStore[KeyVault](srv.DB(), "keyvaults")
 	deletedVaults = sim.MakeStore[DeletedKeyVault](srv.DB(), "keyvault_deleted_vaults")
+	deletedVaultStates = sim.MakeStore[KeyVault](srv.DB(), "keyvault_deleted_vault_states")
 	keyVaultData = sim.MakeStore[kvSecretStored](srv.DB(), "keyvault_secrets")
 	keyVaultPrivConn = sim.MakeStore[KeyVaultPrivateEndpointConnection](srv.DB(), "keyvault_private_endpoint_connections")
 	keyVaultKeys = sim.MakeStore[kvKeyStored](srv.DB(), "keyvault_keys")
 	keyVaultCertificates = sim.MakeStore[kvCertStored](srv.DB(), "keyvault_certificates")
 	keyVaultCertContacts = sim.MakeStore[kvCertContacts](srv.DB(), "keyvault_certificate_contacts")
 	keyVaultCertIssuers = sim.MakeStore[kvCertIssuerStored](srv.DB(), "keyvault_certificate_issuers")
+	registerKVPurges(srv)
 
 	const armBase = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.KeyVault"
 

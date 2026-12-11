@@ -4,10 +4,12 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -141,14 +143,14 @@ type uriQueryLiteral struct {
 // applySmithySupplement corrects a model's shapes from the supplement beside
 // it, if it has one.
 //
-// A correction exists where a shape's declared pattern is stricter than the
-// service it describes, so no value AWS returns for a member of that shape can
-// match it. Correcting the pattern keeps the member validated against what the
-// service really returns; the alternative — listing the field as an accepted
-// violation — stops checking the value at all, and would let the simulator
-// return anything there.
+// A correction exists where a shape's declared pattern or enum is stricter
+// than the service it describes, so a value AWS returns for a member of that
+// shape cannot match it. Correcting the shape keeps the member validated
+// against what the service really returns; the alternative — listing the field
+// as an accepted violation — stops checking the value at all, and would let the
+// simulator return anything there.
 //
-// Each correction pins the exact upstream pattern it replaces. A re-vendor that
+// Each correction pins the exact upstream text it replaces. A re-vendor that
 // changes that text fails here rather than silently applying a correction
 // written against something else — which is how a correction that upstream has
 // already made gets noticed and deleted.
@@ -176,6 +178,13 @@ func applySmithySupplement(modelPath string, shapes map[string]smithyShapeDef, h
 				Replaces int   `json:"replaces"`
 				With     []int `json:"with"`
 			} `json:"httpCode"`
+			// Wire values the service really answers with that an enum shape
+			// omits. Pinned to the full value set the model declares, so a
+			// re-vendor that adds one of them fails the load.
+			Enum *struct {
+				Replaces []string `json:"replaces"`
+				Adds     []string `json:"adds"`
+			} `json:"enum"`
 		} `json:"shapes"`
 	}
 	if err := json.Unmarshal(body, &supplement); err != nil {
@@ -206,6 +215,12 @@ func applySmithySupplement(modelPath string, shapes map[string]smithyShapeDef, h
 			}
 			httpCodeCorrections[id] = correction.HTTPCode.With
 		}
+		if correction.Enum != nil {
+			if err := correctSmithyEnum(path, id, &shape, correction.Enum.Replaces, correction.Enum.Adds); err != nil {
+				return err
+			}
+			shapes[id] = shape
+		}
 		if correction.Pattern == nil {
 			continue
 		}
@@ -231,6 +246,36 @@ func applySmithySupplement(modelPath string, shapes map[string]smithyShapeDef, h
 		shape.Traits["smithy.api#pattern"] = corrected
 		shapes[id] = shape
 	}
+	return nil
+}
+
+func correctSmithyEnum(path, id string, shape *smithyShapeDef, replaces, adds []string) error {
+	if shape.Type != "enum" {
+		return fmt.Errorf("%s: corrects the values of %s, which is a %s, not an enum", path, id, shape.Type)
+	}
+	if len(adds) == 0 {
+		return fmt.Errorf("%s: the enum correction for %s adds no value", path, id)
+	}
+	declared := smithyEnumValues(*shape)
+	pinned := append([]string(nil), replaces...)
+	sort.Strings(pinned)
+	if !slices.Equal(declared, pinned) {
+		return fmt.Errorf("%s: corrects the values of %s, but the model now declares %q rather than the %q the correction was written against — recheck whether it is still needed and update or delete it",
+			path, id, declared, pinned)
+	}
+	members := make(map[string]smithyMemberRef, len(shape.Members)+len(adds))
+	maps.Copy(members, shape.Members)
+	for _, value := range adds {
+		if slices.Contains(declared, value) {
+			return fmt.Errorf("%s: the enum correction for %s adds %q, which the model already declares", path, id, value)
+		}
+		trait, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		members[value] = smithyMemberRef{Target: "smithy.api#Unit", Traits: map[string]json.RawMessage{"smithy.api#enumValue": trait}}
+	}
+	shape.Members = members
 	return nil
 }
 

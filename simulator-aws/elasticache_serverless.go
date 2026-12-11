@@ -169,20 +169,20 @@ func registerElastiCacheServerless(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func ecServerlessCacheARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:serverlesscache:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("serverlesscache:%s", name))
 }
 
 func ecServerlessSnapshotARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:serverlesscachesnapshot:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("serverlesscachesnapshot:%s", name))
 }
 
 // A global datastore spans Regions, so the ARN carries none.
 func ecGlobalReplGroupARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache::%s:globalreplicationgroup:%s", awsAccountID(), id)
+	return awsGlobalARN("elasticache", fmt.Sprintf("globalreplicationgroup:%s", id))
 }
 
 func ecCacheSecGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:securitygroup:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("securitygroup:%s", name))
 }
 
 // Tries the member's xmlName entry name, then ".member.N".
@@ -689,21 +689,8 @@ func handleECDescribeServerlessSnapshots(w http.ResponseWriter, r *http.Request)
 }
 
 func handleECDeleteServerlessSnapshot(w http.ResponseWriter, r *http.Request) {
-	name := r.FormValue("ServerlessCacheSnapshotName")
-	s, ok := ecServerlessSnapshots.Get(name)
-	if !ok {
-		ecErrorXML(w, "ServerlessCacheSnapshotNotFoundFault", "Serverless cache snapshot not found", http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	if s.Status != "available" {
-		ecErrorXML(w, "InvalidServerlessCacheSnapshotStateFault",
-			fmt.Sprintf("Serverless cache snapshot %s is %s, not available.", name, s.Status), http.StatusBadRequest, sim.RequestID(r.Context()))
-		return
-	}
-	s.Status = "deleting"
-	ecServerlessSnapshots.Delete(name)
-	ecReleaseSnapshotContent(ecServerlessSnapshotKey(name))
-	ecXMLResponse(w, "DeleteServerlessCacheSnapshot", renderECServerlessSnapshot(s), sim.RequestID(r.Context()))
+	ecDeleteSnapshotOf(w, r, ecServerlessSnapshots, "ServerlessCacheSnapshotName", "Serverless cache snapshot", "ServerlessCacheSnapshotNotFoundFault",
+		"InvalidServerlessCacheSnapshotStateFault", func(s *ECServerlessCacheSnapshot) *string { return &s.Status }, ecServerlessSnapshotKey, renderECServerlessSnapshot, "DeleteServerlessCacheSnapshot")
 }
 
 func handleECCopyServerlessSnapshot(w http.ResponseWriter, r *http.Request) {
@@ -854,23 +841,8 @@ func handleECCreateGlobalReplGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleECDescribeGlobalReplGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("GlobalReplicationGroupId")
-	var b strings.Builder
-	b.WriteString("<GlobalReplicationGroups>")
-	matched := false
-	for _, g := range ecGlobalReplGroups.List() {
-		if wanted != "" && g.GlobalReplicationGroupId != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderECGlobalReplGroup(g))
-	}
-	if wanted != "" && !matched {
-		ecErrorXML(w, "GlobalReplicationGroupNotFoundFault", fmt.Sprintf("Global replication group %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</GlobalReplicationGroups>")
-	ecXMLResponse(w, "DescribeGlobalReplicationGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(ecQuery, w, r, ecGlobalReplGroups.List(), "GlobalReplicationGroupId", func(it ECGlobalReplicationGroup) string { return it.GlobalReplicationGroupId }, renderECGlobalReplGroup,
+		"DescribeGlobalReplicationGroups", "GlobalReplicationGroups", "GlobalReplicationGroupNotFoundFault", "Global replication group")
 }
 
 // Writes the updated group back.

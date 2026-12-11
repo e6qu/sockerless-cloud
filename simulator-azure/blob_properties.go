@@ -20,18 +20,28 @@ import (
 // respects the blob's lease and immutability protections.
 
 func handleSetBlobMetadata(w http.ResponseWriter, r *http.Request, account, container, blob string) {
-	b, ok := blobForPropertyWrite(w, r, account, container, blob)
+	b, ok := blobForPropertyWrite(w, r, account, container, blob, blobWormContent)
 	if !ok {
 		return
+	}
+	versionID, err := blobVersionWrite(account, container, blob)
+	if err != nil {
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if versionID != "" {
+		b.VersionID = versionID
+		blobRequestedImmutability{}.stampNewVersion(&b)
 	}
 	b.Metadata = collectMetadata(r)
 	blobTouch(&b)
 	putBlobObject(b)
+	writeBlobVersionHeader(w, versionID)
 	writeBlobPropertyWriteHeaders(w, b, http.StatusOK)
 }
 
 func handleSetBlobHTTPHeaders(w http.ResponseWriter, r *http.Request, account, container, blob string) {
-	b, ok := blobForPropertyWrite(w, r, account, container, blob)
+	b, ok := blobForPropertyWrite(w, r, account, container, blob, blobWormProperties)
 	if !ok {
 		return
 	}
@@ -68,14 +78,17 @@ func handleSetBlobTier(w http.ResponseWriter, r *http.Request, account, containe
 			http.StatusBadRequest)
 		return
 	}
-	snapshot := r.URL.Query().Get("snapshot")
-	b, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, snapshot))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
 		return
 	}
 	if !blobLeaseAccessOK(w, r, b.Lease, "blob") {
+		return
+	}
+	if b.AccessTier == "Archive" && b.BlobType == "BlockBlob" {
+		blobSetArchivedTier(w, r, b, tier)
 		return
 	}
 	b.AccessTier = tier
@@ -93,7 +106,7 @@ func handleSetBlobExpiry(w http.ResponseWriter, r *http.Request, account, contai
 			http.StatusBadRequest)
 		return
 	}
-	b, ok := blobForPropertyWrite(w, r, account, container, blob)
+	b, ok := blobForPropertyWrite(w, r, account, container, blob, blobWormProperties)
 	if !ok {
 		return
 	}
@@ -147,24 +160,23 @@ func handleSetBlobImmutabilityPolicy(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	until, err := http.ParseTime(raw)
-	if err != nil {
+	if err != nil || !until.After(time.Now()) {
 		writeStorageError(w, "InvalidHeaderValue",
 			"The value for one of the HTTP headers is not in the correct format: x-ms-immutability-policy-until-date.",
 			http.StatusBadRequest)
 		return
 	}
-	mode := r.Header.Get("x-ms-immutability-policy-mode")
-	if mode == "" {
-		mode = "Unlocked"
+	mode := "Unlocked"
+	if raw := r.Header.Get("x-ms-immutability-policy-mode"); raw != "" {
+		var ok bool
+		if mode, ok = blobImmutabilityModeOf(raw); !ok {
+			writeStorageError(w, "InvalidHeaderValue",
+				"The value for one of the HTTP headers is not in the correct format: x-ms-immutability-policy-mode.",
+				http.StatusBadRequest)
+			return
+		}
 	}
-	if !strings.EqualFold(mode, "Locked") && !strings.EqualFold(mode, "Unlocked") &&
-		!strings.EqualFold(mode, "Mutable") {
-		writeStorageError(w, "InvalidHeaderValue",
-			"The value for one of the HTTP headers is not in the correct format: x-ms-immutability-policy-mode.",
-			http.StatusBadRequest)
-		return
-	}
-	b, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, r.URL.Query().Get("snapshot")))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
@@ -173,7 +185,7 @@ func handleSetBlobImmutabilityPolicy(w http.ResponseWriter, r *http.Request, acc
 	// A locked policy can only be extended, never shortened or downgraded.
 	if strings.EqualFold(b.ImmutabilityPolicyMode, "Locked") {
 		current, err := http.ParseTime(b.ImmutabilityPolicyExpiry)
-		if err == nil && (until.Before(current) || !strings.EqualFold(mode, "Locked")) {
+		if err == nil && (until.Before(current) || mode != "Locked") {
 			writeStorageError(w, "BlobImmutableDueToPolicy",
 				"A locked immutability policy can only be extended.", http.StatusConflict)
 			return
@@ -188,18 +200,16 @@ func handleSetBlobImmutabilityPolicy(w http.ResponseWriter, r *http.Request, acc
 }
 
 func handleDeleteBlobImmutabilityPolicy(w http.ResponseWriter, r *http.Request, account, container, blob string) {
-	b, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, r.URL.Query().Get("snapshot")))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
 		return
 	}
 	if strings.EqualFold(b.ImmutabilityPolicyMode, "Locked") {
-		if until, err := http.ParseTime(b.ImmutabilityPolicyExpiry); err == nil && time.Now().Before(until) {
-			writeStorageError(w, "BlobImmutableDueToPolicy",
-				"A locked immutability policy cannot be deleted before it expires.", http.StatusConflict)
-			return
-		}
+		writeStorageError(w, "BlobImmutableDueToPolicy",
+			"A locked immutability policy cannot be deleted.", http.StatusConflict)
+		return
 	}
 	b.ImmutabilityPolicyExpiry = ""
 	b.ImmutabilityPolicyMode = ""
@@ -222,7 +232,7 @@ func handleSetBlobLegalHold(w http.ResponseWriter, r *http.Request, account, con
 			http.StatusBadRequest)
 		return
 	}
-	b, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, r.URL.Query().Get("snapshot")))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
@@ -312,7 +322,7 @@ func handleSetBlobTags(w http.ResponseWriter, r *http.Request, account, containe
 			"XML specified is not syntactically valid.", http.StatusBadRequest)
 		return
 	}
-	b, exists := blobObjects.Get(blobObjectKey(account, container, blob))
+	b, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
@@ -341,14 +351,14 @@ func handleSetBlobTags(w http.ResponseWriter, r *http.Request, account, containe
 // blobForPropertyWrite loads the blob a property write addresses and enforces
 // its lease and immutability protections. It writes the error and returns
 // ok=false when the write must be refused.
-func blobForPropertyWrite(w http.ResponseWriter, r *http.Request, account, container, blob string) (BlobObject, bool) {
+func blobForPropertyWrite(w http.ResponseWriter, r *http.Request, account, container, blob string, op blobWormOp) (BlobObject, bool) {
 	b, exists := blobObjects.Get(blobObjectKey(account, container, blob))
 	if !exists || b.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
 		return BlobObject{}, false
 	}
-	if !blobWriteAllowed(w, r, b, true, blobstore.Modify) {
+	if !blobWriteAllowed(w, r, b, true, blobstore.Modify, op) || blobArchived(w, b) {
 		return BlobObject{}, false
 	}
 	return b, true

@@ -163,9 +163,31 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 		return
 	case sub == "versioning" && s3VersioningChangeRefused(w, r, bucket, body):
 		return
+	case sub == "replication":
+		if problem := s3ReplicationProblem(bucket, body); problem != "" {
+			S3ErrorXML(w, "InvalidRequest", problem, bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
+			return
+		}
 	case sub == "acl":
 		var ok bool
-		if body, ok = s3RequestACL(w, r, body); !ok {
+		if body, ok = s3RequestACL(w, r, body); !ok || s3ACLWriteRefused(w, r, bucket, body) {
+			return
+		}
+	case sub == "ownershipControls":
+		if acl, _, _, ok := getStoredBucketSubresource(bucket, "acl"); ok && s3OwnershipControlsEnforce(body) && !s3OwnerOnlyACL(acl) {
+			s3InvalidBucketACLWithOwnership(w, r, bucket)
+			return
+		}
+	case sub == "policy":
+		if s3BucketPublicAccessBlockOf(bucket).BlockPublicPolicy && s3PolicyIsPublic(string(body)) {
+			S3ErrorXML(w, "AccessDenied", "Access Denied", bucket, sim.RequestID(r.Context()), http.StatusForbidden)
+			return
+		}
+	case sub == "lifecycle":
+		if xml.Unmarshal(body, &s3LifecycleConfiguration{}) != nil {
+			S3ErrorXML(w, "MalformedXML",
+				"The XML you provided was not well-formed or did not validate against our published schema",
+				bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
 			return
 		}
 	}
@@ -178,12 +200,24 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 				bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
 			return
 		}
+		if s3NotificationRulesOverlap(notification) {
+			S3ErrorXML(w, "InvalidArgument", s3OverlappingNotificationMessage, bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
+			return
+		}
 		if validateNotification {
 			if rejected := s3ValidateNotificationDestinations(bucket, notification); len(rejected) > 0 {
 				s3DestinationValidationError(w, sim.RequestID(r.Context()), rejected)
 				return
 			}
 		}
+		withIDs, err := s3AssignNotificationIDs(body)
+		if err != nil {
+			S3ErrorXML(w, "MalformedXML",
+				"The XML you provided was not well-formed or did not validate against our published schema",
+				bucket, sim.RequestID(r.Context()), http.StatusBadRequest)
+			return
+		}
+		body = withIDs
 	}
 	contentType := r.Header.Get("Content-Type")
 	if contentType == "" {
@@ -206,7 +240,10 @@ func handleS3PutBucketSubresource(w http.ResponseWriter, r *http.Request, sub st
 		iamPutResourcePolicy(s3BucketPolicyARN(r, bucket), string(body))
 	}
 	if validateNotification {
-		s3SendTestEvents(bucket, sim.RequestID(r.Context()), notification)
+		s3SendTestEvents(bucket, sim.RequestID(r.Context()), s3HostID(r), notification)
+	}
+	if sub == "lifecycle" {
+		s3LifecycleConfigured(bucket, true)
 	}
 	setResponseHeaders(w, headers)
 	w.WriteHeader(spec.putStatus)
@@ -224,6 +261,9 @@ func handleS3DeleteBucketSubresource(w http.ResponseWriter, r *http.Request, sub
 	s3BucketConfigs.Delete(s3BucketConfigKeyID(bucket, sub, r.URL.Query().Get("id")))
 	if sub == "policy" {
 		iamDeleteResourcePolicy(s3BucketPolicyARN(r, bucket))
+	}
+	if sub == "lifecycle" {
+		s3LifecycleConfigured(bucket, false)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

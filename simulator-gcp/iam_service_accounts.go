@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // registerIAMServiceAccounts mounts the service account resource and its
@@ -72,7 +73,7 @@ func registerIAMServiceAccounts(srv *sim.Server, serviceAccounts sim.Store[GCPSe
 
 		sa, ok := serviceAccounts.Get(name)
 		if !ok {
-			GCPErrorf(w, 404, "NOT_FOUND", "Service account %s not found", email)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccounts.get", "Service account "+email+" not found")
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, sa)
@@ -86,7 +87,7 @@ func registerIAMServiceAccounts(srv *sim.Server, serviceAccounts sim.Store[GCPSe
 		name := fmt.Sprintf("projects/%s/serviceAccounts/%s", project, email)
 		sa, ok := serviceAccounts.Get(name)
 		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "Service account %s not found", email)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccounts.update", "Service account "+email+" not found")
 			return
 		}
 		var req struct {
@@ -106,8 +107,8 @@ func registerIAMServiceAccounts(srv *sim.Server, serviceAccounts sim.Store[GCPSe
 		if mask == "" {
 			mask = r.URL.Query().Get("updateMask")
 		}
-		for _, field := range strings.Split(mask, ",") {
-			switch strings.TrimSpace(field) {
+		for _, field := range fieldmask.Parse(mask) {
+			switch field {
 			case "displayName":
 				sa.DisplayName = req.ServiceAccount.DisplayName
 			case "description":
@@ -127,7 +128,7 @@ func registerIAMServiceAccounts(srv *sim.Server, serviceAccounts sim.Store[GCPSe
 		name := fmt.Sprintf("projects/%s/serviceAccounts/%s", project, email)
 		sa, ok := serviceAccounts.Get(name)
 		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "Service account %s not found", email)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccounts.update", "Service account "+email+" not found")
 			return
 		}
 		var req struct {
@@ -155,7 +156,7 @@ func registerIAMServiceAccounts(srv *sim.Server, serviceAccounts sim.Store[GCPSe
 
 		sa, ok := serviceAccounts.Get(name)
 		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "Service account %s not found", email)
+			iamServiceAccountMissing(w, r, email, "iam.serviceAccounts.delete", "Service account "+email+" not found")
 			return
 		}
 		now := time.Now().UTC()
@@ -208,7 +209,7 @@ func registerIAMServiceAccounts(srv *sim.Server, serviceAccounts sim.Store[GCPSe
 		project, email := iamServiceAccountRef(serviceAccounts, sim.PathParam(r, "project"), account)
 		name := fmt.Sprintf("projects/%s/serviceAccounts/%s", project, email)
 		if _, ok := serviceAccounts.Get(name); !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "Service account %s not found", email)
+			iamServiceAccountMissing(w, r, email, iamServiceAccountActionPermissions[action], "Service account "+email+" not found")
 			return
 		}
 		switch action {
@@ -410,8 +411,7 @@ func iamPurgeExpiredServiceAccounts(now time.Time) {
 // iamUndeleteServiceAccount serves projects.serviceAccounts.undelete. IAM
 // finds the deleted account by its unique ID, the identifier gcloud requires,
 // and restores it under the same unique ID while its retention window lasts
-// and no live account has taken its email. Through the - wildcard a missing
-// account answers PERMISSION_DENIED, as the API reference warns.
+// and no live account has taken its email.
 func iamUndeleteServiceAccount(w http.ResponseWriter, accounts sim.Store[GCPServiceAccount], keys sim.Store[GCPServiceAccountKey], keyPublics sim.Store[GCPServiceAccountKeyMaterial], policies sim.Store[IAMPolicy], project, account string) {
 	iamPurgeExpiredServiceAccounts(time.Now().UTC())
 	deleted, ok := iamDeletedServiceAccounts.Get(account)
@@ -421,12 +421,7 @@ func iamUndeleteServiceAccount(w http.ResponseWriter, accounts sim.Store[GCPServ
 			GCPErrorf(w, http.StatusBadRequest, "FAILED_PRECONDITION", "Service account %s is not deleted.", account)
 			return
 		}
-		if project == "-" {
-			GCPError(w, http.StatusForbidden,
-				"Permission 'iam.serviceAccounts.undelete' denied on resource (or it may not exist).", "PERMISSION_DENIED")
-			return
-		}
-		GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "Service account %s not found", account)
+		iamServiceAccountMissingIn(w, project, email, "iam.serviceAccounts.undelete", "Service account "+account+" not found")
 		return
 	}
 	sa := deleted.Account
@@ -516,3 +511,48 @@ const (
 	iamAccessTokenDefaultLifetime  = time.Hour
 	iamAccessTokenExtendedLifetime = 12 * time.Hour
 )
+
+// iamServiceAccountActionPermissions names the permission each custom method
+// on a service account checks.
+var iamServiceAccountActionPermissions = map[string]string{
+	"disable":             "iam.serviceAccounts.disable",
+	"enable":              "iam.serviceAccounts.enable",
+	"getIamPolicy":        "iam.serviceAccounts.getIamPolicy",
+	"setIamPolicy":        "iam.serviceAccounts.setIamPolicy",
+	"generateAccessToken": "iam.serviceAccounts.getAccessToken",
+	"generateIdToken":     "iam.serviceAccounts.getOpenIdToken",
+	"signBlob":            "iam.serviceAccounts.signBlob",
+	"signJwt":             "iam.serviceAccounts.signJwt",
+}
+
+// iamServiceAccountMissing answers a call that names no service account or
+// key. Through the - wildcard, an account whose name gives IAM no project (an
+// unknown unique ID, or an email outside the service-account domains) answers
+// 403 rather than 404, as the reference warns.
+func iamServiceAccountMissing(w http.ResponseWriter, r *http.Request, account, permission, notFound string) {
+	iamServiceAccountMissingIn(w, sim.PathParam(r, "project"), account, permission, notFound)
+}
+
+func iamServiceAccountMissingIn(w http.ResponseWriter, project, account, permission, notFound string) {
+	if project != "-" || iamAccountNamesProject(account) {
+		GCPError(w, http.StatusNotFound, notFound, "NOT_FOUND")
+		return
+	}
+	if permission == "" {
+		GCPError(w, http.StatusForbidden, "The caller does not have permission", "PERMISSION_DENIED")
+		return
+	}
+	GCPError(w, http.StatusForbidden, "Permission '"+permission+"' denied on resource (or it may not exist).", "PERMISSION_DENIED")
+}
+
+// iamAccountNamesProject reports whether a service account's email carries
+// the project it belongs to.
+func iamAccountNamesProject(account string) bool {
+	at := strings.LastIndex(account, "@")
+	if at < 0 {
+		return false
+	}
+	host := account[at+1:]
+	return strings.HasSuffix(host, ".iam.gserviceaccount.com") || host == "appspot.gserviceaccount.com" ||
+		(host == computeDefaultServiceAccountDomain && gcpProjectFromEmail(account) != "")
+}

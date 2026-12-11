@@ -3,9 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/e6qu/sockerless-cloud/sim"
 	"net/netip"
 	"strings"
+
+	"github.com/e6qu/sockerless-cloud/sim"
 )
 
 // The load balancer's groups and node subnets, or the client's address when

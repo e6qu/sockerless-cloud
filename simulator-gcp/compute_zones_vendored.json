@@ -1,0 +1,2131 @@
+[
+  {
+    "name": "africa-south1-a",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "africa-south1-b",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "africa-south1-c",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "asia-east1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-east1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-east1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-east2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "asia-east2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "asia-east2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "asia-northeast1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-northeast1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-northeast1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-northeast2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "asia-northeast2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "asia-northeast2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "asia-northeast3-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "asia-northeast3-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "asia-northeast3-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "asia-south1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-south1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-south1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-south2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-south2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "asia-south2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-southeast1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-southeast1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Ampere Altra",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-southeast1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Ampere Altra",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-southeast2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-southeast2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-southeast2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "asia-southeast3-a",
+    "cpuPlatforms": [
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa"
+    ]
+  },
+  {
+    "name": "asia-southeast3-b",
+    "cpuPlatforms": [
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa"
+    ]
+  },
+  {
+    "name": "asia-southeast3-c",
+    "cpuPlatforms": [
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa"
+    ]
+  },
+  {
+    "name": "australia-southeast1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "australia-southeast1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "australia-southeast1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "australia-southeast2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "australia-southeast2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "australia-southeast2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-central2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-central2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-central2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-north1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-north1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-north1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-north2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-north2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-north2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-southwest1-a",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-southwest1-b",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-southwest1-c",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west1-d",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west10-a",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "europe-west10-b",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "europe-west10-c",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "europe-west12-a",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-west12-b",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-west12-c",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-west2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west3-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west3-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west3-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west4-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Ampere Altra",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west4-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Ampere Altra",
+      "Google Axion",
+      "NVIDIA Grace"
+    ]
+  },
+  {
+    "name": "europe-west4-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Ampere Altra",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west6-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-west6-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "europe-west6-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-west8-a",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-west8-b",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "europe-west8-c",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "europe-west9-a",
+    "cpuPlatforms": [
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "europe-west9-b",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "europe-west9-c",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "me-central1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "me-central1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "me-central1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "me-central2-a",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "me-central2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "AMD Milan",
+      "AMD Turin"
+    ]
+  },
+  {
+    "name": "me-central2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa"
+    ]
+  },
+  {
+    "name": "me-west1-a",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "me-west1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "me-west1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "northamerica-northeast1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "northamerica-northeast1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "northamerica-northeast1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "northamerica-northeast2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Emerald Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "northamerica-northeast2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "northamerica-northeast2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "northamerica-south1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "northamerica-south1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "northamerica-south1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "southamerica-east1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "southamerica-east1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "southamerica-east1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "southamerica-west1-a",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "southamerica-west1-b",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "southamerica-west1-c",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan"
+    ]
+  },
+  {
+    "name": "us-central1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Ampere Altra",
+      "Google Axion",
+      "NVIDIA Grace"
+    ]
+  },
+  {
+    "name": "us-central1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Ampere Altra",
+      "Google Axion",
+      "NVIDIA Grace"
+    ]
+  },
+  {
+    "name": "us-central1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-central1-f",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Ampere Altra",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-east1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-east1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-east1-d",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion",
+      "NVIDIA Grace"
+    ]
+  },
+  {
+    "name": "us-east4-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion",
+      "NVIDIA Grace"
+    ]
+  },
+  {
+    "name": "us-east4-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion",
+      "NVIDIA Grace"
+    ]
+  },
+  {
+    "name": "us-east4-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion",
+      "NVIDIA Grace"
+    ]
+  },
+  {
+    "name": "us-east5-a",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-east5-b",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion",
+      "NVIDIA Grace"
+    ]
+  },
+  {
+    "name": "us-east5-c",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion",
+      "NVIDIA Grace"
+    ]
+  },
+  {
+    "name": "us-south1-a",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-south1-b",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-south1-c",
+    "cpuPlatforms": [
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west1-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west1-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west1-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west2-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west2-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west2-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west3-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west3-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west3-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west4-a",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west4-b",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Genoa",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  },
+  {
+    "name": "us-west4-c",
+    "cpuPlatforms": [
+      "Intel Ivy Bridge",
+      "Intel Sandy Bridge",
+      "Intel Haswell",
+      "Intel Broadwell",
+      "Intel Skylake",
+      "Intel Cascade Lake",
+      "Intel Ice Lake",
+      "Intel Sapphire Rapids",
+      "Intel Emerald Rapids",
+      "Intel Granite Rapids",
+      "AMD Milan",
+      "AMD Turin",
+      "Google Axion"
+    ]
+  }
+]

@@ -541,7 +541,7 @@ func newMicroVMHandle(agent *nodeagent.Client, id, address string, startedAt tim
 		})
 		state, err := agent.Wait(ctx, id)
 		h.once.Do(func() {
-			h.result = sim.ProcessResult{ExitCode: state.ExitCode, StartedAt: started, StoppedAt: time.Now()}
+			h.result = sim.ProcessResult{ExitCode: state.ExitCode, StartedAt: started, StoppedAt: time.Now(), OOMKilled: state.OOMKilled}
 			if err != nil {
 				h.result.Error = err
 			} else if state.Error != "" {
@@ -589,6 +589,12 @@ func (h *microVMHandle) Stop() {
 	_ = h.agent.Stop(ctx, h.id)
 }
 
+func (h *microVMHandle) Kill() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = h.agent.Kill(ctx, h.id)
+}
+
 func (h *microVMHandle) Exec(ctx context.Context, command []string) (ExecResult, error) {
 	out, err := h.agent.Exec(ctx, h.id, command)
 	if err != nil {
@@ -629,7 +635,7 @@ func newMemberHandle(agent *nodeagent.Client, owner, name, address string, start
 		})
 		state, err := agent.WaitMember(ctx, owner, name)
 		h.once.Do(func() {
-			h.result = sim.ProcessResult{ExitCode: state.ExitCode, StartedAt: started, StoppedAt: time.Now()}
+			h.result = sim.ProcessResult{ExitCode: state.ExitCode, StartedAt: started, StoppedAt: time.Now(), OOMKilled: state.OOMKilled}
 			if err != nil {
 				h.result.Error = err
 			} else if state.Error != "" {
@@ -668,6 +674,12 @@ func (h *memberHandle) Stop() {
 	_ = h.agent.StopMember(ctx, h.owner, h.name)
 }
 
+func (h *memberHandle) Kill() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = h.agent.KillMember(ctx, h.owner, h.name)
+}
+
 func (h *memberHandle) Exec(ctx context.Context, command []string) (ExecResult, error) {
 	out, err := h.agent.ExecIn(ctx, h.owner, h.name, command)
 	if err != nil {
@@ -691,6 +703,54 @@ func (h *microVMHandle) SetGateway(ctx context.Context, gateway string) error {
 }
 
 // A member receives through its owner's tap.
+func (h *microVMHandle) Processes(ctx context.Context) ([]Process, error) {
+	return h.agent.Processes(ctx, h.id, "")
+}
+
+func (h *microVMHandle) Stats(ctx context.Context) (Stats, error) {
+	return h.agent.Stats(ctx, h.id, "")
+}
+
+func (h *memberHandle) Processes(ctx context.Context) ([]Process, error) {
+	return h.agent.Processes(ctx, h.owner, h.name)
+}
+
+func (h *memberHandle) Stats(ctx context.Context) (Stats, error) {
+	return h.agent.Stats(ctx, h.owner, h.name)
+}
+
+func (h *microVMHandle) Session(ctx context.Context, spec SessionSpec) (Session, error) {
+	return agentSession(ctx, h.agent, h.id, "", spec)
+}
+
+func (h *memberHandle) Session(ctx context.Context, spec SessionSpec) (Session, error) {
+	return agentSession(ctx, h.agent, h.owner, h.name, spec)
+}
+
+func (h *microVMHandle) ReadProcess(ctx context.Context, proc Process, image ProcessImage) ([]byte, error) {
+	return agentReadProcess(ctx, h.agent, h.id, "", proc, image)
+}
+
+func (h *memberHandle) ReadProcess(ctx context.Context, proc Process, image ProcessImage) ([]byte, error) {
+	return agentReadProcess(ctx, h.agent, h.owner, h.name, proc, image)
+}
+
+func agentReadProcess(ctx context.Context, agent *nodeagent.Client, guest, process string, proc Process, image ProcessImage) ([]byte, error) {
+	out, err := agent.ReadProcess(ctx, guest, nodeagent.ProcessRead{Process: process, PID: proc.PID, CommandLine: proc.CommandLine, Image: string(image)})
+	if errors.Is(err, nodeagent.ErrProcessGone) {
+		return nil, fmt.Errorf("%w: %v", ErrProcessGone, err)
+	}
+	return out, err
+}
+
+func agentSession(ctx context.Context, agent *nodeagent.Client, guest, process string, spec SessionSpec) (Session, error) {
+	session, err := agent.Session(ctx, guest, nodeagent.SessionRequest{Command: spec.Command, Process: process, TTY: spec.TTY, Rows: spec.Rows, Cols: spec.Cols})
+	if err != nil {
+		return nil, err
+	}
+	return session, nil
+}
+
 func (h *memberHandle) SetIngress(context.Context, [][]netrules.PacketRule) error {
 	return ErrNoIngressFilter
 }

@@ -23,14 +23,14 @@ const rdsIAMAuthenticationPlugin = "AWSAuthenticationPlugin"
 //go:embed rds_auth_plugin/aws_authentication_plugin.c
 var rdsAuthPluginSource []byte
 
-const rdsAuthPluginBuildImage = "mirror.gcr.io/library/alpine:3.24@sha256:3f4d6b32e26703c6082839234f43769d5046b3ac7c910033911d1e71d8cd630a"
+const rdsAuthPluginBuildImage = "mirror.gcr.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
 
 // rdsAuthPluginDockerfile compiles the plugin for one engine family; define
 // selects MariaDB's plugin interface.
 func rdsAuthPluginDockerfile(define string) string {
 	return `FROM ` + rdsAuthPluginBuildImage + ` AS build
 COPY ` + sim.EngineBuildTrustFile + ` /tmp/
-RUN cat /tmp/` + sim.EngineBuildTrustFile + ` >> /etc/ssl/certs/ca-certificates.crt && apk add --no-cache clang22 lld22
+RUN cat /tmp/` + sim.EngineBuildTrustFile + ` >> /etc/ssl/certs/ca-certificates.crt && apk add --no-cache clang23 lld23
 COPY aws_authentication_plugin.c /src/
 RUN mkdir /out
 RUN clang ` + define + ` -std=c11 -O2 -Wall -Wextra -Werror \

@@ -92,6 +92,21 @@ func (l *ChangeLog[T]) Prune(now time.Time) int {
 	return l.store.Prune(func(c Change[T]) bool { return c.At.Before(cutoff) })
 }
 
+// Trim deletes stream's changes made before cutoff and returns the highest
+// sequence number it deleted, or 0 when it deleted none. A reader positioned
+// at or below that number has lost changes it never read.
+func (l *ChangeLog[T]) Trim(stream string, cutoff time.Time) uint64 {
+	var last uint64
+	for _, entry := range l.store.ListPrefix(stream + "/") {
+		if !entry.Item.At.Before(cutoff) {
+			break
+		}
+		l.store.Delete(entry.ID)
+		last = entry.Item.Seq
+	}
+	return last
+}
+
 // Drop deletes every change of every stream whose name begins with prefix,
 // for a container or table that no longer exists.
 func (l *ChangeLog[T]) Drop(prefix string) {

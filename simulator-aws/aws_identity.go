@@ -27,7 +27,7 @@ func awsCallerArn(r *http.Request) string {
 	if arn, _, ok := stsCallerIdentity(r); ok {
 		return arn
 	}
-	return "arn:aws:iam::" + awsAccountID() + ":root"
+	return awsGlobalARN("iam", "root")
 }
 
 func awsAvailabilityZones() []string {

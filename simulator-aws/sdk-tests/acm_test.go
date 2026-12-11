@@ -204,10 +204,25 @@ func TestACMTagsLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, listOut.Tags, 2)
 
+	// A value removes the tag only when the tag holds that value.
+	_, err = c.RemoveTagsFromCertificate(ctx, &acm.RemoveTagsFromCertificateInput{
+		CertificateArn: aws.String(arn),
+		Tags: []acmtypes.Tag{
+			{Key: aws.String("team"), Value: aws.String("data")},
+		},
+	})
+	require.NoError(t, err)
+	listOut, err = c.ListTagsForCertificate(ctx, &acm.ListTagsForCertificateInput{
+		CertificateArn: aws.String(arn),
+	})
+	require.NoError(t, err)
+	require.Len(t, listOut.Tags, 2, "a tag whose value differs from the request's stays")
+
 	_, err = c.RemoveTagsFromCertificate(ctx, &acm.RemoveTagsFromCertificateInput{
 		CertificateArn: aws.String(arn),
 		Tags: []acmtypes.Tag{
 			{Key: aws.String("env")},
+			{Key: aws.String("team"), Value: aws.String("data")},
 		},
 	})
 	require.NoError(t, err)

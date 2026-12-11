@@ -2,13 +2,9 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
-}
-
-variable "endpoint" {
-  type = string
 }
 
 variable "force_destroy" {
@@ -22,10 +18,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    s3 = var.endpoint
-  }
 }
 
 # Object Lock at creation turns versioning on with it. force_destroy deletes
@@ -72,6 +64,55 @@ resource "aws_s3_object" "held" {
   force_destroy                 = true
 }
 
+# An event hold keeps the object locked until it is released, its
+# retain-until date the current time plus the hold's duration meanwhile.
+resource "aws_s3_object" "event_held" {
+  bucket                               = aws_s3_bucket.locked.id
+  key                                  = "event-held.txt"
+  content                              = "variable retention"
+  object_lock_mode                     = "GOVERNANCE"
+  object_lock_event_hold               = "ON"
+  object_lock_event_hold_duration_days = 30
+  force_destroy                        = true
+}
+
+resource "aws_s3_bucket" "event_hold_default" {
+  bucket              = "tf-s3-object-lock-event-hold"
+  object_lock_enabled = true
+  force_destroy       = true
+}
+
+resource "aws_s3_bucket_object_lock_configuration" "event_hold_default" {
+  bucket = aws_s3_bucket.event_hold_default.id
+  rule {
+    default_retention {
+      mode = "GOVERNANCE"
+      default_event_hold {
+        years = 1
+      }
+    }
+  }
+}
+
+resource "aws_s3_object" "held_by_default" {
+  bucket        = aws_s3_bucket.event_hold_default.id
+  key           = "held-by-default.txt"
+  content       = "takes the default event hold"
+  force_destroy = true
+
+  # The bucket's default retention sets the mode HeadObject reports.
+  lifecycle {
+    ignore_changes = [object_lock_mode]
+  }
+
+  depends_on = [aws_s3_bucket_object_lock_configuration.event_hold_default]
+}
+
+data "aws_s3_object" "held_by_default" {
+  bucket = aws_s3_bucket.event_hold_default.id
+  key    = aws_s3_object.held_by_default.key
+}
+
 data "aws_s3_object" "defaulted" {
   bucket = aws_s3_bucket.locked.id
   key    = aws_s3_object.defaulted.key
@@ -95,4 +136,20 @@ output "governed_mode" {
 
 output "held_status" {
   value = aws_s3_object.held.object_lock_legal_hold_status
+}
+
+output "event_hold" {
+  value = aws_s3_object.event_held.object_lock_event_hold
+}
+
+output "event_hold_days" {
+  value = tostring(aws_s3_object.event_held.object_lock_event_hold_duration_days)
+}
+
+output "default_event_hold" {
+  value = data.aws_s3_object.held_by_default.object_lock_event_hold
+}
+
+output "default_event_hold_years" {
+  value = tostring(data.aws_s3_object.held_by_default.object_lock_event_hold_duration_years)
 }

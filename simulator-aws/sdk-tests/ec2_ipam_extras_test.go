@@ -139,7 +139,6 @@ func TestEC2_IpamByoasnLifecycleSDK(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
 	ipamID, _ := ipamExtrasFixtureIpam(t, c)
-	poolID := ipamExtrasFixturePool(t, c, ipamID)
 
 	const asn = "64512"
 	prov, err := c.ProvisionIpamByoasn(ctx, &ec2.ProvisionIpamByoasnInput{
@@ -188,15 +187,80 @@ func TestEC2_IpamByoasnLifecycleSDK(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, disassoc.AsnAssociation)
 	assert.Equal(t, asn, aws.ToString(disassoc.AsnAssociation.Asn))
+}
 
-	moved, err := c.MoveByoipCidrToIpam(ctx, &ec2.MoveByoipCidrToIpamInput{
-		Cidr:          aws.String("198.51.100.0/24"),
-		IpamPoolId:    aws.String(poolID),
-		IpamPoolOwner: aws.String("123456789012"),
+// ipamPublicFixturePool creates an IPAM and a BYOIP pool in its public scope.
+func ipamPublicFixturePool(t *testing.T, c *ec2.Client, source types.IpamPoolPublicIpSource) (poolID, ownerID string) {
+	t.Helper()
+	ipamID, _ := ipamExtrasFixtureIpam(t, c)
+	ipam, err := c.DescribeIpams(ctx, &ec2.DescribeIpamsInput{IpamIds: []string{ipamID}})
+	require.NoError(t, err)
+	require.Len(t, ipam.Ipams, 1)
+	pool, err := c.CreateIpamPool(ctx, &ec2.CreateIpamPoolInput{
+		IpamScopeId:    ipam.Ipams[0].PublicDefaultScopeId,
+		AddressFamily:  types.AddressFamilyIpv4,
+		Locale:         aws.String("us-east-1"),
+		AwsService:     types.IpamPoolAwsServiceEc2,
+		PublicIpSource: source,
 	})
 	require.NoError(t, err)
-	require.NotNil(t, moved.ByoipCidr)
-	assert.Equal(t, "198.51.100.0/24", aws.ToString(moved.ByoipCidr.Cidr))
+	poolID = aws.ToString(pool.IpamPool.IpamPoolId)
+	t.Cleanup(func() { _, _ = c.DeleteIpamPool(ctx, &ec2.DeleteIpamPoolInput{IpamPoolId: aws.String(poolID)}) })
+	return poolID, aws.ToString(pool.IpamPool.OwnerId)
+}
+
+// TestEC2_MoveByoipCidrToIpamSDK expects a moved BYOIP CIDR to land in the
+// IPAM pool as allocated to the public IPv4 pool that holds its addresses.
+func TestEC2_MoveByoipCidrToIpamSDK(t *testing.T) {
+	t.Parallel()
+	c := ec2Client()
+	const cidr = "198.51.100.0/24"
+	_, err := c.ProvisionByoipCidr(ctx, &ec2.ProvisionByoipCidrInput{Cidr: aws.String(cidr)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = c.DeprovisionByoipCidr(ctx, &ec2.DeprovisionByoipCidrInput{Cidr: aws.String(cidr)}) })
+	publicPool := publicIpv4PoolHolding(t, c, "198.51.100.0")
+
+	poolID, owner := ipamPublicFixturePool(t, c, types.IpamPoolPublicIpSourceByoip)
+	move := &ec2.MoveByoipCidrToIpamInput{Cidr: aws.String(cidr), IpamPoolId: aws.String(poolID), IpamPoolOwner: aws.String(owner)}
+	moved, err := c.MoveByoipCidrToIpam(ctx, move)
+	require.NoError(t, err)
+	assert.Equal(t, cidr, aws.ToString(moved.ByoipCidr.Cidr))
+	assert.Equal(t, types.ByoipCidrState("pending-transfer"), moved.ByoipCidr.State)
+	again, err := c.MoveByoipCidrToIpam(ctx, move)
+	require.NoError(t, err)
+	assert.Equal(t, types.ByoipCidrState("complete-transfer"), again.ByoipCidr.State)
+
+	cidrs, err := c.GetIpamPoolCidrs(ctx, &ec2.GetIpamPoolCidrsInput{IpamPoolId: aws.String(poolID)})
+	require.NoError(t, err)
+	require.Len(t, cidrs.IpamPoolCidrs, 1)
+	assert.Equal(t, cidr, aws.ToString(cidrs.IpamPoolCidrs[0].Cidr))
+	allocs, err := c.GetIpamPoolAllocations(ctx, &ec2.GetIpamPoolAllocationsInput{IpamPoolId: aws.String(poolID)})
+	require.NoError(t, err)
+	require.Len(t, allocs.IpamPoolAllocations, 1)
+	a := allocs.IpamPoolAllocations[0]
+	assert.Equal(t, cidr, aws.ToString(a.Cidr))
+	assert.Equal(t, types.IpamPoolAllocationResourceTypeEc2PublicIpv4Pool, a.ResourceType)
+	assert.Equal(t, publicPool, aws.ToString(a.ResourceId))
+
+	_, err = c.MoveByoipCidrToIpam(ctx, &ec2.MoveByoipCidrToIpamInput{
+		Cidr: aws.String("192.0.2.0/24"), IpamPoolId: aws.String(poolID), IpamPoolOwner: aws.String(owner)})
+	require.Error(t, err, "a CIDR the account has not brought cannot move")
+}
+
+// publicIpv4PoolHolding is the public IPv4 pool whose range starts at first.
+func publicIpv4PoolHolding(t *testing.T, c *ec2.Client, first string) string {
+	t.Helper()
+	pools, err := c.DescribePublicIpv4Pools(ctx, &ec2.DescribePublicIpv4PoolsInput{})
+	require.NoError(t, err)
+	for _, p := range pools.PublicIpv4Pools {
+		for _, rng := range p.PoolAddressRanges {
+			if aws.ToString(rng.FirstAddress) == first {
+				return aws.ToString(p.PoolId)
+			}
+		}
+	}
+	require.Failf(t, "no public IPv4 pool", "no pool holds a range starting at %s", first)
+	return ""
 }
 
 func TestEC2_IpamPrefixListResolverLifecycleSDK(t *testing.T) {

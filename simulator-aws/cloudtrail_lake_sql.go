@@ -690,7 +690,7 @@ func ctSQLEventRow(ev CloudTrailEvent) (map[string]ctSQLValue, []string) {
 		"eventname":                str(ev.EventName),
 		"eventsource":              str(ev.EventSource),
 		"eventtime":                str(ctSQLTimestamp(ev.EventTime)),
-		"awsregion":                str(awsRegion()),
+		"awsregion":                str(cloudTrailEventRegion(ev)),
 		"readonly":                 ctBool(ev.ReadOnly),
 		"errorcode":                str(ev.ErrorCode),
 		"errormessage":             str(ev.ErrorMessage),

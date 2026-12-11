@@ -69,6 +69,13 @@ func TestEC2CLI_ByoipCidrLifecycle(t *testing.T) {
 		t.Fatalf("describe-byoip-cidrs: %q missing from %q", cidr, strings.TrimSpace(cidrs))
 	}
 
+	poolRange := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-public-ipv4-pools",
+		"--query", "PublicIpv4Pools[?PoolAddressRanges[?FirstAddress=='198.51.100.0']] | [0].[TotalAddressCount, PoolAddressRanges[0].LastAddress]",
+		"--output", "text")))
+	if poolRange != "256\t198.51.100.255" {
+		t.Fatalf("describe-public-ipv4-pools for the BYOIP CIDR: got %q, want its 256 addresses", poolRange)
+	}
+
 	wdState := strings.TrimSpace(runCLI(t, awsCLI("ec2", "withdraw-byoip-cidr",
 		"--cidr", cidr, "--query", "ByoipCidr.State", "--output", "text")))
 	if wdState != "provisioned" {
@@ -88,12 +95,20 @@ func TestEC2CLI_PublicIpv4PoolLifecycle(t *testing.T) {
 	}
 	defer func() { _ = awsCLI("ec2", "delete-public-ipv4-pool", "--pool-id", poolID).Run() }()
 
-	count := strings.TrimSpace(runCLI(t, awsCLI("ec2", "provision-public-ipv4-pool-cidr",
-		"--pool-id", poolID, "--ipam-pool-id", "ipam-pool-00000000000000000",
+	ipamPool := ec2cliPublicIpamPool(t, "byoip")
+	runCLI(t, awsCLI("ec2", "provision-ipam-pool-cidr", "--ipam-pool-id", ipamPool, "--cidr", "198.18.4.0/24"))
+
+	rng := strings.TrimSpace(runCLI(t, awsCLI("ec2", "provision-public-ipv4-pool-cidr",
+		"--pool-id", poolID, "--ipam-pool-id", ipamPool,
 		"--netmask-length", "28",
-		"--query", "PoolAddressRange.AddressCount", "--output", "text")))
-	if count != "16" {
-		t.Fatalf("provision-public-ipv4-pool-cidr AddressCount: got %q, want 16", count)
+		"--query", "PoolAddressRange.[AddressCount,FirstAddress,LastAddress]", "--output", "text")))
+	if rng != "16\t198.18.4.0\t198.18.4.15" {
+		t.Fatalf("provision-public-ipv4-pool-cidr range: got %q, want 16 addresses from the IPAM pool", rng)
+	}
+	alloc := strings.TrimSpace(runCLI(t, awsCLI("ec2", "get-ipam-pool-allocations", "--ipam-pool-id", ipamPool,
+		"--query", "IpamPoolAllocations[0].[Cidr,ResourceType,ResourceId]", "--output", "text")))
+	if alloc != "198.18.4.0/28\tec2-public-ipv4-pool\t"+poolID {
+		t.Fatalf("get-ipam-pool-allocations: got %q", alloc)
 	}
 
 	total := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-public-ipv4-pools",
@@ -104,10 +119,15 @@ func TestEC2CLI_PublicIpv4PoolLifecycle(t *testing.T) {
 	}
 
 	deprov := strings.TrimSpace(runCLI(t, awsCLI("ec2", "deprovision-public-ipv4-pool-cidr",
-		"--pool-id", poolID, "--cidr", "10.0.0.0/28",
+		"--pool-id", poolID, "--cidr", "198.18.4.0/28",
 		"--query", "DeprovisionedAddresses[0]", "--output", "text")))
-	if deprov != "10.0.0.0/28" {
-		t.Fatalf("deprovision-public-ipv4-pool-cidr: got %q, want 10.0.0.0/28", deprov)
+	if deprov != "198.18.4.0/28" {
+		t.Fatalf("deprovision-public-ipv4-pool-cidr: got %q, want 198.18.4.0/28", deprov)
+	}
+	left := strings.TrimSpace(runCLI(t, awsCLI("ec2", "get-ipam-pool-allocations", "--ipam-pool-id", ipamPool,
+		"--query", "length(IpamPoolAllocations)", "--output", "text")))
+	if left != "0" {
+		t.Fatalf("get-ipam-pool-allocations after deprovision: got %q, want 0", left)
 	}
 }
 

@@ -521,7 +521,7 @@ func TestFilesDataPlaneLeaseGuardsWrites(t *testing.T) {
 		map[string]string{"x-ms-content-length": fmt.Sprintf("%d", len(payload))}), http.StatusCreated, "CreateFile")
 
 	rec := storagePlaneReq(t, srv, http.MethodPut, account, "file", "/"+share+"/"+file+"?comp=lease", nil,
-		map[string]string{"x-ms-lease-action": "acquire", "x-ms-proposed-lease-id": "11111111-2222-3333-4444-555555555555"})
+		map[string]string{"x-ms-lease-action": "acquire", "x-ms-lease-duration": "-1", "x-ms-proposed-lease-id": "11111111-2222-3333-4444-555555555555"})
 	assertStatus(t, rec, http.StatusCreated, "AcquireFileLease")
 	leaseID := rec.Header().Get("x-ms-lease-id")
 	if leaseID != "11111111-2222-3333-4444-555555555555" {
@@ -554,7 +554,7 @@ func TestFilesDataPlaneLeaseGuardsWrites(t *testing.T) {
 
 	// The same lock on the share refuses Delete Share.
 	rec = storagePlaneReq(t, srv, http.MethodPut, account, "file", "/"+share+"?restype=share&comp=lease", nil,
-		map[string]string{"x-ms-lease-action": "acquire"})
+		map[string]string{"x-ms-lease-action": "acquire", "x-ms-lease-duration": "-1"})
 	assertStatus(t, rec, http.StatusCreated, "AcquireShareLease")
 	shareLease := rec.Header().Get("x-ms-lease-id")
 	assertStatus(t, storagePlaneReq(t, srv, http.MethodDelete, account, "file", "/"+share+"?restype=share", nil, nil),

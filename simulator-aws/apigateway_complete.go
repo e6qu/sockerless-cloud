@@ -1,11 +1,9 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -77,6 +75,7 @@ func registerAPIGatewayComplete(srv *sim.Server) {
 	apigwV1DomainNames = sim.MakeStore[APIGWv1DomainName](srv.DB(), "apigw_v1_domainnames")
 	apigwV1VpcLinks = sim.MakeStore[APIGWv1VpcLink](srv.DB(), "apigw_v1_vpclinks")
 	apigwAccessAssocs = sim.MakeStore[APIGWDomainNameAccessAssociation](srv.DB(), "apigw_access_associations")
+	apigwUsageExtensions = sim.MakeStore[APIGWUsageExtension](srv.DB(), "apigw_usage_extensions")
 
 	mux := srv
 	const src = "apigateway.amazonaws.com"
@@ -88,6 +87,8 @@ func registerAPIGatewayComplete(srv *sim.Server) {
 	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}", cloudTrailRecordedREST("UpdateMethod", src, apiResource, handleAPIGWUpdateMethod))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/responses/{statusCode}", cloudTrailRecordedREST("UpdateMethodResponse", src, apiResource, handleAPIGWUpdateMethodResponse))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/integration", cloudTrailRecordedREST("UpdateIntegration", src, apiResource, handleAPIGWUpdateIntegration))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/integration/responses/{statusCode}", cloudTrailRecordedREST("UpdateIntegrationResponse", src, apiResource, handleAPIGWUpdateIntegrationResponse))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/authorizers/{authorizerId}", cloudTrailRecordedREST("UpdateAuthorizer", src, apiResource, handleAPIGWUpdateAuthorizer))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/models/{modelName}", cloudTrailRecordedREST("UpdateModel", src, apiResource, handleAPIGWUpdateModel))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/requestvalidators/{requestValidatorId}", cloudTrailRecordedREST("UpdateRequestValidator", src, apiResource, handleAPIGWUpdateRequestValidator))
 	mux.HandleFunc("PATCH /restapis/{restApiId}/stages/{stageName}", cloudTrailRecordedREST("UpdateStage", src, apiResource, handleAPIGWUpdateStage))
@@ -150,30 +151,18 @@ func apigwReadPatches(w http.ResponseWriter, r *http.Request) ([]apigwPatchOp, b
 	return req.PatchOperations, true
 }
 
-func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "restApiId")
-	api, ok := apigwRestApis.Get(id)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
+func apigwPatchNameDescription(ops []apigwPatchOp, name, description *string) {
 	for _, op := range ops {
 		if op.Op != "replace" && op.Op != "add" {
 			continue
 		}
 		switch strings.TrimPrefix(op.Path, "/") {
 		case "name":
-			api.Name = op.Value
+			*name = op.Value
 		case "description":
-			api.Description = op.Value
+			*description = op.Value
 		}
 	}
-	apigwRestApis.Put(id, api)
-	sim.WriteJSON(w, http.StatusOK, api)
 }
 
 func handleAPIGWUpdateResource(w http.ResponseWriter, r *http.Request) {
@@ -202,109 +191,6 @@ func handleAPIGWUpdateResource(w http.ResponseWriter, r *http.Request) {
 	}
 	apigwResources.Put(key, res)
 	sim.WriteJSON(w, http.StatusOK, res)
-}
-
-func handleAPIGWUpdateMethod(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	key := apigwMethodKey(apiId, resourceId, httpMethod)
-	m, ok := apigwMethods.Get(key)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Method identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "authorizationType":
-			m.AuthorizationType = op.Value
-		case "apiKeyRequired":
-			m.ApiKeyRequired = op.Value == "true"
-		}
-	}
-	apigwMethods.Put(key, m)
-	if in, ok := apigwIntegrations.Get(key); ok {
-		m.MethodIntegration = &in
-	}
-	sim.WriteJSON(w, http.StatusOK, m)
-}
-
-func handleAPIGWUpdateMethodResponse(w http.ResponseWriter, r *http.Request) {
-	key := apigwMethodResponseKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"), sim.PathParam(r, "statusCode"))
-	mr, ok := apigwMethodResponses.Get(key)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Method Response identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		path := strings.TrimPrefix(op.Path, "/")
-		switch {
-		case strings.HasPrefix(path, "responseModels/"):
-			if mr.ResponseModels == nil {
-				mr.ResponseModels = map[string]string{}
-			}
-			mr.ResponseModels[apigwUnescapePatchKey(strings.TrimPrefix(path, "responseModels/"))] = op.Value
-		case strings.HasPrefix(path, "responseParameters/"):
-			if mr.ResponseParameters == nil {
-				mr.ResponseParameters = map[string]bool{}
-			}
-			mr.ResponseParameters[apigwUnescapePatchKey(strings.TrimPrefix(path, "responseParameters/"))] = op.Value == "true"
-		}
-	}
-	apigwMethodResponses.Put(key, mr)
-	// The model gives UpdateMethodResponse a 201.
-	sim.WriteJSON(w, http.StatusCreated, mr)
-}
-
-func handleAPIGWUpdateIntegration(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	key := apigwMethodKey(apiId, resourceId, httpMethod)
-	in, ok := apigwIntegrations.Get(key)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Integration identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "uri":
-			in.Uri = op.Value
-		case "timeoutInMillis":
-			if n, err := strconv.Atoi(op.Value); err == nil {
-				in.TimeoutInMillis = n
-			}
-		case "passthroughBehavior":
-			in.PassthroughBehavior = op.Value
-		case "contentHandling":
-			in.ContentHandling = op.Value
-		case "cacheNamespace":
-			in.CacheNamespace = op.Value
-		}
-	}
-	apigwIntegrations.Put(key, in)
-	sim.WriteJSON(w, http.StatusOK, in)
 }
 
 func handleAPIGWUpdateModel(w http.ResponseWriter, r *http.Request) {
@@ -441,72 +327,9 @@ func handleAPIGWUpdateVpcLink(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "name":
-			v.Name = op.Value
-		case "description":
-			v.Description = op.Value
-		}
-	}
+	apigwPatchNameDescription(ops, &v.Name, &v.Description)
 	apigwV1VpcLinks.Put(id, v)
 	sim.WriteJSON(w, http.StatusOK, v)
-}
-
-func handleAPIGWUpdateUsage(w http.ResponseWriter, r *http.Request) {
-	usagePlanId := sim.PathParam(r, "usagePlanId")
-	keyId := sim.PathParam(r, "keyId")
-	up, ok := apigwUsagePlans.Get(usagePlanId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Usage Plan ID specified")
-		return
-	}
-	if _, ok := apigwUsagePlanKeys.Get(usagePlanId + "/" + keyId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API Key identifier specified")
-		return
-	}
-	ops, ok := apigwReadPatches(w, r)
-	if !ok {
-		return
-	}
-	// UpdateUsage patches "/remaining" and answers with the plan's Usage report.
-	remaining := int64(0)
-	if up.Quota != nil {
-		remaining = int64(up.Quota.Limit)
-	}
-	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		if strings.TrimPrefix(op.Path, "/") == "remaining" {
-			if n, err := strconv.ParseInt(op.Value, 10, 64); err == nil {
-				remaining = n
-			}
-		}
-	}
-	limit := int64(0)
-	if up.Quota != nil {
-		limit = int64(up.Quota.Limit)
-	}
-	now := time.Now().UTC()
-	// The model names the map member `items` but its jsonName is `values`.
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"usagePlanId": usagePlanId,
-		"startDate":   now.AddDate(0, 0, -1).Format("2006-01-02"),
-		"endDate":     now.Format("2006-01-02"),
-		"values":      map[string][][]int64{keyId: {{limit - remaining, remaining}}},
-	})
-}
-
-func apigwUnescapePatchKey(s string) string {
-	// Patch paths escape "/" and "~" per JSON Pointer (~1, ~0); content-type map
-	// keys carry them.
-	s = strings.ReplaceAll(s, "~1", "/")
-	s = strings.ReplaceAll(s, "~0", "~")
-	return s
 }
 
 func handleAPIGWTagResource(w http.ResponseWriter, r *http.Request) {
@@ -592,102 +415,6 @@ func apigwTagged(arn string, fn func(*map[string]string)) bool {
 		return apigwTagsIn(apigwV1VpcLinks, id, func(v *APIGWv1VpcLink) *map[string]string { return &v.Tags }, fn)
 	}
 	return false
-}
-
-// The name comes from info.title; each path operation yields a resource and
-// method.
-func apigwBuildRestApiFromOpenAPI(api *APIGWRestApi, body []byte) {
-	var doc struct {
-		Info struct {
-			Title       string `json:"title"`
-			Description string `json:"description"`
-		} `json:"info"`
-		Paths map[string]map[string]any `json:"paths"`
-	}
-	_ = json.Unmarshal(body, &doc)
-	if doc.Info.Title != "" {
-		api.Name = doc.Info.Title
-	}
-	if doc.Info.Description != "" {
-		api.Description = doc.Info.Description
-	}
-	root, _ := apigwResources.Get(api.Id + "/" + api.RootResourceId)
-	for rawPath, methods := range doc.Paths {
-		res := APIGWResource{
-			Id:        apigwRandomLower(10),
-			RestApiId: api.Id,
-			ParentId:  api.RootResourceId,
-			PathPart:  strings.Trim(rawPath, "/"),
-			Path:      apigwChildPath(root.Path, rawPath),
-		}
-		apigwResources.Put(api.Id+"/"+res.Id, res)
-		for verb := range methods {
-			httpMethod := strings.ToUpper(verb)
-			apigwMethods.Put(apigwMethodKey(api.Id, res.Id, httpMethod), APIGWMethod{
-				HttpMethod:        httpMethod,
-				ResourceId:        res.Id,
-				RestApiId:         api.Id,
-				AuthorizationType: "NONE",
-			})
-		}
-	}
-}
-
-func handleAPIGWImportRestApi(w http.ResponseWriter, r *http.Request) {
-	body := apigwReadRawBody(r)
-	api := APIGWRestApi{
-		Id:          apigwRandomLower(10),
-		CreatedDate: time.Now().Unix(),
-		ApiStatus:   apigwStatusAvailable,
-	}
-	root := APIGWResource{
-		Id:        apigwRandomLower(10),
-		RestApiId: api.Id,
-		Path:      "/",
-	}
-	api.RootResourceId = root.Id
-	apigwResources.Put(api.Id+"/"+root.Id, root)
-	apigwBuildRestApiFromOpenAPI(&api, body)
-	apigwRestApis.Put(api.Id, api)
-	sim.WriteJSON(w, http.StatusCreated, api)
-}
-
-func handleAPIGWPutRestApi(w http.ResponseWriter, r *http.Request) {
-	id := sim.PathParam(r, "restApiId")
-	api, ok := apigwRestApis.Get(id)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
-		return
-	}
-	var req struct {
-		Mode string `json:"mode"`
-		Body string `json:"body"`
-	}
-	// The SDK sends the raw document, the CLI a base64-wrapped envelope.
-	raw := apigwReadRawBody(r)
-	if err := json.Unmarshal(raw, &req); err == nil && req.Body != "" {
-		raw = []byte(req.Body)
-	}
-	mode := strings.ToLower(r.URL.Query().Get("mode"))
-	if mode == "" {
-		mode = strings.ToLower(req.Mode)
-	}
-	if mode == "overwrite" {
-		// Replace the tree: drop every non-root resource and its methods.
-		for _, res := range apigwResources.List() {
-			if res.RestApiId == id && res.Id != api.RootResourceId {
-				apigwResources.Delete(id + "/" + res.Id)
-			}
-		}
-		for _, m := range apigwMethods.List() {
-			if m.RestApiId == id {
-				apigwMethods.Delete(apigwMethodKey(id, m.ResourceId, m.HttpMethod))
-			}
-		}
-	}
-	apigwBuildRestApiFromOpenAPI(&api, raw)
-	apigwRestApis.Put(id, api)
-	sim.WriteJSON(w, http.StatusOK, api)
 }
 
 func handleAPIGWImportApiKeys(w http.ResponseWriter, r *http.Request) {
@@ -861,8 +588,7 @@ func handleAPIGWGetDomainNameAccessAssociations(w http.ResponseWriter, r *http.R
 	if all == nil {
 		all = []APIGWDomainNameAccessAssociation{}
 	}
-	// v1 collections serialize under the singular `item` jsonName.
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(a APIGWDomainNameAccessAssociation) string { return a.DomainNameAccessAssociationArn })
 }
 
 func handleAPIGWDeleteDomainNameAccessAssociation(w http.ResponseWriter, r *http.Request) {
@@ -889,9 +615,9 @@ func handleAPIGWRejectDomainNameAccessAssociation(w http.ResponseWriter, r *http
 }
 
 func apigwDomainNameARN(name string) string {
-	return fmt.Sprintf("arn:aws:apigateway:%s::/domainnames/%s", awsRegion(), name)
+	return awsARNOf("apigateway", awsRegion(), "", fmt.Sprintf("/domainnames/%s", name))
 }
 
 func apigwAccessAssocARN(id string) string {
-	return fmt.Sprintf("arn:aws:apigateway:%s:%s:/domainnameaccessassociations/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("apigateway", fmt.Sprintf("/domainnameaccessassociations/%s", id))
 }

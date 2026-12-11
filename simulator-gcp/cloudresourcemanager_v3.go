@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // CRMProject mirrors the cloudresourcemanager#Project (v3) resource.
@@ -388,8 +389,8 @@ func registerCRMProjects(srv *sim.Server, projectPolicies sim.Store[IAMPolicy], 
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 			return
 		}
-		mask := r.URL.Query().Get("updateMask")
-		applyMask := func(field string) bool { return mask == "" || strings.Contains(mask, field) }
+		mask := fieldmask.Parse(r.URL.Query().Get("updateMask"))
+		applyMask := func(field string) bool { return mask.Empty() || mask.Has(field) }
 		if applyMask("displayName") {
 			p.DisplayName = req.DisplayName
 		}

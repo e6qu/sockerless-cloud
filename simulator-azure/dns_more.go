@@ -161,15 +161,7 @@ func registerPrivateDNSMore(srv *sim.Server, zones sim.Store[PrivateDnsZone], re
 	srv.HandleFunc("GET "+subBase+"/privateDnsZones", func(w http.ResponseWriter, r *http.Request) {
 		prefix := armSubscriptionID(sim.PathParam(r, "subscriptionId")) + "/"
 		all := zones.Filter(func(z PrivateDnsZone) bool { return strings.HasPrefix(z.ID, prefix) })
-		page, next, pageOK := armPage(w, r, all, func(z PrivateDnsZone) string { return azureNameIDKey(z.Name, z.ID) })
-		if !pageOK {
-			return
-		}
-		out := map[string]any{"value": page}
-		if next != "" {
-			out["nextLink"] = armNextLink(r, next)
-		}
-		sim.WriteJSON(w, http.StatusOK, out)
+		armWritePage(w, r, all, func(z PrivateDnsZone) string { return azureNameIDKey(z.Name, z.ID) })
 	})
 
 	srv.HandleFunc("PATCH "+armBase+"/privateDnsZones/{zoneName}", func(w http.ResponseWriter, r *http.Request) {

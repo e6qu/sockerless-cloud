@@ -82,7 +82,7 @@ func TestCloudWatchCLI_AlarmSNSActionToSQS_ProcessMode(t *testing.T) {
 
 	runCLI(t, cli("cloudwatch", "put-metric-data",
 		"--namespace", ns,
-		"--metric-data", `[{"MetricName":"CPUUtilization","Value":95,"Unit":"Percent"}]`))
+		"--metric-data", `[{"MetricName":"CPUUtilization","Value":95,"Unit":"Percent","Timestamp":"`+time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)+`"}]`))
 
 	runCLI(t, cli("cloudwatch", "wait", "alarm-exists",
 		"--alarm-names", alarmName,

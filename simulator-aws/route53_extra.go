@@ -154,10 +154,7 @@ type R53ListHealthChecksResponse struct {
 	XMLName      xml.Name         `xml:"ListHealthChecksResponse"`
 	Xmlns        string           `xml:"xmlns,attr,omitempty"`
 	HealthChecks []R53HealthCheck `xml:"HealthChecks>HealthCheck"`
-	Marker       string           `xml:"Marker"`
-	IsTruncated  bool             `xml:"IsTruncated"`
-	NextMarker   string           `xml:"NextMarker,omitempty"`
-	MaxItems     string           `xml:"MaxItems"`
+	r53MarkerPageFields
 }
 
 type R53UpdateHealthCheckRequest struct {
@@ -256,18 +253,11 @@ func handleR53ListHealthChecks(w http.ResponseWriter, r *http.Request) {
 	for _, sc := range r53HealthChecks.List() {
 		items = append(items, sc.HealthCheck)
 	}
-	page, next, maxItems, pageOK := r53MarkerPage(w, r, items, func(it R53HealthCheck) string { return it.Id }, 1000)
+	page, fields, pageOK := r53MarkerPage(w, r, items, func(it R53HealthCheck) string { return it.Id }, 1000)
 	if !pageOK {
 		return
 	}
-	r53WriteXML(w, http.StatusOK, R53ListHealthChecksResponse{
-		Xmlns:        r53Namespace,
-		HealthChecks: page,
-		Marker:       r.URL.Query().Get("marker"),
-		IsTruncated:  next != "",
-		NextMarker:   next,
-		MaxItems:     strconv.Itoa(maxItems),
-	})
+	r53WriteXML(w, http.StatusOK, R53ListHealthChecksResponse{Xmlns: r53Namespace, HealthChecks: page, r53MarkerPageFields: fields})
 }
 
 func handleR53UpdateHealthCheck(w http.ResponseWriter, r *http.Request) {
@@ -973,7 +963,15 @@ func r53ChildID() string {
 
 // r53MarkerPage pages items by the request's marker and maxitems, which runs
 // from 1 to limit and is 100 when the request names none or one out of range.
-func r53MarkerPage[T any](w http.ResponseWriter, r *http.Request, items []T, id func(T) string, limit int) ([]T, string, int, bool) {
+// r53MarkerPageFields carries the paging elements of a marker-paged list response.
+type r53MarkerPageFields struct {
+	Marker      string `xml:"Marker"`
+	IsTruncated bool   `xml:"IsTruncated"`
+	NextMarker  string `xml:"NextMarker,omitempty"`
+	MaxItems    string `xml:"MaxItems"`
+}
+
+func r53MarkerPage[T any](w http.ResponseWriter, r *http.Request, items []T, id func(T) string, limit int) ([]T, r53MarkerPageFields, bool) {
 	q := r.URL.Query()
 	maxItems := 100
 	if raw := q.Get("maxitems"); raw != "" {
@@ -982,5 +980,5 @@ func r53MarkerPage[T any](w http.ResponseWriter, r *http.Request, items []T, id 
 		}
 	}
 	page, next, pageOK := awsKeyPage(w, r53BadToken, items, id, q.Get("marker"), maxItems, 0)
-	return page, next, maxItems, pageOK
+	return page, r53MarkerPageFields{Marker: q.Get("marker"), IsTruncated: next != "", NextMarker: next, MaxItems: strconv.Itoa(maxItems)}, pageOK
 }

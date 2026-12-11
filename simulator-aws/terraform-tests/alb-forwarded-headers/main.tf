@@ -2,13 +2,9 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
-}
-
-variable "endpoint" {
-  type = string
 }
 
 variable "target_ip" {
@@ -25,11 +21,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    ec2   = var.endpoint
-    elbv2 = var.endpoint
-  }
 }
 
 resource "aws_vpc" "xff" {

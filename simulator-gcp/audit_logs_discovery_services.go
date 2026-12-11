@@ -246,16 +246,7 @@ func auditCloudSQLRecord(call *auditDiscoveryCall) (auditRecord, bool) {
 	if call.response != nil && call.response["kind"] == "sql#operation" {
 		name, _ := call.response["name"].(string)
 		state, _ := call.response["status"].(string)
-		rec.longRunning = &auditOperation{id: name, done: state == "DONE", settled: func() (map[string]any, map[string]any, bool) {
-			op, ok := sqlOperations.Get(sqlOperationKey(project, name))
-			if !ok || op.Status != "DONE" {
-				return nil, nil, false
-			}
-			if op.Error != nil && len(op.Error.Errors) > 0 {
-				return nil, auditStatus(13, op.Error.Errors[0].Message), true
-			}
-			return nil, auditStatus(0, ""), true
-		}}
+		rec.longRunning = auditCloudSQLOperation(project, name, state)
 	}
 	return rec, true
 }
@@ -306,4 +297,19 @@ func auditDataflowRecord(call *auditDiscoveryCall) (auditRecord, bool) {
 		"project_id": project, "service": vendored.Service, "method": vendored.Method,
 	}}
 	return auditVendoredRecord(call, vendored, project, resourceName, location, resource), true
+}
+
+// auditCloudSQLOperation is the sql#operation an audited Cloud SQL call
+// started, which wakes under its store key.
+func auditCloudSQLOperation(project, name, state string) *auditOperation {
+	return &auditOperation{id: name, wake: sqlOperationKey(project, name), done: state == "DONE", settled: func() (map[string]any, map[string]any, bool) {
+		op, ok := sqlOperations.Get(sqlOperationKey(project, name))
+		if !ok || op.Status != "DONE" {
+			return nil, nil, false
+		}
+		if op.Error != nil && len(op.Error.Errors) > 0 {
+			return nil, auditStatus(13, op.Error.Errors[0].Message), true
+		}
+		return nil, auditStatus(0, ""), true
+	}}
 }

@@ -707,7 +707,7 @@ func handleRDSPurchaseReservedInstancesOffering(w http.ResponseWriter, r *http.R
 		UsagePrice:                    offering.UsagePrice,
 		CurrencyCode:                  offering.CurrencyCode,
 		StartTime:                     time.Now().UTC().Format(time.RFC3339),
-		ARN:                           fmt.Sprintf("arn:aws:rds:%s:%s:ri:%s", awsRegion(), awsAccountID(), resID),
+		ARN:                           awsRegionalARN("rds", fmt.Sprintf("ri:%s", resID)),
 	}
 	rdsReservedInstances.Put(resID, ri)
 	rdsXMLResponse(w, "PurchaseReservedDBInstancesOffering", renderRDSReservedInstance(ri), sim.RequestID(r.Context()))
@@ -763,7 +763,7 @@ func handleRDSCreateIntegration(w http.ResponseWriter, r *http.Request) {
 	}
 	in := RDSIntegration{
 		IntegrationName: name,
-		IntegrationArn:  fmt.Sprintf("arn:aws:rds:%s:%s:integration:%s", awsRegion(), awsAccountID(), sim.NewUUID()),
+		IntegrationArn:  awsRegionalARN("rds", fmt.Sprintf("integration:%s", sim.NewUUID())),
 		SourceArn:       source,
 		TargetArn:       target,
 		KMSKeyId:        r.FormValue("KMSKeyId"),
@@ -892,7 +892,7 @@ func handleRDSCreateTenantDatabase(w http.ResponseWriter, r *http.Request) {
 		NcharCharacterSetName:    r.FormValue("NcharCharacterSetName"),
 		DeletionProtection:       r.FormValue("DeletionProtection") == "true",
 		CreateTime:               time.Now().UTC().Format(time.RFC3339),
-		ARN:                      fmt.Sprintf("arn:aws:rds:%s:%s:tenant-database:%s", awsRegion(), awsAccountID(), tenantName),
+		ARN:                      awsRegionalARN("rds", fmt.Sprintf("tenant-database:%s", tenantName)),
 		Tags:                     parseAWSQueryTagMap(r, "Tags.Tag"),
 	}
 	rdsTenantDatabases.Put(key, t)
@@ -935,7 +935,7 @@ func handleRDSModifyTenantDatabase(w http.ResponseWriter, r *http.Request) {
 		}
 		if newName != "" {
 			x.TenantDBName = newName
-			x.ARN = fmt.Sprintf("arn:aws:rds:%s:%s:tenant-database:%s", awsRegion(), awsAccountID(), newName)
+			x.ARN = awsRegionalARN("rds", fmt.Sprintf("tenant-database:%s", newName))
 		}
 	})
 	t, _ := rdsTenantDatabases.Get(key)
@@ -1015,7 +1015,7 @@ func handleRDSCreateShardGroup(w http.ResponseWriter, r *http.Request) {
 		PubliclyAccessible:     r.FormValue("PubliclyAccessible") == "true",
 		Endpoint:               fmt.Sprintf("%s.shardgrp-sim.%s.rds.amazonaws.com", id, awsRegion()),
 		Status:                 "available",
-		ARN:                    fmt.Sprintf("arn:aws:rds:%s:%s:shard-group:%s", awsRegion(), awsAccountID(), id),
+		ARN:                    awsRegionalARN("rds", fmt.Sprintf("shard-group:%s", id)),
 		Tags:                   parseAWSQueryTagMap(r, "Tags.Tag"),
 	}
 	rdsShardGroups.Put(id, g)

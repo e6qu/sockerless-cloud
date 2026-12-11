@@ -12,7 +12,8 @@ import (
 
 // TestS3ObjectLockTerraform creates an Object Lock bucket with a default
 // GOVERNANCE retention, an object that takes it, one under explicit GOVERNANCE
-// retention and one under a legal hold. Destroying the GOVERNANCE-retained
+// retention, one under a legal hold, one under an event hold, and a second
+// bucket whose default retention puts an event hold on its object. Destroying the GOVERNANCE-retained
 // object without bypassing governance retention is refused; force_destroy
 // bypasses it, lifts legal holds and destroys everything.
 func TestS3ObjectLockTerraform(t *testing.T) {
@@ -29,6 +30,11 @@ func TestS3ObjectLockTerraform(t *testing.T) {
 	assert.WithinDuration(t, time.Now().AddDate(0, 0, 1), until, 10*time.Minute)
 	assert.Equal(t, "GOVERNANCE", outputs["governed_mode"])
 	assert.Equal(t, "ON", outputs["held_status"])
+	assert.Equal(t, "ON", outputs["event_hold"])
+	assert.Equal(t, "30", outputs["event_hold_days"])
+	assert.Equal(t, "ON", outputs["default_event_hold"], "the object takes the bucket's default event hold")
+	assert.Equal(t, "1", outputs["default_event_hold_years"])
+	env.Terraform(t, "plan", "-detailed-exitcode", "-target=aws_s3_object.event_held")
 
 	out := env.TerraformFails(t, "destroy", "-auto-approve", "-target=aws_s3_object.governed")
 	assert.Contains(t, string(out), "AccessDenied", "GOVERNANCE retention refuses a delete that does not bypass it")

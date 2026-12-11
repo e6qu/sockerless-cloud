@@ -32,6 +32,7 @@ func handleSetContainerMetadata(w http.ResponseWriter, r *http.Request, account,
 	c.Created = blobNowHTTP()
 	c.ETag = `"` + sim.NewUUID() + `"`
 	blobContainersData.Put(key, c)
+	upsertBlobContainerARMProjection(c)
 	w.Header().Set("ETag", c.ETag)
 	w.Header().Set("Last-Modified", c.Created)
 	w.WriteHeader(http.StatusOK)
@@ -125,6 +126,7 @@ func handleSetContainerAccessPolicy(w http.ResponseWriter, r *http.Request, acco
 	c.Created = blobNowHTTP()
 	c.ETag = `"` + sim.NewUUID() + `"`
 	blobContainersData.Put(key, c)
+	upsertBlobContainerARMProjection(c)
 	w.Header().Set("ETag", c.ETag)
 	w.Header().Set("Last-Modified", c.Created)
 	w.WriteHeader(http.StatusOK)
@@ -141,9 +143,11 @@ type blobFilterSegment struct {
 }
 
 type blobFilterItem struct {
-	Name          string            `xml:"Name"`
-	ContainerName string            `xml:"ContainerName"`
-	Tags          *blobTagsDocument `xml:"Tags,omitempty"`
+	Name             string            `xml:"Name"`
+	ContainerName    string            `xml:"ContainerName"`
+	Tags             *blobTagsDocument `xml:"Tags,omitempty"`
+	VersionID        string            `xml:"VersionId,omitempty"`
+	IsCurrentVersion *bool             `xml:"IsCurrentVersion,omitempty"`
 }
 
 // handleFilterBlobs implements Find Blobs by Tags. With `container` empty it is
@@ -182,32 +186,46 @@ func handleFilterBlobs(w http.ResponseWriter, r *http.Request, account, containe
 		sort.Strings(containers)
 	}
 
+	// include=versions finds previous versions by their tags too.
+	versions := false
+	for _, item := range strings.Split(r.URL.Query().Get("include"), ",") {
+		versions = versions || strings.EqualFold(strings.TrimSpace(item), "versions")
+	}
 	var matches []blobFilterItem
 	for _, name := range containers {
 		for _, b := range blobsInContainer(account, name) {
-			if b.Deleted || b.Snapshot != "" || len(b.Tags) == 0 {
+			if b.Deleted || b.Snapshot != "" || (b.PreviousVersion && !versions) || len(b.Tags) == 0 {
 				continue
 			}
 			if !expr.matches(b.Tags) {
 				continue
 			}
-			matches = append(matches, blobFilterItem{
+			item := blobFilterItem{
 				Name:          b.Name,
 				ContainerName: b.Container,
 				Tags:          blobTagsDocumentFor(b.Tags),
-			})
+				VersionID:     b.VersionID,
+			}
+			if b.VersionID != "" && b.isCurrent() {
+				current := true
+				item.IsCurrentVersion = &current
+			}
+			matches = append(matches, item)
 		}
 	}
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].ContainerName != matches[j].ContainerName {
 			return matches[i].ContainerName < matches[j].ContainerName
 		}
-		return matches[i].Name < matches[j].Name
+		if matches[i].Name != matches[j].Name {
+			return matches[i].Name < matches[j].Name
+		}
+		return matches[i].VersionID < matches[j].VersionID
 	})
 
 	entries, marker, ok := blobStoragePage(w, r, blobListItems(matches,
 		func(e blobFilterItem) string { return e.ContainerName },
-		func(e blobFilterItem) string { return e.Name }))
+		func(e blobFilterItem) string { return e.Name + "\x00" + e.VersionID }))
 	if !ok {
 		return
 	}

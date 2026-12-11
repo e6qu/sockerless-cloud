@@ -7,7 +7,8 @@
 # built from a private repository (their front matter names
 # MicrosoftDocs/nosql-docs-pr), so no public clone holds them. Learn serves
 # every page's Markdown at the page's own URL to a request that accepts
-# text/markdown, with front matter naming the source commit (git_commit_id).
+# text/markdown, with front matter naming the source commit (git_commit_id)
+# when Learn serves the long form; scripts/lib/learn-commit.sh reads it.
 # The pin is that commit, which scripts/check-spec-freshness.sh compares
 # against the live page.
 #
@@ -33,6 +34,10 @@ DEST="$DEST_DIR/${NAME}.md.gz"
 SOURCES="$DEST_DIR/SOURCES.md"
 mkdir -p "$DEST_DIR"
 
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/learn-commit.sh
+source "$ROOT/scripts/lib/learn-commit.sh"
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -42,9 +47,9 @@ if ! grep -q '^# ' "$work/page.md"; then
   echo "error: https://$HOST/$PAGE_PATH carries no Markdown title" >&2
   exit 1
 fi
-SHA="$(sed -n 's/^git_commit_id: *\([0-9a-f]\{40\}\) *$/\1/p' "$work/page.md" | head -1)"
+SHA="$(learn_commit_id "$work/page.md" "https://$HOST/$PAGE_PATH")"
 if [ -z "$SHA" ]; then
-  echo "error: https://$HOST/$PAGE_PATH names no git_commit_id in its front matter" >&2
+  echo "error: https://$HOST/$PAGE_PATH names no git_commit_id in its front matter or its HTML" >&2
   exit 1
 fi
 

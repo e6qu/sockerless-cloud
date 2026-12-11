@@ -216,15 +216,7 @@ func registerPrivateDNS(srv *sim.Server) {
 		all := zones.Filter(func(z PrivateDnsZone) bool {
 			return strings.HasPrefix(z.ID, prefix)
 		})
-		page, next, pageOK := armPage(w, r, all, func(z PrivateDnsZone) string { return z.Name })
-		if !pageOK {
-			return
-		}
-		out := map[string]any{"value": page}
-		if next != "" {
-			out["nextLink"] = armNextLink(r, next)
-		}
-		sim.WriteJSON(w, http.StatusOK, out)
+		armWritePage(w, r, all, func(z PrivateDnsZone) string { return z.Name })
 	})
 
 	srv.HandleFunc("GET "+armBase+"/privateDnsZones/{zoneName}", func(w http.ResponseWriter, r *http.Request) {
@@ -234,14 +226,7 @@ func registerPrivateDNS(srv *sim.Server) {
 
 		resourceID := armResourceID(sub, rg, "Microsoft.Network", "privateDnsZones", zoneName)
 
-		zone, ok := zones.Get(resourceID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The Resource 'Microsoft.Network/privateDnsZones/%s' under resource group '%s' was not found.", zoneName, rg)
-			return
-		}
-
-		sim.WriteJSON(w, http.StatusOK, zone)
+		armWriteFound(w, zones, resourceID, "The Resource 'Microsoft.Network/privateDnsZones/%s' under resource group '%s' was not found.", zoneName, rg)
 	})
 
 	srv.HandleFunc("DELETE "+armBase+"/privateDnsZones/{zoneName}", func(w http.ResponseWriter, r *http.Request) {
@@ -272,14 +257,7 @@ func registerPrivateDNS(srv *sim.Server) {
 
 		recordID := armResourceID(sub, rg, "Microsoft.Network", "privateDnsZones", zoneName, "SOA", recordName)
 
-		rs, ok := recordSets.Get(recordID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The record set '%s' of type 'SOA' in zone '%s' was not found.", recordName, zoneName)
-			return
-		}
-
-		sim.WriteJSON(w, http.StatusOK, rs)
+		armWriteFound(w, recordSets, recordID, "The record set '%s' of type 'SOA' in zone '%s' was not found.", recordName, zoneName)
 	})
 
 	srv.HandleFunc("PUT "+armBase+"/privateDnsZones/{zoneName}/A/{recordName}", func(w http.ResponseWriter, r *http.Request) {
@@ -343,14 +321,7 @@ func registerPrivateDNS(srv *sim.Server) {
 
 		recordID := armResourceID(sub, rg, "Microsoft.Network", "privateDnsZones", zoneName, "A", recordName)
 
-		rs, ok := recordSets.Get(recordID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The record set '%s' of type 'A' in zone '%s' was not found.", recordName, zoneName)
-			return
-		}
-
-		sim.WriteJSON(w, http.StatusOK, rs)
+		armWriteFound(w, recordSets, recordID, "The record set '%s' of type 'A' in zone '%s' was not found.", recordName, zoneName)
 	})
 
 	srv.HandleFunc("DELETE "+armBase+"/privateDnsZones/{zoneName}/A/{recordName}", func(w http.ResponseWriter, r *http.Request) {
@@ -382,13 +353,7 @@ func registerPrivateDNS(srv *sim.Server) {
 
 		prefix := armResourceID(sub, rg, "Microsoft.Network", "privateDnsZones", zoneName, "A") + "/"
 
-		filtered := recordSets.Filter(func(rs RecordSet) bool {
-			return strings.HasPrefix(rs.ID, prefix)
-		})
-
-		sim.WriteJSON(w, http.StatusOK, map[string]any{
-			"value": filtered,
-		})
+		armWriteChildren(w, recordSets, prefix, func(rs RecordSet) string { return rs.ID })
 	})
 
 	// The other record types share one CRUD shape; the path's `recordType` segment
@@ -543,10 +508,7 @@ func registerPrivateDNS(srv *sim.Server) {
 		rg := sim.PathParam(r, "resourceGroupName")
 		zoneName := sim.PathParam(r, "zoneName")
 		prefix := armResourceID(sub, rg, "Microsoft.Network", "privateDnsZones", zoneName, "virtualNetworkLinks") + "/"
-		filtered := vnetLinks.Filter(func(link VNetLink) bool {
-			return strings.HasPrefix(link.ID, prefix)
-		})
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": filtered})
+		armWriteChildren(w, vnetLinks, prefix, func(link VNetLink) string { return link.ID })
 	})
 
 	srv.HandleFunc("GET "+armBase+"/privateDnsZones/{zoneName}/virtualNetworkLinks/{linkName}", func(w http.ResponseWriter, r *http.Request) {
@@ -556,13 +518,7 @@ func registerPrivateDNS(srv *sim.Server) {
 		linkName := sim.PathParam(r, "linkName")
 		resourceID := armResourceID(sub, rg, "Microsoft.Network", "privateDnsZones", zoneName, "virtualNetworkLinks", linkName)
 
-		link, ok := vnetLinks.Get(resourceID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Virtual network link '%s' not found.", linkName)
-			return
-		}
-		sim.WriteJSON(w, http.StatusOK, link)
+		armWriteFound(w, vnetLinks, resourceID, "Virtual network link '%s' not found.", linkName)
 	})
 
 	srv.HandleFunc("DELETE "+armBase+"/privateDnsZones/{zoneName}/virtualNetworkLinks/{linkName}", func(w http.ResponseWriter, r *http.Request) {

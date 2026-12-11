@@ -5,11 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/deadline"
 )
 
 // RepositoryUri has the canonical `<account>.dkr.ecr.<region>.amazonaws.com/<repo>`
@@ -41,18 +44,24 @@ type ECRImageScanningConfiguration struct {
 }
 
 type ECRImageDetail struct {
-	RegistryId     string   `json:"registryId"`
-	RepositoryName string   `json:"repositoryName"`
-	ImageDigest    string   `json:"imageDigest"`
-	ImageTags      []string `json:"imageTags"`
-	ImageManifest  string   `json:"imageManifest"`
-	PushedAt       int64    `json:"pushedAt"`
+	RegistryId             string   `json:"registryId"`
+	RepositoryName         string   `json:"repositoryName"`
+	ImageDigest            string   `json:"imageDigest"`
+	ImageTags              []string `json:"imageTags"`
+	ImageManifest          string   `json:"imageManifest"`
+	ImageManifestMediaType string   `json:"imageManifestMediaType,omitempty"`
+	PushedAt               float64  `json:"pushedAt"`
+	LastRecordedPullTime   float64  `json:"lastRecordedPullTime,omitempty"`
+	ImageStatus            string   `json:"imageStatus,omitempty"`
+	LastArchivedAt         float64  `json:"lastArchivedAt,omitempty"`
+	LastActivatedAt        float64  `json:"lastActivatedAt,omitempty"`
 }
 
 type ECRLifecyclePolicy struct {
-	RegistryId          string `json:"registryId"`
-	RepositoryName      string `json:"repositoryName"`
-	LifecyclePolicyText string `json:"lifecyclePolicyText"`
+	RegistryId          string  `json:"registryId"`
+	RepositoryName      string  `json:"repositoryName"`
+	LifecyclePolicyText string  `json:"lifecyclePolicyText"`
+	LastEvaluatedAt     float64 `json:"lastEvaluatedAt,omitempty"`
 }
 
 // A rule maps an Amazon ECR repository prefix onto an upstream registry; a pull
@@ -82,13 +91,18 @@ var (
 func ecrRegistryId() string { return awsAccountID() }
 
 func ecrArn(resourceType, name string) string {
-	return "arn:aws:ecr:" + awsRegion() + ":" + ecrRegistryId() + ":" + resourceType + "/" + name
+	return awsARNOf("ecr", awsRegion(), ecrRegistryId(), resourceType+"/"+name)
 }
 
 func registerECR(r *AWSRouter, srv *sim.Server) {
 	ecrRepositories = sim.MakeStore[ECRRepository](srv.DB(), "ecr_repositories")
+	if err := ecrMigrateImagesByDigest(srv.DB()); err != nil {
+		log.Fatalf("ecr: %v", err)
+	}
 	ecrImages = sim.MakeStore[ECRImageDetail](srv.DB(), "ecr_images")
 	ecrLifecyclePolicies = sim.MakeStore[ECRLifecyclePolicy](srv.DB(), "ecr_lifecycle_policies")
+	ecrLifecyclePreviews = sim.MakeStore[ECRLifecyclePreview](srv.DB(), "ecr_lifecycle_previews")
+	ecrLifecycleRuns = deadline.New(sim.MakeStore[deadline.Entry](srv.DB(), "ecr_lifecycle_runs"), ecrRunLifecyclePolicy)
 	ecrPullThroughCacheRules = sim.MakeStore[ECRPullThroughCacheRule](srv.DB(), "ecr_pull_through_cache_rules")
 	ecrAuthorizationTokens = sim.MakeStore[ECRAuthorizationToken](srv.DB(), "ecr_authorization_tokens")
 
@@ -117,6 +131,7 @@ func registerECR(r *AWSRouter, srv *sim.Server) {
 	registerECRAdvanced(r, srv)
 	registerECRLayers(r, srv)
 	registerECROCI(srv)
+	ecrLifecycleRuns.Start()
 }
 
 func handleECRCreatePullThroughCacheRule(w http.ResponseWriter, r *http.Request) {
@@ -230,11 +245,12 @@ func handleECRDeletePullThroughCacheRule(w http.ResponseWriter, r *http.Request)
 
 func handleECRCreateRepository(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		RepositoryName             string                         `json:"repositoryName"`
-		ImageTagMutability         string                         `json:"imageTagMutability"`
-		EncryptionConfiguration    *ECREncryptionConfiguration    `json:"encryptionConfiguration"`
-		ImageScanningConfiguration *ECRImageScanningConfiguration `json:"imageScanningConfiguration"`
-		Tags                       []SMTag                        `json:"tags"`
+		RepositoryName             string                                 `json:"repositoryName"`
+		ImageTagMutability         string                                 `json:"imageTagMutability"`
+		ExclusionFilters           []ECRImageTagMutabilityExclusionFilter `json:"imageTagMutabilityExclusionFilters"`
+		EncryptionConfiguration    *ECREncryptionConfiguration            `json:"encryptionConfiguration"`
+		ImageScanningConfiguration *ECRImageScanningConfiguration         `json:"imageScanningConfiguration"`
+		Tags                       []SMTag                                `json:"tags"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
@@ -252,13 +268,14 @@ func handleECRCreateRepository(w http.ResponseWriter, r *http.Request) {
 	}
 
 	repo := ECRRepository{
-		RepositoryArn:              ecrArn("repository", req.RepositoryName),
-		RepositoryName:             req.RepositoryName,
-		RepositoryUri:              ecrRegistryId() + ".dkr.ecr." + awsRegion() + ".amazonaws.com/" + req.RepositoryName,
-		RegistryId:                 ecrRegistryId(),
-		CreatedAt:                  time.Now().Unix(),
-		ImageTagMutability:         req.ImageTagMutability,
-		ImageScanningConfiguration: ECRImageScanningConfiguration{},
+		RepositoryArn:                      ecrArn("repository", req.RepositoryName),
+		RepositoryName:                     req.RepositoryName,
+		RepositoryUri:                      ecrRegistryId() + ".dkr.ecr." + awsRegion() + ".amazonaws.com/" + req.RepositoryName,
+		RegistryId:                         ecrRegistryId(),
+		CreatedAt:                          time.Now().Unix(),
+		ImageTagMutability:                 req.ImageTagMutability,
+		ImageTagMutabilityExclusionFilters: req.ExclusionFilters,
+		ImageScanningConfiguration:         ECRImageScanningConfiguration{},
 		// Amazon ECR defaults to AES256 server-side encryption.
 		EncryptionConfiguration: ECREncryptionConfiguration{EncryptionType: "AES256"},
 	}
@@ -373,7 +390,8 @@ func ecrDeleteRepositoryContents(repo string) {
 	for _, row := range ecrLayers.ListPrefix(repo + "@") {
 		ecrLayers.Delete(row.ID)
 	}
-	ecrLifecyclePolicies.Delete(repo)
+	ecrDeleteLifecyclePolicyRecord(repo)
+	ecrLifecyclePreviews.Delete(repo)
 	ecrRepoPolicies.Delete(repo)
 }
 
@@ -402,29 +420,41 @@ func handleECRGetAuthorizationToken(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// The store holds each image under its digest and each tag, so deduplicate by
-// digest.
-func ecrRepoImages(repo string) []ECRImageDetail {
-	seen := map[string]bool{}
-	var out []ECRImageDetail
-	for _, row := range ecrImages.ListPrefix(repo + ":") {
-		if seen[row.Item.ImageDigest] {
-			continue
+// ecrImageFilter is the tagStatus and imageStatus filter of ListImages and
+// DescribeImages. An absent tagStatus filters nothing; an absent imageStatus
+// admits only ACTIVE images, as the filter's documentation states.
+type ecrImageFilter struct {
+	TagStatus   string `json:"tagStatus"`
+	ImageStatus string `json:"imageStatus"`
+}
+
+func (f ecrImageFilter) admits(img ECRImageDetail) bool {
+	switch strings.ToUpper(f.TagStatus) {
+	case "TAGGED":
+		if len(img.ImageTags) == 0 {
+			return false
 		}
-		seen[row.Item.ImageDigest] = true
-		out = append(out, row.Item)
+	case "UNTAGGED":
+		if len(img.ImageTags) > 0 {
+			return false
+		}
 	}
-	return out
+	switch status := strings.ToUpper(f.ImageStatus); status {
+	case "":
+		return img.status() == ecrImageActive
+	case "ANY":
+		return true
+	default:
+		return status == img.status()
+	}
 }
 
 func handleECRListImages(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		RepositoryName string `json:"repositoryName"`
-		NextToken      string `json:"nextToken"`
-		MaxResults     int    `json:"maxResults"`
-		Filter         struct {
-			TagStatus string `json:"tagStatus"`
-		} `json:"filter"`
+		RepositoryName string         `json:"repositoryName"`
+		NextToken      string         `json:"nextToken"`
+		MaxResults     int            `json:"maxResults"`
+		Filter         ecrImageFilter `json:"filter"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
@@ -434,18 +464,13 @@ func handleECRListImages(w http.ResponseWriter, r *http.Request) {
 		AWSErrorf(w, "RepositoryNotFoundException", http.StatusBadRequest, "The repository with name '%s' does not exist", req.RepositoryName)
 		return
 	}
-	// tagStatus is TAGGED, UNTAGGED or ANY (the default).
-	tagStatus := strings.ToUpper(req.Filter.TagStatus)
 	imageIds := []map[string]string{}
 	for _, img := range ecrRepoImages(req.RepositoryName) {
-		if len(img.ImageTags) == 0 {
-			if tagStatus == "TAGGED" {
-				continue
-			}
-			imageIds = append(imageIds, map[string]string{"imageDigest": img.ImageDigest})
+		if !req.Filter.admits(img) {
 			continue
 		}
-		if tagStatus == "UNTAGGED" {
+		if len(img.ImageTags) == 0 {
+			imageIds = append(imageIds, map[string]string{"imageDigest": img.ImageDigest})
 			continue
 		}
 		for _, tag := range img.ImageTags {
@@ -470,11 +495,9 @@ func handleECRDescribeImages(w http.ResponseWriter, r *http.Request) {
 			ImageTag    string `json:"imageTag"`
 			ImageDigest string `json:"imageDigest"`
 		} `json:"imageIds"`
-		NextToken  string `json:"nextToken"`
-		MaxResults int    `json:"maxResults"`
-		Filter     struct {
-			TagStatus string `json:"tagStatus"`
-		} `json:"filter"`
+		NextToken  string         `json:"nextToken"`
+		MaxResults int            `json:"maxResults"`
+		Filter     ecrImageFilter `json:"filter"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
@@ -485,30 +508,22 @@ func handleECRDescribeImages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Images named by id are described whatever their status; the filter
+	// narrows a listing of the repository.
 	var images []ECRImageDetail
 	if len(req.ImageIds) > 0 {
 		for _, id := range req.ImageIds {
-			key := req.RepositoryName + ":" + id.ImageTag
-			if id.ImageDigest != "" {
-				key = req.RepositoryName + ":" + id.ImageDigest
+			img, ok := ecrResolveImage(req.RepositoryName, id.ImageTag, id.ImageDigest)
+			if !ok {
+				AWSError(w, "ImageNotFoundException",
+					"The image requested does not exist in the specified repository",
+					http.StatusBadRequest)
+				return
 			}
-			if img, ok := ecrImages.Get(key); ok {
-				images = append(images, img)
-			}
+			images = append(images, img)
 		}
 	} else {
-		images = ecrRepoImages(req.RepositoryName)
-	}
-
-	// tagStatus is TAGGED, UNTAGGED or ANY (the default).
-	if tagStatus := strings.ToUpper(req.Filter.TagStatus); tagStatus == "TAGGED" || tagStatus == "UNTAGGED" {
-		var f []ECRImageDetail
-		for _, img := range images {
-			if (len(img.ImageTags) > 0) == (tagStatus == "TAGGED") {
-				f = append(f, img)
-			}
-		}
-		images = f
+		images = slices.DeleteFunc(ecrRepoImages(req.RepositoryName), func(img ECRImageDetail) bool { return !req.Filter.admits(img) })
 	}
 	page, next, pageOK := awsKeyPage(w, ecrBadToken, images, func(it ECRImageDetail) string { return it.ImageDigest }, req.NextToken, req.MaxResults, 0)
 	if !pageOK {
@@ -517,29 +532,61 @@ func handleECRDescribeImages(w http.ResponseWriter, r *http.Request) {
 
 	details := make([]map[string]any, 0, len(page))
 	for _, img := range page {
-		size, err := ecrImageSize(img)
+		detail, err := ecrImageDetailJSON(img)
 		if err != nil {
 			AWSError(w, "ServerException", err.Error(), http.StatusInternalServerError)
 			return
 		}
-		tags := img.ImageTags
-		if tags == nil {
-			tags = []string{}
-		}
-		details = append(details, map[string]any{
-			"registryId":       img.RegistryId,
-			"repositoryName":   img.RepositoryName,
-			"imageDigest":      img.ImageDigest,
-			"imageTags":        tags,
-			"imageSizeInBytes": size,
-			"imagePushedAt":    img.PushedAt,
-		})
+		details = append(details, detail)
 	}
 	resp := map[string]any{"imageDetails": details}
 	if next != "" {
 		resp["nextToken"] = next
 	}
 	sim.WriteJSON(w, http.StatusOK, resp)
+}
+
+// ecrImageDetailJSON renders an image as DescribeImages reports it; the
+// artifact media type is the manifest's config media type.
+func ecrImageDetailJSON(img ECRImageDetail) (map[string]any, error) {
+	size, err := ecrImageSize(img)
+	if err != nil {
+		return nil, err
+	}
+	tags := img.ImageTags
+	if tags == nil {
+		tags = []string{}
+	}
+	detail := map[string]any{
+		"registryId":       img.RegistryId,
+		"repositoryName":   img.RepositoryName,
+		"imageDigest":      img.ImageDigest,
+		"imageTags":        tags,
+		"imageSizeInBytes": size,
+		"imagePushedAt":    img.PushedAt,
+		"imageStatus":      img.status(),
+	}
+	if img.ImageManifestMediaType != "" {
+		detail["imageManifestMediaType"] = img.ImageManifestMediaType
+	}
+	var manifest struct {
+		Config *struct {
+			MediaType string `json:"mediaType"`
+		} `json:"config"`
+	}
+	if json.Unmarshal([]byte(img.ImageManifest), &manifest) == nil && manifest.Config != nil && manifest.Config.MediaType != "" {
+		detail["artifactMediaType"] = manifest.Config.MediaType
+	}
+	for name, at := range map[string]float64{
+		"lastRecordedPullTime": img.LastRecordedPullTime,
+		"lastArchivedAt":       img.LastArchivedAt,
+		"lastActivatedAt":      img.LastActivatedAt,
+	} {
+		if at != 0 {
+			detail[name] = at
+		}
+	}
+	return detail, nil
 }
 
 func handleECRBatchGetImage(w http.ResponseWriter, r *http.Request) {
@@ -555,27 +602,11 @@ func handleECRBatchGetImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var images []map[string]any
-	var failures []map[string]any
-
+	images := []map[string]any{}
+	failures := []map[string]any{}
 	for _, imageId := range req.ImageIds {
-		key := req.RepositoryName + ":" + imageId.ImageTag
-		if imageId.ImageDigest != "" {
-			key = req.RepositoryName + ":" + imageId.ImageDigest
-		}
-
-		img, ok := ecrImages.Get(key)
-		if ok {
-			images = append(images, map[string]any{
-				"registryId":     img.RegistryId,
-				"repositoryName": img.RepositoryName,
-				"imageId": map[string]string{
-					"imageDigest": img.ImageDigest,
-					"imageTag":    imageId.ImageTag,
-				},
-				"imageManifest": img.ImageManifest,
-			})
-		} else {
+		img, ok := ecrResolveImage(req.RepositoryName, imageId.ImageTag, imageId.ImageDigest)
+		if !ok {
 			failures = append(failures, map[string]any{
 				"imageId": map[string]string{
 					"imageTag": imageId.ImageTag,
@@ -583,26 +614,37 @@ func handleECRBatchGetImage(w http.ResponseWriter, r *http.Request) {
 				"failureCode":   "ImageNotFound",
 				"failureReason": "Requested image not found",
 			})
+			continue
 		}
+		image := map[string]any{
+			"registryId":     img.RegistryId,
+			"repositoryName": img.RepositoryName,
+			"imageId": map[string]string{
+				"imageDigest": img.ImageDigest,
+				"imageTag":    imageId.ImageTag,
+			},
+			"imageManifest": img.ImageManifest,
+		}
+		if img.ImageManifestMediaType != "" {
+			image["imageManifestMediaType"] = img.ImageManifestMediaType
+		}
+		images = append(images, image)
 	}
-	if images == nil {
-		images = []map[string]any{}
-	}
-	if failures == nil {
-		failures = []map[string]any{}
-	}
-
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"images":   images,
 		"failures": failures,
 	})
 }
 
+// PutImage stores the manifest in the repository's registry, so the image
+// pulls like a pushed one, and the registry's put registers the image.
 func handleECRPutImage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		RepositoryName string `json:"repositoryName"`
-		ImageManifest  string `json:"imageManifest"`
-		ImageTag       string `json:"imageTag"`
+		RepositoryName         string `json:"repositoryName"`
+		ImageManifest          string `json:"imageManifest"`
+		ImageManifestMediaType string `json:"imageManifestMediaType"`
+		ImageTag               string `json:"imageTag"`
+		ImageDigest            string `json:"imageDigest"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
@@ -621,32 +663,70 @@ func handleECRPutImage(w http.ResponseWriter, r *http.Request) {
 
 	sum := sha256.Sum256([]byte(req.ImageManifest))
 	digest := "sha256:" + hex.EncodeToString(sum[:])
-	img := ECRImageDetail{
-		RegistryId:     ecrRegistryId(),
-		RepositoryName: req.RepositoryName,
-		ImageDigest:    digest,
-		ImageTags:      []string{req.ImageTag},
-		ImageManifest:  req.ImageManifest,
-		PushedAt:       time.Now().Unix(),
+	if req.ImageDigest != "" && req.ImageDigest != digest {
+		AWSError(w, "ImageDigestDoesNotMatchException",
+			"The specified image digest does not match the digest that Amazon ECR calculated for the image.",
+			http.StatusBadRequest)
+		return
+	}
+	mediaType := req.ImageManifestMediaType
+	if mediaType == "" {
+		var manifest struct {
+			MediaType string `json:"mediaType"`
+		}
+		if json.Unmarshal([]byte(req.ImageManifest), &manifest) == nil {
+			mediaType = manifest.MediaType
+		}
+	}
+	if mediaType == "" {
+		mediaType = "application/vnd.docker.distribution.manifest.v2+json"
+	}
+	ref := req.ImageTag
+	if ref == "" {
+		ref = digest
+	}
+	var refusal string
+	stored := ecrRegistry.PutManifestIf("", req.RepositoryName, ref, mediaType, []byte(req.ImageManifest), func(string) bool {
+		if ecrTagMoveRefused(req.RepositoryName, ref, digest) {
+			refusal = "ImageTagAlreadyExistsException"
+			return false
+		}
+		if img, ok := ecrImages.Get(ecrImageKey(req.RepositoryName, digest)); ok &&
+			img.status() == ecrImageActive && (req.ImageTag == "" || slices.Contains(img.ImageTags, req.ImageTag)) {
+			refusal = "ImageAlreadyExistsException"
+			return false
+		}
+		return true
+	})
+	if !stored {
+		switch refusal {
+		case "ImageTagAlreadyExistsException":
+			AWSError(w, refusal, ecrImmutableTagMessage(req.RepositoryName, req.ImageTag), http.StatusBadRequest)
+		default:
+			AWSError(w, refusal,
+				"The specified image has already been pushed, and there were no changes to the manifest or image tag after the last push.",
+				http.StatusBadRequest)
+		}
+		return
 	}
 
-	key := req.RepositoryName + ":" + req.ImageTag
-	ecrImages.Put(key, img)
-	ecrImages.Put(req.RepositoryName+":"+digest, img)
-
+	imageID := map[string]string{"imageDigest": digest}
+	if req.ImageTag != "" {
+		imageID["imageTag"] = req.ImageTag
+	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"image": map[string]any{
-			"registryId":     img.RegistryId,
-			"repositoryName": img.RepositoryName,
-			"imageId": map[string]string{
-				"imageDigest": img.ImageDigest,
-				"imageTag":    req.ImageTag,
-			},
-			"imageManifest": img.ImageManifest,
+			"registryId":             ecrRegistryId(),
+			"repositoryName":         req.RepositoryName,
+			"imageId":                imageID,
+			"imageManifest":          req.ImageManifest,
+			"imageManifestMediaType": mediaType,
 		},
 	})
 }
 
+// BatchDeleteImage by tag removes the tag, and the image with its last tag;
+// by digest it removes the image and all of its tags.
 func handleECRBatchDeleteImage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		RepositoryName string `json:"repositoryName"`
@@ -666,30 +746,11 @@ func handleECRBatchDeleteImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var deleted []map[string]any
-	var failures []map[string]any
-
+	deleted := []map[string]any{}
+	failures := []map[string]any{}
 	for _, imageId := range req.ImageIds {
-		key := req.RepositoryName + ":" + imageId.ImageTag
-		if imageId.ImageDigest != "" {
-			key = req.RepositoryName + ":" + imageId.ImageDigest
-		}
-
-		if img, ok := ecrImages.Get(key); ok {
-			// Delete every alias of the content, or DescribeImages and ListImages would
-			// still list the image.
-			ecrImages.Delete(req.RepositoryName + ":" + img.ImageDigest)
-			for _, tag := range img.ImageTags {
-				ecrImages.Delete(req.RepositoryName + ":" + tag)
-			}
-			ecrImages.Delete(key)
-			// Amazon ECR resolves the digest even when the request deleted by tag.
-			imgId := map[string]any{"imageDigest": img.ImageDigest}
-			if imageId.ImageTag != "" {
-				imgId["imageTag"] = imageId.ImageTag
-			}
-			deleted = append(deleted, imgId)
-		} else {
+		img, ok := ecrResolveImage(req.RepositoryName, imageId.ImageTag, imageId.ImageDigest)
+		if !ok {
 			imgId := map[string]string{}
 			if imageId.ImageTag != "" {
 				imgId["imageTag"] = imageId.ImageTag
@@ -702,15 +763,20 @@ func handleECRBatchDeleteImage(w http.ResponseWriter, r *http.Request) {
 				"failureCode":   "ImageNotFound",
 				"failureReason": "Requested image not found",
 			})
+			continue
 		}
+		if imageId.ImageDigest != "" {
+			ecrDeleteImage(req.RepositoryName, img.ImageDigest)
+		} else {
+			ecrRemoveTag(req.RepositoryName, img, imageId.ImageTag)
+		}
+		// Amazon ECR resolves the digest even when the request deleted by tag.
+		imgId := map[string]any{"imageDigest": img.ImageDigest}
+		if imageId.ImageTag != "" {
+			imgId["imageTag"] = imageId.ImageTag
+		}
+		deleted = append(deleted, imgId)
 	}
-	if deleted == nil {
-		deleted = []map[string]any{}
-	}
-	if failures == nil {
-		failures = []map[string]any{}
-	}
-
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"imageIds": deleted,
 		"failures": failures,
@@ -745,78 +811,6 @@ func handleECRBatchCheckLayerAvailability(w http.ResponseWriter, r *http.Request
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"layers":   layers,
 		"failures": []any{},
-	})
-}
-
-func handleECRPutLifecyclePolicy(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		RepositoryName      string `json:"repositoryName"`
-		LifecyclePolicyText string `json:"lifecyclePolicyText"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	policy := ECRLifecyclePolicy{
-		RegistryId:          ecrRegistryId(),
-		RepositoryName:      req.RepositoryName,
-		LifecyclePolicyText: req.LifecyclePolicyText,
-	}
-	ecrLifecyclePolicies.Put(req.RepositoryName, policy)
-
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"registryId":          ecrRegistryId(),
-		"repositoryName":      req.RepositoryName,
-		"lifecyclePolicyText": req.LifecyclePolicyText,
-	})
-}
-
-func handleECRGetLifecyclePolicy(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		RepositoryName string `json:"repositoryName"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	policy, ok := ecrLifecyclePolicies.Get(req.RepositoryName)
-	if !ok {
-		AWSErrorf(w, "LifecyclePolicyNotFoundException", http.StatusBadRequest,
-			"Lifecycle policy for repository '%s' does not exist", req.RepositoryName)
-		return
-	}
-
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"registryId":          policy.RegistryId,
-		"repositoryName":      policy.RepositoryName,
-		"lifecyclePolicyText": policy.LifecyclePolicyText,
-	})
-}
-
-func handleECRDeleteLifecyclePolicy(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		RepositoryName string `json:"repositoryName"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidParameterException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	policy, ok := ecrLifecyclePolicies.Get(req.RepositoryName)
-	if !ok {
-		AWSErrorf(w, "LifecyclePolicyNotFoundException", http.StatusBadRequest,
-			"Lifecycle policy for repository '%s' does not exist", req.RepositoryName)
-		return
-	}
-
-	ecrLifecyclePolicies.Delete(req.RepositoryName)
-
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"registryId":          policy.RegistryId,
-		"repositoryName":      policy.RepositoryName,
-		"lifecyclePolicyText": policy.LifecyclePolicyText,
 	})
 }
 

@@ -203,7 +203,7 @@ func ensureSeedLocalGateway() EC2LocalGateway {
 	}
 	g := EC2LocalGateway{
 		LocalGatewayId: id,
-		OutpostArn:     fmt.Sprintf("arn:aws:outposts:%s:%s:outpost/op-sim00000000000000", awsRegion(), ec2Owner()),
+		OutpostArn:     awsARNOf("outposts", awsRegion(), ec2Owner(), "outpost/op-sim00000000000000"),
 		OwnerId:        ec2Owner(),
 		State:          "available",
 	}
@@ -240,7 +240,7 @@ func ensureSeedLocalGateway() EC2LocalGateway {
 }
 
 func ec2ArnFor(resType, id string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:%s/%s", awsRegion(), ec2Owner(), resType, id)
+	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("%s/%s", resType, id))
 }
 
 func lgwStateReasonXML() string {
@@ -254,19 +254,12 @@ func lgwBodyXML(g EC2LocalGateway) string {
 
 func handleDescribeLocalGateways(w http.ResponseWriter, r *http.Request) {
 	ensureSeedLocalGateway()
-	var gateways []EC2LocalGateway
-	if id := r.FormValue("LocalGatewayId.1"); id != "" {
-		if g, ok := ec2LocalGateways.Get(id); ok {
-			gateways = append(gateways, g)
-		}
-	} else {
-		gateways = ec2LocalGateways.List()
-	}
+	gateways := ec2SelectByID(r, "LocalGatewayId", ec2LocalGateways)
 	var items strings.Builder
 	for _, g := range gateways {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwBodyXML(g))
 	}
-	tgwResponse(w, "DescribeLocalGateways", fmt.Sprintf("<localGatewaySet>%s</localGatewaySet>", items.String()))
+	ec2WriteResponse(w, "DescribeLocalGateways", fmt.Sprintf("<localGatewaySet>%s</localGatewaySet>", items.String()))
 }
 
 func lgwRouteTableBodyXML(rt EC2LocalGatewayRouteTable) string {
@@ -297,35 +290,27 @@ func handleCreateLocalGatewayRouteTable(w http.ResponseWriter, r *http.Request) 
 		Tags:                     parseTags(r),
 	}
 	ec2LocalGatewayRouteTables.Put(id, rt)
-	tgwResponse(w, "CreateLocalGatewayRouteTable", fmt.Sprintf("<localGatewayRouteTable>%s</localGatewayRouteTable>", lgwRouteTableBodyXML(rt)))
+	ec2WriteResponse(w, "CreateLocalGatewayRouteTable", fmt.Sprintf("<localGatewayRouteTable>%s</localGatewayRouteTable>", lgwRouteTableBodyXML(rt)))
 }
 
 func handleDeleteLocalGatewayRouteTable(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("LocalGatewayRouteTableId")
-	rt, ok := ec2LocalGatewayRouteTables.Get(id)
+	rt, ok := ec2LocalGatewayRouteTableFor(w, id)
 	if !ok {
-		ec2ErrorXML(w, "InvalidLocalGatewayRouteTableID.NotFound", "The local gateway route table ID '"+id+"' does not exist", http.StatusBadRequest)
 		return
 	}
 	rt.State = "deleted"
 	ec2LocalGatewayRouteTables.Delete(id)
-	tgwResponse(w, "DeleteLocalGatewayRouteTable", fmt.Sprintf("<localGatewayRouteTable>%s</localGatewayRouteTable>", lgwRouteTableBodyXML(rt)))
+	ec2WriteResponse(w, "DeleteLocalGatewayRouteTable", fmt.Sprintf("<localGatewayRouteTable>%s</localGatewayRouteTable>", lgwRouteTableBodyXML(rt)))
 }
 
 func handleDescribeLocalGatewayRouteTables(w http.ResponseWriter, r *http.Request) {
-	var tables []EC2LocalGatewayRouteTable
-	if id := r.FormValue("LocalGatewayRouteTableId.1"); id != "" {
-		if rt, ok := ec2LocalGatewayRouteTables.Get(id); ok {
-			tables = append(tables, rt)
-		}
-	} else {
-		tables = ec2LocalGatewayRouteTables.List()
-	}
+	tables := ec2SelectByID(r, "LocalGatewayRouteTableId", ec2LocalGatewayRouteTables)
 	var items strings.Builder
 	for _, rt := range tables {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwRouteTableBodyXML(rt))
 	}
-	tgwResponse(w, "DescribeLocalGatewayRouteTables", fmt.Sprintf("<localGatewayRouteTableSet>%s</localGatewayRouteTableSet>", items.String()))
+	ec2WriteResponse(w, "DescribeLocalGatewayRouteTables", fmt.Sprintf("<localGatewayRouteTableSet>%s</localGatewayRouteTableSet>", items.String()))
 }
 
 func lgwVifBodyXML(v EC2LocalGatewayVirtualInterface) string {
@@ -372,7 +357,7 @@ func handleCreateLocalGatewayVirtualInterface(w http.ResponseWriter, r *http.Req
 			ec2LocalGatewayVifGroups.Put(grpID, grp)
 		}
 	}
-	tgwResponse(w, "CreateLocalGatewayVirtualInterface", fmt.Sprintf("<localGatewayVirtualInterface>%s</localGatewayVirtualInterface>", lgwVifBodyXML(vif)))
+	ec2WriteResponse(w, "CreateLocalGatewayVirtualInterface", fmt.Sprintf("<localGatewayVirtualInterface>%s</localGatewayVirtualInterface>", lgwVifBodyXML(vif)))
 }
 
 func handleDeleteLocalGatewayVirtualInterface(w http.ResponseWriter, r *http.Request) {
@@ -384,24 +369,17 @@ func handleDeleteLocalGatewayVirtualInterface(w http.ResponseWriter, r *http.Req
 	}
 	vif.ConfigurationState = "deleted"
 	ec2LocalGatewayVifs.Delete(id)
-	tgwResponse(w, "DeleteLocalGatewayVirtualInterface", fmt.Sprintf("<localGatewayVirtualInterface>%s</localGatewayVirtualInterface>", lgwVifBodyXML(vif)))
+	ec2WriteResponse(w, "DeleteLocalGatewayVirtualInterface", fmt.Sprintf("<localGatewayVirtualInterface>%s</localGatewayVirtualInterface>", lgwVifBodyXML(vif)))
 }
 
 func handleDescribeLocalGatewayVirtualInterfaces(w http.ResponseWriter, r *http.Request) {
 	ensureSeedLocalGateway()
-	var vifs []EC2LocalGatewayVirtualInterface
-	if id := r.FormValue("LocalGatewayVirtualInterfaceId.1"); id != "" {
-		if v, ok := ec2LocalGatewayVifs.Get(id); ok {
-			vifs = append(vifs, v)
-		}
-	} else {
-		vifs = ec2LocalGatewayVifs.List()
-	}
+	vifs := ec2SelectByID(r, "LocalGatewayVirtualInterfaceId", ec2LocalGatewayVifs)
 	var items strings.Builder
 	for _, v := range vifs {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwVifBodyXML(v))
 	}
-	tgwResponse(w, "DescribeLocalGatewayVirtualInterfaces", fmt.Sprintf("<localGatewayVirtualInterfaceSet>%s</localGatewayVirtualInterfaceSet>", items.String()))
+	ec2WriteResponse(w, "DescribeLocalGatewayVirtualInterfaces", fmt.Sprintf("<localGatewayVirtualInterfaceSet>%s</localGatewayVirtualInterfaceSet>", items.String()))
 }
 
 func lgwVifGroupBodyXML(grp EC2LocalGatewayVirtualInterfaceGroup) string {
@@ -433,7 +411,7 @@ func handleCreateLocalGatewayVirtualInterfaceGroup(w http.ResponseWriter, r *htt
 		Tags:                                parseTags(r),
 	}
 	ec2LocalGatewayVifGroups.Put(id, grp)
-	tgwResponse(w, "CreateLocalGatewayVirtualInterfaceGroup", fmt.Sprintf("<localGatewayVirtualInterfaceGroup>%s</localGatewayVirtualInterfaceGroup>", lgwVifGroupBodyXML(grp)))
+	ec2WriteResponse(w, "CreateLocalGatewayVirtualInterfaceGroup", fmt.Sprintf("<localGatewayVirtualInterfaceGroup>%s</localGatewayVirtualInterfaceGroup>", lgwVifGroupBodyXML(grp)))
 }
 
 func handleDeleteLocalGatewayVirtualInterfaceGroup(w http.ResponseWriter, r *http.Request) {
@@ -445,24 +423,17 @@ func handleDeleteLocalGatewayVirtualInterfaceGroup(w http.ResponseWriter, r *htt
 	}
 	grp.ConfigurationState = "deleted"
 	ec2LocalGatewayVifGroups.Delete(id)
-	tgwResponse(w, "DeleteLocalGatewayVirtualInterfaceGroup", fmt.Sprintf("<localGatewayVirtualInterfaceGroup>%s</localGatewayVirtualInterfaceGroup>", lgwVifGroupBodyXML(grp)))
+	ec2WriteResponse(w, "DeleteLocalGatewayVirtualInterfaceGroup", fmt.Sprintf("<localGatewayVirtualInterfaceGroup>%s</localGatewayVirtualInterfaceGroup>", lgwVifGroupBodyXML(grp)))
 }
 
 func handleDescribeLocalGatewayVirtualInterfaceGroups(w http.ResponseWriter, r *http.Request) {
 	ensureSeedLocalGateway()
-	var groups []EC2LocalGatewayVirtualInterfaceGroup
-	if id := r.FormValue("LocalGatewayVirtualInterfaceGroupId.1"); id != "" {
-		if grp, ok := ec2LocalGatewayVifGroups.Get(id); ok {
-			groups = append(groups, grp)
-		}
-	} else {
-		groups = ec2LocalGatewayVifGroups.List()
-	}
+	groups := ec2SelectByID(r, "LocalGatewayVirtualInterfaceGroupId", ec2LocalGatewayVifGroups)
 	var items strings.Builder
 	for _, grp := range groups {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwVifGroupBodyXML(grp))
 	}
-	tgwResponse(w, "DescribeLocalGatewayVirtualInterfaceGroups", fmt.Sprintf("<localGatewayVirtualInterfaceGroupSet>%s</localGatewayVirtualInterfaceGroupSet>", items.String()))
+	ec2WriteResponse(w, "DescribeLocalGatewayVirtualInterfaceGroups", fmt.Sprintf("<localGatewayVirtualInterfaceGroupSet>%s</localGatewayVirtualInterfaceGroupSet>", items.String()))
 }
 
 func lgwVigAssocBodyXML(a EC2LocalGatewayRouteTableVigAssociation) string {
@@ -472,29 +443,30 @@ func lgwVigAssocBodyXML(a EC2LocalGatewayRouteTableVigAssociation) string {
 }
 
 func handleCreateLocalGatewayVigAssociation(w http.ResponseWriter, r *http.Request) {
-	rtID := r.FormValue("LocalGatewayRouteTableId")
-	rt, ok := ec2LocalGatewayRouteTables.Get(rtID)
+	lgwAssociateRouteTable(w, r, "LocalGatewayVirtualInterfaceGroupId", ec2LocalGatewayVifGroups, "InvalidLocalGatewayVirtualInterfaceGroupID.NotFound",
+		"The local gateway virtual interface group ID '%s' does not exist", "lgw-vif-grp-assoc", ec2LocalGatewayVigAssocs,
+		func(id string, rt EC2LocalGatewayRouteTable, grpID string) EC2LocalGatewayRouteTableVigAssociation {
+			return EC2LocalGatewayRouteTableVigAssociation{AssociationId: id, LocalGatewayVirtualInterfaceGroupId: grpID, LocalGatewayId: rt.LocalGatewayId,
+				LocalGatewayRouteTableId: rt.LocalGatewayRouteTableId, OwnerId: ec2Owner(), State: "associated", Tags: parseTags(r)}
+		}, lgwVigAssocBodyXML, "CreateLocalGatewayRouteTableVirtualInterfaceGroupAssociation", "localGatewayRouteTableVirtualInterfaceGroupAssociation")
+}
+
+// lgwAssociateRouteTable associates the local gateway route table the request names with the target targetParam
+// names, refusing either when it does not exist.
+func lgwAssociateRouteTable[T, A any](w http.ResponseWriter, r *http.Request, targetParam string, targets sim.Store[T], notFoundCode, notFoundFormat, idPrefix string,
+	store sim.Store[A], build func(id string, rt EC2LocalGatewayRouteTable, target string) A, fieldsXML func(A) string, action, elem string) {
+	rt, ok := ec2LocalGatewayRouteTableFor(w, r.FormValue("LocalGatewayRouteTableId"))
 	if !ok {
-		ec2ErrorXML(w, "InvalidLocalGatewayRouteTableID.NotFound", "The local gateway route table ID '"+rtID+"' does not exist", http.StatusBadRequest)
 		return
 	}
-	grpID := r.FormValue("LocalGatewayVirtualInterfaceGroupId")
-	if _, ok := ec2LocalGatewayVifGroups.Get(grpID); !ok {
-		ec2ErrorXML(w, "InvalidLocalGatewayVirtualInterfaceGroupID.NotFound", "The local gateway virtual interface group ID '"+grpID+"' does not exist", http.StatusBadRequest)
+	target := r.FormValue(targetParam)
+	if _, ok := ec2Find(w, targets, target, notFoundCode, notFoundFormat); !ok {
 		return
 	}
-	id := ec2ID("lgw-vif-grp-assoc")
-	assoc := EC2LocalGatewayRouteTableVigAssociation{
-		AssociationId:                       id,
-		LocalGatewayVirtualInterfaceGroupId: grpID,
-		LocalGatewayId:                      rt.LocalGatewayId,
-		LocalGatewayRouteTableId:            rtID,
-		OwnerId:                             ec2Owner(),
-		State:                               "associated",
-		Tags:                                parseTags(r),
-	}
-	ec2LocalGatewayVigAssocs.Put(id, assoc)
-	tgwResponse(w, "CreateLocalGatewayRouteTableVirtualInterfaceGroupAssociation", fmt.Sprintf("<localGatewayRouteTableVirtualInterfaceGroupAssociation>%s</localGatewayRouteTableVirtualInterfaceGroupAssociation>", lgwVigAssocBodyXML(assoc)))
+	id := ec2ID(idPrefix)
+	assoc := build(id, rt, target)
+	store.Put(id, assoc)
+	ec2WriteResponse(w, action, "<"+elem+">"+fieldsXML(assoc)+"</"+elem+">")
 }
 
 func handleDeleteLocalGatewayVigAssociation(w http.ResponseWriter, r *http.Request) {
@@ -506,23 +478,16 @@ func handleDeleteLocalGatewayVigAssociation(w http.ResponseWriter, r *http.Reque
 	}
 	assoc.State = "disassociated"
 	ec2LocalGatewayVigAssocs.Delete(id)
-	tgwResponse(w, "DeleteLocalGatewayRouteTableVirtualInterfaceGroupAssociation", fmt.Sprintf("<localGatewayRouteTableVirtualInterfaceGroupAssociation>%s</localGatewayRouteTableVirtualInterfaceGroupAssociation>", lgwVigAssocBodyXML(assoc)))
+	ec2WriteResponse(w, "DeleteLocalGatewayRouteTableVirtualInterfaceGroupAssociation", fmt.Sprintf("<localGatewayRouteTableVirtualInterfaceGroupAssociation>%s</localGatewayRouteTableVirtualInterfaceGroupAssociation>", lgwVigAssocBodyXML(assoc)))
 }
 
 func handleDescribeLocalGatewayVigAssociations(w http.ResponseWriter, r *http.Request) {
-	var assocs []EC2LocalGatewayRouteTableVigAssociation
-	if id := r.FormValue("LocalGatewayRouteTableVirtualInterfaceGroupAssociationId.1"); id != "" {
-		if a, ok := ec2LocalGatewayVigAssocs.Get(id); ok {
-			assocs = append(assocs, a)
-		}
-	} else {
-		assocs = ec2LocalGatewayVigAssocs.List()
-	}
+	assocs := ec2SelectByID(r, "LocalGatewayRouteTableVirtualInterfaceGroupAssociationId", ec2LocalGatewayVigAssocs)
 	var items strings.Builder
 	for _, a := range assocs {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwVigAssocBodyXML(a))
 	}
-	tgwResponse(w, "DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociations", fmt.Sprintf("<localGatewayRouteTableVirtualInterfaceGroupAssociationSet>%s</localGatewayRouteTableVirtualInterfaceGroupAssociationSet>", items.String()))
+	ec2WriteResponse(w, "DescribeLocalGatewayRouteTableVirtualInterfaceGroupAssociations", fmt.Sprintf("<localGatewayRouteTableVirtualInterfaceGroupAssociationSet>%s</localGatewayRouteTableVirtualInterfaceGroupAssociationSet>", items.String()))
 }
 
 func lgwVpcAssocBodyXML(a EC2LocalGatewayRouteTableVpcAssociation) string {
@@ -532,29 +497,11 @@ func lgwVpcAssocBodyXML(a EC2LocalGatewayRouteTableVpcAssociation) string {
 }
 
 func handleCreateLocalGatewayVpcAssociation(w http.ResponseWriter, r *http.Request) {
-	rtID := r.FormValue("LocalGatewayRouteTableId")
-	rt, ok := ec2LocalGatewayRouteTables.Get(rtID)
-	if !ok {
-		ec2ErrorXML(w, "InvalidLocalGatewayRouteTableID.NotFound", "The local gateway route table ID '"+rtID+"' does not exist", http.StatusBadRequest)
-		return
-	}
-	vpcID := r.FormValue("VpcId")
-	if _, ok := ec2Vpcs.Get(vpcID); !ok {
-		ec2ErrorXML(w, "InvalidVpcID.NotFound", "The vpc ID '"+vpcID+"' does not exist", http.StatusBadRequest)
-		return
-	}
-	id := ec2ID("lgw-vpc-assoc")
-	assoc := EC2LocalGatewayRouteTableVpcAssociation{
-		AssociationId:            id,
-		LocalGatewayRouteTableId: rtID,
-		LocalGatewayId:           rt.LocalGatewayId,
-		VpcId:                    vpcID,
-		OwnerId:                  ec2Owner(),
-		State:                    "associated",
-		Tags:                     parseTags(r),
-	}
-	ec2LocalGatewayVpcAssocs.Put(id, assoc)
-	tgwResponse(w, "CreateLocalGatewayRouteTableVpcAssociation", fmt.Sprintf("<localGatewayRouteTableVpcAssociation>%s</localGatewayRouteTableVpcAssociation>", lgwVpcAssocBodyXML(assoc)))
+	lgwAssociateRouteTable(w, r, "VpcId", ec2Vpcs, "InvalidVpcID.NotFound", "The vpc ID '%s' does not exist", "lgw-vpc-assoc", ec2LocalGatewayVpcAssocs,
+		func(id string, rt EC2LocalGatewayRouteTable, vpcID string) EC2LocalGatewayRouteTableVpcAssociation {
+			return EC2LocalGatewayRouteTableVpcAssociation{AssociationId: id, LocalGatewayRouteTableId: rt.LocalGatewayRouteTableId, LocalGatewayId: rt.LocalGatewayId,
+				VpcId: vpcID, OwnerId: ec2Owner(), State: "associated", Tags: parseTags(r)}
+		}, lgwVpcAssocBodyXML, "CreateLocalGatewayRouteTableVpcAssociation", "localGatewayRouteTableVpcAssociation")
 }
 
 func handleDeleteLocalGatewayVpcAssociation(w http.ResponseWriter, r *http.Request) {
@@ -566,23 +513,16 @@ func handleDeleteLocalGatewayVpcAssociation(w http.ResponseWriter, r *http.Reque
 	}
 	assoc.State = "disassociated"
 	ec2LocalGatewayVpcAssocs.Delete(id)
-	tgwResponse(w, "DeleteLocalGatewayRouteTableVpcAssociation", fmt.Sprintf("<localGatewayRouteTableVpcAssociation>%s</localGatewayRouteTableVpcAssociation>", lgwVpcAssocBodyXML(assoc)))
+	ec2WriteResponse(w, "DeleteLocalGatewayRouteTableVpcAssociation", fmt.Sprintf("<localGatewayRouteTableVpcAssociation>%s</localGatewayRouteTableVpcAssociation>", lgwVpcAssocBodyXML(assoc)))
 }
 
 func handleDescribeLocalGatewayVpcAssociations(w http.ResponseWriter, r *http.Request) {
-	var assocs []EC2LocalGatewayRouteTableVpcAssociation
-	if id := r.FormValue("LocalGatewayRouteTableVpcAssociationId.1"); id != "" {
-		if a, ok := ec2LocalGatewayVpcAssocs.Get(id); ok {
-			assocs = append(assocs, a)
-		}
-	} else {
-		assocs = ec2LocalGatewayVpcAssocs.List()
-	}
+	assocs := ec2SelectByID(r, "LocalGatewayRouteTableVpcAssociationId", ec2LocalGatewayVpcAssocs)
 	var items strings.Builder
 	for _, a := range assocs {
 		fmt.Fprintf(&items, "<item>%s</item>", lgwVpcAssocBodyXML(a))
 	}
-	tgwResponse(w, "DescribeLocalGatewayRouteTableVpcAssociations", fmt.Sprintf("<localGatewayRouteTableVpcAssociationSet>%s</localGatewayRouteTableVpcAssociationSet>", items.String()))
+	ec2WriteResponse(w, "DescribeLocalGatewayRouteTableVpcAssociations", fmt.Sprintf("<localGatewayRouteTableVpcAssociationSet>%s</localGatewayRouteTableVpcAssociationSet>", items.String()))
 }
 
 func capacityManagerState() EC2CapacityManagerState {
@@ -602,14 +542,14 @@ func handleEnableCapacityManager(w http.ResponseWriter, r *http.Request) {
 		s.OrganizationsAccess = v == "true"
 	}
 	ec2CapacityManager.Put(ec2CapacityManagerKey, s)
-	tgwResponse(w, "EnableCapacityManager", fmt.Sprintf("<capacityManagerStatus>%s</capacityManagerStatus><organizationsAccess>%t</organizationsAccess>", s.Status, s.OrganizationsAccess))
+	ec2WriteResponse(w, "EnableCapacityManager", fmt.Sprintf("<capacityManagerStatus>%s</capacityManagerStatus><organizationsAccess>%t</organizationsAccess>", s.Status, s.OrganizationsAccess))
 }
 
 func handleDisableCapacityManager(w http.ResponseWriter, r *http.Request) {
 	s := capacityManagerState()
 	s.Status = "disabled"
 	ec2CapacityManager.Put(ec2CapacityManagerKey, s)
-	tgwResponse(w, "DisableCapacityManager", fmt.Sprintf("<capacityManagerStatus>%s</capacityManagerStatus><organizationsAccess>%t</organizationsAccess>", s.Status, s.OrganizationsAccess))
+	ec2WriteResponse(w, "DisableCapacityManager", fmt.Sprintf("<capacityManagerStatus>%s</capacityManagerStatus><organizationsAccess>%t</organizationsAccess>", s.Status, s.OrganizationsAccess))
 }
 
 func handleGetCapacityManagerAttributes(w http.ResponseWriter, r *http.Request) {
@@ -626,7 +566,7 @@ func handleGetCapacityManagerAttributes(w http.ResponseWriter, r *http.Request) 
 		earliest, latest := capacityReservationWindow()
 		fmt.Fprintf(&b, "<earliestDatapointTimestamp>%s</earliestDatapointTimestamp><latestDatapointTimestamp>%s</latestDatapointTimestamp>", earliest, latest)
 	}
-	tgwResponse(w, "GetCapacityManagerAttributes", b.String())
+	ec2WriteResponse(w, "GetCapacityManagerAttributes", b.String())
 }
 
 // The earliest reservation CreateDate through now.
@@ -670,7 +610,7 @@ func handleCreateCapacityManagerDataExport(w http.ResponseWriter, r *http.Reques
 		Tags:                        parseTags(r),
 	}
 	ec2CapacityManagerDataExports.Put(id, e)
-	tgwResponse(w, "CreateCapacityManagerDataExport", fmt.Sprintf("<capacityManagerDataExportId>%s</capacityManagerDataExportId>", id))
+	ec2WriteResponse(w, "CreateCapacityManagerDataExport", fmt.Sprintf("<capacityManagerDataExportId>%s</capacityManagerDataExportId>", id))
 }
 
 func handleDeleteCapacityManagerDataExport(w http.ResponseWriter, r *http.Request) {
@@ -680,23 +620,16 @@ func handleDeleteCapacityManagerDataExport(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ec2CapacityManagerDataExports.Delete(id)
-	tgwResponse(w, "DeleteCapacityManagerDataExport", fmt.Sprintf("<capacityManagerDataExportId>%s</capacityManagerDataExportId>", id))
+	ec2WriteResponse(w, "DeleteCapacityManagerDataExport", fmt.Sprintf("<capacityManagerDataExportId>%s</capacityManagerDataExportId>", id))
 }
 
 func handleDescribeCapacityManagerDataExports(w http.ResponseWriter, r *http.Request) {
-	var exports []EC2CapacityManagerDataExport
-	if id := r.FormValue("CapacityManagerDataExportId.1"); id != "" {
-		if e, ok := ec2CapacityManagerDataExports.Get(id); ok {
-			exports = append(exports, e)
-		}
-	} else {
-		exports = ec2CapacityManagerDataExports.List()
-	}
+	exports := ec2SelectByID(r, "CapacityManagerDataExportId", ec2CapacityManagerDataExports)
 	var items strings.Builder
 	for _, e := range exports {
 		fmt.Fprintf(&items, "<item>%s</item>", capacityManagerDataExportBodyXML(e))
 	}
-	tgwResponse(w, "DescribeCapacityManagerDataExports", fmt.Sprintf("<capacityManagerDataExportSet>%s</capacityManagerDataExportSet>", items.String()))
+	ec2WriteResponse(w, "DescribeCapacityManagerDataExports", fmt.Sprintf("<capacityManagerDataExportSet>%s</capacityManagerDataExportSet>", items.String()))
 }
 
 // Count, size and utilization derive from the reservations; cost and Spot
@@ -745,7 +678,7 @@ func handleGetCapacityManagerMetricData(w http.ResponseWriter, r *http.Request) 
 			cr.CapacityReservationId, ec2ArnFor("capacity-reservation", cr.CapacityReservationId), cr.Tenancy, cr.State)
 		fmt.Fprintf(&results, "<item><dimension>%s</dimension><timestamp>%s</timestamp><metricValueSet>%s</metricValueSet></item>", dim, ts, values.String())
 	}
-	tgwResponse(w, "GetCapacityManagerMetricData", fmt.Sprintf("<metricDataResultSet>%s</metricDataResultSet>", results.String()))
+	ec2WriteResponse(w, "GetCapacityManagerMetricData", fmt.Sprintf("<metricDataResultSet>%s</metricDataResultSet>", results.String()))
 }
 
 func handleGetCapacityManagerMetricDimensions(w http.ResponseWriter, r *http.Request) {
@@ -756,7 +689,7 @@ func handleGetCapacityManagerMetricDimensions(w http.ResponseWriter, r *http.Req
 			cr.CapacityReservationId, ec2ArnFor("capacity-reservation", cr.CapacityReservationId), cr.Tenancy, cr.State)
 		fmt.Fprintf(&items, "<item>%s</item>", dim)
 	}
-	tgwResponse(w, "GetCapacityManagerMetricDimensions", fmt.Sprintf("<metricDimensionResultSet>%s</metricDimensionResultSet>", items.String()))
+	ec2WriteResponse(w, "GetCapacityManagerMetricDimensions", fmt.Sprintf("<metricDimensionResultSet>%s</metricDimensionResultSet>", items.String()))
 }
 
 func monitoredTagKeyBodyXML(k EC2CapacityManagerMonitoredTagKey) string {
@@ -770,7 +703,7 @@ func handleGetCapacityManagerMonitoredTagKeys(w http.ResponseWriter, r *http.Req
 	for _, k := range keys {
 		fmt.Fprintf(&items, "<item>%s</item>", monitoredTagKeyBodyXML(k))
 	}
-	tgwResponse(w, "GetCapacityManagerMonitoredTagKeys", fmt.Sprintf("<capacityManagerTagKeySet>%s</capacityManagerTagKeySet>", items.String()))
+	ec2WriteResponse(w, "GetCapacityManagerMonitoredTagKeys", fmt.Sprintf("<capacityManagerTagKeySet>%s</capacityManagerTagKeySet>", items.String()))
 }
 
 func handleUpdateCapacityManagerMonitoredTagKeys(w http.ResponseWriter, r *http.Request) {
@@ -786,7 +719,7 @@ func handleUpdateCapacityManagerMonitoredTagKeys(w http.ResponseWriter, r *http.
 	for _, k := range keys {
 		fmt.Fprintf(&items, "<item>%s</item>", monitoredTagKeyBodyXML(k))
 	}
-	tgwResponse(w, "UpdateCapacityManagerMonitoredTagKeys", fmt.Sprintf("<capacityManagerTagKeySet>%s</capacityManagerTagKeySet>", items.String()))
+	ec2WriteResponse(w, "UpdateCapacityManagerMonitoredTagKeys", fmt.Sprintf("<capacityManagerTagKeySet>%s</capacityManagerTagKeySet>", items.String()))
 }
 
 func handleUpdateCapacityManagerOrganizationsAccess(w http.ResponseWriter, r *http.Request) {
@@ -795,7 +728,7 @@ func handleUpdateCapacityManagerOrganizationsAccess(w http.ResponseWriter, r *ht
 		s.OrganizationsAccess = v == "true"
 	}
 	ec2CapacityManager.Put(ec2CapacityManagerKey, s)
-	tgwResponse(w, "UpdateCapacityManagerOrganizationsAccess", fmt.Sprintf("<capacityManagerStatus>%s</capacityManagerStatus><organizationsAccess>%t</organizationsAccess>", s.Status, s.OrganizationsAccess))
+	ec2WriteResponse(w, "UpdateCapacityManagerOrganizationsAccess", fmt.Sprintf("<capacityManagerStatus>%s</capacityManagerStatus><organizationsAccess>%t</organizationsAccess>", s.Status, s.OrganizationsAccess))
 }
 
 func declarativePoliciesReportBodyXML(rp EC2DeclarativePoliciesReport) string {
@@ -821,7 +754,7 @@ func handleStartDeclarativePoliciesReport(w http.ResponseWriter, r *http.Request
 		Tags:      parseTags(r),
 	}
 	ec2DeclarativePoliciesReports.Put(id, rp)
-	tgwResponse(w, "StartDeclarativePoliciesReport", fmt.Sprintf("<reportId>%s</reportId>", id))
+	ec2WriteResponse(w, "StartDeclarativePoliciesReport", fmt.Sprintf("<reportId>%s</reportId>", id))
 }
 
 func handleCancelDeclarativePoliciesReport(w http.ResponseWriter, r *http.Request) {
@@ -834,18 +767,11 @@ func handleCancelDeclarativePoliciesReport(w http.ResponseWriter, r *http.Reques
 	rp.Status = "cancelled"
 	rp.EndTime = time.Now().UTC().Format(time.RFC3339)
 	ec2DeclarativePoliciesReports.Put(id, rp)
-	tgwResponse(w, "CancelDeclarativePoliciesReport", "<return>true</return>")
+	ec2WriteResponse(w, "CancelDeclarativePoliciesReport", "<return>true</return>")
 }
 
 func handleDescribeDeclarativePoliciesReports(w http.ResponseWriter, r *http.Request) {
-	var reports []EC2DeclarativePoliciesReport
-	if id := r.FormValue("ReportId.1"); id != "" {
-		if rp, ok := ec2DeclarativePoliciesReports.Get(id); ok {
-			reports = append(reports, rp)
-		}
-	} else {
-		reports = ec2DeclarativePoliciesReports.List()
-	}
+	reports := ec2SelectByID(r, "ReportId", ec2DeclarativePoliciesReports)
 	// A running report moves to complete on the next read.
 	var items strings.Builder
 	for i := range reports {
@@ -856,7 +782,7 @@ func handleDescribeDeclarativePoliciesReports(w http.ResponseWriter, r *http.Req
 		}
 		fmt.Fprintf(&items, "<item>%s</item>", declarativePoliciesReportBodyXML(reports[i]))
 	}
-	tgwResponse(w, "DescribeDeclarativePoliciesReports", fmt.Sprintf("<reportSet>%s</reportSet>", items.String()))
+	ec2WriteResponse(w, "DescribeDeclarativePoliciesReports", fmt.Sprintf("<reportSet>%s</reportSet>", items.String()))
 }
 
 func handleGetDeclarativePoliciesReportSummary(w http.ResponseWriter, r *http.Request) {
@@ -876,7 +802,7 @@ func handleGetDeclarativePoliciesReportSummary(w http.ResponseWriter, r *http.Re
 	b.WriteString("<attributeSummarySet><item><attributeName>image-block-public-access</attributeName><mostFrequentValue>block-new-sharing</mostFrequentValue><numberOfMatchedAccounts>1</numberOfMatchedAccounts><numberOfUnmatchedAccounts>0</numberOfUnmatchedAccounts><regionalSummarySet><item><regionName>")
 	b.WriteString(awsRegion())
 	b.WriteString("</regionName><numberOfMatchedAccounts>1</numberOfMatchedAccounts><numberOfUnmatchedAccounts>0</numberOfUnmatchedAccounts></item></regionalSummarySet></item></attributeSummarySet>")
-	tgwResponse(w, "GetDeclarativePoliciesReportSummary", b.String())
+	ec2WriteResponse(w, "GetDeclarativePoliciesReportSummary", b.String())
 }
 
 func networkPerfSubKey(src, dst, metric, stat string) string {
@@ -902,7 +828,7 @@ func handleEnableAwsNetworkPerformanceMetricSubscription(w http.ResponseWriter, 
 		Period:      "five-minutes",
 	}
 	ec2NetworkPerformanceSubscriptns.Put(networkPerfSubKey(src, dst, metric, stat), sub)
-	tgwResponse(w, "EnableAwsNetworkPerformanceMetricSubscription", "<output>true</output>")
+	ec2WriteResponse(w, "EnableAwsNetworkPerformanceMetricSubscription", "<output>true</output>")
 }
 
 func handleDisableAwsNetworkPerformanceMetricSubscription(w http.ResponseWriter, r *http.Request) {
@@ -917,7 +843,7 @@ func handleDisableAwsNetworkPerformanceMetricSubscription(w http.ResponseWriter,
 		stat = "p50"
 	}
 	ec2NetworkPerformanceSubscriptns.Delete(networkPerfSubKey(src, dst, metric, stat))
-	tgwResponse(w, "DisableAwsNetworkPerformanceMetricSubscription", "<output>true</output>")
+	ec2WriteResponse(w, "DisableAwsNetworkPerformanceMetricSubscription", "<output>true</output>")
 }
 
 func handleDescribeAwsNetworkPerformanceMetricSubscriptions(w http.ResponseWriter, r *http.Request) {
@@ -931,7 +857,7 @@ func handleDescribeAwsNetworkPerformanceMetricSubscriptions(w http.ResponseWrite
 		fmt.Fprintf(&items, "<item><source>%s</source><destination>%s</destination><metric>%s</metric><statistic>%s</statistic><period>%s</period></item>",
 			s.Source, s.Destination, s.Metric, s.Statistic, s.Period)
 	}
-	tgwResponse(w, "DescribeAwsNetworkPerformanceMetricSubscriptions", fmt.Sprintf("<subscriptionSet>%s</subscriptionSet>", items.String()))
+	ec2WriteResponse(w, "DescribeAwsNetworkPerformanceMetricSubscriptions", fmt.Sprintf("<subscriptionSet>%s</subscriptionSet>", items.String()))
 }
 
 func handleGetAwsNetworkPerformanceData(w http.ResponseWriter, r *http.Request) {
@@ -973,7 +899,7 @@ func handleGetAwsNetworkPerformanceData(w http.ResponseWriter, r *http.Request) 
 		fmt.Fprintf(&responses, "<item><id>%s</id><source>%s</source><destination>%s</destination><metric>%s</metric><statistic>%s</statistic><period>%s</period><metricPointSet>%s</metricPointSet></item>",
 			id, src, dst, metric, stat, period, points.String())
 	}
-	tgwResponse(w, "GetAwsNetworkPerformanceData", fmt.Sprintf("<dataResponseSet>%s</dataResponseSet>", responses.String()))
+	ec2WriteResponse(w, "GetAwsNetworkPerformanceData", fmt.Sprintf("<dataResponseSet>%s</dataResponseSet>", responses.String()))
 }
 
 func networkPerfPeriodDuration(period string) time.Duration {
@@ -1041,4 +967,12 @@ func ec2NumberedList(r *http.Request, prefix string) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+func ec2LocalGatewayRouteTableFor(w http.ResponseWriter, id string) (EC2LocalGatewayRouteTable, bool) {
+	rt, ok := ec2LocalGatewayRouteTables.Get(id)
+	if !ok {
+		ec2ErrorXML(w, "InvalidLocalGatewayRouteTableID.NotFound", "The local gateway route table ID '"+id+"' does not exist", http.StatusBadRequest)
+	}
+	return rt, ok
 }

@@ -300,9 +300,97 @@ func TestCloudScheduler_ScheduleFires(t *testing.T) {
 	assert.True(t, scheduled.Equal(occurrence), "the request names the occurrence %v, got %v", occurrence, scheduled)
 }
 
+// TestCloudScheduler_EnglishLikeSchedules creates jobs on English-like
+// schedules: each reports its next run in the job's time zone.
+func TestCloudScheduler_EnglishLikeSchedules(t *testing.T) {
+	t.Parallel()
+	c := schedulerClient(t)
+	newYork, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	httpTarget := &schedulerpb.Job_HttpTarget{HttpTarget: &schedulerpb.HttpTarget{Uri: "http://example.com"}}
+	for _, tc := range []struct {
+		schedule, timeZone string
+		next               func(set time.Time) time.Time
+	}{
+		{"every 5 minutes", "", func(set time.Time) time.Time { return set.Add(5 * time.Minute) }},
+		{"every 2 hours synchronized", "", func(set time.Time) time.Time { return set.Truncate(2 * time.Hour).Add(2 * time.Hour) }},
+		{"every day 00:00", "America/New_York", func(set time.Time) time.Time {
+			local := set.In(newYork)
+			return time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, newYork)
+		}},
+		{"1 of jan,april,july,oct 00:00", "", func(set time.Time) time.Time {
+			set = set.UTC()
+			return time.Date(set.Year(), (set.Month()-1)/3*3+4, 1, 0, 0, 0, 0, time.UTC)
+		}},
+	} {
+		name := schedulerParent + "/jobs/" + uniquename.New("sdk-groc")
+		created, err := c.CreateJob(ctx, &schedulerpb.CreateJobRequest{Parent: schedulerParent, Job: &schedulerpb.Job{
+			Name: name, Schedule: tc.schedule, TimeZone: tc.timeZone, Target: httpTarget,
+		}})
+		require.NoError(t, err, tc.schedule)
+		t.Cleanup(func() { _ = c.DeleteJob(ctx, &schedulerpb.DeleteJobRequest{Name: name}) })
+		assert.Equal(t, tc.schedule, created.GetSchedule())
+		want := tc.next(created.GetUserUpdateTime().AsTime())
+		assert.True(t, created.GetScheduleTime().AsTime().Equal(want), "%q: next run %v, want %v",
+			tc.schedule, created.GetScheduleTime().AsTime(), want)
+	}
+}
+
+// TestCloudScheduler_EndTimeIntervalCountsFromTheEnd holds an "every 1
+// minutes" job's first request open: the next run counts its minute from the
+// moment the execution ended, not from when it started.
+func TestCloudScheduler_EndTimeIntervalCountsFromTheEnd(t *testing.T) {
+	t.Parallel()
+	c := schedulerClient(t)
+	arrived, release := make(chan struct{}, 4), make(chan struct{})
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(endpoint.Close)
+	name := schedulerParent + "/jobs/" + uniquename.New("sdk-groc-interval")
+	created, err := c.CreateJob(ctx, &schedulerpb.CreateJobRequest{Parent: schedulerParent, Job: &schedulerpb.Job{
+		Name:     name,
+		Schedule: "every 1 minutes",
+		Target:   &schedulerpb.Job_HttpTarget{HttpTarget: &schedulerpb.HttpTarget{Uri: endpoint.URL}},
+	}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.DeleteJob(ctx, &schedulerpb.DeleteJobRequest{Name: name}) })
+	first := created.GetScheduleTime().AsTime()
+	assert.True(t, first.Equal(created.GetUserUpdateTime().AsTime().Add(time.Minute)),
+		"the first run is a minute after the job was created: %v", first)
+
+	select {
+	case <-arrived:
+	case <-time.After(time.Until(first) + 30*time.Second):
+		t.Fatal("the job's endpoint received no request")
+	}
+	released := time.Now()
+	close(release)
+
+	// Cloud Scheduler offers no wait on a job's next run: read the job until
+	// it reports one past the first.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		job, err := c.GetJob(ctx, &schedulerpb.GetJobRequest{Name: name})
+		require.NoError(t, err)
+		if next := job.GetScheduleTime(); next != nil && next.AsTime().After(first) {
+			assert.False(t, next.AsTime().Before(released.Add(time.Minute)),
+				"the next run %v counts a minute from the execution's end at %v", next.AsTime(), released)
+			return
+		}
+		require.True(t, time.Now().Before(deadline), "the job never reported its next run: %v", job)
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 // TestCloudScheduler_RefusesWhatItDoesNotServe creates jobs the simulator
-// cannot run: an App Engine target and an English-like schedule each answer
-// a declared 501, and an invalid time zone is refused.
+// cannot run: an App Engine target answers a declared 501, and an
+// English-like schedule that mixes interval types, an invalid time zone and
+// too many retries are refused.
 func TestCloudScheduler_RefusesWhatItDoesNotServe(t *testing.T) {
 	t.Parallel()
 	c := schedulerClient(t)
@@ -313,7 +401,8 @@ func TestCloudScheduler_RefusesWhatItDoesNotServe(t *testing.T) {
 	}{
 		{&schedulerpb.Job{Schedule: "* * * * *", Target: &schedulerpb.Job_AppEngineHttpTarget{
 			AppEngineHttpTarget: &schedulerpb.AppEngineHttpTarget{RelativeUri: "/tick"}}}, http.StatusNotImplemented},
-		{&schedulerpb.Job{Schedule: "every 5 minutes", Target: httpTarget}, http.StatusNotImplemented},
+		{&schedulerpb.Job{Schedule: "every 6 hours mon,wed,fri", Target: httpTarget}, http.StatusBadRequest},
+		{&schedulerpb.Job{Schedule: "every 5 hours synchronized", Target: httpTarget}, http.StatusBadRequest},
 		{&schedulerpb.Job{Schedule: "* * * * *", TimeZone: "Mars/Olympus", Target: httpTarget}, http.StatusBadRequest},
 		{&schedulerpb.Job{Schedule: "* * * * *", Target: httpTarget,
 			RetryConfig: &schedulerpb.RetryConfig{RetryCount: 6}}, http.StatusBadRequest},

@@ -148,8 +148,7 @@ func runBlobBatchSubRequest(parent *http.Request, account, container string, raw
 	}
 
 	if caller, ok := storageBearerCaller(parent); ok && !storageBearerAuthorizes(req, "blob", account, caller) {
-		return blobBatchErrorResponse(http.StatusForbidden, "AuthorizationPermissionMismatch",
-			"This request is not authorized to perform this operation using this permission.")
+		return blobBatchErrorResponse(http.StatusForbidden, "AuthorizationPermissionMismatch", storagePermissionMismatch)
 	}
 	rec := httptest.NewRecorder()
 	// The batch's outer request carried the credential and was authorized

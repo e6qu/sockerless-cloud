@@ -103,6 +103,9 @@ type NetworkInterfaceProperties struct {
 	MacAddress                  string                            `json:"macAddress,omitempty"`
 	Primary                     bool                              `json:"primary,omitempty"`
 	VirtualMachine              *SubResource                      `json:"virtualMachine,omitempty"`
+	// Azure sets it when the machine is allocated, from its subnet's
+	// defaultOutboundAccess; a later subnet change waits for a deallocation.
+	DefaultOutboundConnectivityEnabled *bool `json:"defaultOutboundConnectivityEnabled,omitempty"`
 }
 
 type NetworkInterfaceIPConfiguration struct {
@@ -479,6 +482,7 @@ func registerLoadBalancers(srv *sim.Server) {
 			lb.Tags = map[string]string{}
 		}
 		azureLBs.Put(id, lb)
+		azureRerouteLoadBalancerBackends(id)
 		sim.WriteJSON(w, http.StatusOK, lb)
 	})
 
@@ -504,6 +508,7 @@ func registerLoadBalancers(srv *sim.Server) {
 	srv.HandleFunc("DELETE "+armBase+"/loadBalancers/{loadBalancerName}", func(w http.ResponseWriter, r *http.Request) {
 		id := azureLoadBalancerID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "loadBalancerName"))
 		azureLBs.Delete(id)
+		azureRerouteLoadBalancerBackends(id)
 		w.WriteHeader(http.StatusOK)
 	})
 
@@ -542,6 +547,7 @@ func registerLoadBalancerChild(srv *sim.Server, collection, paramName, resourceT
 			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "The Resource %q was not found.", lbID)
 			return
 		}
+		azureRerouteLoadBalancerBackends(lbID)
 		sim.WriteJSON(w, http.StatusOK, child)
 	}
 	deleteHandler := func(w http.ResponseWriter, r *http.Request) {
@@ -550,6 +556,7 @@ func registerLoadBalancerChild(srv *sim.Server, collection, paramName, resourceT
 		azureLBs.Update(lbID, func(lb *LoadBalancer) {
 			removeLoadBalancerChild(children(lb), childName)
 		})
+		azureRerouteLoadBalancerBackends(lbID)
 		w.WriteHeader(http.StatusOK)
 	}
 	if writable {
@@ -1087,8 +1094,12 @@ func registerNetworkInterfaces(srv *sim.Server) {
 			}
 		}
 		var prev *NetworkInterface
+		nic.Properties.VirtualMachine = nil
+		nic.Properties.DefaultOutboundConnectivityEnabled = nil
 		if stored, ok := azureNICs.Get(id); ok {
 			prev = &stored
+			nic.Properties.VirtualMachine = stored.Properties.VirtualMachine
+			nic.Properties.DefaultOutboundConnectivityEnabled = stored.Properties.DefaultOutboundConnectivityEnabled
 		}
 		if err := azureLeaseNICAddresses(&nic, prev); err != nil {
 			azureWriteAddressLeaseError(w, id, err)
@@ -1097,6 +1108,7 @@ func registerNetworkInterfaces(srv *sim.Server) {
 		azureNICs.Put(id, nic)
 		azureReconcileAutoRegisteredRecords()
 		azureReapplyIngress()
+		azureRerouteVMs(func(candidate NetworkInterface) bool { return strings.EqualFold(candidate.ID, id) })
 		sim.WriteJSON(w, http.StatusOK, nic)
 	})
 
@@ -1240,6 +1252,9 @@ func registerVirtualMachines(srv *sim.Server) {
 			azureNICs.Update(nicRef.ID, func(nic *NetworkInterface) {
 				nic.Properties.VirtualMachine = &SubResource{ID: id}
 			})
+		}
+		if priorState == "PowerState/deallocated" {
+			azureAllocateVMNetwork(vm)
 		}
 		azureReconcileAutoRegisteredRecords()
 		opID := azureRunVMOperation(id, func(ctx context.Context) *AsyncOperationError {
@@ -1410,15 +1425,7 @@ func registerVirtualMachines(srv *sim.Server) {
 				all[i] = virtualMachineWithInstanceView(all[i])
 			}
 		}
-		page, next, pageOK := armPage(w, r, all, func(vm VirtualMachine) string { return vm.ID })
-		if !pageOK {
-			return
-		}
-		out := map[string]any{"value": page}
-		if next != "" {
-			out["nextLink"] = armNextLink(r, next)
-		}
-		sim.WriteJSON(w, http.StatusOK, out)
+		armWritePage(w, r, all, func(vm VirtualMachine) string { return vm.ID })
 	})
 
 	srv.HandleFunc("DELETE "+armBase+"/virtualMachines/{vmName}", func(w http.ResponseWriter, r *http.Request) {
@@ -1496,6 +1503,9 @@ func registerVirtualMachines(srv *sim.Server) {
 				if action.boot {
 					if action.halt {
 						azureVMStates.Put(id, "PowerState/starting")
+					}
+					if priorState == "PowerState/deallocated" {
+						azureAllocateVMNetwork(vm)
 					}
 					if err := azureBootVM(ctx, vm); err != nil {
 						logger.Error().Err(err).Str("vm", id).Str("action", action.name).

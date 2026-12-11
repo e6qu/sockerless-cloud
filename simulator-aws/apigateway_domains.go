@@ -87,7 +87,7 @@ func apigwDomainKey(r *http.Request) string {
 // does not exist, is not ISSUED, or lives outside the Region the endpoint
 // type requires, or returns "".
 func apigwCheckCertificate(arn, region string) string {
-	if !strings.HasPrefix(arn, "arn:aws:acm:"+region+":") {
+	if certificate, ok := awsARNOfService(arn, "acm"); !ok || certificate.Region != region {
 		return fmt.Sprintf("Certificate %s must be in Region %s", arn, region)
 	}
 	stored, ok := acmCertificates.Get(acmARNToID(arn))
@@ -207,7 +207,7 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 			d.DomainNameId = apigwRandomLower(10)
 			d.Policy = req.Policy
 			key = req.DomainName + "+" + d.DomainNameId
-			d.DomainNameArn = fmt.Sprintf("arn:aws:apigateway:%s:%s:/domainnames/%s", awsRegion(), awsAccountID(), key)
+			d.DomainNameArn = awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s", key))
 		}
 	default:
 		AWSError(w, "BadRequestException", "Invalid endpoint type "+endpoint, http.StatusBadRequest)
@@ -228,7 +228,7 @@ func handleAPIGWGetDomainNames(w http.ResponseWriter, r *http.Request) {
 	if all == nil {
 		all = []APIGWv1DomainName{}
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(d APIGWv1DomainName) string { return d.DomainName + "\x00" + d.DomainNameId })
 }
 
 func handleAPIGWGetDomainName(w http.ResponseWriter, r *http.Request) {
@@ -307,7 +307,7 @@ func handleAPIGWGetVpcLinks(w http.ResponseWriter, r *http.Request) {
 	if all == nil {
 		all = []APIGWv1VpcLink{}
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(l APIGWv1VpcLink) string { return l.Id })
 }
 
 func handleAPIGWGetVpcLink(w http.ResponseWriter, r *http.Request) {

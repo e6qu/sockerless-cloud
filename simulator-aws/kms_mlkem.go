@@ -11,6 +11,7 @@ import (
 	"github.com/cloudflare/circl/kem/mlkem/mlkem768"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simkms"
 )
 
 // ML-KEM keys (FIPS 203) back Encapsulate and Decapsulate. The private key is
@@ -76,7 +77,7 @@ func kmsMLKEMPublicKeyDER(spec string, pub kem.PublicKey) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return kmsSPKI(oid, raw)
+	return simkms.SPKI(oid, raw)
 }
 
 // kmsMLKEMKey resolves the request's key and checks that it is an enabled
@@ -88,8 +89,8 @@ func kmsMLKEMKey(w http.ResponseWriter, r *http.Request, keyIdRef, algorithm str
 		return KMSKey{}, false
 	}
 	key, _ := kmsKeys.Get(keyId)
-	if !kmsIsUsable(key) {
-		kmsCryptoDisabledError(w, kmsKeyArn(keyId))
+	if reqErr := kmsKeyStateError(keyId, key); reqErr != nil {
+		reqErr.write(w)
 		return KMSKey{}, false
 	}
 	if key.KeyUsage != "ENCAPSULATE_DECAPSULATE" || !kmsIsMLKEMSpec(key.Spec) {

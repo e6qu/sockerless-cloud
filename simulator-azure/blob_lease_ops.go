@@ -23,7 +23,7 @@ func handleBlobLease(w http.ResponseWriter, r *http.Request, account, container,
 			"The specified blob does not exist.", http.StatusNotFound)
 		return
 	}
-	next, status, headers, ok := applyBlobLeaseAction(w, req, b.Lease, "blob")
+	next, status, headers, ok := applyBlobLeaseAction(storageDataPlaneRefuse(w), req, b.Lease, "blob")
 	if !ok {
 		return
 	}
@@ -50,7 +50,7 @@ func handleContainerLease(w http.ResponseWriter, r *http.Request, account, conta
 			"The specified container does not exist.", http.StatusNotFound)
 		return
 	}
-	next, status, headers, ok := applyBlobLeaseAction(w, req, c.Lease, "container")
+	next, status, headers, ok := applyBlobLeaseAction(storageDataPlaneRefuse(w), req, c.Lease, "container")
 	if !ok {
 		return
 	}

@@ -321,21 +321,9 @@ func handleGlueDeleteSession(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueSessions.Get(req.Id); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Session not found: "+req.Id)
-		return
-	}
-	glueSessions.Delete(req.Id)
-	for _, st := range glueStatements.List() {
-		if st.SessionId == req.Id {
-			glueStatements.Delete(glueStatementKey(req.Id, st.Id))
-		}
-	}
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Id": req.Id})
+	glueDeleteWithChildren(w, req.Id, "Session", "Id", glueSessions, glueStatements, func(st GlueStatement) (string, bool) {
+		return glueStatementKey(req.Id, st.Id), st.SessionId == req.Id
+	})
 }
 
 func handleGlueGetSessionEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -601,28 +589,7 @@ func handleGlueGetDevEndpoint(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGlueGetDevEndpoints(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		NextToken  string `json:"NextToken"`
-		MaxResults *int   `json:"MaxResults"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-	all := glueDevEndpoints.List()
-	maxR := 0
-	if req.MaxResults != nil {
-		maxR = *req.MaxResults
-	}
-	page, nextTok, pageOK := awsKeyPage(w, glueBadToken, all, func(it GlueDevEndpoint) string { return it.EndpointName }, req.NextToken, maxR, 100)
-	if !pageOK {
-		return
-	}
-	resp := map[string]any{"DevEndpoints": page}
-	if nextTok != "" {
-		resp["NextToken"] = nextTok
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueListItems(w, r, glueDevEndpoints, func(it GlueDevEndpoint) string { return it.EndpointName }, "DevEndpoints", 100)
 }
 
 func handleGlueBatchGetDevEndpoints(w http.ResponseWriter, r *http.Request) {
@@ -633,24 +600,7 @@ func handleGlueBatchGetDevEndpoints(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	var found []GlueDevEndpoint
-	var notFound []string
-	for _, name := range req.DevEndpointNames {
-		de, ok := glueDevEndpoints.Get(name)
-		if ok {
-			found = append(found, de)
-		} else {
-			notFound = append(notFound, name)
-		}
-	}
-	resp := map[string]any{}
-	if len(found) > 0 {
-		resp["DevEndpoints"] = found
-	}
-	if len(notFound) > 0 {
-		resp["DevEndpointsNotFound"] = notFound
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueWriteBatchGet(w, req.DevEndpointNames, glueDevEndpoints.Get, "DevEndpoints", "DevEndpointsNotFound")
 }
 
 func handleGlueListDevEndpoints(w http.ResponseWriter, r *http.Request) {
@@ -721,15 +671,7 @@ func handleGlueDeleteDevEndpoint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueDevEndpoints.Get(req.EndpointName); !ok {
-		glueWriteError(w, "EntityNotFoundException", "DevEndpoint not found: "+req.EndpointName)
-		return
-	}
-	glueDevEndpoints.Delete(req.EndpointName)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueDevEndpoints, req.EndpointName, "DevEndpoint", "")
 }
 
 func handleGlueCreateBlueprint(w http.ResponseWriter, r *http.Request) {
@@ -797,24 +739,7 @@ func handleGlueBatchGetBlueprints(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	var found []GlueBlueprint
-	var missing []string
-	for _, name := range req.Names {
-		bp, ok := glueBlueprints.Get(name)
-		if ok {
-			found = append(found, bp)
-		} else {
-			missing = append(missing, name)
-		}
-	}
-	resp := map[string]any{}
-	if len(found) > 0 {
-		resp["Blueprints"] = found
-	}
-	if len(missing) > 0 {
-		resp["MissingBlueprints"] = missing
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueWriteBatchGet(w, req.Names, glueBlueprints.Get, "Blueprints", "MissingBlueprints")
 }
 
 func handleGlueListBlueprints(w http.ResponseWriter, r *http.Request) {
@@ -860,21 +785,9 @@ func handleGlueDeleteBlueprint(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueBlueprints.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Blueprint not found: "+req.Name)
-		return
-	}
-	glueBlueprints.Delete(req.Name)
-	for _, run := range glueBlueprintRuns.List() {
-		if run.BlueprintName == req.Name {
-			glueBlueprintRuns.Delete(glueBlueprintRunKey(req.Name, run.RunId))
-		}
-	}
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
+	glueDeleteWithChildren(w, req.Name, "Blueprint", "Name", glueBlueprints, glueBlueprintRuns, func(run GlueBlueprintRun) (string, bool) {
+		return glueBlueprintRunKey(req.Name, run.RunId), run.BlueprintName == req.Name
+	})
 }
 
 func glueBlueprintRunKey(name, runID string) string {

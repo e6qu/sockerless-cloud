@@ -92,6 +92,8 @@ func registerACR(srv *sim.Server) {
 		Uploads:   sim.MakeStore[sim.OCIUpload](srv.DB(), "acr_uploads"),
 		Authorize: acrAuthorizeV2,
 		Scope:     acrDataPlaneScope,
+		// A pull a cache rule covers fetches and caches the upstream image.
+		HydrateManifest: acrHydrateFromCacheRule,
 		// Azure Container Registry answers the authorized ping with the literal
 		// two-byte body `{}` as `application/json; charset=utf-8`, as captured from
 		// live registries and mcr.microsoft.com; JSON encoding would add a newline
@@ -233,14 +235,7 @@ func registerACR(srv *sim.Server) {
 
 		resourceID := armResourceID(sub, rg, "Microsoft.ContainerRegistry", "registries", name)
 
-		reg, ok := registries.Get(resourceID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The Resource 'Microsoft.ContainerRegistry/registries/%s' under resource group '%s' was not found.", name, rg)
-			return
-		}
-
-		sim.WriteJSON(w, http.StatusOK, reg)
+		armWriteFound(w, registries, resourceID, "The Resource 'Microsoft.ContainerRegistry/registries/%s' under resource group '%s' was not found.", name, rg)
 	})
 
 	srv.HandleFunc("GET "+armBase+"/registries", func(w http.ResponseWriter, r *http.Request) {
@@ -324,6 +319,22 @@ func registerACR(srv *sim.Server) {
 			}
 
 			ruleID := fmt.Sprintf("%s/cacheRules/%s", regID, ruleName)
+			if refusal := acrCacheRuleRefusal(reg, regID, ruleID, req.Properties); refusal != "" {
+				AzureError(w, "BadRequest", refusal, http.StatusBadRequest)
+				return
+			}
+			if conflict, ok := acrCacheRuleConflict(regID, ruleID, req.Properties.TargetRepository); ok {
+				AzureErrorf(w, "BadRequest", http.StatusBadRequest,
+					"The target repository '%s' overlaps the target repository of the existing cache rule '%s'.",
+					req.Properties.TargetRepository, conflict)
+				return
+			}
+			// creationDate is read-only: the registry stamps it when it creates
+			// the rule and keeps it across updates.
+			created := acrNow()
+			if existing, ok := cacheRules.Get(ruleID); ok && existing.Properties.CreationDate != "" {
+				created = existing.Properties.CreationDate
+			}
 			rule := ACRCacheRule{
 				ID:   ruleID,
 				Name: ruleName,
@@ -332,7 +343,7 @@ func registerACR(srv *sim.Server) {
 					CredentialSetResourceID: req.Properties.CredentialSetResourceID,
 					SourceRepository:        req.Properties.SourceRepository,
 					TargetRepository:        req.Properties.TargetRepository,
-					CreationDate:            req.Properties.CreationDate,
+					CreationDate:            created,
 					ProvisioningState:       "Succeeded",
 				},
 			}
@@ -349,13 +360,7 @@ func registerACR(srv *sim.Server) {
 			ruleName := sim.PathParam(r, "cacheRuleName")
 
 			ruleID := armResourceID(sub, rg, "Microsoft.ContainerRegistry", "registries", regName, "cacheRules", ruleName)
-			rule, ok := cacheRules.Get(ruleID)
-			if !ok {
-				AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-					"Cache rule '%s' under registry '%s' was not found.", ruleName, regName)
-				return
-			}
-			sim.WriteJSON(w, http.StatusOK, rule)
+			armWriteFound(w, cacheRules, ruleID, "Cache rule '%s' under registry '%s' was not found.", ruleName, regName)
 		})
 
 	srv.HandleFunc("GET "+armBase+"/registries/{registryName}/cacheRules",

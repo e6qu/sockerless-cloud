@@ -143,8 +143,7 @@ func snsAttributesXML(b *strings.Builder, wrapper string, attrs map[string]strin
 }
 
 func snsPlatformApplicationARN(platform, name string) string {
-	return fmt.Sprintf("arn:aws:sns:%s:%s:app/%s/%s",
-		awsRegion(), awsAccountID(), platform, name)
+	return awsRegionalARN("sns", fmt.Sprintf("app/%s/%s", platform, name))
 }
 
 func handleSNSCreatePlatformApplication(w http.ResponseWriter, r *http.Request) {
@@ -189,36 +188,46 @@ func handleSNSDeletePlatformApplication(w http.ResponseWriter, r *http.Request) 
 }
 
 func handleSNSGetPlatformApplicationAttributes(w http.ResponseWriter, r *http.Request) {
-	reqID := sim.RequestID(r.Context())
-	arn := r.FormValue("PlatformApplicationArn")
-	app, ok := snsPlatformApps.Get(arn)
-	if !ok {
-		snsErrorXML(w, "NotFound", "PlatformApplication does not exist", http.StatusNotFound, reqID)
-		return
-	}
-	var b strings.Builder
-	b.WriteString("<GetPlatformApplicationAttributesResult>")
-	snsAttributesXML(&b, "Attributes", app.Attributes)
-	b.WriteString("</GetPlatformApplicationAttributesResult>")
-	snsXMLResponse(w, "GetPlatformApplicationAttributes", b.String(), reqID)
+	snsGetAttributes(w, r, snsPlatformApps, "PlatformApplicationArn", "PlatformApplication",
+		func(app *SNSPlatformApplication) *map[string]string { return &app.Attributes }, "GetPlatformApplicationAttributes")
 }
 
 func handleSNSSetPlatformApplicationAttributes(w http.ResponseWriter, r *http.Request) {
+	snsSetAttributes(w, r, snsPlatformApps, "PlatformApplicationArn", "PlatformApplication",
+		func(app *SNSPlatformApplication) *map[string]string { return &app.Attributes }, "SetPlatformApplicationAttributes")
+}
+
+func snsGetAttributes[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], arnParam, kind string, attrs func(*T) *map[string]string, action string) {
 	reqID := sim.RequestID(r.Context())
-	arn := r.FormValue("PlatformApplicationArn")
-	app, ok := snsPlatformApps.Get(arn)
+	it, ok := store.Get(r.FormValue(arnParam))
 	if !ok {
-		snsErrorXML(w, "NotFound", "PlatformApplication does not exist", http.StatusNotFound, reqID)
+		snsErrorXML(w, "NotFound", kind+" does not exist", http.StatusNotFound, reqID)
 		return
 	}
-	for k, v := range snsAttributesMap(r, "Attributes") {
-		if app.Attributes == nil {
-			app.Attributes = map[string]string{}
-		}
-		app.Attributes[k] = v
+	var b strings.Builder
+	b.WriteString("<" + action + "Result>")
+	snsAttributesXML(&b, "Attributes", *attrs(&it))
+	b.WriteString("</" + action + "Result>")
+	snsXMLResponse(w, action, b.String(), reqID)
+}
+
+func snsSetAttributes[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], arnParam, kind string, attrs func(*T) *map[string]string, action string) {
+	reqID := sim.RequestID(r.Context())
+	arn := r.FormValue(arnParam)
+	it, ok := store.Get(arn)
+	if !ok {
+		snsErrorXML(w, "NotFound", kind+" does not exist", http.StatusNotFound, reqID)
+		return
 	}
-	snsPlatformApps.Put(arn, app)
-	snsXMLResponse(w, "SetPlatformApplicationAttributes", "", reqID)
+	m := attrs(&it)
+	for k, v := range snsAttributesMap(r, "Attributes") {
+		if *m == nil {
+			*m = map[string]string{}
+		}
+		(*m)[k] = v
+	}
+	store.Put(arn, it)
+	snsXMLResponse(w, action, "", reqID)
 }
 
 func handleSNSListPlatformApplications(w http.ResponseWriter, r *http.Request) {
@@ -309,36 +318,13 @@ func handleSNSDeleteEndpoint(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleSNSGetEndpointAttributes(w http.ResponseWriter, r *http.Request) {
-	reqID := sim.RequestID(r.Context())
-	arn := r.FormValue("EndpointArn")
-	ep, ok := snsPlatformEndpts.Get(arn)
-	if !ok {
-		snsErrorXML(w, "NotFound", "Endpoint does not exist", http.StatusNotFound, reqID)
-		return
-	}
-	var b strings.Builder
-	b.WriteString("<GetEndpointAttributesResult>")
-	snsAttributesXML(&b, "Attributes", ep.Attributes)
-	b.WriteString("</GetEndpointAttributesResult>")
-	snsXMLResponse(w, "GetEndpointAttributes", b.String(), reqID)
+	snsGetAttributes(w, r, snsPlatformEndpts, "EndpointArn", "Endpoint",
+		func(ep *SNSPlatformEndpoint) *map[string]string { return &ep.Attributes }, "GetEndpointAttributes")
 }
 
 func handleSNSSetEndpointAttributes(w http.ResponseWriter, r *http.Request) {
-	reqID := sim.RequestID(r.Context())
-	arn := r.FormValue("EndpointArn")
-	ep, ok := snsPlatformEndpts.Get(arn)
-	if !ok {
-		snsErrorXML(w, "NotFound", "Endpoint does not exist", http.StatusNotFound, reqID)
-		return
-	}
-	for k, v := range snsAttributesMap(r, "Attributes") {
-		if ep.Attributes == nil {
-			ep.Attributes = map[string]string{}
-		}
-		ep.Attributes[k] = v
-	}
-	snsPlatformEndpts.Put(arn, ep)
-	snsXMLResponse(w, "SetEndpointAttributes", "", reqID)
+	snsSetAttributes(w, r, snsPlatformEndpts, "EndpointArn", "Endpoint",
+		func(ep *SNSPlatformEndpoint) *map[string]string { return &ep.Attributes }, "SetEndpointAttributes")
 }
 
 func handleSNSListEndpointsByPlatformApplication(w http.ResponseWriter, r *http.Request) {

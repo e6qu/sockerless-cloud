@@ -174,24 +174,22 @@ provider "aws" {
   skip_credentials_validation = true
   skip_metadata_api_check     = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    s3  = "http://localhost:4566"
-    sqs = "http://localhost:4566"
-    sts = "http://localhost:4566"
-    # one line per service the configuration uses
-  }
 }
 ```
 
-The `skip_*` flags keep the provider from probing the instance metadata
-service and AWS STS before each run. Leave `skip_requesting_account_id` unset
+Run Terraform with `AWS_ENDPOINT_URL=http://localhost:4566` in its
+environment, as the AWS CLI section above sets it. The `skip_*` flags keep the
+provider from probing the instance metadata service and AWS STS before each
+run. Leave `skip_requesting_account_id` unset
 where a resource is addressed by account ID, as Amazon S3 Control's are.
-[`terraform-tests/main.tf`](terraform-tests/main.tf) carries the full block
-the suite uses; `tfsim.Start` in
+The provider reads `AWS_ENDPOINT_URL` and `AWS_ENDPOINT_URL_<SERVICE>` as the
+AWS CLI does, so a configuration needs no `endpoints` block. Leave the block
+out: hashicorp/aws 6.75.0 spends about two seconds of CPU validating it in
+every provider process, whichever services it lists. `tfsim.Start` in
 [`terraform-tests/internal/tfsim`](terraform-tests/internal/tfsim/tfsim.go)
-passes it the endpoint as `TF_VAR_endpoint`. Without `SIM_PERSIST=true`, a
-restart leaves Terraform state describing resources that no longer exist.
+passes the suite's configurations the endpoint as `AWS_ENDPOINT_URL`. Without
+`SIM_PERSIST=true`, a restart leaves Terraform state describing resources that
+no longer exist.
 
 ### boto3
 
@@ -228,6 +226,7 @@ every slice.
 | Storage | Amazon S3, with S3 Express One Zone and S3 Object Lambda | REST-XML | [s3](../specs/SIM_SURFACE_TABLES/aws-s3.md), [subresources](../specs/SIM_SURFACE_TABLES/aws-s3-bucket-subresources.md), [multipart](../specs/SIM_SURFACE_TABLES/aws-s3-multipart.md), [Object Lambda](../specs/SIM_SURFACE_TABLES/aws-s3_object_lambda.md) |
 | Storage | Amazon S3 Control | REST-XML | [jobs](../specs/SIM_SURFACE_TABLES/aws-s3control_jobs.md), [Storage Lens](../specs/SIM_SURFACE_TABLES/aws-s3control_storage_lens.md), [access grants](../specs/SIM_SURFACE_TABLES/aws-s3control_access_grants.md), [Multi-Region Access Points](../specs/SIM_SURFACE_TABLES/aws-s3control_mrap.md), [other](../specs/SIM_SURFACE_TABLES/aws-s3control_misc.md) |
 | Storage | Amazon EFS | REST-JSON | [efs](../specs/SIM_SURFACE_TABLES/aws-efs.md) |
+| Storage | Recycle Bin, for Amazon EBS snapshots and volumes and EBS-backed AMIs | REST-JSON | [rbin](../specs/SIM_SURFACE_TABLES/aws-rbin.md) |
 | Databases | Amazon Relational Database Service (Amazon RDS), with Amazon Aurora | AWS Query | [rds](../specs/SIM_SURFACE_TABLES/aws-rds.md) |
 | Databases | Amazon DynamoDB | AWS JSON 1.0 | [dynamodb](../specs/SIM_SURFACE_TABLES/aws-dynamodb.md) |
 | Databases | Amazon ElastiCache | AWS Query | [elasticache](../specs/SIM_SURFACE_TABLES/aws-elasticache.md) |

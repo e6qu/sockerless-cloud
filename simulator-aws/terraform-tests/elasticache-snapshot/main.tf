@@ -2,13 +2,9 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
-}
-
-variable "endpoint" {
-  type = string
 }
 
 # 1 runs the source cluster, 2 destroys it and so takes its final snapshot,
@@ -29,10 +25,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    elasticache = var.endpoint
-  }
 }
 
 resource "aws_elasticache_cluster" "source" {

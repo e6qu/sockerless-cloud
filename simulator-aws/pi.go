@@ -173,7 +173,7 @@ func piRequestARNs(r *http.Request, op string, input map[string]any) []string {
 	if region == "" {
 		region = awsRegion()
 	}
-	prefix := "arn:aws:pi:" + region + ":" + awsAccountID() + ":"
+	prefix := awsARNOf("pi", region, awsAccountID(), "")
 	service, identifier := str("ServiceType"), str("Identifier")
 	if identifier == "" {
 		return []string{"*"}
@@ -1000,7 +1000,7 @@ func piAuthorizedGroups(r *http.Request, instance RDSInstance, family dbengine.F
 	if region == "" {
 		region = awsRegion()
 	}
-	resource := "arn:aws:pi:" + region + ":" + awsAccountID() + ":metrics/RDS/" + instance.DbiResourceId
+	resource := awsARNOf("pi", region, awsAccountID(), "metrics/RDS/"+instance.DbiResourceId)
 	out := map[string][]string{}
 	for group, dims := range groups {
 		for _, dim := range dims {

@@ -135,7 +135,6 @@ type GlueDataQualityResult struct {
 	Observations      []map[string]any  `json:"Observations,omitempty"`
 	AggregatedMetrics map[string]any    `json:"AggregatedMetrics,omitempty"`
 	ClientToken       string            `json:"ClientToken,omitempty"`
-	PublishRequest    string            `json:"PublishRequest,omitempty"`
 }
 
 // Keyed by database and table.
@@ -401,15 +400,7 @@ func handleGlueDeleteMLTransform(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueMLTransforms.Get(req.TransformId); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Transform not found: "+req.TransformId)
-		return
-	}
-	glueMLTransforms.Delete(req.TransformId)
-	glueWriteJSON(w, http.StatusOK, map[string]any{"TransformId": req.TransformId})
+	glueDeleteEntity(w, glueMLTransforms, req.TransformId, "Transform", "TransformId")
 }
 
 func handleGlueCreateDataQualityRuleset(w http.ResponseWriter, r *http.Request) {
@@ -578,15 +569,7 @@ func handleGlueDeleteDataQualityRuleset(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueDQRulesets.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "DataQualityRuleset not found: "+req.Name)
-		return
-	}
-	glueDQRulesets.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueDQRulesets, req.Name, "DataQualityRuleset", "")
 }
 
 // glueDataSourceTable names the Glue table a data quality run reads, as the
@@ -682,7 +665,13 @@ func handleGlueGetDataQualityRulesetEvaluationRun(w http.ResponseWriter, r *http
 	glueWriteJSON(w, http.StatusOK, run)
 }
 
+// The run already settled SUCCEEDED and the service cancels only in-flight runs,
+// so leave it terminal and stamp LastModifiedOn.
 func handleGlueCancelDataQualityRulesetEvaluationRun(w http.ResponseWriter, r *http.Request) {
+	glueCancelSettledRun(w, r, glueDQEvalRuns, "EvaluationRun", func(run *GlueDQRulesetEvaluationRun) *float64 { return &run.LastModifiedOn })
+}
+
+func glueCancelSettledRun[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], kind string, lastModified func(*T) *float64) {
 	var req struct {
 		RunId string `json:"RunId"`
 	}
@@ -690,19 +679,15 @@ func handleGlueCancelDataQualityRulesetEvaluationRun(w http.ResponseWriter, r *h
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-
 	glueMu.Lock()
 	defer glueMu.Unlock()
-
-	run, ok := glueDQEvalRuns.Get(req.RunId)
+	run, ok := store.Get(req.RunId)
 	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "EvaluationRun not found: "+req.RunId)
+		glueWriteError(w, "EntityNotFoundException", kind+" not found: "+req.RunId)
 		return
 	}
-	// The run already settled SUCCEEDED and the service cancels only in-flight runs,
-	// so leave it terminal and stamp LastModifiedOn.
-	run.LastModifiedOn = glueEpochNow()
-	glueDQEvalRuns.Put(req.RunId, run)
+	*lastModified(&run) = glueEpochNow()
+	store.Put(req.RunId, run)
 	glueWriteJSON(w, http.StatusOK, map[string]any{})
 }
 
@@ -785,25 +770,7 @@ func handleGlueGetDataQualityRuleRecommendationRun(w http.ResponseWriter, r *htt
 }
 
 func handleGlueCancelDataQualityRuleRecommendationRun(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		RunId string `json:"RunId"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	run, ok := glueDQRecRuns.Get(req.RunId)
-	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "RecommendationRun not found: "+req.RunId)
-		return
-	}
-	run.LastModifiedOn = glueEpochNow()
-	glueDQRecRuns.Put(req.RunId, run)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueCancelSettledRun(w, r, glueDQRecRuns, "RecommendationRun", func(run *GlueDQRuleRecommendationRun) *float64 { return &run.LastModifiedOn })
 }
 
 func handleGlueListDataQualityRuleRecommendationRuns(w http.ResponseWriter, r *http.Request) {
@@ -1122,16 +1089,7 @@ func handleGlueDeleteColumnStatisticsTaskSettings(w http.ResponseWriter, r *http
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	key := glueCSTaskKey(req.DatabaseName, req.TableName)
-	if _, ok := glueCSTaskSettgs.Get(key); !ok {
-		glueWriteError(w, "EntityNotFoundException", "ColumnStatisticsTaskSettings not found")
-		return
-	}
-	glueCSTaskSettgs.Delete(key)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteKey(w, glueCSTaskSettgs, glueCSTaskKey(req.DatabaseName, req.TableName), "ColumnStatisticsTaskSettings not found", "")
 }
 
 func handleGlueStartColumnStatisticsTaskRun(w http.ResponseWriter, r *http.Request) {

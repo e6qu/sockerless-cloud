@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"github.com/e6qu/sockerless-cloud/sim/listq"
 )
 
@@ -385,11 +386,12 @@ const loggingDefaultSinkUpdateMask = "destination,filter,includeChildren"
 // loggingApplySinkMask overwrites the fields of cur that mask names with
 // upd's, and reports a field the mask names that a sink update cannot set.
 func loggingApplySinkMask(cur, upd LoggingSink, mask string) (LoggingSink, string) {
-	if strings.TrimSpace(mask) == "" {
-		mask = loggingDefaultSinkUpdateMask
+	fields := fieldmask.Parse(mask)
+	if fields.Empty() {
+		fields = fieldmask.Parse(loggingDefaultSinkUpdateMask)
 	}
-	for _, field := range strings.Split(mask, ",") {
-		switch strings.ReplaceAll(strings.ToLower(strings.TrimSpace(field)), "_", "") {
+	for _, field := range fields {
+		switch field {
 		case "destination":
 			cur.Destination = upd.Destination
 		case "filter":
@@ -400,15 +402,14 @@ func loggingApplySinkMask(cur, upd LoggingSink, mask string) (LoggingSink, strin
 			cur.Disabled = upd.Disabled
 		case "exclusions":
 			cur.Exclusions = upd.Exclusions
-		case "includechildren":
+		case "includeChildren":
 			cur.IncludeChildren = upd.IncludeChildren
-		case "interceptchildren":
+		case "interceptChildren":
 			cur.InterceptChildren = upd.InterceptChildren
-		case "bigqueryoptions", "bigqueryoptions.usepartitionedtables":
+		case "bigqueryOptions", "bigqueryOptions.usePartitionedTables":
 			cur.BigqueryOptions = upd.BigqueryOptions
-		case "outputversionformat":
+		case "outputVersionFormat":
 			cur.OutputVersionFormat = upd.OutputVersionFormat
-		case "":
 		default:
 			return cur, field
 		}

@@ -190,15 +190,7 @@ func registerKeyVaultManagedHSM(srv *sim.Server) {
 		if all == nil {
 			all = []ManagedHSM{}
 		}
-		page, next, pageOK := armPage(w, r, all, func(h ManagedHSM) string { return h.ID })
-		if !pageOK {
-			return
-		}
-		out := map[string]any{"value": page}
-		if next != "" {
-			out["nextLink"] = armNextLink(r, next)
-		}
-		sim.WriteJSON(w, http.StatusOK, out)
+		armWritePage(w, r, all, func(h ManagedHSM) string { return h.ID })
 	}
 	srv.HandleFunc("GET "+armBase, list)
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.KeyVault/managedHSMs", list)

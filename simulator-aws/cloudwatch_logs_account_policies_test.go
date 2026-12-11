@@ -188,7 +188,7 @@ func TestCWSubscriptionCallResultClassifiesThrottling(t *testing.T) {
 		{404, `{"__type":"ResourceNotFoundException","message":"gone"}`, false, false},
 		{http.StatusOK, `{}`, false, false},
 	} {
-		outcome, throttled := cwSubscriptionCallResult(c.status, []byte(c.body), nil)
+		outcome, throttled := cwSubscriptionCallResult(c.status, nil, []byte(c.body), nil)
 		if outcome.Retry != c.retry || throttled != c.throttle {
 			t.Errorf("%d %s: retry=%v throttled=%v", c.status, c.body, outcome.Retry, throttled)
 		}

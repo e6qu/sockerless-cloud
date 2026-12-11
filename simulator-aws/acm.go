@@ -15,14 +15,13 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
-	"math/big"
 	"net/http"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 // acmIssueManagedLeaf mints a key pair and a leaf signed by the AWS Certificate
@@ -41,17 +40,9 @@ func acmIssueManagedLeaf(commonName string, sans []string, keyAlgorithm string) 
 	if err != nil {
 		return "", "", "", nil, fmt.Errorf("parse managed certificate authority: %w", err)
 	}
-	block, _ := pem.Decode(caState.PrivateKeyPEM)
-	if block == nil {
-		return "", "", "", nil, fmt.Errorf("managed certificate authority private key is invalid")
-	}
-	caPrivateKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	caSigner, err := simca.ParsePrivateKeyPEM(caState.PrivateKeyPEM)
 	if err != nil {
-		return "", "", "", nil, fmt.Errorf("parse managed certificate authority private key: %w", err)
-	}
-	caSigner, ok := caPrivateKey.(crypto.Signer)
-	if !ok {
-		return "", "", "", nil, fmt.Errorf("managed certificate authority private key cannot sign")
+		return "", "", "", nil, fmt.Errorf("managed certificate authority: %w", err)
 	}
 	var leafSigner crypto.Signer
 	switch keyAlgorithm {
@@ -71,35 +62,23 @@ func acmIssueManagedLeaf(commonName string, sans []string, keyAlgorithm string) 
 	if err != nil {
 		return "", "", "", nil, err
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return "", "", "", nil, err
-	}
 	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: commonName},
-		DNSNames:     sans,
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().AddDate(1, 0, 0),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		Subject:     pkix.Name{CommonName: commonName},
+		DNSNames:    sans,
+		NotBefore:   time.Now().Add(-time.Hour),
+		NotAfter:    time.Now().AddDate(1, 0, 0),
+		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, root, leafSigner.Public(), caSigner)
+	issued, err := simca.Sign(tmpl, leafSigner.Public(), root, caSigner)
 	if err != nil {
 		return "", "", "", nil, err
 	}
-	leaf, err = x509.ParseCertificate(der)
+	keyPEM, err = simca.PrivateKeyPEM(leafSigner)
 	if err != nil {
 		return "", "", "", nil, err
 	}
-	privateDER, err := x509.MarshalPKCS8PrivateKey(leafSigner)
-	if err != nil {
-		return "", "", "", nil, err
-	}
-	certBlock := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	chainBlock := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caState.CertificateDER})
-	keyBlock := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER})
-	return string(certBlock), string(chainBlock), string(keyBlock), leaf, nil
+	return issued.PEM(), simca.CertificatePEM(caState.CertificateDER), keyPEM, issued.Cert, nil
 }
 
 // AWS Certificate Manager speaks AWS-JSON 1.1. A DNS-validated
@@ -211,7 +190,7 @@ func acmCertMaterial(arn string) (certPEM, keyPEM string, ok bool) {
 // The us-east-1 requirement for Amazon CloudFront viewer certificates lives
 // on the CloudFront side, which checks the region embedded in this ARN.
 func acmCertARN(id string) string {
-	return fmt.Sprintf("arn:aws:acm:%s:%s:certificate/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("acm", fmt.Sprintf("certificate/%s", id))
 }
 
 func acmRandomID() string {
@@ -331,23 +310,7 @@ func handleACMTagResource(w http.ResponseWriter, r *http.Request) {
 		acmWriteError(w, "ResourceNotFoundException", "Could not find resource "+req.ResourceArn)
 		return
 	}
-	tagMap := map[string]string{}
-	for _, t := range current {
-		tagMap[t.Key] = t.Value
-	}
-	for _, t := range req.Tags {
-		tagMap[t.Key] = t.Value
-	}
-	keys := make([]string, 0, len(tagMap))
-	for k := range tagMap {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	merged := make([]acmTag, 0, len(tagMap))
-	for _, k := range keys {
-		merged = append(merged, acmTag{Key: k, Value: tagMap[k]})
-	}
-	acmSetResourceTags(req.ResourceArn, merged)
+	acmSetResourceTags(req.ResourceArn, awsMergeTags(current, req.Tags))
 	acmWriteJSON(w, http.StatusOK, struct{}{})
 }
 
@@ -362,17 +325,7 @@ func handleACMUntagResource(w http.ResponseWriter, r *http.Request) {
 		acmWriteError(w, "ResourceNotFoundException", "Could not find resource "+req.ResourceArn)
 		return
 	}
-	drop := map[string]bool{}
-	for _, k := range req.TagKeys {
-		drop[k] = true
-	}
-	kept := make([]acmTag, 0, len(current))
-	for _, t := range current {
-		if !drop[t.Key] {
-			kept = append(kept, t)
-		}
-	}
-	acmSetResourceTags(req.ResourceArn, kept)
+	acmSetResourceTags(req.ResourceArn, awsRemoveTags(current, awsTagKeySet(req.TagKeys)))
 	acmWriteJSON(w, http.StatusOK, struct{}{})
 }
 
@@ -1099,25 +1052,17 @@ func handleACMAddTags(w http.ResponseWriter, r *http.Request) {
 		acmWriteError(w, "ResourceNotFoundException", "Could not find certificate "+req.CertificateArn)
 		return
 	}
-	tagMap := map[string]string{}
-	for _, t := range stored.Tags {
-		tagMap[t.Key] = t.Value
-	}
-	for _, t := range req.Tags {
-		tagMap[t.Key] = t.Value
-	}
-	merged := make([]acmTag, 0, len(tagMap))
-	for k, v := range tagMap {
-		merged = append(merged, acmTag{Key: k, Value: v})
-	}
-	stored.Tags = merged
+	stored.Tags = awsMergeTags(stored.Tags, req.Tags)
 	acmCertificates.Put(id, stored)
 	acmWriteJSON(w, http.StatusOK, struct{}{})
 }
 
 type acmRemoveTagsReq struct {
-	CertificateArn string   `json:"CertificateArn"`
-	Tags           []acmTag `json:"Tags"`
+	CertificateArn string `json:"CertificateArn"`
+	Tags           []struct {
+		Key   string  `json:"Key"`
+		Value *string `json:"Value"`
+	} `json:"Tags"`
 }
 
 func handleACMRemoveTags(w http.ResponseWriter, r *http.Request) {
@@ -1133,16 +1078,16 @@ func handleACMRemoveTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	drop := map[string]bool{}
-	for _, t := range req.Tags {
-		drop[t.Key] = true
-	}
-	kept := stored.Tags[:0]
 	for _, t := range stored.Tags {
-		if !drop[t.Key] {
-			kept = append(kept, t)
+		for _, remove := range req.Tags {
+			// A value names the one tag the caller means; a tag under the key
+			// with any other value stays.
+			if remove.Key == t.Key && (remove.Value == nil || *remove.Value == t.Value) {
+				drop[t.Key] = true
+			}
 		}
 	}
-	stored.Tags = kept
+	stored.Tags = awsRemoveTags(stored.Tags, drop)
 	acmCertificates.Put(id, stored)
 	acmWriteJSON(w, http.StatusOK, struct{}{})
 }

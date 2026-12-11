@@ -248,6 +248,15 @@ func handleLambdaPublishVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var added int64
+	if lambdaManagedCode(fn.PackageType, fn.Code) {
+		added = fn.CodeSize
+	}
+	release, ok := lambdaReserveCodeStorage(w, added, 0)
+	if !ok {
+		return
+	}
+	defer release()
 	v := publishLambdaVersion(name, req.Description, fn)
 	sim.WriteJSON(w, http.StatusCreated, lambdaConfigurationFromVersion(v))
 }
@@ -713,7 +722,7 @@ func lambdaPermissionPrincipal(principal string) any {
 	case strings.HasSuffix(principal, ".amazonaws.com"):
 		return map[string]any{"Service": principal}
 	case len(principal) == 12 && strings.Trim(principal, "0123456789") == "":
-		return map[string]any{"AWS": "arn:aws:iam::" + principal + ":root"}
+		return map[string]any{"AWS": awsARNOf("iam", "", principal, "root")}
 	}
 	return map[string]any{"Service": principal}
 }

@@ -30,6 +30,7 @@ import (
 	"sync"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // CRMCapabilityConfig mirrors the cloudresourcemanager#CapabilityConfig (v3)
@@ -292,17 +293,10 @@ func crmReadCapabilityConfig(collection string) http.HandlerFunc {
 	}
 }
 
-// crmMaskField normalizes a field-mask path to the member it names, so the
-// proto spelling ("display_name") and the JSON one ("displayName") compare
-// equal.
-func crmMaskField(path string) string {
-	return strings.ToLower(strings.ReplaceAll(path, "_", ""))
-}
-
 // crmCapabilityConfigMutableFields are the members patch updates, which the
 // method's own description names: display_name, types and boundaries.
 var crmCapabilityConfigMutableFields = map[string]bool{
-	"displayname": true,
+	"displayName": true,
 	"types":       true,
 	"boundaries":  true,
 }
@@ -335,25 +329,22 @@ func crmUpdateCapabilityConfig(collection string) http.HandlerFunc {
 			if field == "" {
 				continue
 			}
-			if !crmCapabilityConfigMutableFields[crmMaskField(field)] {
+			if !crmCapabilityConfigMutableFields[fieldmask.Camel(field)] {
 				GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT",
 					"Invalid update_mask path %q: only display_name, types and boundaries can be updated.", field)
 				return
 			}
-			fields = append(fields, field)
+			fields = append(fields, fieldmask.Camel(field))
 		}
 		// An omitted mask updates every mutable member, so a request that omits
 		// one writes the whole mutable record — including types, which the
 		// resource requires and so cannot be emptied that way.
-		//
-		// A mask names its member in either spelling, the proto one
-		// ("display_name") or the JSON one ("displayName").
 		updates := func(field string) bool {
 			if len(fields) == 0 {
 				return true
 			}
 			for _, named := range fields {
-				if crmMaskField(named) == crmMaskField(field) {
+				if named == field {
 					return true
 				}
 			}

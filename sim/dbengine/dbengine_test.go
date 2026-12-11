@@ -338,3 +338,60 @@ func TestListenLoopbackPortsSkipsAnAddressHoldingOneOfThem(t *testing.T) {
 		t.Fatalf("the ports took two addresses, %s and %s", first, second)
 	}
 }
+
+// Output answers a command's standard output alone, and a failing command's
+// error carries what it wrote without the engine's stream framing. JoinNetwork
+// attaches the engine once and leaves an engine already on the network as it
+// joined.
+func TestOutputAndJoinNetworkReachTheRunningEngine(t *testing.T) {
+	if _, err := sim.InitDocker("aws", true, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
+	volume := "sockerless-dbengine-output-" + suffix
+	network := "sockerless-dbengine-output-" + suffix
+	t.Cleanup(func() { sim.RemoveVolumeSettled(volume, "test") })
+	instance := &Instance{
+		Name:     "output test",
+		Engine:   Postgres16.WithImage("mirror.gcr.io/library/postgres:16-alpine"),
+		Volume:   volume,
+		Labels:   map[string]string{"sockerless-dbengine-output-test": suffix},
+		Platform: FixedPlatform("linux/" + runtime.GOARCH),
+		Environment: func() (map[string]string, error) {
+			return PostgresEnvironment("output", "output-test", "output"), nil
+		},
+	}
+	t.Cleanup(func() {
+		if err := sim.RemoveDockerNetwork(network); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := instance.Output([]string{"true"}); err == nil {
+		t.Fatal("Output ran a command with no engine running")
+	}
+	t.Cleanup(func() { _ = instance.Discard() })
+	if err := instance.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := instance.Output([]string{"psql", "-U", "output", "-At", "-c", "SELECT 6 * 7"})
+	if err != nil || out != "42\n" {
+		t.Fatalf("Output = %q, %v; want \"42\\n\"", out, err)
+	}
+	_, err = instance.Output([]string{"sh", "-c", "echo refused >&2; exit 3"})
+	if err == nil || !strings.HasSuffix(err.Error(), "engine command exited 3: refused") {
+		t.Fatalf("a failing command's error = %v", err)
+	}
+	for range 2 {
+		if err := instance.JoinNetwork(network, []string{"primary"}); err != nil {
+			t.Fatalf("JoinNetwork: %v", err)
+		}
+	}
+	_, handle := instance.snapshot()
+	joined, err := sim.ContainerNetworkAddresses(t.Context(), handle.ContainerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := joined[network]; !ok {
+		t.Fatalf("the engine's networks %v miss %s", joined, network)
+	}
+}

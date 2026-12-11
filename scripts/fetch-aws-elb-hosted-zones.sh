@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Vendor the Elastic Load Balancing canonical hosted zones and regenerate
-# simulator-aws/elbv2_hosted_zones_vendored.go from them.
+# simulator-aws/elbv2_hosted_zones_gen.go from them.
 #
 # Every load balancer reports the Route 53 hosted zone of its Region and type
 # as CanonicalHostedZoneId. AWS lists the zones in the General Reference's
@@ -17,7 +17,7 @@ NAME="elbv2-hosted-zone-ids.go.gz"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$ROOT/specs/cloud-api/aws/$NAME"
-OUT="$ROOT/simulator-aws/elbv2_hosted_zones_vendored.go"
+OUT="$ROOT/simulator-aws/elbv2_hosted_zones_gen.go"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

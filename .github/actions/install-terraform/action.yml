@@ -7,7 +7,10 @@ description: >-
   releases.hashicorp.com answering. So do the providers `terraform init`
   installs, through Terraform's plugin cache directory: the configurations pin
   exact versions, and a registry download of the AWS provider once took a job
-  five of its fifteen minutes.
+  five of its fifteen minutes. A filesystem mirror of that cache serves every
+  provider the cache holds at its pinned version, because `terraform init`
+  otherwise asks the registry for the version list even on a cache hit, and
+  fails when the registry does not answer.
 inputs:
   providers-scope:
     description: >-
@@ -60,3 +63,12 @@ runs:
         (cd "$dir" && grep " $archive\$" "$sums" | sha256sum --check --strict -)
         unzip -q -o "$dir/$archive" -d /usr/local/bin terraform
         terraform version
+    - name: Install cached providers from a filesystem mirror
+      shell: bash
+      run: |
+        set -euo pipefail
+        config="$HOME/.cache/sockerless/terraformrc"
+        bash "$GITHUB_WORKSPACE/scripts/terraform-provider-mirror.sh" \
+          "$HOME/.cache/sockerless/terraform-plugins" \
+          "$HOME/.cache/sockerless/terraform-mirror" "$config"
+        echo "TF_CLI_CONFIG_FILE=$config" >> "$GITHUB_ENV"

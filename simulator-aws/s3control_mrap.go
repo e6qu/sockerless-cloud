@@ -107,14 +107,14 @@ func s3MultiRegionAccessPointARN(account, name string) string {
 	if name == "" {
 		return ""
 	}
-	return fmt.Sprintf("arn:aws:s3::%s:accesspoint/%s", account, s3MultiRegionAlias(name, account))
+	return awsARNOf("s3", "", account, fmt.Sprintf("accesspoint/%s", s3MultiRegionAlias(name, account)))
 }
 
 // s3RecordAsyncOperation stores an asynchronous request's outcome and returns
 // the token the caller polls it with.
 func s3RecordAsyncOperation(account, operation, name, policy, errCode, errMessage string) string {
-	token := fmt.Sprintf("arn:aws:s3:us-west-2:%s:async-request/mrap/%s/%s",
-		account, s3AsyncOperationSlug(operation), s3ObjectLambdaID())
+	token := awsARNOf("s3", "us-west-2", account,
+		"async-request/mrap/"+s3AsyncOperationSlug(operation)+"/"+s3ObjectLambdaID())
 	status := "SUCCEEDED"
 	if errCode != "" {
 		status = "FAILED"
@@ -428,7 +428,7 @@ func handleS3GetMultiRegionAccessPointPolicyStatus(w http.ResponseWriter, r *htt
 	WriteXML(w, http.StatusOK, struct {
 		XMLName  xml.Name `xml:"GetMultiRegionAccessPointPolicyStatusResult"`
 		IsPublic bool     `xml:"Established>IsPublic"`
-	}{IsPublic: s3PolicyIsPublic(mrap.EstablishedPolicy)})
+	}{IsPublic: s3PolicyIsPublicAt(mrap.EstablishedPolicy, true)})
 }
 
 func handleS3GetMultiRegionAccessPointRoutes(w http.ResponseWriter, r *http.Request) {

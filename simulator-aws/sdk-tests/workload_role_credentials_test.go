@@ -225,7 +225,7 @@ func TestGlue_JobRunHoldsItsRoleSession_SDK(t *testing.T) {
 	c := glueClient()
 	s3c := s3Client()
 	name := uniquename.New("glue-role-session")
-	roleArn := createWorkloadRole(t, name, "glue.amazonaws.com")
+	roleArn := createServiceRole(t, name, "glue.amazonaws.com", "s3:GetObject")
 	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(name)})
 	require.NoError(t, err)
 	t.Cleanup(func() {

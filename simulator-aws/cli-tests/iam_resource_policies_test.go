@@ -21,6 +21,7 @@ func TestS3CLI_BucketPolicyRoundtrip(t *testing.T) {
 	})
 
 	policy := `{"Version":"2012-10-17","Statement":[{"Sid":"PublicRead","Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::` + bucket + `/*"}]}`
+	runCLI(t, awsCLI("s3api", "delete-public-access-block", "--bucket", bucket))
 	runCLI(t, awsCLI("s3api", "put-bucket-policy", "--bucket", bucket, "--policy", policy))
 
 	out := runCLI(t, awsCLI("s3api", "get-bucket-policy", "--bucket", bucket))

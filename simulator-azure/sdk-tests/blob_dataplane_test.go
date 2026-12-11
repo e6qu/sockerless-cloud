@@ -563,6 +563,58 @@ func TestStorageSDK_BlobSoftDeleteAndUndelete(t *testing.T) {
 	assert.Equal(t, "recoverable payload", string(got), "undelete must restore the retained bytes")
 }
 
+// An overwrite under blob soft delete keeps the blob's prior state as a
+// soft-deleted snapshot, which Undelete Blob restores.
+func TestStorageSDK_BlobOverwriteUnderSoftDeleteKeepsThePriorState(t *testing.T) {
+	t.Parallel()
+	account, containerName, blobName := "sdkoverwriteacct", "overwrite-container", "overwritten.txt"
+	client := newBlobTestClient(t, account)
+	_, err := client.ServiceClient().SetProperties(ctx, &service.SetPropertiesOptions{
+		DeleteRetentionPolicy: &service.RetentionPolicy{Enabled: to.Ptr(true), Days: to.Ptr(int32(3))},
+	})
+	require.NoError(t, err)
+	containerClient := newBlobTestContainer(t, client, containerName)
+	_, err = client.UploadBuffer(ctx, containerName, blobName, []byte("first"), nil)
+	require.NoError(t, err)
+	_, err = client.UploadBuffer(ctx, containerName, blobName, []byte("second"), nil)
+	require.NoError(t, err)
+
+	listSnapshots := func(include container.ListBlobsInclude) []*container.BlobItem {
+		t.Helper()
+		page, err := containerClient.NewListBlobsFlatPager(&container.ListBlobsFlatOptions{Include: include}).NextPage(ctx)
+		require.NoError(t, err)
+		var snapshots []*container.BlobItem
+		for _, item := range page.Segment.BlobItems {
+			if item.Snapshot != nil && *item.Snapshot != "" {
+				snapshots = append(snapshots, item)
+			}
+		}
+		return snapshots
+	}
+	assert.Empty(t, listSnapshots(container.ListBlobsInclude{Snapshots: true}),
+		"a soft-deleted snapshot stays out of a listing that does not ask for deleted blobs")
+	kept := listSnapshots(container.ListBlobsInclude{Snapshots: true, Deleted: true})
+	require.Len(t, kept, 1, "the overwrite must keep one soft-deleted snapshot")
+	require.NotNil(t, kept[0].Deleted)
+	assert.True(t, *kept[0].Deleted)
+	require.NotNil(t, kept[0].Properties.RemainingRetentionDays)
+	assert.Equal(t, int32(3), *kept[0].Properties.RemainingRetentionDays)
+
+	blobClient := containerClient.NewBlobClient(blobName)
+	_, err = blobClient.Undelete(ctx, nil)
+	require.NoError(t, err)
+	restored := listSnapshots(container.ListBlobsInclude{Snapshots: true})
+	require.Len(t, restored, 1, "Undelete Blob must restore the soft-deleted snapshot")
+	snapClient, err := blobClient.WithSnapshot(*restored[0].Snapshot)
+	require.NoError(t, err)
+	download, err := snapClient.DownloadStream(ctx, nil)
+	require.NoError(t, err)
+	got, err := io.ReadAll(download.Body)
+	require.NoError(t, err)
+	require.NoError(t, download.Body.Close())
+	assert.Equal(t, "first", string(got), "the snapshot holds the state before the overwrite")
+}
+
 func TestStorageSDK_ContainerSoftDeleteAndRestore(t *testing.T) {
 	t.Parallel()
 	rg, account, containerName := "sdk-blob-restore-rg", uniquename.Alnum("sdkctrrestore"), "restorable-container"
@@ -617,8 +669,21 @@ func TestStorageSDK_ContainerSoftDeleteAndRestore(t *testing.T) {
 	require.NotNil(t, page.ContainerItems[0].Version)
 	require.NotNil(t, page.ContainerItems[0].Properties.RemainingRetentionDays)
 	assert.Equal(t, int32(5), *page.ContainerItems[0].Properties.RemainingRetentionDays)
+	deletedVersion := *page.ContainerItems[0].Version
 
-	_, err = client.ServiceClient().RestoreContainer(ctx, containerName, *page.ContainerItems[0].Version, nil)
+	// A container created under the deleted one's name starts empty, and the
+	// deleted container cannot be restored over it.
+	_, err = client.CreateContainer(ctx, containerName, nil)
+	require.NoError(t, err)
+	blobs, err := client.NewListBlobsFlatPager(containerName, nil).NextPage(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, blobs.Segment.BlobItems, "a new container does not hold a deleted one's blobs")
+	_, err = client.ServiceClient().RestoreContainer(ctx, containerName, deletedVersion, nil)
+	requireBlobErrorCode(t, err, "ContainerAlreadyExists", "restore over a live container")
+	_, err = client.DeleteContainer(ctx, containerName, nil)
+	require.NoError(t, err)
+
+	_, err = client.ServiceClient().RestoreContainer(ctx, containerName, deletedVersion, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = client.DeleteContainer(ctx, containerName, nil) })
 

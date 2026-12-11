@@ -1,6 +1,7 @@
 package aws_sdk_test
 
 import (
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -29,6 +30,42 @@ func cloudTrailClient() *cloudtrail.Client {
 	return cloudtrail.NewFromConfig(sdkConfig(), func(o *cloudtrail.Options) {
 		o.BaseEndpoint = aws.String(baseURL)
 	})
+}
+
+// allowCloudTrail gives bucket the policy cloudtrail-s3-bucket-policy
+// documents for trail: CloudTrail may read the bucket's ACL and write the
+// trail's log files under prefix with bucket-owner-full-control.
+func allowCloudTrail(t *testing.T, bucket, prefix, trail string) {
+	t.Helper()
+	logs := "arn:aws:s3:::" + bucket + "/"
+	if prefix != "" {
+		logs += prefix + "/"
+	}
+	trailARN := "arn:aws:cloudtrail:us-east-1:123456789012:trail/" + trail
+	policy, err := json.Marshal(map[string]any{
+		"Version": "2012-10-17",
+		"Statement": []map[string]any{{
+			"Sid":       "AWSCloudTrailAclCheck20150319",
+			"Effect":    "Allow",
+			"Principal": map[string]string{"Service": "cloudtrail.amazonaws.com"},
+			"Action":    "s3:GetBucketAcl",
+			"Resource":  "arn:aws:s3:::" + bucket,
+			"Condition": map[string]any{"StringEquals": map[string]string{"aws:SourceArn": trailARN}},
+		}, {
+			"Sid":       "AWSCloudTrailWrite20150319",
+			"Effect":    "Allow",
+			"Principal": map[string]string{"Service": "cloudtrail.amazonaws.com"},
+			"Action":    "s3:PutObject",
+			"Resource":  logs + "AWSLogs/123456789012/*",
+			"Condition": map[string]any{"StringEquals": map[string]string{
+				"s3:x-amz-acl":  "bucket-owner-full-control",
+				"aws:SourceArn": trailARN,
+			}},
+		}},
+	})
+	require.NoError(t, err)
+	_, err = s3Client().PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String(bucket), Policy: aws.String(string(policy))})
+	require.NoError(t, err)
 }
 
 func TestAutoScalingGroupLifecycleSDK(t *testing.T) {
@@ -409,6 +446,7 @@ func TestCloudTrailRecordsAPICallsToS3SDK(t *testing.T) {
 
 	_, err := s3Client.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	require.NoError(t, err)
+	allowCloudTrail(t, bucket, "trail-logs", "sdk-trail")
 
 	createOut, err := ctClient.CreateTrail(ctx, &cloudtrail.CreateTrailInput{
 		Name:         aws.String("sdk-trail"),

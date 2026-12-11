@@ -119,22 +119,14 @@ func registerWebPublicCertificates(both func(string, string, http.HandlerFunc)) 
 		if webMissing(w, r) {
 			return
 		}
-		prefix := webResourceID(r) + "/publicCertificates/"
-		out := webPublicCertificates.Filter(func(c WebPublicCertificate) bool { return strings.HasPrefix(c.ID, prefix) })
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		if out == nil {
-			out = []WebPublicCertificate{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+		armWriteChildren(w, webPublicCertificates, webResourceID(r)+"/publicCertificates/", func(c WebPublicCertificate) string { return c.ID })
 	})
 	both("GET", "/publicCertificates/{publicCertificateName}", func(w http.ResponseWriter, r *http.Request) {
 		if webMissing(w, r) {
 			return
 		}
-		c, ok := webPublicCertificates.Get(certID(r))
+		c, ok := azureGetNamed(w, r, webPublicCertificates, certID(r), "Public certificate", "publicCertificateName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Public certificate %q not found.", sim.PathParam(r, "publicCertificateName"))
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, c)
@@ -186,49 +178,32 @@ func registerWebDomainOwnershipIdentifiers(both func(string, string, http.Handle
 		if webMissing(w, r) {
 			return
 		}
-		prefix := webResourceID(r) + "/domainOwnershipIdentifiers/"
-		out := webDomainOwnershipIdentifiers.Filter(func(d WebDomainOwnershipIdentifier) bool { return strings.HasPrefix(d.ID, prefix) })
-		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-		if out == nil {
-			out = []WebDomainOwnershipIdentifier{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": out})
+		armWriteChildren(w, webDomainOwnershipIdentifiers, webResourceID(r)+"/domainOwnershipIdentifiers/", func(d WebDomainOwnershipIdentifier) string { return d.ID })
 	})
 	both("GET", "/domainOwnershipIdentifiers/{domainOwnershipIdentifierName}", func(w http.ResponseWriter, r *http.Request) {
 		if webMissing(w, r) {
 			return
 		}
-		d, ok := webDomainOwnershipIdentifiers.Get(identID(r))
+		d, ok := azureGetNamed(w, r, webDomainOwnershipIdentifiers, identID(r), "Domain ownership identifier", "domainOwnershipIdentifierName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Domain ownership identifier %q not found.", sim.PathParam(r, "domainOwnershipIdentifierName"))
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, d)
 	})
 	both("PUT", "/domainOwnershipIdentifiers/{domainOwnershipIdentifierName}", func(w http.ResponseWriter, r *http.Request) {
-		if webMissing(w, r) {
-			return
-		}
-		var req WebDomainOwnershipIdentifier
-		if err := sim.ReadJSON(r, &req); err != nil {
-			AzureError(w, "InvalidRequestContent", err.Error(), http.StatusBadRequest)
-			return
-		}
-		req.ID = identID(r)
-		req.Name = sim.PathParam(r, "domainOwnershipIdentifierName")
-		req.Type = webChildType(r, "domainOwnershipIdentifiers")
-		webDomainOwnershipIdentifiers.Put(req.ID, req)
-		sim.WriteJSON(w, http.StatusOK, req)
+		webPutChild(w, r, webDomainOwnershipIdentifiers, func(req *WebDomainOwnershipIdentifier) string {
+			req.ID = identID(r)
+			req.Name = sim.PathParam(r, "domainOwnershipIdentifierName")
+			req.Type = webChildType(r, "domainOwnershipIdentifiers")
+			return req.ID
+		})
 	})
 	both("PATCH", "/domainOwnershipIdentifiers/{domainOwnershipIdentifierName}", func(w http.ResponseWriter, r *http.Request) {
 		if webMissing(w, r) {
 			return
 		}
-		d, ok := webDomainOwnershipIdentifiers.Get(identID(r))
+		d, ok := azureGetNamed(w, r, webDomainOwnershipIdentifiers, identID(r), "Domain ownership identifier", "domainOwnershipIdentifierName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Domain ownership identifier %q not found.", sim.PathParam(r, "domainOwnershipIdentifierName"))
 			return
 		}
 		// Azure Resource Manager PATCH merges: only keys present change.
@@ -286,37 +261,26 @@ func registerWebPremierAddOns(both func(string, string, http.HandlerFunc)) {
 		if webMissing(w, r) {
 			return
 		}
-		a, ok := webPremierAddOns.Get(addonID(r))
+		a, ok := azureGetNamed(w, r, webPremierAddOns, addonID(r), "Premier add-on", "premierAddOnName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Premier add-on %q not found.", sim.PathParam(r, "premierAddOnName"))
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, a)
 	})
 	both("PUT", "/premieraddons/{premierAddOnName}", func(w http.ResponseWriter, r *http.Request) {
-		if webMissing(w, r) {
-			return
-		}
-		var req WebPremierAddOn
-		if err := sim.ReadJSON(r, &req); err != nil {
-			AzureError(w, "InvalidRequestContent", err.Error(), http.StatusBadRequest)
-			return
-		}
-		req.ID = addonID(r)
-		req.Name = sim.PathParam(r, "premierAddOnName")
-		req.Type = webChildType(r, "premieraddons")
-		webPremierAddOns.Put(req.ID, req)
-		sim.WriteJSON(w, http.StatusOK, req)
+		webPutChild(w, r, webPremierAddOns, func(req *WebPremierAddOn) string {
+			req.ID = addonID(r)
+			req.Name = sim.PathParam(r, "premierAddOnName")
+			req.Type = webChildType(r, "premieraddons")
+			return req.ID
+		})
 	})
 	both("PATCH", "/premieraddons/{premierAddOnName}", func(w http.ResponseWriter, r *http.Request) {
 		if webMissing(w, r) {
 			return
 		}
-		a, ok := webPremierAddOns.Get(addonID(r))
+		a, ok := azureGetNamed(w, r, webPremierAddOns, addonID(r), "Premier add-on", "premierAddOnName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Premier add-on %q not found.", sim.PathParam(r, "premierAddOnName"))
 			return
 		}
 		// Azure Resource Manager PATCH merges: only keys present change.
@@ -406,4 +370,19 @@ func registerWebPushSettings(both func(string, string, http.HandlerFunc)) {
 		}
 		sim.WriteJSON(w, http.StatusOK, stored)
 	})
+}
+
+// webPutChild stores the request's body as a site or slot child, stamped by
+// identify with the identity its path gives it.
+func webPutChild[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], identify func(*T) string) {
+	if webMissing(w, r) {
+		return
+	}
+	var req T
+	if err := sim.ReadJSON(r, &req); err != nil {
+		AzureError(w, "InvalidRequestContent", err.Error(), http.StatusBadRequest)
+		return
+	}
+	store.Put(identify(&req), req)
+	sim.WriteJSON(w, http.StatusOK, req)
 }

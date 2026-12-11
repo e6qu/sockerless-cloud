@@ -50,7 +50,7 @@ func registerKinesisChannels(r *AWSRouter, srv *sim.Server) {
 }
 
 func kinesisChannelARN(name string) string {
-	return fmt.Sprintf("arn:aws:kinesis:%s:%s:channel/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("kinesis", fmt.Sprintf("channel/%s", name))
 }
 
 // kinesisChannelStreamName reads the stream an ARN names, so a channel's
@@ -65,10 +65,8 @@ func kinesisChannelStreamName(arn string) string {
 // kinesisChannelNameFromARN reads the channel a request addresses. Every
 // channel operation but the create and the list is addressed by ARN.
 func kinesisChannelNameFromARN(arn string) string {
-	if i := strings.LastIndex(arn, ":channel/"); i >= 0 {
-		return arn[i+len(":channel/"):]
-	}
-	return ""
+	id, _ := awsARNResourceID(arn, "channel")
+	return id
 }
 
 func handleKinesisCreateChannel(w http.ResponseWriter, r *http.Request) {

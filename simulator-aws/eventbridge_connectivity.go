@@ -122,15 +122,15 @@ func registerEventBridgeConnectivity(r *AWSRouter, srv *sim.Server) {
 }
 
 func ebConnectionArn(name string) string {
-	return fmt.Sprintf("arn:aws:events:%s:%s:connection/%s/%s", awsRegion(), awsAccountID(), name, sim.NewUUID())
+	return awsRegionalARN("events", fmt.Sprintf("connection/%s/%s", name, sim.NewUUID()))
 }
 
 func ebApiDestArn(name string) string {
-	return fmt.Sprintf("arn:aws:events:%s:%s:api-destination/%s/%s", awsRegion(), awsAccountID(), name, sim.NewUUID())
+	return awsRegionalARN("events", fmt.Sprintf("api-destination/%s/%s", name, sim.NewUUID()))
 }
 
 func ebEndpointArn(name string) string {
-	return fmt.Sprintf("arn:aws:events:%s:%s:endpoint/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("events", fmt.Sprintf("endpoint/%s", name))
 }
 
 // Returns the ARN of the secret EventBridge creates for the connection.
@@ -144,9 +144,8 @@ func ebCreateConnectionSecret(connection string, params json.RawMessage) string 
 		Region:          region,
 		CreatedDate:     now,
 		LastChangedDate: now,
-		SecretString:    string(params),
 	}
-	secret.addNewVersion(secret.SecretString, nil)
+	secret.addNewVersion(string(params), nil)
 	smSecrets.Put(smStoreKey(region, name), secret)
 	return secret.ARN
 }
@@ -169,8 +168,7 @@ func ebPutConnectionSecret(connection EBConnection, params json.RawMessage) erro
 		return fmt.Errorf("the secret %s of connection %s does not exist", connection.SecretArn, connection.Name)
 	}
 	smUpdate(smStoreKey(smSecretRegion(secret), secret.Name), func(stored *SMSecret) {
-		stored.SecretString = string(params)
-		stored.addNewVersion(stored.SecretString, nil)
+		stored.addNewVersion(string(params), nil)
 		stored.LastChangedDate = float64(time.Now().Unix())
 	})
 	return nil
@@ -200,7 +198,7 @@ func ebMoveConnectionSecrets() {
 }
 
 func ebPartnerSourceArn(name string) string {
-	return fmt.Sprintf("arn:aws:events:%s::event-source/aws.partner/%s", awsRegion(), name)
+	return awsARNOf("events", awsRegion(), "", fmt.Sprintf("event-source/aws.partner/%s", name))
 }
 
 func handleEBCreateApiDestination(w http.ResponseWriter, r *http.Request) {

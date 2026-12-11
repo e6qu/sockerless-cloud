@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -416,7 +417,7 @@ func lambdaCSCID() string {
 }
 
 func lambdaCSCArn(id string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:code-signing-config:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("lambda", fmt.Sprintf("code-signing-config:%s", id))
 }
 
 func handleLambdaCreateCodeSigningConfig(w http.ResponseWriter, r *http.Request) {
@@ -652,23 +653,73 @@ func handleLambdaPutRuntimeManagementConfig(w http.ResponseWriter, r *http.Reque
 	sim.WriteJSON(w, http.StatusOK, out)
 }
 
-func handleLambdaGetAccountSettings(w http.ResponseWriter, _ *http.Request) {
-	// Report usage from the function store and AWS's published default limits.
-	functions := lambdaFunctions.List()
-	var totalCodeSize int64
-	for _, fn := range functions {
-		totalCodeSize += fn.CodeSize
+// lambdaCodeStorageQuota is the 300 GB of Lambda-managed storage lambda-quotas
+// gives each account and Region.
+const lambdaCodeStorageQuota = int64(300) << 30
+
+// lambdaCodeStorageMu holds Lambda-managed storage still from a write's quota
+// check to its commit, so two writes cannot both pass on the same headroom.
+var lambdaCodeStorageMu sync.Mutex
+
+// lambdaReserveCodeStorage admits a write that adds added bytes of
+// Lambda-managed storage and frees released bytes, refusing it with
+// CodeStorageExceededException when it takes the account past the quota. The
+// caller commits the write before it calls release.
+func lambdaReserveCodeStorage(w http.ResponseWriter, added, released int64) (release func(), ok bool) {
+	lambdaCodeStorageMu.Lock()
+	if added > released && lambdaManagedCodeSize()-released+added > lambdaCodeStorageQuota {
+		lambdaCodeStorageMu.Unlock()
+		AWSError(w, "CodeStorageExceededException", "Code storage limit exceeded.", http.StatusBadRequest)
+		return nil, false
 	}
+	return lambdaCodeStorageMu.Unlock, true
+}
+
+// lambdaManagedCode reports whether Lambda keeps a copy of a package in
+// Lambda-managed storage: a .zip archive it copied, but not a container image
+// in Amazon ECR or a package lambda-self-managed-storage leaves in Amazon S3.
+func lambdaManagedCode(packageType string, code *LambdaFunctionCode) bool {
+	return packageType != "Image" && (code == nil || code.S3ObjectStorageMode != lambdaStorageReference)
+}
+
+// lambdaManagedCodeSize is the Lambda-managed storage the account uses: each
+// function version, $LATEST included, and each layer version consumes its own.
+func lambdaManagedCodeSize() int64 {
+	var total int64
+	for _, fn := range lambdaFunctions.List() {
+		if lambdaManagedCode(fn.PackageType, fn.Code) {
+			total += fn.CodeSize
+		}
+	}
+	for _, row := range lambdaVersions.ListPrefix("") {
+		for _, version := range row.Item {
+			if lambdaManagedCode(version.PackageType, version.Code) {
+				total += version.CodeSize
+			}
+		}
+	}
+	for _, row := range lambdaLayers.ListPrefix("") {
+		for _, version := range row.Item {
+			if version.Resolved == nil {
+				total += version.CodeSize
+			}
+		}
+	}
+	return total
+}
+
+func handleLambdaGetAccountSettings(w http.ResponseWriter, _ *http.Request) {
+	functions := lambdaFunctions.List()
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
 		"AccountLimit": map[string]any{
-			"TotalCodeSize":                  int64(80530636800),
+			"TotalCodeSize":                  lambdaCodeStorageQuota,
 			"CodeSizeUnzipped":               int64(lambdaUnzippedCodeLimit),
 			"CodeSizeZipped":                 int64(52428800),
 			"ConcurrentExecutions":           lambdaAccountConcurrency(),
 			"UnreservedConcurrentExecutions": lambdaUnreservedConcurrency(),
 		},
 		"AccountUsage": map[string]any{
-			"TotalCodeSize": totalCodeSize,
+			"TotalCodeSize": lambdaManagedCodeSize(),
 			"FunctionCount": int64(len(functions)),
 		},
 	})
@@ -746,8 +797,8 @@ func lambdaLayerPolicyDocument(layer string, version int64, stmts []lambdaLayerP
 			cond = fmt.Sprintf(`,"Condition":{"StringEquals":{"aws:PrincipalOrgID":%q}}`, s.Organization)
 		}
 		sb = append(sb, fmt.Sprintf(
-			`{"Sid":%q,"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::%s:root"},"Action":%q,"Resource":%q%s}`,
-			s.StatementId, s.Principal, s.Action, resource, cond))
+			`{"Sid":%q,"Effect":"Allow","Principal":{"AWS":%q},"Action":%q,"Resource":%q%s}`,
+			s.StatementId, iamRootArn(s.Principal), s.Action, resource, cond))
 	}
 	joined := ""
 	for i, s := range sb {
@@ -766,8 +817,8 @@ func lambdaLayerStatementJSON(layer string, version int64, p lambdaLayerPermissi
 		cond = fmt.Sprintf(`,"Condition":{"StringEquals":{"aws:PrincipalOrgID":%q}}`, p.Organization)
 	}
 	return fmt.Sprintf(
-		`{"Sid":%q,"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::%s:root"},"Action":%q,"Resource":%q%s}`,
-		p.StatementId, p.Principal, p.Action, resource, cond)
+		`{"Sid":%q,"Effect":"Allow","Principal":{"AWS":%q},"Action":%q,"Resource":%q%s}`,
+		p.StatementId, iamRootArn(p.Principal), p.Action, resource, cond)
 }
 
 func lambdaNewRevisionID() string {

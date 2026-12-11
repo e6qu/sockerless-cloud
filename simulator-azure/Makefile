@@ -53,10 +53,10 @@ SDK_TEST_TIMEOUT ?= 13m
 SDK_TEST_ARGS ?= ./...
 CLI_TEST_ARGS ?= ./...
 
-sdk-test-local: build-api ## go test the SDK-driven sim tests on a Linux host with real-network capabilities
+sdk-test-local: ## go test the SDK-driven sim tests on a Linux host with real-network capabilities
 	cd sdk-tests && $(GO_ENV) bash ../../scripts/go-test-summary.sh -count=1 -timeout $(SDK_TEST_TIMEOUT) $(SDK_TEST_ARGS)
 
-cli-test: build-api ## go test the CLI-driven sim tests
+cli-test: ## go test the CLI-driven sim tests
 	cd cli-tests && $(GO_ENV) bash ../../scripts/go-test-summary.sh -count=1 -timeout $(CLI_TEST_TIMEOUT) $(CLI_TEST_ARGS)
 
 # TERRAFORM_TEST_TIMEOUT bounds each apply and destroy; the outer go test

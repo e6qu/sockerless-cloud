@@ -526,32 +526,24 @@ func handleSBDeleteDisasterRecoveryConfig(w http.ResponseWriter, r *http.Request
 
 // The alias's role becomes PrimaryNotReplicating.
 func handleSBDisasterRecoveryBreakPairing(w http.ResponseWriter, r *http.Request) {
-	id := sbDisasterRecoveryID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "name"), sim.PathParam(r, "alias"))
-	if _, ok := sbDRConfigs.Get(id); !ok {
-		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "disaster recovery config not found")
-		return
-	}
-	sbDRConfigs.Update(id, func(dr *SBDisasterRecovery) {
-		if dr.Properties == nil {
-			dr.Properties = map[string]any{}
-		}
-		dr.Properties["role"] = "PrimaryNotReplicating"
-	})
-	w.WriteHeader(http.StatusOK)
+	sbSetDisasterRecoveryRole(w, r, "PrimaryNotReplicating")
 }
 
 func handleSBDisasterRecoveryFailover(w http.ResponseWriter, r *http.Request) {
+	sbSetDisasterRecoveryRole(w, r, "Primary")
+}
+
+func sbSetDisasterRecoveryRole(w http.ResponseWriter, r *http.Request, role string) {
 	id := sbDisasterRecoveryID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "name"), sim.PathParam(r, "alias"))
-	if _, ok := sbDRConfigs.Get(id); !ok {
-		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "disaster recovery config not found")
-		return
-	}
-	sbDRConfigs.Update(id, func(dr *SBDisasterRecovery) {
+	if !sbDRConfigs.Update(id, func(dr *SBDisasterRecovery) {
 		if dr.Properties == nil {
 			dr.Properties = map[string]any{}
 		}
-		dr.Properties["role"] = "Primary"
-	})
+		dr.Properties["role"] = role
+	}) {
+		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "disaster recovery config not found")
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 }
 

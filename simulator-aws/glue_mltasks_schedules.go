@@ -395,98 +395,15 @@ func handleGlueUpdateCrawlerSchedule(w http.ResponseWriter, r *http.Request) {
 	if req.Schedule == "" {
 		crawler.Schedule = nil
 	} else {
+		if _, err := glueParseSchedule(req.Schedule); err != nil {
+			glueWriteError(w, "InvalidInputException", err.Error())
+			return
+		}
 		crawler.Schedule = &GlueSchedule{ScheduleExpression: req.Schedule, State: "SCHEDULED"}
 	}
 	crawler.LastUpdated = glueEpochNow()
 	glueCrawlers.Put(req.CrawlerName, crawler)
 	glueWriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-func handleGlueGetCrawlerMetrics(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		CrawlerNameList []string `json:"CrawlerNameList"`
-		NextToken       string   `json:"NextToken"`
-		MaxResults      *int     `json:"MaxResults"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	var names []string
-	if len(req.CrawlerNameList) > 0 {
-		names = req.CrawlerNameList
-	} else {
-		for _, c := range glueCrawlers.List() {
-			names = append(names, c.Name)
-		}
-	}
-	// The simulator runs no crawl, so the runtime and table counters are zero.
-	var metrics []map[string]any
-	for _, name := range names {
-		if _, ok := glueCrawlers.Get(name); !ok {
-			continue
-		}
-		metrics = append(metrics, map[string]any{
-			"CrawlerName":          name,
-			"TimeLeftSeconds":      0,
-			"StillEstimating":      false,
-			"LastRuntimeSeconds":   0,
-			"MedianRuntimeSeconds": 0,
-			"TablesCreated":        0,
-			"TablesUpdated":        0,
-			"TablesDeleted":        0,
-		})
-	}
-	maxR := 0
-	if req.MaxResults != nil {
-		maxR = *req.MaxResults
-	}
-	page, nextTok, pageOK := awsNamedOrKeyPage(w, glueBadToken, metrics, len(req.CrawlerNameList) > 0, awsFieldKey("CrawlerName"), req.NextToken, maxR, 100)
-	if !pageOK {
-		return
-	}
-	resp := map[string]any{"CrawlerMetricsList": page}
-	if nextTok != "" {
-		resp["NextToken"] = nextTok
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
-}
-
-func handleGlueListCrawls(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		CrawlerName string `json:"CrawlerName"`
-		NextToken   string `json:"NextToken"`
-		MaxResults  *int   `json:"MaxResults"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-	if req.CrawlerName == "" {
-		glueWriteError(w, "InvalidInputException", "CrawlerName is required")
-		return
-	}
-	if _, ok := glueCrawlers.Get(req.CrawlerName); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Crawler not found: "+req.CrawlerName)
-		return
-	}
-	// The simulator runs no crawl and StartCrawler records no history, so ListCrawls
-	// returns an empty history.
-	var crawls []map[string]any
-	maxR := 0
-	if req.MaxResults != nil {
-		maxR = *req.MaxResults
-	}
-	page, nextTok, pageOK := awsKeyPage(w, glueBadToken, crawls, awsFieldKey("CrawlId"), req.NextToken, maxR, 20)
-	if !pageOK {
-		return
-	}
-	resp := map[string]any{"Crawls": page}
-	if nextTok != "" {
-		resp["NextToken"] = nextTok
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
 }
 
 func glueMVRefreshKey(catalogID, runID string) string {
@@ -651,9 +568,10 @@ func glueWfRunKey(name, runID string) string {
 
 func handleGlueGetWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name       string `json:"Name"`
-		NextToken  string `json:"NextToken"`
-		MaxResults *int   `json:"MaxResults"`
+		Name         string `json:"Name"`
+		IncludeGraph bool   `json:"IncludeGraph"`
+		NextToken    string `json:"NextToken"`
+		MaxResults   *int   `json:"MaxResults"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
@@ -670,7 +588,7 @@ func handleGlueGetWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 	var runs []GlueWorkflowRun
 	for _, run := range glueWfRuns.List() {
 		if run.Name == req.Name {
-			runs = append(runs, run)
+			runs = append(runs, glueWorkflowRunWire(run, req.IncludeGraph))
 		}
 	}
 	maxR := 0
@@ -732,68 +650,6 @@ func handleGluePutWorkflowRunProperties(w http.ResponseWriter, r *http.Request) 
 	run.WorkflowRunProperties = req.RunProperties
 	glueWfRuns.Put(key, run)
 	glueWriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-func handleGlueStopWorkflowRun(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name  string `json:"Name"`
-		RunId string `json:"RunId"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	key := glueWfRunKey(req.Name, req.RunId)
-	run, ok := glueWfRuns.Get(key)
-	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "Workflow run not found: "+req.RunId)
-		return
-	}
-	run.Status = "STOPPED"
-	run.CompletedOn = glueEpochNow()
-	glueWfRuns.Put(key, run)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-func handleGlueResumeWorkflowRun(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name    string   `json:"Name"`
-		RunId   string   `json:"RunId"`
-		NodeIds []string `json:"NodeIds"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	prior, ok := glueWfRuns.Get(glueWfRunKey(req.Name, req.RunId))
-	if !ok {
-		glueWriteError(w, "EntityNotFoundException", "Workflow run not found: "+req.RunId)
-		return
-	}
-	// Each resume creates a run with a fresh ID that settles synchronously.
-	newRunID := "wr_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	now := glueEpochNow()
-	glueWfRuns.Put(glueWfRunKey(req.Name, newRunID), GlueWorkflowRun{
-		Name:                  req.Name,
-		WorkflowRunId:         newRunID,
-		WorkflowRunProperties: prior.WorkflowRunProperties,
-		StartedOn:             now,
-		CompletedOn:           now,
-		Status:                "COMPLETED",
-	})
-	resp := map[string]any{"RunId": newRunID}
-	if len(req.NodeIds) > 0 {
-		resp["NodeIds"] = req.NodeIds
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
 }
 
 func handleGlueUpdateWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -870,6 +726,8 @@ func handleGlueUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 			Schedule    string           `json:"Schedule"`
 			Actions     []map[string]any `json:"Actions"`
 			Predicate   map[string]any   `json:"Predicate"`
+
+			EventBatchingCondition *GlueEventBatchingCondition `json:"EventBatchingCondition"`
 		} `json:"TriggerUpdate"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
@@ -878,6 +736,16 @@ func handleGlueUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Name == "" {
 		glueWriteError(w, "InvalidInputException", "Name is required")
+		return
+	}
+	if req.TriggerUpdate.Schedule != "" {
+		if _, err := glueParseSchedule(req.TriggerUpdate.Schedule); err != nil {
+			glueWriteError(w, "InvalidInputException", err.Error())
+			return
+		}
+	}
+	if problem := glueCheckEventBatchingCondition(req.TriggerUpdate.EventBatchingCondition); problem != "" {
+		glueWriteError(w, "InvalidInputException", problem)
 		return
 	}
 
@@ -899,6 +767,9 @@ func handleGlueUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 	}
 	if upd.Predicate != nil {
 		trigger.Predicate = upd.Predicate
+	}
+	if upd.EventBatchingCondition != nil {
+		trigger.EventBatchingCondition = upd.EventBatchingCondition
 	}
 	glueTriggers.Put(req.Name, trigger)
 	glueWriteJSON(w, http.StatusOK, map[string]any{"Trigger": glueTriggerWire{trigger}})
@@ -982,7 +853,7 @@ func handleGlueRegisterConnectionType(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "AlreadyExistsException", "Connection type already exists: "+req.ConnectionType)
 		return
 	}
-	arn := "arn:aws:glue:us-east-1:000000000000:connectionType/" + req.ConnectionType
+	arn := awsARNOf("glue", "us-east-1", "000000000000", "connectionType/"+req.ConnectionType)
 	glueConnectionTypes.Put(req.ConnectionType, GlueConnectionType{
 		ConnectionType:    req.ConnectionType,
 		ConnectionTypeArn: arn,
@@ -1089,15 +960,7 @@ func handleGlueDeleteConnectionType(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueConnectionTypes.Get(req.ConnectionType); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Connection type not found: "+req.ConnectionType)
-		return
-	}
-	glueConnectionTypes.Delete(req.ConnectionType)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueConnectionTypes, req.ConnectionType, "Connection type", "")
 }
 
 func handleGlueTestConnection(w http.ResponseWriter, r *http.Request) {

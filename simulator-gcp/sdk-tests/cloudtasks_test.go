@@ -23,6 +23,9 @@ import (
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -34,6 +37,52 @@ func tasksClient(t *testing.T) *cloudtasks.Client {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 	return c
+}
+
+// tasksGRPCClient speaks gRPC, the Go client's default transport.
+func tasksGRPCClient(t *testing.T) *cloudtasks.Client {
+	t.Helper()
+	conn, err := grpc.NewClient(grpcAddr, simGRPCDialOptions(simTokenSource())...)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+	c, err := cloudtasks.NewClient(ctx, option.WithGRPCConn(conn))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	return c
+}
+
+// forEachTasksTransport runs test once through each transport the Go client
+// speaks.
+func forEachTasksTransport(t *testing.T, test func(t *testing.T, c *cloudtasks.Client)) {
+	for _, transport := range []struct {
+		name   string
+		client func(*testing.T) *cloudtasks.Client
+	}{{"gRPC", tasksGRPCClient}, {"REST", tasksClient}} {
+		t.Run(transport.name, func(t *testing.T) {
+			t.Parallel()
+			test(t, transport.client(t))
+		})
+	}
+}
+
+// tasksErrorCode is the google.rpc code of a refusal through either
+// transport: the REST client reports the HTTP status the code maps to.
+func tasksErrorCode(err error) codes.Code {
+	var apiErr *googleapi.Error
+	if !errors.As(err, &apiErr) {
+		return status.Code(err)
+	}
+	switch apiErr.Code {
+	case http.StatusBadRequest:
+		return codes.InvalidArgument
+	case http.StatusNotFound:
+		return codes.NotFound
+	case http.StatusConflict:
+		return codes.AlreadyExists
+	case http.StatusNotImplemented:
+		return codes.Unimplemented
+	}
+	return codes.Unknown
 }
 
 const tasksParent = "projects/" + harnessProject + "/locations/us-central1"
@@ -96,8 +145,7 @@ func awaitTaskGone(t *testing.T, c *cloudtasks.Client, name string) {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		_, err := c.GetTask(ctx, &cloudtaskspb.GetTaskRequest{Name: name})
-		var apiErr *googleapi.Error
-		if errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound {
+		if tasksErrorCode(err) == codes.NotFound {
 			return
 		}
 		require.True(t, time.Now().Before(deadline), "the task %s was never deleted: %v", name, err)
@@ -107,77 +155,75 @@ func awaitTaskGone(t *testing.T, c *cloudtasks.Client, name string) {
 
 func TestCloudTasks_QueueLifecycle(t *testing.T) {
 	t.Parallel()
-	c := tasksClient(t)
-	name := tasksParent + "/queues/" + uniquename.New("sdk-queue")
-	created := createTasksQueue(t, c, &cloudtaskspb.Queue{
-		Name:        name,
-		RateLimits:  &cloudtaskspb.RateLimits{MaxDispatchesPerSecond: 10},
-		RetryConfig: &cloudtaskspb.RetryConfig{MaxAttempts: 7, MinBackoff: durationpb.New(2 * time.Second)},
-	})
-	assert.Equal(t, cloudtaskspb.Queue_RUNNING, created.GetState())
-	assert.EqualValues(t, 10, created.GetRateLimits().GetMaxDispatchesPerSecond())
-	assert.EqualValues(t, 10, created.GetRateLimits().GetMaxBurstSize())
-	assert.EqualValues(t, 1000, created.GetRateLimits().GetMaxConcurrentDispatches(), "an unset field takes its default")
-	assert.EqualValues(t, 7, created.GetRetryConfig().GetMaxAttempts())
-	assert.Equal(t, 2*time.Second, created.GetRetryConfig().GetMinBackoff().AsDuration())
-	assert.Equal(t, time.Hour, created.GetRetryConfig().GetMaxBackoff().AsDuration())
-	assert.EqualValues(t, 16, created.GetRetryConfig().GetMaxDoublings())
-	assert.Nil(t, created.GetRetryConfig().GetMaxRetryDuration(), "an unlimited duration is omitted")
+	forEachTasksTransport(t, func(t *testing.T, c *cloudtasks.Client) {
+		name := tasksParent + "/queues/" + uniquename.New("sdk-queue")
+		created := createTasksQueue(t, c, &cloudtaskspb.Queue{
+			Name:        name,
+			RateLimits:  &cloudtaskspb.RateLimits{MaxDispatchesPerSecond: 10},
+			RetryConfig: &cloudtaskspb.RetryConfig{MaxAttempts: 7, MinBackoff: durationpb.New(2 * time.Second)},
+		})
+		assert.Equal(t, cloudtaskspb.Queue_RUNNING, created.GetState())
+		assert.EqualValues(t, 10, created.GetRateLimits().GetMaxDispatchesPerSecond())
+		assert.EqualValues(t, 10, created.GetRateLimits().GetMaxBurstSize())
+		assert.EqualValues(t, 1000, created.GetRateLimits().GetMaxConcurrentDispatches(), "an unset field takes its default")
+		assert.EqualValues(t, 7, created.GetRetryConfig().GetMaxAttempts())
+		assert.Equal(t, 2*time.Second, created.GetRetryConfig().GetMinBackoff().AsDuration())
+		assert.Equal(t, time.Hour, created.GetRetryConfig().GetMaxBackoff().AsDuration())
+		assert.EqualValues(t, 16, created.GetRetryConfig().GetMaxDoublings())
+		assert.Nil(t, created.GetRetryConfig().GetMaxRetryDuration(), "an unlimited duration is omitted")
 
-	_, err := c.CreateQueue(ctx, &cloudtaskspb.CreateQueueRequest{Parent: tasksParent, Queue: &cloudtaskspb.Queue{Name: name}})
-	var apiErr *googleapi.Error
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusConflict, apiErr.Code)
+		_, err := c.CreateQueue(ctx, &cloudtaskspb.CreateQueueRequest{Parent: tasksParent, Queue: &cloudtaskspb.Queue{Name: name}})
+		assert.Equal(t, codes.AlreadyExists, tasksErrorCode(err))
 
-	updated, err := c.UpdateQueue(ctx, &cloudtaskspb.UpdateQueueRequest{
-		Queue: &cloudtaskspb.Queue{Name: name, RateLimits: &cloudtaskspb.RateLimits{MaxConcurrentDispatches: 3},
-			RetryConfig: &cloudtaskspb.RetryConfig{MaxAttempts: 1}},
-		UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"rate_limits.max_concurrent_dispatches"}},
-	})
-	require.NoError(t, err)
-	assert.EqualValues(t, 3, updated.GetRateLimits().GetMaxConcurrentDispatches())
-	assert.EqualValues(t, 10, updated.GetRateLimits().GetMaxDispatchesPerSecond(), "a field outside the mask keeps its value")
-	assert.EqualValues(t, 7, updated.GetRetryConfig().GetMaxAttempts(), "a field outside the mask keeps its value")
-
-	paused, err := c.PauseQueue(ctx, &cloudtaskspb.PauseQueueRequest{Name: name})
-	require.NoError(t, err)
-	assert.Equal(t, cloudtaskspb.Queue_PAUSED, paused.GetState())
-	resumed, err := c.ResumeQueue(ctx, &cloudtaskspb.ResumeQueueRequest{Name: name})
-	require.NoError(t, err)
-	assert.Equal(t, cloudtaskspb.Queue_RUNNING, resumed.GetState())
-
-	policy, err := c.GetIamPolicy(ctx, &iampb.GetIamPolicyRequest{Resource: name})
-	require.NoError(t, err)
-	policy.Bindings = []*iampb.Binding{{Role: "roles/cloudtasks.enqueuer", Members: []string{"serviceAccount:enqueuer@" + harnessProject + ".iam.gserviceaccount.com"}}}
-	set, err := c.SetIamPolicy(ctx, &iampb.SetIamPolicyRequest{Resource: name, Policy: policy})
-	require.NoError(t, err)
-	require.Len(t, set.GetBindings(), 1)
-	read, err := c.GetIamPolicy(ctx, &iampb.GetIamPolicyRequest{Resource: name})
-	require.NoError(t, err)
-	assert.Equal(t, "roles/cloudtasks.enqueuer", read.GetBindings()[0].GetRole())
-	tested, err := c.TestIamPermissions(ctx, &iampb.TestIamPermissionsRequest{Resource: name, Permissions: []string{"cloudtasks.tasks.create"}})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"cloudtasks.tasks.create"}, tested.GetPermissions(), "the account's owner holds what it asks about")
-
-	found := false
-	it := c.ListQueues(ctx, &cloudtaskspb.ListQueuesRequest{Parent: tasksParent})
-	for {
-		q, err := it.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
+		updated, err := c.UpdateQueue(ctx, &cloudtaskspb.UpdateQueueRequest{
+			Queue: &cloudtaskspb.Queue{Name: name, RateLimits: &cloudtaskspb.RateLimits{MaxConcurrentDispatches: 3},
+				RetryConfig: &cloudtaskspb.RetryConfig{MaxAttempts: 1}},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"rate_limits.max_concurrent_dispatches"}},
+		})
 		require.NoError(t, err)
-		found = found || q.GetName() == name
-	}
-	assert.True(t, found, "ListQueues names the queue")
+		assert.EqualValues(t, 3, updated.GetRateLimits().GetMaxConcurrentDispatches())
+		assert.EqualValues(t, 10, updated.GetRateLimits().GetMaxDispatchesPerSecond(), "a field outside the mask keeps its value")
+		assert.EqualValues(t, 7, updated.GetRetryConfig().GetMaxAttempts(), "a field outside the mask keeps its value")
 
-	got, err := c.GetQueue(ctx, &cloudtaskspb.GetQueueRequest{Name: name})
-	require.NoError(t, err)
-	assert.EqualValues(t, 3, got.GetRateLimits().GetMaxConcurrentDispatches())
-	require.NoError(t, c.DeleteQueue(ctx, &cloudtaskspb.DeleteQueueRequest{Name: name}))
-	_, err = c.GetQueue(ctx, &cloudtaskspb.GetQueueRequest{Name: name})
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusNotFound, apiErr.Code)
+		paused, err := c.PauseQueue(ctx, &cloudtaskspb.PauseQueueRequest{Name: name})
+		require.NoError(t, err)
+		assert.Equal(t, cloudtaskspb.Queue_PAUSED, paused.GetState())
+		resumed, err := c.ResumeQueue(ctx, &cloudtaskspb.ResumeQueueRequest{Name: name})
+		require.NoError(t, err)
+		assert.Equal(t, cloudtaskspb.Queue_RUNNING, resumed.GetState())
+
+		policy, err := c.GetIamPolicy(ctx, &iampb.GetIamPolicyRequest{Resource: name})
+		require.NoError(t, err)
+		policy.Bindings = []*iampb.Binding{{Role: "roles/cloudtasks.enqueuer", Members: []string{"serviceAccount:enqueuer@" + harnessProject + ".iam.gserviceaccount.com"}}}
+		set, err := c.SetIamPolicy(ctx, &iampb.SetIamPolicyRequest{Resource: name, Policy: policy})
+		require.NoError(t, err)
+		require.Len(t, set.GetBindings(), 1)
+		read, err := c.GetIamPolicy(ctx, &iampb.GetIamPolicyRequest{Resource: name})
+		require.NoError(t, err)
+		assert.Equal(t, "roles/cloudtasks.enqueuer", read.GetBindings()[0].GetRole())
+		tested, err := c.TestIamPermissions(ctx, &iampb.TestIamPermissionsRequest{Resource: name, Permissions: []string{"cloudtasks.tasks.create"}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"cloudtasks.tasks.create"}, tested.GetPermissions(), "the account's owner holds what it asks about")
+
+		found := false
+		it := c.ListQueues(ctx, &cloudtaskspb.ListQueuesRequest{Parent: tasksParent})
+		for {
+			q, err := it.Next()
+			if errors.Is(err, iterator.Done) {
+				break
+			}
+			require.NoError(t, err)
+			found = found || q.GetName() == name
+		}
+		assert.True(t, found, "ListQueues names the queue")
+
+		got, err := c.GetQueue(ctx, &cloudtaskspb.GetQueueRequest{Name: name})
+		require.NoError(t, err)
+		assert.EqualValues(t, 3, got.GetRateLimits().GetMaxConcurrentDispatches())
+		require.NoError(t, c.DeleteQueue(ctx, &cloudtaskspb.DeleteQueueRequest{Name: name}))
+		_, err = c.GetQueue(ctx, &cloudtaskspb.GetQueueRequest{Name: name})
+		assert.Equal(t, codes.NotFound, tasksErrorCode(err))
+	})
 }
 
 // TestCloudTasks_HTTPTaskRetriesWithBackoff creates an HTTP task whose target
@@ -186,67 +232,66 @@ func TestCloudTasks_QueueLifecycle(t *testing.T) {
 // deletes the task once the target accepts it.
 func TestCloudTasks_HTTPTaskRetriesWithBackoff(t *testing.T) {
 	t.Parallel()
-	c := tasksClient(t)
-	target, received := taskTarget(t, nil, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusNoContent)
-	queue := tasksParent + "/queues/" + uniquename.New("sdk-retry")
-	createTasksQueue(t, c, &cloudtaskspb.Queue{Name: queue, RetryConfig: &cloudtaskspb.RetryConfig{
-		MaxAttempts: 5, MinBackoff: durationpb.New(500 * time.Millisecond), MaxBackoff: durationpb.New(5 * time.Second), MaxDoublings: 1,
-	}})
-	sa := "invoker@" + harnessProject + ".iam.gserviceaccount.com"
-	name := queue + "/tasks/" + uniquename.New("order")
-	created, err := c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, ResponseView: cloudtaskspb.Task_FULL, Task: &cloudtaskspb.Task{
-		Name: name,
-		MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{
-			Url:                 target.URL + "/orders?id=7",
-			HttpMethod:          cloudtaskspb.HttpMethod_PUT,
-			Headers:             map[string]string{"Content-Type": "application/json", "X-Team": "fulfilment"},
-			Body:                []byte(`{"order":7}`),
-			AuthorizationHeader: &cloudtaskspb.HttpRequest_OidcToken{OidcToken: &cloudtaskspb.OidcToken{ServiceAccountEmail: sa}},
-		}},
-	}})
-	require.NoError(t, err)
-	assert.Equal(t, name, created.GetName())
-	assert.Equal(t, cloudtaskspb.Task_FULL, created.GetView())
-	assert.Equal(t, 10*time.Minute, created.GetDispatchDeadline().AsDuration(), "an HTTP task's default deadline is 10 minutes")
-	assert.Equal(t, []byte(`{"order":7}`), created.GetHttpRequest().GetBody())
+	forEachTasksTransport(t, func(t *testing.T, c *cloudtasks.Client) {
+		target, received := taskTarget(t, nil, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusNoContent)
+		queue := tasksParent + "/queues/" + uniquename.New("sdk-retry")
+		createTasksQueue(t, c, &cloudtaskspb.Queue{Name: queue, RetryConfig: &cloudtaskspb.RetryConfig{
+			MaxAttempts: 5, MinBackoff: durationpb.New(500 * time.Millisecond), MaxBackoff: durationpb.New(5 * time.Second), MaxDoublings: 1,
+		}})
+		sa := "invoker@" + harnessProject + ".iam.gserviceaccount.com"
+		name := queue + "/tasks/" + uniquename.New("order")
+		created, err := c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, ResponseView: cloudtaskspb.Task_FULL, Task: &cloudtaskspb.Task{
+			Name: name,
+			MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{
+				Url:                 target.URL + "/orders?id=7",
+				HttpMethod:          cloudtaskspb.HttpMethod_PUT,
+				Headers:             map[string]string{"Content-Type": "application/json", "X-Team": "fulfilment"},
+				Body:                []byte(`{"order":7}`),
+				AuthorizationHeader: &cloudtaskspb.HttpRequest_OidcToken{OidcToken: &cloudtaskspb.OidcToken{ServiceAccountEmail: sa}},
+			}},
+		}})
+		require.NoError(t, err)
+		assert.Equal(t, name, created.GetName())
+		assert.Equal(t, cloudtaskspb.Task_FULL, created.GetView())
+		assert.Equal(t, 10*time.Minute, created.GetDispatchDeadline().AsDuration(), "an HTTP task's default deadline is 10 minutes")
+		assert.Equal(t, []byte(`{"order":7}`), created.GetHttpRequest().GetBody())
 
-	first := awaitTaskRequest(t, received)
-	assert.Equal(t, http.MethodPut, first.method)
-	assert.Equal(t, "/orders?id=7", first.path)
-	assert.Equal(t, `{"order":7}`, first.body)
-	assert.Equal(t, "fulfilment", first.header.Get("X-Team"))
-	assert.Equal(t, "Google-Cloud-Tasks", first.header.Get("User-Agent"))
-	assert.Equal(t, queue[strings.LastIndex(queue, "/")+1:], first.header.Get("X-CloudTasks-QueueName"))
-	assert.Equal(t, name[strings.LastIndex(name, "/")+1:], first.header.Get("X-CloudTasks-TaskName"))
-	assert.Equal(t, "0", first.header.Get("X-CloudTasks-TaskRetryCount"))
-	assert.NotEmpty(t, first.header.Get("X-CloudTasks-TaskETA"))
-	parts := strings.Split(strings.TrimPrefix(first.header.Get("Authorization"), "Bearer "), ".")
-	require.Len(t, parts, 3, "the target receives an ID token")
-	claims, err := base64.RawURLEncoding.DecodeString(parts[1])
-	require.NoError(t, err)
-	var token struct {
-		Aud   string `json:"aud"`
-		Email string `json:"email"`
-	}
-	require.NoError(t, json.Unmarshal(claims, &token))
-	assert.Equal(t, target.URL+"/orders?id=7", token.Aud, "the audience defaults to the task's URL")
-	assert.Equal(t, sa, token.Email)
+		first := awaitTaskRequest(t, received)
+		assert.Equal(t, http.MethodPut, first.method)
+		assert.Equal(t, "/orders?id=7", first.path)
+		assert.Equal(t, `{"order":7}`, first.body)
+		assert.Equal(t, "fulfilment", first.header.Get("X-Team"))
+		assert.Equal(t, "Google-Cloud-Tasks", first.header.Get("User-Agent"))
+		assert.Equal(t, queue[strings.LastIndex(queue, "/")+1:], first.header.Get("X-CloudTasks-QueueName"))
+		assert.Equal(t, name[strings.LastIndex(name, "/")+1:], first.header.Get("X-CloudTasks-TaskName"))
+		assert.Equal(t, "0", first.header.Get("X-CloudTasks-TaskRetryCount"))
+		assert.NotEmpty(t, first.header.Get("X-CloudTasks-TaskETA"))
+		parts := strings.Split(strings.TrimPrefix(first.header.Get("Authorization"), "Bearer "), ".")
+		require.Len(t, parts, 3, "the target receives an ID token")
+		claims, err := base64.RawURLEncoding.DecodeString(parts[1])
+		require.NoError(t, err)
+		var token struct {
+			Aud   string `json:"aud"`
+			Email string `json:"email"`
+		}
+		require.NoError(t, json.Unmarshal(claims, &token))
+		assert.Equal(t, target.URL+"/orders?id=7", token.Aud, "the audience defaults to the task's URL")
+		assert.Equal(t, sa, token.Email)
 
-	second := awaitTaskRequest(t, received)
-	assert.GreaterOrEqual(t, second.at.Sub(first.at), 500*time.Millisecond, "the first retry waits minBackoff")
-	assert.Equal(t, "1", second.header.Get("X-CloudTasks-TaskRetryCount"))
-	assert.Equal(t, "1", second.header.Get("X-CloudTasks-TaskExecutionCount"))
-	assert.Equal(t, "429", second.header.Get("X-CloudTasks-TaskPreviousResponse"))
-	third := awaitTaskRequest(t, received)
-	assert.GreaterOrEqual(t, third.at.Sub(second.at), time.Second, "the second retry waits the doubled backoff")
-	assert.Equal(t, "2", third.header.Get("X-CloudTasks-TaskRetryCount"))
-	awaitTaskGone(t, c, name)
+		second := awaitTaskRequest(t, received)
+		assert.GreaterOrEqual(t, second.at.Sub(first.at), 500*time.Millisecond, "the first retry waits minBackoff")
+		assert.Equal(t, "1", second.header.Get("X-CloudTasks-TaskRetryCount"))
+		assert.Equal(t, "1", second.header.Get("X-CloudTasks-TaskExecutionCount"))
+		assert.Equal(t, "429", second.header.Get("X-CloudTasks-TaskPreviousResponse"))
+		third := awaitTaskRequest(t, received)
+		assert.GreaterOrEqual(t, third.at.Sub(second.at), time.Second, "the second retry waits the doubled backoff")
+		assert.Equal(t, "2", third.header.Get("X-CloudTasks-TaskRetryCount"))
+		awaitTaskGone(t, c, name)
 
-	_, err = c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: name,
-		MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: target.URL}}}})
-	var apiErr *googleapi.Error
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusConflict, apiErr.Code, "an executed task's name is not reused inside the deduplication window")
+		_, err = c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: name,
+			MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: target.URL}}}})
+		assert.Equal(t, codes.AlreadyExists, tasksErrorCode(err), "an executed task's name is not reused inside the deduplication window")
+	})
 }
 
 // TestCloudTasks_FailedAttemptsRecordTheirStatus fails a task with one
@@ -338,52 +383,50 @@ func TestCloudTasks_ConcurrencyLimitHoldsTasks(t *testing.T) {
 // with RunTask, purges the rest, and keeps the purged names taken.
 func TestCloudTasks_PauseRunAndPurge(t *testing.T) {
 	t.Parallel()
-	c := tasksClient(t)
-	target, received := taskTarget(t, nil, http.StatusOK)
-	queue := tasksParent + "/queues/" + uniquename.New("sdk-paused")
-	createTasksQueue(t, c, &cloudtaskspb.Queue{Name: queue})
-	_, err := c.PauseQueue(ctx, &cloudtaskspb.PauseQueueRequest{Name: queue})
-	require.NoError(t, err)
-	forced := queue + "/tasks/forced"
-	_, err = c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: forced,
-		MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: target.URL + "/forced"}}}})
-	require.NoError(t, err)
-	waiting := queue + "/tasks/waiting"
-	_, err = c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: waiting,
-		MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: target.URL + "/waiting"}}}})
-	require.NoError(t, err)
-	held, err := c.GetTask(ctx, &cloudtaskspb.GetTaskRequest{Name: waiting})
-	require.NoError(t, err)
-	assert.Zero(t, held.GetDispatchCount(), "a paused queue dispatches nothing")
-
-	run, err := c.RunTask(ctx, &cloudtaskspb.RunTaskRequest{Name: forced})
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, run.GetDispatchCount())
-	assert.Equal(t, "/forced", awaitTaskRequest(t, received).path, "RunTask dispatches on a paused queue")
-
-	var listed []string
-	it := c.ListTasks(ctx, &cloudtaskspb.ListTasksRequest{Parent: queue})
-	for {
-		task, err := it.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
+	forEachTasksTransport(t, func(t *testing.T, c *cloudtasks.Client) {
+		target, received := taskTarget(t, nil, http.StatusOK)
+		queue := tasksParent + "/queues/" + uniquename.New("sdk-paused")
+		createTasksQueue(t, c, &cloudtaskspb.Queue{Name: queue})
+		_, err := c.PauseQueue(ctx, &cloudtaskspb.PauseQueueRequest{Name: queue})
 		require.NoError(t, err)
-		listed = append(listed, task.GetName())
-	}
-	assert.Contains(t, listed, waiting)
+		forced := queue + "/tasks/forced"
+		_, err = c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: forced,
+			MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: target.URL + "/forced"}}}})
+		require.NoError(t, err)
+		waiting := queue + "/tasks/waiting"
+		_, err = c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: waiting,
+			MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: target.URL + "/waiting"}}}})
+		require.NoError(t, err)
+		held, err := c.GetTask(ctx, &cloudtaskspb.GetTaskRequest{Name: waiting})
+		require.NoError(t, err)
+		assert.Zero(t, held.GetDispatchCount(), "a paused queue dispatches nothing")
 
-	purged, err := c.PurgeQueue(ctx, &cloudtaskspb.PurgeQueueRequest{Name: queue})
-	require.NoError(t, err)
-	assert.NotNil(t, purged.GetPurgeTime())
-	_, err = c.GetTask(ctx, &cloudtaskspb.GetTaskRequest{Name: waiting})
-	var apiErr *googleapi.Error
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusNotFound, apiErr.Code, "purge deletes the queue's tasks")
-	_, err = c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: waiting,
-		MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: target.URL}}}})
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusConflict, apiErr.Code, "a purged task's name stays taken")
+		run, err := c.RunTask(ctx, &cloudtaskspb.RunTaskRequest{Name: forced})
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, run.GetDispatchCount())
+		assert.Equal(t, "/forced", awaitTaskRequest(t, received).path, "RunTask dispatches on a paused queue")
+
+		var listed []string
+		it := c.ListTasks(ctx, &cloudtaskspb.ListTasksRequest{Parent: queue})
+		for {
+			task, err := it.Next()
+			if errors.Is(err, iterator.Done) {
+				break
+			}
+			require.NoError(t, err)
+			listed = append(listed, task.GetName())
+		}
+		assert.Contains(t, listed, waiting)
+
+		purged, err := c.PurgeQueue(ctx, &cloudtaskspb.PurgeQueueRequest{Name: queue})
+		require.NoError(t, err)
+		assert.NotNil(t, purged.GetPurgeTime())
+		_, err = c.GetTask(ctx, &cloudtaskspb.GetTaskRequest{Name: waiting})
+		assert.Equal(t, codes.NotFound, tasksErrorCode(err), "purge deletes the queue's tasks")
+		_, err = c.CreateTask(ctx, &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: waiting,
+			MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: target.URL}}}})
+		assert.Equal(t, codes.AlreadyExists, tasksErrorCode(err), "a purged task's name stays taken")
+	})
 }
 
 // TestCloudTasks_NamedTaskDeduplication creates a named task twice, deletes
@@ -461,38 +504,37 @@ func TestCloudTasks_QueueRoutingOverridesTasks(t *testing.T) {
 // each answers a finished operation with every request's outcome.
 func TestCloudTasks_BatchCreateAndDelete(t *testing.T) {
 	t.Parallel()
-	c := tasksClient(t)
-	queue := tasksParent + "/queues/" + uniquename.New("sdk-batch")
-	createTasksQueue(t, c, &cloudtaskspb.Queue{Name: queue})
-	_, err := c.PauseQueue(ctx, &cloudtaskspb.PauseQueueRequest{Name: queue})
-	require.NoError(t, err)
-	named := func(id string) *cloudtaskspb.CreateTaskRequest {
-		return &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: queue + "/tasks/" + id,
-			MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: "https://hooks.example/"}}}}
-	}
-	op, err := c.BatchCreateTasks(ctx, &cloudtaskspb.BatchCreateTasksRequest{Parent: queue,
-		Requests: []*cloudtaskspb.CreateTaskRequest{named("one"), named("two"), named("one")}})
-	require.NoError(t, err)
-	resp, err := op.Wait(ctx)
-	require.NoError(t, err)
-	assert.Len(t, resp.GetTasks(), 2)
-	meta, err := op.Metadata()
-	require.NoError(t, err)
-	assert.Equal(t, cloudtaskspb.BatchCreateTasksMetadata_PARTIALLY_SUCCEEDED, meta.GetState())
-	require.Contains(t, meta.GetFailedRequests(), int32(2))
-	assert.EqualValues(t, 6, meta.GetFailedRequests()[2].GetCode(), "the repeated name is ALREADY_EXISTS")
+	forEachTasksTransport(t, func(t *testing.T, c *cloudtasks.Client) {
+		queue := tasksParent + "/queues/" + uniquename.New("sdk-batch")
+		createTasksQueue(t, c, &cloudtaskspb.Queue{Name: queue})
+		_, err := c.PauseQueue(ctx, &cloudtaskspb.PauseQueueRequest{Name: queue})
+		require.NoError(t, err)
+		named := func(id string) *cloudtaskspb.CreateTaskRequest {
+			return &cloudtaskspb.CreateTaskRequest{Parent: queue, Task: &cloudtaskspb.Task{Name: queue + "/tasks/" + id,
+				MessageType: &cloudtaskspb.Task_HttpRequest{HttpRequest: &cloudtaskspb.HttpRequest{Url: "https://hooks.example/"}}}}
+		}
+		op, err := c.BatchCreateTasks(ctx, &cloudtaskspb.BatchCreateTasksRequest{Parent: queue,
+			Requests: []*cloudtaskspb.CreateTaskRequest{named("one"), named("two"), named("one")}})
+		require.NoError(t, err)
+		resp, err := op.Wait(ctx)
+		require.NoError(t, err)
+		assert.Len(t, resp.GetTasks(), 2)
+		meta, err := op.Metadata()
+		require.NoError(t, err)
+		assert.Equal(t, cloudtaskspb.BatchCreateTasksMetadata_PARTIALLY_SUCCEEDED, meta.GetState())
+		require.Contains(t, meta.GetFailedRequests(), int32(2))
+		assert.EqualValues(t, 6, meta.GetFailedRequests()[2].GetCode(), "the repeated name is ALREADY_EXISTS")
 
-	del, err := c.BatchDeleteTasks(ctx, &cloudtaskspb.BatchDeleteTasksRequest{Parent: queue,
-		Names: []string{queue + "/tasks/one", queue + "/tasks/two"}})
-	require.NoError(t, err)
-	require.NoError(t, del.Wait(ctx))
-	delMeta, err := del.Metadata()
-	require.NoError(t, err)
-	assert.Equal(t, cloudtaskspb.BatchDeleteTasksMetadata_SUCCEEDED, delMeta.GetState())
-	_, err = c.GetTask(ctx, &cloudtaskspb.GetTaskRequest{Name: queue + "/tasks/one"})
-	var apiErr *googleapi.Error
-	require.ErrorAs(t, err, &apiErr)
-	assert.Equal(t, http.StatusNotFound, apiErr.Code)
+		del, err := c.BatchDeleteTasks(ctx, &cloudtaskspb.BatchDeleteTasksRequest{Parent: queue,
+			Names: []string{queue + "/tasks/one", queue + "/tasks/two"}})
+		require.NoError(t, err)
+		require.NoError(t, del.Wait(ctx))
+		delMeta, err := del.Metadata()
+		require.NoError(t, err)
+		assert.Equal(t, cloudtaskspb.BatchDeleteTasksMetadata_SUCCEEDED, delMeta.GetState())
+		_, err = c.GetTask(ctx, &cloudtaskspb.GetTaskRequest{Name: queue + "/tasks/one"})
+		assert.Equal(t, codes.NotFound, tasksErrorCode(err))
+	})
 }
 
 // TestCloudTasks_RefusesWhatItDoesNotServe sends what the simulator cannot
@@ -524,6 +566,12 @@ func TestCloudTasks_RefusesWhatItDoesNotServe(t *testing.T) {
 	_, err = svc.Projects.Locations.Queues.Tasks.Buffer(queue, "buffered", &cloudtasksapi.BufferTaskRequest{}).Do()
 	require.ErrorAs(t, err, &apiErr)
 	assert.Equal(t, http.StatusNotImplemented, apiErr.Code)
+
+	g := tasksGRPCClient(t)
+	_, err = g.GetCmekConfig(ctx, &cloudtaskspb.GetCmekConfigRequest{Name: tasksParent + "/cmekConfig"})
+	assert.Equal(t, codes.Unimplemented, status.Code(err), "gRPC answers the CMEK config pair alike")
+	_, err = g.UpdateCmekConfig(ctx, &cloudtaskspb.UpdateCmekConfigRequest{CmekConfig: &cloudtaskspb.CmekConfig{Name: tasksParent + "/cmekConfig"}})
+	assert.Equal(t, codes.Unimplemented, status.Code(err))
 }
 
 // TestCloudTasks_BatchVerbsThroughTheDiscoveryClient sends the batch verbs

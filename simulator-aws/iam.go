@@ -172,7 +172,7 @@ func handleIAMCreateRole(w http.ResponseWriter, r *http.Request) {
 	role := IAMRole{
 		RoleName:                 name,
 		RoleId:                   "AROA" + strings.ToUpper(sim.NewUUID()[:16]),
-		Arn:                      fmt.Sprintf("arn:aws:iam::%s:role%s%s", acct, path, name),
+		Arn:                      awsARNOf("iam", "", acct, fmt.Sprintf("role%s%s", path, name)),
 		Path:                     path,
 		AssumeRolePolicyDocument: assumeDoc,
 		CreateDate:               time.Now().UTC().Format(time.RFC3339),
@@ -240,7 +240,7 @@ func handleIAMTagRole(w http.ResponseWriter, r *http.Request) {
 	name := r.FormValue("RoleName")
 	newTags := iamParseTags(r)
 	if !iamRolesIn(acct).Update(name, func(role *IAMRole) {
-		role.Tags = iamMergeTags(role.Tags, newTags)
+		role.Tags = awsMergeTags(role.Tags, newTags)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Role %s not found", name), http.StatusNotFound)
 		return
@@ -260,37 +260,12 @@ func handleIAMUntagRole(w http.ResponseWriter, r *http.Request) {
 		remove[k] = true
 	}
 	if !iamRolesIn(acct).Update(name, func(role *IAMRole) {
-		kept := role.Tags[:0]
-		for _, t := range role.Tags {
-			if !remove[t.Key] {
-				kept = append(kept, t)
-			}
-		}
-		role.Tags = kept
+		role.Tags = awsRemoveTags(role.Tags, remove)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Role %s not found", name), http.StatusNotFound)
 		return
 	}
 	iamEmptyResultXML(w, "UntagRole")
-}
-
-// iamMergeTags applies TagRole's upsert: overwrite existing keys in place and append new ones.
-func iamMergeTags(existing, incoming []IAMTag) []IAMTag {
-	out := append([]IAMTag(nil), existing...)
-	for _, nt := range incoming {
-		found := false
-		for i := range out {
-			if out[i].Key == nt.Key {
-				out[i].Value = nt.Value
-				found = true
-				break
-			}
-		}
-		if !found {
-			out = append(out, nt)
-		}
-	}
-	return out
 }
 
 // Some deserializers (UpdateRole) require the empty <{op}Result/> node; the others skip it.
@@ -600,7 +575,7 @@ func handleIAMCreatePolicy(w http.ResponseWriter, r *http.Request) {
 		iamErrorXML(w, "MalformedPolicyDocument", "The policy document could not be parsed: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	arn := fmt.Sprintf("arn:aws:iam::%s:policy%s%s", acct, path, name)
+	arn := awsARNOf("iam", "", acct, fmt.Sprintf("policy%s%s", path, name))
 	if _, ok := iamPolicies.Get(arn); ok {
 		iamErrorXML(w, "EntityAlreadyExists", fmt.Sprintf("A policy called %s already exists. Duplicate names are not allowed.", name), http.StatusConflict)
 		return
@@ -680,7 +655,7 @@ func handleIAMGetPolicyVersion(w http.ResponseWriter, r *http.Request) {
 	if versionID == "" {
 		versionID = policy.DefaultVersionId
 	}
-	if arn == iamECSVolumePolicyARN && versionID != policy.DefaultVersionId {
+	if arn == iamECSVolumePolicyARN() && versionID != policy.DefaultVersionId {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("Policy version %s was not found.", versionID), http.StatusNotFound)
 		return
 	}
@@ -709,7 +684,7 @@ func handleIAMCreateInstanceProfile(w http.ResponseWriter, r *http.Request) {
 	ip := IAMInstanceProfile{
 		InstanceProfileName: name,
 		InstanceProfileId:   "AIPA" + strings.ToUpper(sim.NewUUID()[:16]),
-		Arn:                 fmt.Sprintf("arn:aws:iam::%s:instance-profile%s%s", acct, path, name),
+		Arn:                 awsARNOf("iam", "", acct, fmt.Sprintf("instance-profile%s%s", path, name)),
 		Path:                path,
 		CreateDate:          time.Now().UTC().Format(time.RFC3339),
 	}

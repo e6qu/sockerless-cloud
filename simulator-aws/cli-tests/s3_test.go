@@ -131,19 +131,22 @@ func TestS3API_BucketSubresourceCoverage(t *testing.T) {
 	t.Parallel()
 	bucket := "cli-bucket-subresources"
 	destBucket := "cli-bucket-subresources-dest"
-	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket, "--object-ownership", "ObjectWriter"))
 	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", destBucket))
 	t.Cleanup(func() {
 		runCLI(t, awsCLI("s3api", "delete-bucket", "--bucket", destBucket))
 		runCLI(t, awsCLI("s3api", "delete-bucket", "--bucket", bucket))
 	})
 
+	runCLI(t, awsCLI("s3api", "put-bucket-versioning", "--bucket", bucket, "--versioning-configuration", "Status=Enabled"))
 	replicationFile := writeJSONFile(t, "replication.json", `{
 		"Role": "arn:aws:iam::000000000001:role/s3-replication",
 		"Rules": [{
 			"ID": "replicate-logs",
+			"Priority": 1,
 			"Status": "Enabled",
 			"Filter": {"Prefix": "logs/"},
+			"DeleteMarkerReplication": {"Status": "Disabled"},
 			"Destination": {"Bucket": "arn:aws:s3:::`+destBucket+`"}
 		}]
 	}`)
@@ -239,4 +242,20 @@ func writeJSONFile(t *testing.T, name, body string) string {
 	path := filepath.Join(tmpDir, name)
 	require.NoError(t, os.WriteFile(path, []byte(body), 0644))
 	return path
+}
+
+// TestS3CLI_MetadataKeysReadBackLowercase puts an object with mixed-case
+// user-defined metadata keys: Amazon S3 stores them in lowercase, and
+// head-object returns them so.
+func TestS3CLI_MetadataKeysReadBackLowercase(t *testing.T) {
+	t.Parallel()
+	bucket := "cli-metadata-case-bucket"
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket, "--key", "report.txt",
+		"--metadata", "Owner=Platform,Build-Number=42"))
+	var head struct {
+		Metadata map[string]string `json:"Metadata"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("s3api", "head-object", "--bucket", bucket, "--key", "report.txt"))), &head))
+	assert.Equal(t, map[string]string{"owner": "Platform", "build-number": "42"}, head.Metadata)
 }

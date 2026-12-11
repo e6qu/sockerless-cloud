@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/idem"
 )
 
 type EC2Vpc struct {
@@ -112,7 +113,10 @@ type EC2ElasticIP struct {
 	AssociationId      string
 	NetworkBorderGroup string
 	PublicIpv4Pool     string
-	Tags               []EC2Tag
+	// IpamPoolAllocationId is the IPAM pool's allocation holding the address
+	// when AllocateAddress took it from an IPAM pool.
+	IpamPoolAllocationId string
+	Tags                 []EC2Tag
 }
 
 type EC2RouteTable struct {
@@ -329,8 +333,11 @@ type EC2NetworkInterface struct {
 	SecondaryPrivateIps []string
 	SecurityGroupIds    []string
 	InterfaceType       string
-	Tags                []EC2Tag
-	OwnerId             string
+	// RequesterManaged marks an interface an AWS service created on the
+	// account's behalf, such as a NAT gateway's.
+	RequesterManaged bool
+	Tags             []EC2Tag
+	OwnerId          string
 }
 
 type EC2Volume struct {
@@ -397,9 +404,7 @@ type EC2Snapshot struct {
 // original response verbatim, including the "pending" state every instance
 // reported at launch.
 type EC2RunInstancesToken struct {
-	Token           string
 	ReservationId   string
-	InstanceIds     []string
 	LaunchInstances []EC2Instance
 }
 
@@ -420,7 +425,7 @@ var (
 	ec2Snapshots          sim.Store[EC2Snapshot]
 	// The SDK re-sends ClientToken on every retry, and Amazon EC2 replays the
 	// original instances instead of launching a duplicate batch.
-	ec2RunTokens sim.Store[EC2RunInstancesToken]
+	ec2RunIdempotency *idem.Ledger[EC2RunInstancesToken]
 	// Persist the cursor so a restarted simulator never hands out an address in
 	// use.
 	ec2SubnetIPCursor sim.Store[uint32]
@@ -614,7 +619,7 @@ func registerEC2(r *AWSQueryRouter, srv *sim.Server) {
 	ec2Volumes = sim.MakeStore[EC2Volume](srv.DB(), "ec2_volumes")
 	ec2VolumeMods = sim.MakeStore[EC2VolumeModification](srv.DB(), "ec2_volume_modifications")
 	ec2Snapshots = sim.MakeStore[EC2Snapshot](srv.DB(), "ec2_snapshots")
-	ec2RunTokens = sim.MakeStore[EC2RunInstancesToken](srv.DB(), "ec2_run_instances_tokens")
+	ec2RunIdempotency = idem.New[EC2RunInstancesToken](srv.DB(), "ec2_run_instances_idempotency", 0)
 	ec2SubnetIPCursor = sim.MakeStore[uint32](srv.DB(), "ec2_subnet_ip_cursors")
 
 	r.Register("DescribeAccountAttributes", handleDescribeAccountAttributes)
@@ -729,6 +734,7 @@ func registerEC2(r *AWSQueryRouter, srv *sim.Server) {
 	registerEC2ImageInstanceTypeSpec(r, srv)
 	registerEC2NetworkInsights(r, srv)
 	registerEC2EBSSnapshot(r, srv)
+	registerEC2RecycleBin(r, srv)
 	registerEC2VpcEndpointSvc(r, srv)
 	registerEC2InstanceMgmt(r, srv)
 	registerEC2ReservedCapacity(r, srv)
@@ -739,17 +745,24 @@ func registerEC2(r *AWSQueryRouter, srv *sim.Server) {
 	registerEC2LgwCapacity(r, srv)
 	registerEC2AccountMisc(r, srv)
 	registerEC2VolumesMisc(r, srv)
+	registerEC2ClientTokens(r, srv)
 	ec2EnsureDefaultNetworkAcls()
 }
 
 func parseTags(r *http.Request) []EC2Tag {
+	return ec2TagSpecificationTags(r, "TagSpecification")
+}
+
+// ec2TagSpecificationTags reads the tags of the first tag specification the
+// request sends under param, as TagSpecification or PoolTagSpecification.
+func ec2TagSpecificationTags(r *http.Request, param string) []EC2Tag {
 	var tags []EC2Tag
 	for i := 1; ; i++ {
-		key := r.FormValue(fmt.Sprintf("TagSpecification.1.Tag.%d.Key", i))
+		key := r.FormValue(fmt.Sprintf("%s.1.Tag.%d.Key", param, i))
 		if key == "" {
 			break
 		}
-		value := r.FormValue(fmt.Sprintf("TagSpecification.1.Tag.%d.Value", i))
+		value := r.FormValue(fmt.Sprintf("%s.1.Tag.%d.Value", param, i))
 		tags = append(tags, EC2Tag{Key: key, Value: value})
 	}
 	return tags
@@ -849,6 +862,22 @@ func handleDescribeRegions(w http.ResponseWriter, r *http.Request) {
   <requestId>%s</requestId>
   <regionInfo><item><regionName>%s</regionName><regionEndpoint>ec2.%s.amazonaws.com</regionEndpoint><optInStatus>opt-in-not-required</optInStatus></item></regionInfo>
 </DescribeRegionsResponse>`, ec2Xmlns(), sim.NewUUID(), region, region)
+}
+
+// ec2SelectByID answers the resources a describe's ID list names, or every
+// resource when it names none. An ID that names nothing is left out.
+func ec2SelectByID[T any](r *http.Request, param string, store sim.Store[T]) []T {
+	ids := ec2ParamList(r, param)
+	if len(ids) == 0 {
+		return store.List()
+	}
+	var out []T
+	for _, id := range ids {
+		if v, ok := store.Get(id); ok {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func ec2ParamList(r *http.Request, prefix string) []string {

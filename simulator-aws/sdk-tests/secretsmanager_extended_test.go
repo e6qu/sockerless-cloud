@@ -2,6 +2,7 @@ package aws_sdk_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -95,13 +96,25 @@ func TestSecretsManager_DeleteRestore(t *testing.T) {
 	name := uniquename.New("restore")
 	smCreate(t, c, name, "v1")
 
+	for _, input := range []*secretsmanager.DeleteSecretInput{
+		{SecretId: aws.String(name), RecoveryWindowInDays: aws.Int64(6)},
+		{SecretId: aws.String(name), RecoveryWindowInDays: aws.Int64(31)},
+		{SecretId: aws.String(name), RecoveryWindowInDays: aws.Int64(7), ForceDeleteWithoutRecovery: aws.Bool(true)},
+	} {
+		_, err := c.DeleteSecret(ctx, input)
+		var invalid *types.InvalidParameterException
+		require.ErrorAs(t, err, &invalid, "the recovery window runs 7 to 30 days and excludes a forced delete")
+	}
+
 	// Deleting with a recovery window makes the value unreadable.
+	requested := time.Now()
 	del, err := c.DeleteSecret(ctx, &secretsmanager.DeleteSecretInput{
 		SecretId:             aws.String(name),
 		RecoveryWindowInDays: aws.Int64(7),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, del.DeletionDate)
+	assert.WithinDuration(t, requested.AddDate(0, 0, 7), *del.DeletionDate, 5*time.Second)
 
 	_, err = c.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{
 		SecretId: aws.String(name),
@@ -128,28 +141,31 @@ func TestSecretsManager_DeleteRestore(t *testing.T) {
 	assert.Equal(t, "v1", *got.SecretString)
 }
 
+// TestSecretsManager_RotateAndCancel expects RotateSecret without
+// RotateImmediately to store the schedule and test the function's testSecret
+// step on a version it then removes, and CancelRotateSecret to turn rotation
+// off.
 func TestSecretsManager_RotateAndCancel(t *testing.T) {
 	t.Parallel()
 	c := smClient()
 	name := uniquename.New("rotate")
 	smCreate(t, c, name, "v1")
+	function := smRotationFunction(t, nil, true)
 
 	before, err := c.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{SecretId: aws.String(name)})
 	require.NoError(t, err)
 	assert.False(t, aws.ToBool(before.RotationEnabled))
 
-	getBefore, err := c.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(name)})
-	require.NoError(t, err)
-
 	rot, err := c.RotateSecret(ctx, &secretsmanager.RotateSecretInput{
-		SecretId: aws.String(name),
+		SecretId:          aws.String(name),
+		RotationLambdaARN: aws.String(function),
+		RotateImmediately: aws.Bool(false),
 		RotationRules: &types.RotationRulesType{
 			AutomaticallyAfterDays: aws.Int64(30),
 		},
 	})
 	require.NoError(t, err)
-	require.NotNil(t, rot.VersionId)
-	assert.NotEqual(t, *getBefore.VersionId, *rot.VersionId, "RotateSecret must mint a new version")
+	assert.Nil(t, rot.VersionId, "a rotation that only tests the function creates no version")
 
 	afterRotate, err := c.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{SecretId: aws.String(name)})
 	require.NoError(t, err)
@@ -157,6 +173,9 @@ func TestSecretsManager_RotateAndCancel(t *testing.T) {
 	require.NotNil(t, afterRotate.RotationRules)
 	require.NotNil(t, afterRotate.RotationRules.AutomaticallyAfterDays)
 	assert.Equal(t, int64(30), *afterRotate.RotationRules.AutomaticallyAfterDays)
+	require.NotNil(t, afterRotate.NextRotationDate)
+	assert.WithinDuration(t, time.Now().Add(30*24*time.Hour), *afterRotate.NextRotationDate, time.Hour)
+	assert.Len(t, afterRotate.VersionIdsToStages, 1, "the tested AWSPENDING version is removed")
 
 	cancel, err := c.CancelRotateSecret(ctx, &secretsmanager.CancelRotateSecretInput{
 		SecretId: aws.String(name),
@@ -167,6 +186,7 @@ func TestSecretsManager_RotateAndCancel(t *testing.T) {
 	afterCancel, err := c.DescribeSecret(ctx, &secretsmanager.DescribeSecretInput{SecretId: aws.String(name)})
 	require.NoError(t, err)
 	assert.False(t, aws.ToBool(afterCancel.RotationEnabled))
+	assert.Nil(t, afterCancel.NextRotationDate)
 }
 
 func TestSecretsManager_BatchGetSecretValue(t *testing.T) {

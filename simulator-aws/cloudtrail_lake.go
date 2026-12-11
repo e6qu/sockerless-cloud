@@ -151,11 +151,11 @@ func registerCloudTrailLake(r *AWSRouter, srv *sim.Server) {
 }
 
 func cloudTrailEDSARN(id string) string {
-	return fmt.Sprintf("arn:aws:cloudtrail:%s:%s:eventdatastore/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("cloudtrail", fmt.Sprintf("eventdatastore/%s", id))
 }
 
 func cloudTrailDashboardARN(name string) string {
-	return fmt.Sprintf("arn:aws:cloudtrail:%s:%s:dashboard/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("cloudtrail", fmt.Sprintf("dashboard/%s", name))
 }
 
 // The EventDataStore field accepts an ARN or its trailing UUID.
@@ -428,6 +428,9 @@ func cloudTrailLakeIngest(event CloudTrailEvent) {
 		return
 	}
 	for _, eds := range cloudTrailIngestingStores.LookupAll(cloudTrailEventDataStores, "ingesting", cloudTrailIngestingStoreKeys) {
+		if event.account() != awsAccountID() && !eds.OrganizationEnabled {
+			continue
+		}
 		if !cloudTrailSelectorsSelect(eds.AdvancedEventSelectors, event) {
 			continue
 		}
@@ -1224,7 +1227,7 @@ func handleCloudTrailGetEventConfiguration(w http.ResponseWriter, r *http.Reques
 		}
 		resp["EventDataStoreArn"] = eds.ARN
 	} else if req.TrailName != "" {
-		trail, ok := findCloudTrail(req.TrailName)
+		trail, ok := findCloudTrail(r, req.TrailName)
 		if !ok {
 			cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 			return
@@ -1264,7 +1267,7 @@ func handleCloudTrailPutEventConfiguration(w http.ResponseWriter, r *http.Reques
 		}
 		resp["EventDataStoreArn"] = eds.ARN
 	} else if req.TrailName != "" {
-		trail, ok := findCloudTrail(req.TrailName)
+		trail, ok := findCloudTrail(r, req.TrailName)
 		if !ok {
 			cloudTrailError(w, "TrailNotFoundException", "Trail not found", http.StatusNotFound)
 			return
@@ -1272,18 +1275,6 @@ func handleCloudTrailPutEventConfiguration(w http.ResponseWriter, r *http.Reques
 		resp["TrailARN"] = trail.ARN
 	}
 	writeAWSJSON(w, http.StatusOK, resp)
-}
-
-func handleCloudTrailListPublicKeys(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		StartTime *float64
-		EndTime   *float64
-	}
-	if !readAWSJSON(w, r, &req) {
-		return
-	}
-	// The simulator signs no digest files, so it advertises no keys.
-	writeAWSJSON(w, http.StatusOK, map[string]any{"PublicKeyList": []map[string]any{}})
 }
 
 func handleCloudTrailUpdateChannel(w http.ResponseWriter, r *http.Request) {

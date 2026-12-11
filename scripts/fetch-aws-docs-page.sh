@@ -36,8 +36,11 @@ trap 'rm -rf "$work"' EXIT
 
 echo "Fetching https://$HOST/$PAGE_PATH.md"
 curl -sSL --fail --max-time 60 -o "$work/page.md" "https://$HOST/$PAGE_PATH.md"
-if ! grep -m1 -v '^[[:space:]]*$' "$work/page.md" | grep -q '^# '; then
-  echo "error: $PAGE_PATH.md does not start with a Markdown title" >&2
+# Some guides print a banner pointing at a newer guide above the title. One
+# awk pass reads the first five non-blank lines: a grep -q that stops early
+# would fail the pipeline under pipefail with SIGPIPE.
+if ! awk 'NF { if (/^# /) { found = 1; exit } if (++seen == 5) exit } END { exit !found }' "$work/page.md"; then
+  echo "error: $PAGE_PATH.md has no Markdown title among its first lines" >&2
   exit 1
 fi
 SHA="$(sha256sum "$work/page.md" | cut -d' ' -f1)"

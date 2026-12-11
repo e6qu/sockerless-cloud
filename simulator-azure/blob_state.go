@@ -329,7 +329,7 @@ const (
 // completes when its break period elapses.
 func blobLeaseState(l BlobLease, now time.Time) string {
 	switch {
-	case l.ID == "" && l.Broken:
+	case l.Broken:
 		return blobLeaseStateBroken
 	case l.ID == "":
 		return blobLeaseStateAvailable
@@ -387,8 +387,9 @@ func writeBlobLeaseHeaders(w http.ResponseWriter, l BlobLease, now time.Time) {
 //
 // The rules are Azure's: a locked resource needs the matching x-ms-lease-id
 // (absent → LeaseIdMissing, wrong → LeaseIdMismatchWith…Operation), and an
-// unlocked resource rejects a lease ID that names no lease
-// (LeaseNotPresentWith…Operation). Every failure is a 412.
+// unlocked resource rejects a lease ID, as LeaseLost when its lease expired or
+// broke and LeaseNotPresentWith…Operation when it has none. Every failure is a
+// 412.
 func blobLeaseAccessOK(w http.ResponseWriter, r *http.Request, l BlobLease, resource string) bool {
 	now := time.Now()
 	requested := r.Header.Get("x-ms-lease-id")
@@ -402,6 +403,11 @@ func blobLeaseAccessOK(w http.ResponseWriter, r *http.Request, l BlobLease, reso
 	case held && !strings.EqualFold(requested, l.ID):
 		writeStorageError(w, blobLeaseMismatchCode(resource),
 			"The lease ID specified did not match the lease ID for the "+resource+".",
+			http.StatusPreconditionFailed)
+		return false
+	case !held && requested != "" && l.ID != "":
+		writeStorageError(w, "LeaseLost",
+			"A lease ID was specified, but the lease for the "+resource+" has expired.",
 			http.StatusPreconditionFailed)
 		return false
 	case !held && requested != "":
@@ -483,18 +489,31 @@ func parseBlobLeaseRequest(w http.ResponseWriter, r *http.Request) (blobLeaseAct
 	return req, true
 }
 
+// storageRefuse answers a refused storage request in its surface's error
+// shape: the data plane's XML document or the resource provider's JSON.
+type storageRefuse func(code, message string, status int)
+
+func storageDataPlaneRefuse(w http.ResponseWriter) storageRefuse {
+	return func(code, message string, status int) { writeStorageError(w, code, message, status) }
+}
+
 // applyBlobLeaseAction runs one lease verb against the current lease and returns
-// the new lease plus the response status and headers. It writes the error and
-// returns ok=false when the verb is illegal in the current state.
-func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur BlobLease, resource string) (next BlobLease, status int, headers map[string]string, ok bool) {
+// the new lease plus the response status and headers. It refuses and returns
+// ok=false when the verb is illegal in the current state.
+func applyBlobLeaseAction(refuse storageRefuse, req blobLeaseActionRequest, cur BlobLease, resource string) (next BlobLease, status int, headers map[string]string, ok bool) {
 	now := time.Now()
 	state := blobLeaseState(cur, now)
 	headers = map[string]string{}
+	if state == blobLeaseStateAvailable && req.action != "acquire" {
+		refuse("LeaseNotPresentWithLeaseOperation",
+			"There is currently no lease on the "+resource+".", http.StatusConflict)
+		return cur, 0, nil, false
+	}
 
 	switch req.action {
 	case "acquire":
 		if !req.hasDuration {
-			writeStorageError(w, "MissingRequiredHeader",
+			refuse("MissingRequiredHeader",
 				"An HTTP header that's mandatory for this request is not specified: x-ms-lease-duration.",
 				http.StatusBadRequest)
 			return cur, 0, nil, false
@@ -504,12 +523,12 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 			// Re-acquiring with the same proposed ID is idempotent; any other
 			// acquisition conflicts with the live lease.
 			if req.proposedID == "" || !strings.EqualFold(req.proposedID, cur.ID) {
-				writeStorageError(w, "LeaseAlreadyPresent",
+				refuse("LeaseAlreadyPresent",
 					"There is already a lease present.", http.StatusConflict)
 				return cur, 0, nil, false
 			}
 		case blobLeaseStateBreaking:
-			writeStorageError(w, "LeaseIsBreakingAndCannotBeAcquired",
+			refuse("LeaseIsBreakingAndCannotBeAcquired",
 				"There is currently a pending break operation and the lease cannot be acquired until it is broken.",
 				http.StatusConflict)
 			return cur, 0, nil, false
@@ -526,15 +545,15 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 		return next, http.StatusCreated, headers, true
 
 	case "renew":
-		if state == blobLeaseStateBroken {
-			writeStorageError(w, "LeaseIsBrokenAndCannotBeRenewed",
-				"The lease ID matched, but the lease has been broken explicitly and cannot be renewed.",
+		if !strings.EqualFold(req.leaseID, cur.ID) {
+			refuse("LeaseIdMismatchWithLeaseOperation",
+				"The lease ID specified did not match the lease ID for the "+resource+".",
 				http.StatusConflict)
 			return cur, 0, nil, false
 		}
-		if cur.ID == "" || !strings.EqualFold(req.leaseID, cur.ID) {
-			writeStorageError(w, "LeaseIdMismatchWithLeaseOperation",
-				"The lease ID specified did not match the lease ID for the "+resource+".",
+		if state == blobLeaseStateBroken || state == blobLeaseStateBreaking {
+			refuse("LeaseIsBrokenAndCannotBeRenewed",
+				"The lease ID matched, but the lease has been broken explicitly and cannot be renewed.",
 				http.StatusConflict)
 			return cur, 0, nil, false
 		}
@@ -548,20 +567,25 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 		return next, http.StatusOK, headers, true
 
 	case "change":
-		if cur.ID == "" || !strings.EqualFold(req.leaseID, cur.ID) {
-			writeStorageError(w, "LeaseIdMismatchWithLeaseOperation",
+		if !strings.EqualFold(req.leaseID, cur.ID) && !strings.EqualFold(req.proposedID, cur.ID) {
+			refuse("LeaseIdMismatchWithLeaseOperation",
 				"The lease ID specified did not match the lease ID for the "+resource+".",
 				http.StatusConflict)
 			return cur, 0, nil, false
 		}
 		if state == blobLeaseStateBreaking {
-			writeStorageError(w, "LeaseIsBreakingAndCannotBeChanged",
+			refuse("LeaseIsBreakingAndCannotBeChanged",
 				"The lease ID matched, but the lease is currently in breaking state and cannot be changed.",
 				http.StatusConflict)
 			return cur, 0, nil, false
 		}
+		if state != blobLeaseStateLeased {
+			refuse("LeaseNotPresentWithLeaseOperation",
+				"There is currently no lease on the "+resource+".", http.StatusConflict)
+			return cur, 0, nil, false
+		}
 		if req.proposedID == "" {
-			writeStorageError(w, "MissingRequiredHeader",
+			refuse("MissingRequiredHeader",
 				"An HTTP header that's mandatory for this request is not specified: x-ms-proposed-lease-id.",
 				http.StatusBadRequest)
 			return cur, 0, nil, false
@@ -573,7 +597,7 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 
 	case "release":
 		if cur.ID == "" || !strings.EqualFold(req.leaseID, cur.ID) {
-			writeStorageError(w, "LeaseIdMismatchWithLeaseOperation",
+			refuse("LeaseIdMismatchWithLeaseOperation",
 				"The lease ID specified did not match the lease ID for the "+resource+".",
 				http.StatusConflict)
 			return cur, 0, nil, false
@@ -581,12 +605,12 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 		return BlobLease{}, http.StatusOK, headers, true
 
 	case "break":
-		if state == blobLeaseStateAvailable {
-			writeStorageError(w, "LeaseNotPresentWith"+blobLeaseResourceSuffix(resource)+"Operation",
-				"There is currently no lease on the "+resource+".", http.StatusConflict)
-			return cur, 0, nil, false
-		}
 		next = cur
+		if state == blobLeaseStateBroken || state == blobLeaseStateExpired {
+			next.Broken, next.BreakAt = true, time.Time{}
+			headers["x-ms-lease-time"] = "0"
+			return next, http.StatusAccepted, headers, true
+		}
 		remaining := int32(0)
 		if req.hasBreakPer {
 			remaining = req.breakPeriod
@@ -604,7 +628,7 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 			}
 		}
 		if remaining <= 0 {
-			next = BlobLease{Broken: true}
+			next.Broken, next.BreakAt = true, time.Time{}
 			remaining = 0
 		} else {
 			next.BreakAt = now.Add(time.Duration(remaining) * time.Second)
@@ -612,7 +636,7 @@ func applyBlobLeaseAction(w http.ResponseWriter, req blobLeaseActionRequest, cur
 		headers["x-ms-lease-time"] = strconv.Itoa(int(remaining))
 		return next, http.StatusAccepted, headers, true
 	}
-	writeStorageError(w, "InvalidHeaderValue",
+	refuse("InvalidHeaderValue",
 		"The value for one of the HTTP headers is not in the correct format: x-ms-lease-action.",
 		http.StatusBadRequest)
 	return cur, 0, nil, false
@@ -651,9 +675,9 @@ var blobWriters = sim.NewKeyedLocks()
 
 // blobWriteAllowed evaluates a write's conditional headers and enforces the
 // write protections a stored blob carries: a locked or unlocked-but-named
-// lease, a legal hold, and an unexpired immutability policy. It writes the
-// Azure error and returns false when the write must be refused.
-func blobWriteAllowed(w http.ResponseWriter, r *http.Request, b BlobObject, exists bool, access blobstore.Access) bool {
+// lease, and the immutability protections that forbid op. It writes the Azure
+// error and returns false when the write must be refused.
+func blobWriteAllowed(w http.ResponseWriter, r *http.Request, b BlobObject, exists bool, access blobstore.Access, op blobWormOp) bool {
 	if !blobConditionsMet(w, r, b, exists, access) {
 		return false
 	}
@@ -663,35 +687,7 @@ func blobWriteAllowed(w http.ResponseWriter, r *http.Request, b BlobObject, exis
 	if !exists {
 		return true
 	}
-	return blobImmutabilityAllowsWrite(w, r, b)
-}
-
-// blobImmutabilityAllowsWrite refuses a write to a blob under legal hold or
-// under an unexpired immutability policy. An unlocked policy can be overridden
-// by a caller that carries x-ms-immutability-policy-mode: Mutable, which is how
-// Azure spells the override.
-func blobImmutabilityAllowsWrite(w http.ResponseWriter, r *http.Request, b BlobObject) bool {
-	if b.LegalHold {
-		writeStorageError(w, "BlobImmutableDueToPolicy",
-			"This operation is not permitted as the blob is immutable due to a legal hold.",
-			http.StatusConflict)
-		return false
-	}
-	if b.ImmutabilityPolicyExpiry == "" {
-		return true
-	}
-	expiry, err := http.ParseTime(b.ImmutabilityPolicyExpiry)
-	if err != nil || !time.Now().Before(expiry) {
-		return true
-	}
-	if strings.EqualFold(b.ImmutabilityPolicyMode, "Unlocked") &&
-		strings.EqualFold(r.Header.Get("x-ms-immutability-policy-mode"), "Mutable") {
-		return true
-	}
-	writeStorageError(w, "BlobImmutableDueToPolicy",
-		"This operation is not permitted as the blob is immutable due to a policy.",
-		http.StatusConflict)
-	return false
+	return !blobWormRefuses(w, b, op)
 }
 
 // blobContainerWriteAllowed enforces a container lease on a container-level
@@ -702,12 +698,11 @@ func blobContainerWriteAllowed(w http.ResponseWriter, r *http.Request, c BlobCon
 
 // Blob lookup
 
-// lookupBlob resolves the blob a request addresses, honoring the `?snapshot=`
-// query. Soft-deleted blobs are invisible to every operation except Undelete and
+// lookupBlob resolves the blob a request addresses, honoring the `snapshot`
+// and `versionid` queries. Soft-deleted blobs are invisible to every operation except Undelete and
 // a listing that asked to include them, exactly as on Azure.
 func lookupBlob(r *http.Request, account, container, name string) (BlobObject, bool) {
-	snapshot := r.URL.Query().Get("snapshot")
-	b, ok := blobObjects.Get(blobSnapshotKey(account, container, name, snapshot))
+	b, ok := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, name))
 	if !ok || b.Deleted {
 		return BlobObject{}, false
 	}
@@ -715,7 +710,8 @@ func lookupBlob(r *http.Request, account, container, name string) (BlobObject, b
 }
 
 // blobRecords returns every stored record of one blob — the base, its
-// snapshots and soft-deleted rows alike — ordered by snapshot.
+// snapshots, its previous versions and soft-deleted rows alike — in listing
+// order.
 func blobRecords(account, container, name string) []BlobObject {
 	blobIndexMu.RLock()
 	keys := make([]string, 0, len(recordsByBlob[blobObjectKey(account, container, name)]))
@@ -729,7 +725,7 @@ func blobRecords(account, container, name string) []BlobObject {
 			out = append(out, b)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Snapshot < out[j].Snapshot })
+	sortBlobs(out)
 	return out
 }
 
@@ -752,13 +748,20 @@ func blobsUnderPrefix(account, container, prefix string) []BlobObject {
 	return out
 }
 
-// sortBlobs orders blobs by name, and a blob's snapshots by timestamp.
+// sortBlobs orders blobs by name, a blob's snapshots by timestamp, and its
+// previous versions by ID ahead of the current version.
 func sortBlobs(out []BlobObject) {
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
 			return out[i].Name < out[j].Name
 		}
-		return out[i].Snapshot < out[j].Snapshot
+		if out[i].Snapshot != out[j].Snapshot {
+			return out[i].Snapshot < out[j].Snapshot
+		}
+		if out[i].PreviousVersion != out[j].PreviousVersion {
+			return out[i].PreviousVersion
+		}
+		return out[i].VersionID < out[j].VersionID
 	})
 }
 
@@ -778,10 +781,12 @@ func blobETagFor(stamp string) string {
 	return `"0x` + strings.ToUpper(hex.EncodeToString(h.Sum(nil))[:16]) + `"`
 }
 
+const blobSnapshotLayout = "2006-01-02T15:04:05.0000000Z"
+
 // blobSnapshotStamp is the snapshot identity Azure mints: an ISO-8601 UTC
 // instant at 100-nanosecond resolution.
 func blobSnapshotStamp(t time.Time) string {
-	return t.UTC().Format("2006-01-02T15:04:05.0000000Z")
+	return t.UTC().Format(blobSnapshotLayout)
 }
 
 // blobRandomKeyMaterial returns 32 fresh random bytes, base64 encoded — the
@@ -800,6 +805,9 @@ func blobRandomKeyMaterial() string {
 func blobTouch(b *BlobObject) {
 	b.LastModified = blobNowHTTP()
 	b.ETag = blobETagFor(b.LastModified + sim.NewUUID())
+	if b.BlobType == "BlockBlob" && blobAccessTracked(b.Account) {
+		b.LastAccessTime = b.LastModified
+	}
 }
 
 // List Blobs entry shape
@@ -834,8 +842,11 @@ type blobListProperties struct {
 	AccessTier              string `xml:"AccessTier,omitempty"`
 	AccessTierInferred      *bool  `xml:"AccessTierInferred,omitempty"`
 	AccessTierChangeTime    string `xml:"AccessTierChangeTime,omitempty"`
+	ArchiveStatus           string `xml:"ArchiveStatus,omitempty"`
+	RehydratePriority       string `xml:"RehydratePriority,omitempty"`
 	ExpiresOn               string `xml:"Expiry-Time,omitempty"`
 	Sealed                  *bool  `xml:"Sealed,omitempty"`
+	LastAccessTime          string `xml:"LastAccessTime,omitempty"`
 	LegalHold               *bool  `xml:"LegalHold,omitempty"`
 	ImmutabilityPolicyUntil string `xml:"ImmutabilityPolicyUntilDate,omitempty"`
 	ImmutabilityPolicyMode  string `xml:"ImmutabilityPolicyMode,omitempty"`
@@ -846,12 +857,14 @@ type blobListProperties struct {
 
 // blobListEntry is one <Blob> element of a List Blobs response.
 type blobListEntry struct {
-	Name       string               `xml:"Name"`
-	Snapshot   string               `xml:"Snapshot,omitempty"`
-	Deleted    *bool                `xml:"Deleted,omitempty"`
-	Properties blobListProperties   `xml:"Properties"`
-	Metadata   *blobMetadataElement `xml:"Metadata,omitempty"`
-	Tags       *blobTagsDocument    `xml:"Tags,omitempty"`
+	Name             string               `xml:"Name"`
+	Snapshot         string               `xml:"Snapshot,omitempty"`
+	VersionID        string               `xml:"VersionId,omitempty"`
+	IsCurrentVersion *bool                `xml:"IsCurrentVersion,omitempty"`
+	Deleted          *bool                `xml:"Deleted,omitempty"`
+	Properties       blobListProperties   `xml:"Properties"`
+	Metadata         *blobMetadataElement `xml:"Metadata,omitempty"`
+	Tags             *blobTagsDocument    `xml:"Tags,omitempty"`
 }
 
 // blobListEntryFor projects a stored blob into its List Blobs element, honoring
@@ -861,8 +874,9 @@ func blobListEntryFor(b BlobObject, include map[string]bool) blobListEntry {
 	state := blobLeaseState(b.Lease, now)
 	encrypted := true
 	entry := blobListEntry{
-		Name:     b.Name,
-		Snapshot: b.Snapshot,
+		Name:      b.Name,
+		Snapshot:  b.Snapshot,
+		VersionID: b.VersionID,
 		Properties: blobListProperties{
 			CreationTime:            b.CreationTime,
 			LastModified:            b.LastModified,
@@ -889,9 +903,16 @@ func blobListEntryFor(b BlobObject, include map[string]bool) blobListEntry {
 			AccessTier:              b.AccessTier,
 			AccessTierChangeTime:    b.AccessTierChangeTime,
 			ExpiresOn:               b.ExpiresOn,
+			LastAccessTime:          b.LastAccessTime,
+			ArchiveStatus:           b.ArchiveStatus,
+			RehydratePriority:       b.RehydratePriority,
 			ImmutabilityPolicyUntil: b.ImmutabilityPolicyExpiry,
-			ImmutabilityPolicyMode:  b.ImmutabilityPolicyMode,
+			ImmutabilityPolicyMode:  strings.ToLower(b.ImmutabilityPolicyMode),
 		},
+	}
+	if b.VersionID != "" && b.isCurrent() {
+		current := true
+		entry.IsCurrentVersion = &current
 	}
 	if b.AccessTierInferred {
 		inferred := true
@@ -915,7 +936,7 @@ func blobListEntryFor(b BlobObject, include map[string]bool) blobListEntry {
 	}
 	if b.Deleted {
 		deleted := true
-		retention := b.RemainingRetentionDays
+		retention := storageRemainingRetentionDays(b.DeletedTime, b.RetentionDays, time.Now())
 		entry.Deleted = &deleted
 		entry.Properties.DeletedTime = b.DeletedTime
 		entry.Properties.RemainingRetentionDays = &retention

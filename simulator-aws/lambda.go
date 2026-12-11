@@ -131,6 +131,10 @@ type LambdaFunctionCode struct {
 	ImageUri        string `json:"ImageUri,omitempty"` // external (operator-supplied): OCI image reference, any registry
 	ZipFile         string `json:"ZipFile,omitempty"`
 	SourceKMSKeyArn string `json:"SourceKMSKeyArn,omitempty"`
+	// S3ObjectStorageMode and Resolved describe the code Lambda keeps, which
+	// lambdaFetchDeploymentPackage builds afresh from each request.
+	S3ObjectStorageMode string                  `json:"S3ObjectStorageMode,omitempty"`
+	Resolved            *LambdaResolvedS3Object `json:"Resolved,omitempty"`
 }
 
 type LambdaEnvironment struct {
@@ -272,7 +276,7 @@ var (
 )
 
 func lambdaArn(name string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:function:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("lambda", fmt.Sprintf("function:%s", name))
 }
 
 func lambdaResolveInvocationTarget(identifier, queryQualifier string) (LambdaFunction, string, bool) {
@@ -537,15 +541,18 @@ func handleLambdaCreateFunction(w http.ResponseWriter, r *http.Request) {
 				"Runtime and Handler are required when PackageType is Zip", http.StatusBadRequest)
 			return
 		}
-		if err := validateLambdaDeploymentPackage(req.Code); err != nil {
+	}
+	code, codeSize, codeSha256 := req.Code, int64(0), ""
+	if req.PackageType != "Image" {
+		stored, archive, err := lambdaFetchDeploymentPackage(r, req.Code, lambdaArn(req.FunctionName))
+		if err == nil {
+			err = validateLambdaArchive(archive)
+		}
+		if err != nil {
 			AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
 			return
 		}
-	}
-	codeSize, err := lambdaDeploymentPackageSize(req.Code)
-	if err != nil {
-		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
-		return
+		code, codeSize, codeSha256 = stored, int64(len(archive)), lambdaArchiveSha256(archive)
 	}
 	for _, layerARN := range req.Layers {
 		if _, ok := lambdaLayerVersionByARN(layerARN); !ok {
@@ -558,6 +565,19 @@ func handleLambdaCreateFunction(w http.ResponseWriter, r *http.Request) {
 	if !lambdaCanAssumeRole(w, req.Role, req.FunctionName) {
 		return
 	}
+
+	var added int64
+	if lambdaManagedCode(req.PackageType, code) {
+		added = codeSize
+		if req.Publish {
+			added *= 2
+		}
+	}
+	release, ok := lambdaReserveCodeStorage(w, added, 0)
+	if !ok {
+		return
+	}
+	defer release()
 
 	// Lambda allocates a Hyperplane ENI per subnet; validate each subnet and allocate its IP up front.
 	vpcConfig := req.VpcConfig
@@ -577,8 +597,8 @@ func handleLambdaCreateFunction(w http.ResponseWriter, r *http.Request) {
 		Runtime:                req.Runtime,
 		Role:                   req.Role,
 		Handler:                req.Handler,
-		Code:                   req.Code,
-		CodeSha256:             lambdaCodeSha256(req.Code),
+		Code:                   code,
+		CodeSha256:             codeSha256,
 		CodeSize:               codeSize,
 		Description:            req.Description,
 		MemorySize:             req.MemorySize,
@@ -617,15 +637,8 @@ func handleLambdaCreateFunction(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusCreated, lambdaConfiguration(fn))
 }
 
-func lambdaCodeSha256(code *LambdaFunctionCode) string {
-	if code == nil || code.ImageUri != "" {
-		return ""
-	}
-	material, err := lambdaDeploymentPackageBytes(code)
-	if err != nil || len(material) == 0 {
-		return ""
-	}
-	sum := sha256.Sum256(material)
+func lambdaArchiveSha256(archive []byte) string {
+	sum := sha256.Sum256(archive)
 	return base64.StdEncoding.EncodeToString(sum[:])
 }
 
@@ -640,71 +653,15 @@ func lambdaCanAssumeRole(w http.ResponseWriter, role, functionName string) bool 
 	return true
 }
 
-// lambdaDeploymentPackageBytes resolves the deployment archive from the sources
-// AWS Lambda accepts: inline ZipFile (base64 on the wire) or S3 coordinates in
-// this process's Amazon S3. lambdaDeploymentPackageError keeps AWS's
-// capitalization when a handler copies it into an
-// InvalidParameterValueException.
+// lambdaDeploymentPackageError keeps AWS's capitalization when a handler
+// copies it into an InvalidParameterValueException.
 type lambdaDeploymentPackageError string
 
 func (e lambdaDeploymentPackageError) Error() string {
 	return string(e)
 }
 
-func lambdaDeploymentPackageBytes(code *LambdaFunctionCode) ([]byte, error) {
-	if code == nil {
-		return nil, lambdaDeploymentPackageError("Code is required")
-	}
-	if code.ZipFile != "" {
-		b, err := base64.StdEncoding.DecodeString(code.ZipFile)
-		if err != nil {
-			return nil, fmt.Errorf("ZipFile must be valid base64: %w", err)
-		}
-		return b, nil
-	}
-	if code.S3Bucket != "" || code.S3Key != "" {
-		if code.S3Bucket == "" || code.S3Key == "" {
-			return nil, fmt.Errorf("S3Bucket and S3Key must be supplied together")
-		}
-		obj, ok := s3Objects.Get(s3ObjectKey(code.S3Bucket, code.S3Key))
-		if code.S3ObjectVersion != "" {
-			version, found := s3LookupVersion(s3ObjectKey(code.S3Bucket, code.S3Key), s3VersionIDFromLabel(code.S3ObjectVersion))
-			if !found || version.DeleteMarker {
-				return nil, lambdaDeploymentPackageError(fmt.Sprintf(
-					"Amazon S3 object s3://%s/%s has no version %s", code.S3Bucket, code.S3Key, code.S3ObjectVersion,
-				))
-			}
-			obj, ok = version.Object, true
-		}
-		if !ok {
-			return nil, lambdaDeploymentPackageError(fmt.Sprintf(
-				"Amazon S3 object s3://%s/%s does not exist", code.S3Bucket, code.S3Key,
-			))
-		}
-		return s3ObjectData(obj)
-	}
-	return nil, lambdaDeploymentPackageError("ZipFile or Amazon S3 deployment package coordinates are required")
-}
-
-func lambdaDeploymentPackageSize(code *LambdaFunctionCode) (int64, error) {
-	if code == nil {
-		return 0, lambdaDeploymentPackageError("Code is required")
-	}
-	if code.ImageUri != "" {
-		return 0, nil
-	}
-	b, err := lambdaDeploymentPackageBytes(code)
-	if err != nil {
-		return 0, err
-	}
-	return int64(len(b)), nil
-}
-
-func validateLambdaDeploymentPackage(code *LambdaFunctionCode) error {
-	b, err := lambdaDeploymentPackageBytes(code)
-	if err != nil {
-		return err
-	}
+func validateLambdaArchive(b []byte) error {
 	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
 		return lambdaDeploymentPackageError(fmt.Sprintf("Could not unzip uploaded file: %v", err))
@@ -737,7 +694,7 @@ func handleLambdaGetFunction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	code := map[string]string{
+	code := map[string]any{
 		"RepositoryType": "S3",
 	}
 	if fn.Code != nil {
@@ -745,8 +702,10 @@ func handleLambdaGetFunction(w http.ResponseWriter, r *http.Request) {
 			code["ImageUri"] = fn.Code.ImageUri
 			code["ResolvedImageUri"] = fn.Code.ImageUri
 			code["RepositoryType"] = "ECR"
+		} else if resolved := fn.Code.Resolved; resolved != nil {
+			code["ResolvedS3Object"] = resolved
 		} else {
-			archive, err := lambdaDeploymentPackageBytes(fn.Code)
+			archive, err := lambdaStoredDeploymentPackage(fn.Code)
 			if err != nil {
 				AWSError(w, "ServiceException", err.Error(), http.StatusInternalServerError)
 				return
@@ -1258,8 +1217,7 @@ func lambdaConfigurationFromVersion(v LambdaVersion) lambdaFunctionConfiguration
 
 // lambdaESMUUIDFromARN is the mapping an event source mapping ARN names.
 func lambdaESMUUIDFromARN(arn string) (string, bool) {
-	_, uuid, found := strings.Cut(arn, ":event-source-mapping:")
-	return uuid, found
+	return awsARNResourceID(arn, "event-source-mapping")
 }
 
 // lambdaUpdateESMTags changes an event source mapping's tags, reporting false

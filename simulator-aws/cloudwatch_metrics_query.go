@@ -38,109 +38,165 @@ func cwQueryDimensions(r *http.Request, prefix string) []CWDimension {
 }
 
 func handleCWQueryPutMetricData(w http.ResponseWriter, r *http.Request) {
-	namespace := r.FormValue("Namespace")
-	if namespace == "" {
-		cwQueryError(w, "MissingParameter", "The parameter Namespace is required.")
+	if err := r.ParseForm(); err != nil {
+		cwQueryError(w, "InvalidParameterValue", "Invalid request body")
 		return
 	}
-	for i := 1; ; i++ {
-		base := fmt.Sprintf("MetricData.member.%d", i)
-		name := r.FormValue(base + ".MetricName")
-		if name == "" {
+	items, perr := cwQueryMetricInputs(r, "MetricData")
+	for i := 1; perr == nil; i++ {
+		prefix := fmt.Sprintf("EntityMetricData.member.%d", i)
+		if !cwQueryHasPrefix(r, prefix+".") {
 			break
 		}
-		dims := cwQueryDimensions(r, base+".Dimensions")
-		ts := time.Now().UTC()
-		if t := r.FormValue(base + ".Timestamp"); t != "" {
-			if parsed, err := time.Parse(time.RFC3339, t); err == nil {
-				ts = parsed
-			}
-		}
-		var value float64
-		if v := r.FormValue(base + ".Value"); v != "" {
-			pv, err := strconv.ParseFloat(v, 64)
-			if err != nil {
-				cwQueryError(w, "InvalidParameterValue", fmt.Sprintf("The parameter %s.Value is not a valid number.", base))
-				return
-			}
-			value = pv
-		}
-		datum := CWMetricDatum{
-			Namespace:  namespace,
-			MetricName: name,
-			Dimensions: dims,
-			Value:      value,
-			Timestamp:  float64(ts.Unix()),
-			Unit:       r.FormValue(base + ".Unit"),
-		}
-		cwStoreDatum(datum)
+		var entity []cwMetricInput
+		entity, perr = cwQueryMetricInputs(r, prefix+".MetricData")
+		items = append(items, entity...)
+	}
+	if perr == nil {
+		perr = cwIngestMetricData(r.FormValue("Namespace"), items)
+	}
+	if perr != nil {
+		cwQueryError(w, perr.Code, perr.Message)
+		return
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<PutMetricDataResponse %s><ResponseMetadata><RequestId>%s</RequestId></ResponseMetadata></PutMetricDataResponse>`,
 		cwQueryXmlns, sim.NewUUID())
 }
 
-func handleCWQueryGetMetricStatistics(w http.ResponseWriter, r *http.Request) {
-	namespace := r.FormValue("Namespace")
-	metricName := r.FormValue("MetricName")
-	dims := cwQueryDimensions(r, "Dimensions")
-
-	period := int64(60)
-	if p := r.FormValue("Period"); p != "" {
-		if n, err := strconv.ParseInt(p, 10, 64); err == nil && n > 0 {
-			period = n
+func cwQueryHasPrefix(r *http.Request, prefix string) bool {
+	for k := range r.Form {
+		if strings.HasPrefix(k, prefix) {
+			return true
 		}
 	}
-	startSec := cwParseTimeUnix(r.FormValue("StartTime"))
-	endSec := cwParseTimeUnix(r.FormValue("EndTime"))
+	return false
+}
 
-	var stats []string
+// cwQueryMetricInputs reads the MetricDatum list under prefix.
+func cwQueryMetricInputs(r *http.Request, prefix string) ([]cwMetricInput, *cwPutError) {
+	number := func(field string) (*float64, *cwPutError) {
+		v := r.FormValue(field)
+		if v == "" {
+			return nil, nil
+		}
+		f, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return nil, &cwPutError{"InvalidParameterValue", fmt.Sprintf("The parameter %s is not a valid number.", field)}
+		}
+		return &f, nil
+	}
+	numbers := func(field string) ([]float64, *cwPutError) {
+		var out []float64
+		for j := 1; ; j++ {
+			v, perr := number(fmt.Sprintf("%s.member.%d", field, j))
+			if perr != nil || v == nil {
+				return out, perr
+			}
+			out = append(out, *v)
+		}
+	}
+	var items []cwMetricInput
 	for i := 1; ; i++ {
-		s := r.FormValue(fmt.Sprintf("Statistics.member.%d", i))
-		if s == "" {
-			break
+		base := fmt.Sprintf("%s.member.%d", prefix, i)
+		if !cwQueryHasPrefix(r, base+".") {
+			return items, nil
 		}
-		stats = append(stats, s)
+		it := cwMetricInput{
+			MetricName: r.FormValue(base + ".MetricName"),
+			Dimensions: cwQueryDimensions(r, base+".Dimensions"),
+			Unit:       r.FormValue(base + ".Unit"),
+		}
+		if t := r.FormValue(base + ".Timestamp"); t != "" {
+			parsed, err := time.Parse(time.RFC3339, t)
+			if err != nil {
+				return nil, &cwPutError{"InvalidParameterValue", fmt.Sprintf("The parameter %s.Timestamp is not a valid timestamp.", base)}
+			}
+			it.Timestamp = parsed
+		}
+		var perr *cwPutError
+		if it.Value, perr = number(base + ".Value"); perr != nil {
+			return nil, perr
+		}
+		if cwQueryHasPrefix(r, base+".StatisticValues.") {
+			set := &cwStatisticSetInput{}
+			for _, member := range []struct {
+				name string
+				into **float64
+			}{{"SampleCount", &set.SampleCount}, {"Sum", &set.Sum}, {"Minimum", &set.Minimum}, {"Maximum", &set.Maximum}} {
+				if *member.into, perr = number(base + ".StatisticValues." + member.name); perr != nil {
+					return nil, perr
+				}
+			}
+			it.StatisticValues = set
+		}
+		if it.Values, perr = numbers(base + ".Values"); perr != nil {
+			return nil, perr
+		}
+		if it.Counts, perr = numbers(base + ".Counts"); perr != nil {
+			return nil, perr
+		}
+		if v := r.FormValue(base + ".StorageResolution"); v != "" {
+			n, err := strconv.ParseInt(v, 10, 32)
+			if err != nil {
+				return nil, &cwPutError{"InvalidParameterValue", fmt.Sprintf("The parameter %s.StorageResolution is not a valid integer.", base)}
+			}
+			it.StorageResolution = &n
+		}
+		items = append(items, it)
 	}
-	if len(stats) == 0 {
-		stats = []string{"Average"}
-	}
+}
 
-	data, _ := cwMetrics.Get(metricsKey(namespace, metricName, dims))
-	unit := "None"
-	buckets := map[int64][]float64{}
-	for _, d := range data {
-		if startSec != 0 && d.Timestamp < startSec {
-			continue
+func handleCWQueryGetMetricStatistics(w http.ResponseWriter, r *http.Request) {
+	var period int64
+	if p := r.FormValue("Period"); p != "" {
+		n, err := strconv.ParseInt(p, 10, 64)
+		if err != nil {
+			cwQueryError(w, "InvalidParameterValue", "The parameter Period is not a valid integer.")
+			return
 		}
-		if endSec != 0 && d.Timestamp >= endSec {
-			continue
-		}
-		if d.Unit != "" {
-			unit = d.Unit
-		}
-		b := (int64(d.Timestamp) / period) * period
-		buckets[b] = append(buckets[b], d.Value)
+		period = n
 	}
-	keys := make([]int64, 0, len(buckets))
-	for k := range buckets {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
-
-	var points strings.Builder
-	for _, k := range keys {
-		points.WriteString("<member>")
-		fmt.Fprintf(&points, "<Timestamp>%s</Timestamp>", time.Unix(k, 0).UTC().Format(time.RFC3339))
-		for _, s := range stats {
-			fmt.Fprintf(&points, "<%s>%s</%s>", s, cwFormatFloat(cwApplyStat(s, buckets[k])), s)
+	list := func(name string) []string {
+		var out []string
+		for i := 1; ; i++ {
+			s := r.FormValue(fmt.Sprintf("%s.member.%d", name, i))
+			if s == "" {
+				return out
+			}
+			out = append(out, s)
 		}
-		fmt.Fprintf(&points, "<Unit>%s</Unit>", xmlEscape(unit))
-		points.WriteString("</member>")
+	}
+	metricName := r.FormValue("MetricName")
+	points, perr := cwMetricStatistics(cwStatsRequest{
+		Namespace: r.FormValue("Namespace"), MetricName: metricName, Dimensions: cwQueryDimensions(r, "Dimensions"),
+		Start: cwParseTimeUnix(r.FormValue("StartTime")), End: cwParseTimeUnix(r.FormValue("EndTime")), Period: period,
+		Statistics: list("Statistics"), Extended: list("ExtendedStatistics"), Unit: r.FormValue("Unit"),
+	})
+	if perr != nil {
+		cwQueryError(w, perr.Code, perr.Message)
+		return
+	}
+	var out strings.Builder
+	for _, p := range points {
+		out.WriteString("<member>")
+		fmt.Fprintf(&out, "<Timestamp>%s</Timestamp>", time.Unix(p.Timestamp, 0).UTC().Format(time.RFC3339))
+		for _, v := range p.Basic {
+			fmt.Fprintf(&out, "<%s>%s</%s>", v.Name, cwFormatFloat(v.Value), v.Name)
+		}
+		if len(p.Extended) > 0 {
+			out.WriteString("<ExtendedStatistics>")
+			for _, v := range p.Extended {
+				fmt.Fprintf(&out, "<entry><key>%s</key><value>%s</value></entry>", xmlEscape(v.Name), cwFormatFloat(v.Value))
+			}
+			out.WriteString("</ExtendedStatistics>")
+		}
+		fmt.Fprintf(&out, "<Unit>%s</Unit>", xmlEscape(p.Unit))
+		out.WriteString("</member>")
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<GetMetricStatisticsResponse %s><GetMetricStatisticsResult><Label>%s</Label><Datapoints>%s</Datapoints></GetMetricStatisticsResult><ResponseMetadata><RequestId>%s</RequestId></ResponseMetadata></GetMetricStatisticsResponse>`,
-		cwQueryXmlns, xmlEscape(metricName), points.String(), sim.NewUUID())
+		cwQueryXmlns, xmlEscape(metricName), out.String(), sim.NewUUID())
 }
 
 func handleCWQueryListMetrics(w http.ResponseWriter, r *http.Request) {

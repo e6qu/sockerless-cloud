@@ -30,6 +30,10 @@ type lambdaEnvironment struct {
 	network   *lambdaInvocationNetwork
 	taskRoot  string
 	layerRoot string
+	// tmpRoot backs the environment's /tmp, which outlives a reset: "the
+	// Lambda reset does not clear the /tmp directory content"
+	// (lambda-runtime-environment.md.gz).
+	tmpRoot   string
 	logGroup  string
 	logStream string
 	logKey    string
@@ -51,7 +55,11 @@ type lambdaEnvironment struct {
 	// initialised reports that the runtime has asked for its first
 	// invocation, ending the Init phase.
 	initialised bool
-	stopOnce    sync.Once
+	// reset reports that an invocation crashed or timed out: the runtime is
+	// shut down, and the next invocation re-runs the Init phase inside its
+	// own Invoke phase, a suppressed init.
+	reset    bool
+	stopOnce sync.Once
 }
 
 // lambdaStartError is why an execution environment could not be set up,
@@ -120,6 +128,14 @@ func startLambdaEnvironment(ctx context.Context, fn LambdaFunction, kind funcrt.
 		args = fn.ImageConfig.Command
 		workingDir = fn.ImageConfig.WorkingDirectory
 	}
+	if env.tmpRoot, err = os.MkdirTemp("", "sockerless-lambda-tmp-"); err != nil {
+		return nil, lambdaStartFailure(nil, "%v", err)
+	}
+	// The runtime may run as any user, and every one of them writes /tmp.
+	if err = os.Chmod(env.tmpRoot, 0o1777); err != nil {
+		return nil, lambdaStartFailure(nil, "%v", err)
+	}
+	binds = append(binds, env.tmpRoot+":/tmp:z")
 	initializationType := "on-demand"
 	if kind == funcrt.Provisioned {
 		initializationType = "provisioned-concurrency"
@@ -254,7 +270,7 @@ func (e *lambdaEnvironment) place(ctx context.Context) error {
 func (e *lambdaEnvironment) initDuration() time.Duration {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.api.readyAt.Sub(e.startedAt)
+	return e.api.process().readyAt.Sub(e.startedAt)
 }
 
 func (e *lambdaEnvironment) currentHandle() placement.Handle {
@@ -263,8 +279,30 @@ func (e *lambdaEnvironment) currentHandle() placement.Handle {
 	return e.handle
 }
 
+// Exited closes when the environment's runtime exits on its own. A reset
+// environment has no runtime until its next invocation starts one, and stays.
 func (e *lambdaEnvironment) Exited() <-chan struct{} {
-	return e.currentHandle().Exited()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.reset {
+		return nil
+	}
+	return e.handle.Exited()
+}
+
+// shutDownRuntime performs the reset after a crash or a timeout: "The reset
+// behaves like a Shutdown event. First, Lambda shuts down the runtime", and
+// the environment keeps its /tmp and its log stream for the next invocation,
+// which initialises a new runtime.
+func (e *lambdaEnvironment) shutDownRuntime() {
+	h := e.currentHandle()
+	h.Cancel()
+	<-h.Exited()
+	e.api.reset()
+	e.initialised = false
+	e.mu.Lock()
+	e.reset = true
+	e.mu.Unlock()
 }
 
 // Stop shuts the environment down: "If the runtime or an extension does not
@@ -292,6 +330,9 @@ func (e *lambdaEnvironment) release() {
 	}
 	if e.layerRoot != "" {
 		_ = os.RemoveAll(e.layerRoot)
+	}
+	if e.tmpRoot != "" {
+		_ = os.RemoveAll(e.tmpRoot)
 	}
 }
 
@@ -326,14 +367,15 @@ func (e *lambdaEnvironment) provisionInit(ctx context.Context) error {
 			"INIT_REPORT Init Duration: %.2f ms Phase: init Status: %s",
 			float64(time.Since(start).Microseconds())/1000.0, status))
 	}
+	runtime := e.api.process()
 	select {
-	case <-e.api.ready:
+	case <-runtime.ready:
 		e.initialised = true
 		report("success")
 		return nil
-	case <-e.api.initFailed:
+	case <-runtime.initFailed:
 		report("error")
-		return lambdaStartFailure(nil, "Runtime failed to initialize: %s", strings.TrimSpace(string(e.api.initError)))
+		return lambdaStartFailure(nil, "Runtime failed to initialize: %s", strings.TrimSpace(string(runtime.initError)))
 	case <-e.Exited():
 		report("error")
 		return lambdaStartFailure(nil, "Runtime exited without providing a reason (exit %d): %s", e.exitCode(), e.stderrText())
@@ -369,14 +411,15 @@ func (e *lambdaEnvironment) initPhase(ctx context.Context) (lambdaInitOutcome, t
 	e.mu.Unlock()
 	timer := time.NewTimer(lambdaInitPhaseLimit - time.Since(start))
 	defer timer.Stop()
+	runtime := e.api.process()
 	select {
 	case <-ctx.Done():
 		return lambdaInitInterrupted, 0, nil
-	case <-e.api.ready:
+	case <-runtime.ready:
 		e.initialised = true
 		return lambdaInitDone, e.initDuration(), nil
-	case <-e.api.initFailed:
-		result := e.api.initError
+	case <-runtime.initFailed:
+		result := runtime.initError
 		if len(result) == 0 {
 			result = lambdaErrorPayload("Runtime failed to initialize")
 		}
@@ -412,10 +455,13 @@ type lambdaInvocationResult struct {
 	unhandled bool
 	// reusable reports that the runtime finished the invocation and asked
 	// for the next one, so the environment serves again. Anything else — a
-	// crash, a timeout, an interruption — resets it: "If the Lambda function
-	// crashes or times out during the Invoke phase, Lambda resets the
-	// execution environment."
+	// crash, a timeout, an interruption — ends it.
 	reusable bool
+	// resets reports that the function crashed or timed out during the
+	// Invoke phase: "If the Lambda function crashes or times out during the
+	// Invoke phase, Lambda resets the execution environment", which then
+	// serves the next invocation.
+	resets bool
 }
 
 // invoke runs one invocation on the environment and writes its START, END and
@@ -442,9 +488,12 @@ func (e *lambdaEnvironment) invoke(ctx context.Context, fn LambdaFunction, paylo
 
 	var initDuration time.Duration
 	retried := false
+	e.mu.Lock()
+	suppressed := e.reset
+	e.mu.Unlock()
 	if e.initialised {
 		e.resetStderr()
-	} else {
+	} else if !suppressed {
 		outcome, duration, failure := e.initPhase(ctx)
 		switch outcome {
 		case lambdaInitInterrupted:
@@ -466,22 +515,38 @@ func (e *lambdaEnvironment) invoke(ctx context.Context, fn LambdaFunction, paylo
 	timer := time.NewTimer(time.Duration(inv.TimeoutSec) * time.Second)
 	defer timer.Stop()
 	timedOut := func() lambdaInvocationResult {
-		return end(lambdaInvocationResult{payload: lambdaErrorPayload(fmt.Sprintf("Task timed out after %d.00 seconds", inv.TimeoutSec)), unhandled: true},
+		return end(lambdaInvocationResult{payload: lambdaErrorPayload(fmt.Sprintf("Task timed out after %d.00 seconds", inv.TimeoutSec)), unhandled: true, resets: true},
 			time.Since(invokeStart), initDuration)
 	}
 	crashed := func() lambdaInvocationResult {
 		return end(lambdaInvocationResult{payload: lambdaErrorPayload(fmt.Sprintf(
-			"Runtime exited without providing a reason (exit %d): %s", e.exitCode(), e.stderrText())), unhandled: true},
+			"Runtime exited without providing a reason (exit %d): %s", e.exitCode(), e.stderrText())), unhandled: true, resets: true},
 			time.Since(invokeStart), initDuration)
 	}
+	if suppressed {
+		// "Lambda initializes the environment again by re-running the INIT
+		// phase" inside the Invoke phase, and "the duration in the REPORT
+		// line includes an additional INIT duration" with no Init Duration
+		// of its own (lambda-runtime-environment.md.gz).
+		e.resetStderr()
+		if err := e.place(ctx); err != nil {
+			return end(lambdaInvocationResult{payload: lambdaErrorPayload(fmt.Sprintf("Container start failed: %v", err)), unhandled: true},
+				time.Since(invokeStart), 0)
+		}
+		e.mu.Lock()
+		e.reset = false
+		e.mu.Unlock()
+		retried = true
+	}
 	if retried {
+		runtime := e.api.process()
 		select {
 		case <-ctx.Done():
 			return interrupted
-		case <-e.api.ready:
+		case <-runtime.ready:
 			e.initialised = true
-		case <-e.api.initFailed:
-			return end(lambdaInvocationResult{payload: e.api.initError, unhandled: true}, time.Since(invokeStart), 0)
+		case <-runtime.initFailed:
+			return end(lambdaInvocationResult{payload: runtime.initError, unhandled: true}, time.Since(invokeStart), 0)
 		case <-e.Exited():
 			return crashed()
 		case <-timer.C:
@@ -512,7 +577,9 @@ func (e *lambdaEnvironment) invoke(ctx context.Context, fn LambdaFunction, paylo
 	case <-inv.ended:
 		result.reusable = true
 	case <-e.Exited():
+		result.resets = true
 	case <-timer.C:
+		result.resets = true
 	case <-ctx.Done():
 	}
 	return end(result, time.Since(invokeStart), initDuration)
@@ -554,10 +621,15 @@ func invokeLambdaViaRuntimeAPI(ctx context.Context, fn LambdaFunction, payload [
 		}
 		return lambdaErrorPayload(err.Error()), true, nil
 	}
-	result := lease.Env().invoke(ctx, fn, payload)
-	if result.reusable {
+	env := lease.Env()
+	result := env.invoke(ctx, fn, payload)
+	switch {
+	case result.reusable:
 		lease.Release()
-	} else {
+	case result.resets && ctx.Err() == nil:
+		env.shutDownRuntime()
+		lease.Release()
+	default:
 		lease.Discard()
 	}
 	lambdaEnvironmentChanges.Announce(fn.FunctionName)

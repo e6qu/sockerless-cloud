@@ -423,7 +423,7 @@ func TestEC2_Ipv6AddressesSDK(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	pools, err := c.DescribeIpv6Pools(ctx, &ec2.DescribeIpv6PoolsInput{})
+	pools, err := c.DescribeIpv6Pools(ctx, &ec2.DescribeIpv6PoolsInput{PoolIds: []string{"ipv6pool-ec2-0123456789abcdef0"}})
 	require.NoError(t, err)
 	assert.Empty(t, pools.Ipv6Pools)
 }

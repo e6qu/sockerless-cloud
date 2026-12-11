@@ -49,6 +49,8 @@ func TestKMS_KeyPolicyDenyBlocksDecrypt(t *testing.T) {
 		KeyId:      aws.String(keyId),
 		PolicyName: aws.String("default"),
 		Policy:     aws.String(policy),
+		// The policy names only the user, so the admin gives up managing the key.
+		BypassPolicyLockoutSafetyCheck: true,
 	})
 	require.NoError(t, err)
 

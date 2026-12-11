@@ -45,28 +45,28 @@ var gcpPublicImages = []gcpPublicImage{
 		Description:  "Debian, Debian GNU/Linux, 12 (bookworm), amd64 built on 20251001",
 		Architecture: "X86_64", DiskSizeGb: 10,
 		Licenses: []string{"projects/debian-cloud/global/licenses/debian-12-bookworm"},
-		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8", Architecture: "linux/amd64"},
+		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75", Architecture: "linux/amd64"},
 	},
 	{
 		Project: "debian-cloud", Name: "debian-12-bookworm-arm64-v20251001", Family: "debian-12-arm64",
 		Description:  "Debian, Debian GNU/Linux, 12 (bookworm), arm64 built on 20251001",
 		Architecture: "ARM64", DiskSizeGb: 10,
 		Licenses: []string{"projects/debian-cloud/global/licenses/debian-12-bookworm"},
-		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/debian:12@sha256:268fb24c39bca92d326dd83ea3abebe4a3f7751c804ffef23bb6d857dd343ff8", Architecture: "linux/arm64"},
+		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75", Architecture: "linux/arm64"},
 	},
 	{
 		Project: "ubuntu-os-cloud", Name: "ubuntu-2404-noble-amd64-v20251001", Family: "ubuntu-2404-lts-amd64",
 		Description:  "Canonical, Ubuntu, 24.04 LTS, amd64 noble image built on 2025-10-01",
 		Architecture: "X86_64", DiskSizeGb: 10,
 		Licenses: []string{"projects/ubuntu-os-cloud/global/licenses/ubuntu-2404-lts-amd64"},
-		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852", Architecture: "linux/amd64"},
+		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391", Architecture: "linux/amd64"},
 	},
 	{
 		Project: "ubuntu-os-cloud", Name: "ubuntu-2404-noble-arm64-v20251001", Family: "ubuntu-2404-lts-arm64",
 		Description:  "Canonical, Ubuntu, 24.04 LTS, arm64 noble image built on 2025-10-01",
 		Architecture: "ARM64", DiskSizeGb: 10,
 		Licenses: []string{"projects/ubuntu-os-cloud/global/licenses/ubuntu-2404-lts-arm64"},
-		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852", Architecture: "linux/arm64"},
+		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391", Architecture: "linux/arm64"},
 	},
 }
 
@@ -209,6 +209,16 @@ var errComputeImageNotFound = errors.New("the referenced image resource cannot b
 // `global/images/NAME` in the caller's project — to the image and the OCI
 // image behind it.
 func gcpResolveImage(project, ref string) (gcpResolvedImage, error) {
+	resource, err := gcpImageResourceFor(project, ref)
+	if err != nil {
+		return gcpResolvedImage{}, err
+	}
+	return gcpImageBacking(resource, 0)
+}
+
+// gcpImageResourceFor is the image resource a reference names, however the
+// client spells it.
+func gcpImageResourceFor(project, ref string) (map[string]any, error) {
 	path := gcpComputeReferencePath(ref)
 	if strings.HasPrefix(path, "global/images/") {
 		path = "projects/" + project + "/" + path
@@ -224,12 +234,12 @@ func gcpResolveImage(project, ref string) (gcpResolvedImage, error) {
 	case len(parts) == 5 && parts[0] == "projects" && parts[2] == "global" && parts[3] == "images":
 		resource, ok = gcpImageResource(parts[1], parts[4])
 	default:
-		return gcpResolvedImage{}, fmt.Errorf("image reference %q is not an image path: %w", ref, errComputeImageNotFound)
+		return nil, fmt.Errorf("image reference %q is not an image path: %w", ref, errComputeImageNotFound)
 	}
 	if !ok {
-		return gcpResolvedImage{}, fmt.Errorf("image %s: %w", ref, errComputeImageNotFound)
+		return nil, fmt.Errorf("image %s: %w", ref, errComputeImageNotFound)
 	}
-	return gcpImageBacking(resource, 0)
+	return resource, nil
 }
 
 // gcpComputeReferencePath is the projects/... path of a resource reference
@@ -336,13 +346,13 @@ func gcpRefuseUnbootableImage(inst ComputeInstance) error {
 // initializeParams describe, as Compute Engine does: named after the device
 // (or the diskName asked for), sized and typed as asked, initialized from
 // the resolved image and in use by the instance.
-func gcpRecordInstanceDisks(project, zone string, inst *ComputeInstance) {
+func gcpRecordInstanceDisks(project, zone string, inst *ComputeInstance) error {
 	if gcpComputeZoneDisks == nil {
-		return
+		return nil
 	}
 	for i := range inst.Disks {
 		disk := &inst.Disks[i]
-		if disk.InitializeParams == nil {
+		if disk.InitializeParams == nil || disk.Type == "SCRATCH" {
 			continue
 		}
 		if name, _ := disk.InitializeParams["diskName"].(string); name != "" {
@@ -352,16 +362,11 @@ func gcpRecordInstanceDisks(project, zone string, inst *ComputeInstance) {
 		if _, exists := gcpComputeZoneDisks.Get(path); exists {
 			continue
 		}
-		size := "10"
-		switch v := disk.InitializeParams["diskSizeGb"].(type) {
-		case string:
-			if v != "" {
-				size = v
-			}
-		case float64:
-			size = strconv.FormatInt(int64(v), 10)
+		sizing := computeInstanceDiskSize(project, zone, *inst, i)
+		_, size, err := sizing.settle()
+		if err != nil {
+			return err
 		}
-		diskType, _ := disk.InitializeParams["diskType"].(string)
 		d := ComputeDisk{
 			Kind:              "compute#disk",
 			Id:                computeNumericID(),
@@ -369,8 +374,8 @@ func gcpRecordInstanceDisks(project, zone string, inst *ComputeInstance) {
 			SelfLink:          path,
 			Zone:              fmt.Sprintf("projects/%s/zones/%s", project, zone),
 			Status:            "READY",
-			SizeGb:            gcpInt64(size),
-			Type:              gcpCanonicalComputeRef(diskType, project, "zones/"+zone, "diskTypes", "pd-standard"),
+			SizeGb:            gcpInt64(strconv.FormatInt(size, 10)),
+			Type:              sizing.typeRef,
 			CreationTimestamp: time.Now().UTC().Format(time.RFC3339),
 			Users:             []string{computeSelfLink(inst.SelfLink)},
 			LabelFingerprint:  computeFingerprint(),
@@ -382,6 +387,7 @@ func gcpRecordInstanceDisks(project, zone string, inst *ComputeInstance) {
 		}
 		gcpComputeZoneDisks.Put(path, d)
 	}
+	return nil
 }
 
 // gcpDeleteInstanceDisks removes the disks that go with the instance: the

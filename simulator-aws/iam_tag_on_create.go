@@ -90,7 +90,7 @@ func iamMintedResourceARNs(r *http.Request, service, operation string) []string 
 	case "elasticloadbalancing:CreateRule":
 		return child(r.FormValue("ListenerArn"), "listener", "listener-rule")
 	case "ecs:RunTask", "ecs:StartTask":
-		return []string{"arn:aws:ecs:" + region + ":" + awsAccountID() + ":task/" + iamECSClusterName(r) + "/*"}
+		return []string{awsARNOf("ecs", region, awsAccountID(), "task/"+iamECSClusterName(r)+"/*")}
 	case "lambda:CreateFunction":
 		if arn := lambdaCreatedFunctionARN(r); arn != "" {
 			return []string{arn}

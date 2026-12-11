@@ -97,19 +97,6 @@ func azurePGServerVolume(rg, name string) string {
 	return "sockerless-azurepg-" + strings.ToLower(rg) + "-" + strings.ToLower(name)
 }
 
-func pgParseServerResourceID(resourceID string) (sub, rg, name string, ok bool) {
-	parts := strings.Split(strings.Trim(resourceID, "/"), "/")
-	if len(parts) != 8 ||
-		!strings.EqualFold(parts[0], "subscriptions") ||
-		!strings.EqualFold(parts[2], "resourceGroups") ||
-		!strings.EqualFold(parts[4], "providers") ||
-		!strings.EqualFold(parts[5], "Microsoft.DBforPostgreSQL") ||
-		!strings.EqualFold(parts[6], "flexibleServers") {
-		return "", "", "", false
-	}
-	return parts[1], parts[3], parts[7], true
-}
-
 type azurePGDataPlane struct {
 	*dbengine.Instance
 	sub  string
@@ -216,7 +203,7 @@ func azurePGInstallOrExplain(sub, rg, name string) {
 
 func azurePGRecoverDataPlanes() error {
 	for _, s := range pgServers.List() {
-		sub, rg, name, ok := pgParseServerResourceID(s.ID)
+		sub, rg, name, ok := armParseResourceID(s.ID, "Microsoft.DBforPostgreSQL", "flexibleServers")
 		if !ok {
 			continue
 		}

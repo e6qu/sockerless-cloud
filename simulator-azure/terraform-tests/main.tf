@@ -2,7 +2,7 @@ terraform {
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
-      version = "5.13.0"
+      version = "5.16.0"
     }
   }
 }
@@ -52,6 +52,18 @@ resource "azurerm_subnet" "second_prefix" {
   address_prefixes     = ["10.111.1.0/24"]
 }
 
+resource "azurerm_subnet" "private" {
+  name                            = "tf-test-subnet-private"
+  resource_group_name             = azurerm_resource_group.main.name
+  virtual_network_name            = azurerm_virtual_network.main.name
+  address_prefixes                = ["10.0.2.0/24"]
+  default_outbound_access_enabled = false
+}
+
+output "subnet_private_default_outbound_access" {
+  value = tostring(azurerm_subnet.private.default_outbound_access_enabled)
+}
+
 output "azrm_vnet_address_space" {
   value = azurerm_virtual_network.main.address_space
 }
@@ -85,8 +97,11 @@ resource "azurerm_storage_account" "main" {
   account_replication_type = "LRS"
 
   # The Blob service enforces its CORS rules on a browser's cross-origin
-  # requests.
+  # requests, keeps every overwritten blob as a previous version, and tracks
+  # each blob's last access for the lifecycle policy below.
   blob_properties {
+    versioning_enabled       = true
+    last_access_time_enabled = true
     cors_rule {
       allowed_origins    = ["https://console.example.com"]
       allowed_methods    = ["GET", "PUT"]
@@ -94,6 +109,151 @@ resource "azurerm_storage_account" "main" {
       exposed_headers    = ["x-ms-request-id"]
       max_age_in_seconds = 600
     }
+  }
+}
+
+# The policy runs daily: it cools what nobody read for 30 days, returning it
+# to hot on its next read, and deletes old previous versions.
+resource "azurerm_storage_management_policy" "main" {
+  storage_account_id = azurerm_storage_account.main.id
+
+  rule {
+    name    = "cool-idle"
+    enabled = true
+    filters {
+      prefix_match = ["versioned/"]
+      blob_types   = ["blockBlob"]
+    }
+    actions {
+      base_blob {
+        tier_to_cool_after_days_since_last_access_time_greater_than = 30
+        auto_tier_to_hot_from_cool_enabled                          = true
+      }
+      version {
+        delete_after_days_since_creation = 90
+      }
+    }
+  }
+}
+
+resource "azurerm_storage_container" "versioned" {
+  name               = "versioned"
+  storage_account_id = azurerm_storage_account.main.id
+}
+
+resource "azurerm_storage_blob" "versioned" {
+  name                 = "history.txt"
+  storage_container_id = azurerm_storage_container.versioned.id
+  type                 = "Block"
+  source_content       = "written by terraform"
+}
+
+resource "azurerm_storage_container" "archive" {
+  name               = "archive"
+  storage_account_id = azurerm_storage_account.main.id
+}
+
+# An archived blob is offline; the provider reads its properties, never its
+# contents.
+resource "azurerm_storage_blob" "archived" {
+  name                 = "ledger.csv"
+  storage_container_id = azurerm_storage_container.archive.id
+  type                 = "Block"
+  source_content       = "2026,closed"
+  access_tier          = "Archive"
+}
+
+resource "azurerm_storage_container" "worm" {
+  name               = "worm"
+  storage_account_id = azurerm_storage_account.main.id
+}
+
+resource "azurerm_storage_container_immutability_policy" "worm" {
+  storage_container_resource_manager_id = azurerm_storage_container.worm.id
+  immutability_period_in_days           = 1
+  protected_append_writes_enabled       = true
+}
+
+# An account created with version-level immutability gives every container
+# version-level support and stamps each upload with its default policy.
+resource "azurerm_storage_account" "worm" {
+  name                     = "tftestwormsa12345"
+  resource_group_name      = azurerm_resource_group.main.name
+  location                 = azurerm_resource_group.main.location
+  account_tier             = "Standard"
+  account_replication_type = "LRS"
+
+  immutability_policy {
+    allow_protected_append_writes = false
+    state                         = "Unlocked"
+    period_since_creation_in_days = 1
+  }
+}
+
+resource "azurerm_storage_container" "account_worm" {
+  name               = "ledger"
+  storage_account_id = azurerm_storage_account.worm.id
+}
+
+data "azurerm_storage_account_sas" "worm" {
+  connection_string = azurerm_storage_account.worm.primary_connection_string
+  https_only        = false
+  signed_version    = "2022-11-02"
+  resource_types {
+    service   = false
+    container = true
+    object    = true
+  }
+  services {
+    blob  = true
+    queue = false
+    table = false
+    file  = false
+  }
+  start  = "2026-01-01T00:00:00Z"
+  expiry = "2030-01-01T00:00:00Z"
+  permissions {
+    read    = true
+    write   = false
+    delete  = false
+    list    = true
+    add     = false
+    create  = false
+    update  = false
+    process = false
+    tag     = false
+    filter  = false
+  }
+}
+
+data "azurerm_storage_account_sas" "versioned" {
+  connection_string = azurerm_storage_account.main.primary_connection_string
+  https_only        = false
+  signed_version    = "2022-11-02"
+  resource_types {
+    service   = false
+    container = true
+    object    = true
+  }
+  services {
+    blob  = true
+    queue = false
+    table = false
+    file  = false
+  }
+  start  = "2026-01-01T00:00:00Z"
+  expiry = "2030-01-01T00:00:00Z"
+  permissions {
+    read    = true
+    write   = false
+    delete  = false
+    list    = true
+    add     = false
+    create  = false
+    update  = false
+    process = false
+    tag     = false
+    filter  = false
   }
 }
 
@@ -725,6 +885,59 @@ resource "azurerm_container_app_job" "az_caj" {
   }
 }
 
+resource "azurerm_storage_queue" "az_st_jobs" {
+  name               = "tfazrmjobs"
+  storage_account_id = azurerm_storage_account.az_st.id
+}
+
+# An event-driven job starts executions from its azure-queue rule on its
+# polling interval.
+resource "azurerm_container_app_job" "az_caj_event" {
+  name                         = "tf-azrm-caj-event"
+  container_app_environment_id = azurerm_container_app_environment.az_cae.id
+  resource_group_name          = azurerm_resource_group.az_rg.name
+  location                     = azurerm_resource_group.az_rg.location
+
+  replica_timeout_in_seconds = 60
+
+  secret {
+    name  = "queue-connection"
+    value = azurerm_storage_account.az_st.primary_connection_string
+  }
+
+  event_trigger_config {
+    parallelism              = 1
+    replica_completion_count = 1
+    scale {
+      max_executions              = 5
+      polling_interval_in_seconds = 10
+      rules {
+        name             = "queue"
+        custom_rule_type = "azure-queue"
+        metadata = {
+          accountName = azurerm_storage_account.az_st.name
+          queueName   = azurerm_storage_queue.az_st_jobs.name
+          queueLength = "1"
+        }
+        authentication {
+          secret_name       = "queue-connection"
+          trigger_parameter = "connection"
+        }
+      }
+    }
+  }
+
+  template {
+    container {
+      name    = "main"
+      image   = "mirror.gcr.io/library/alpine:latest"
+      cpu     = 0.25
+      memory  = "0.5Gi"
+      command = ["sh", "-c", "echo event && exit 0"]
+    }
+  }
+}
+
 # The Azure Files mount definition an app or job references by name for a
 # shared volume: the managedEnvironments/{env}/storages sub-resource.
 resource "azurerm_container_app_environment_storage" "az_cae_storage" {
@@ -1291,6 +1504,16 @@ resource "azurerm_key_vault_key" "az_kv_key" {
   depends_on = [azurerm_key_vault_access_policy.az_kv_policy]
 }
 
+resource "azurerm_key_vault_key" "az_kv_ec_key" {
+  name         = "tf-azrm-ec-key"
+  key_vault_id = azurerm_key_vault.az_kv.id
+  key_type     = "EC"
+  curve        = "P-256K"
+  key_opts     = ["sign", "verify"]
+
+  depends_on = [azurerm_key_vault_access_policy.az_kv_policy]
+}
+
 resource "azurerm_key_vault_certificate" "az_kv_cert" {
   name         = "tf-azrm-cert"
   key_vault_id = azurerm_key_vault.az_kv.id
@@ -1545,6 +1768,40 @@ output "storage_account_id" {
   value = azurerm_storage_account.main.id
 }
 
+output "storage_account_versioning_enabled" {
+  value = tostring(azurerm_storage_account.main.blob_properties[0].versioning_enabled)
+}
+
+output "storage_blob_archived_tier" {
+  value = azurerm_storage_blob.archived.access_tier
+}
+
+output "storage_management_policy_rule" {
+  value = azurerm_storage_management_policy.main.rule[0].name
+}
+
+output "storage_account_last_access_time_enabled" {
+  value = tostring(azurerm_storage_account.main.blob_properties[0].last_access_time_enabled)
+}
+
+output "storage_account_worm_policy" {
+  value = "${azurerm_storage_account.worm.immutability_policy[0].state}/${azurerm_storage_account.worm.immutability_policy[0].period_since_creation_in_days}"
+}
+
+output "storage_account_worm_blob_endpoint" {
+  value = azurerm_storage_account.worm.primary_blob_endpoint
+}
+
+output "storage_account_worm_sas" {
+  value     = data.azurerm_storage_account_sas.worm.sas
+  sensitive = true
+}
+
+output "storage_account_versioned_listing_sas" {
+  value     = data.azurerm_storage_account_sas.versioned.sas
+  sensitive = true
+}
+
 output "storage_account_blob_endpoint" {
   value = azurerm_storage_account.main.primary_blob_endpoint
 }
@@ -1563,6 +1820,14 @@ output "azrm_key_vault_access_policy_id" {
 
 output "azrm_key_vault_key_id" {
   value = azurerm_key_vault_key.az_kv_key.id
+}
+
+output "azrm_key_vault_ec_key_curve" {
+  value = azurerm_key_vault_key.az_kv_ec_key.curve
+}
+
+output "azrm_key_vault_ec_key_x" {
+  value = azurerm_key_vault_key.az_kv_ec_key.x
 }
 
 output "azrm_key_vault_certificate_id" {
@@ -1732,6 +1997,17 @@ output "azrm_container_app_multi_ingress_fqdn" {
 
 output "azrm_container_app_job_id" {
   value = azurerm_container_app_job.az_caj.id
+}
+
+output "azrm_container_app_event_job_scale" {
+  value = jsonencode({
+    max_executions              = azurerm_container_app_job.az_caj_event.event_trigger_config[0].scale[0].max_executions
+    polling_interval_in_seconds = azurerm_container_app_job.az_caj_event.event_trigger_config[0].scale[0].polling_interval_in_seconds
+    rules = [for rule in azurerm_container_app_job.az_caj_event.event_trigger_config[0].scale[0].rules : {
+      custom_rule_type = rule.custom_rule_type
+      metadata         = rule.metadata
+    }]
+  })
 }
 
 output "azrm_container_app_env_storage_id" {

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net"
@@ -65,6 +66,7 @@ func TestTerraformApplyDestroy(t *testing.T) {
 		"vnet id must include the canonical ARM path; got %s", vnetID)
 
 	subnetID := outputs.must(t, "subnet_id")
+	require.Equal(t, "false", outputs.must(t, "subnet_private_default_outbound_access"))
 	require.Contains(t, subnetID, "/virtualNetworks/tf-test-vnet/subnets/tf-test-subnet",
 		"subnet id must include the canonical ARM path; got %s", subnetID)
 
@@ -85,6 +87,14 @@ func TestTerraformApplyDestroy(t *testing.T) {
 		"blob endpoint must include account subdomain (azurerm storage SDK parses URLs this way); got %s", blobEndpoint)
 
 	assertBlobCORSPreflight(t, blobEndpoint)
+	require.Equal(t, "true", outputs.must(t, "storage_account_versioning_enabled"))
+	require.Equal(t, "true", outputs.must(t, "storage_account_last_access_time_enabled"))
+	require.Equal(t, "cool-idle", outputs.must(t, "storage_management_policy_rule"))
+	require.Equal(t, "Archive", outputs.must(t, "storage_blob_archived_tier"))
+	assertBlobListedAsCurrentVersion(t, blobEndpoint, outputs.must(t, "storage_account_versioned_listing_sas"))
+	assertContainerHasImmutabilityPolicy(t, blobEndpoint, outputs.must(t, "storage_account_versioned_listing_sas"))
+	require.Equal(t, "Unlocked/1", outputs.must(t, "storage_account_worm_policy"))
+	assertContainerSupportsVersionLevelWorm(t, outputs.must(t, "storage_account_worm_blob_endpoint"), outputs.must(t, "storage_account_worm_sas"))
 
 	kvID := outputs.must(t, "key_vault_id")
 	require.Contains(t, kvID, "/providers/Microsoft.KeyVault/vaults/tf-test-kv",
@@ -228,6 +238,11 @@ func TestTerraformApplyDestroy(t *testing.T) {
 	require.Contains(t, azrmKVKey, "/keys/tf-azrm-key/",
 		"azurerm Key Vault key id must include key name and version; got %s", azrmKVKey)
 
+	require.Equal(t, "P-256K", outputs.must(t, "azrm_key_vault_ec_key_curve"))
+	ecX, err := base64.RawURLEncoding.DecodeString(outputs.must(t, "azrm_key_vault_ec_key_x"))
+	require.NoError(t, err, "azurerm reports the JWK x coordinate base64url-encoded")
+	require.Len(t, ecX, 32, "a P-256K key's x spans the curve's 32-byte field")
+
 	azrmKVCert := outputs.must(t, "azrm_key_vault_certificate_id")
 	require.Contains(t, azrmKVCert, "tf-azrm-kv.vault.",
 		"azurerm Key Vault certificate id must be data-plane URL-shaped; got %s", azrmKVCert)
@@ -274,6 +289,20 @@ func TestTerraformApplyDestroy(t *testing.T) {
 	azrmCAJ := outputs.must(t, "azrm_container_app_job_id")
 	require.Contains(t, azrmCAJ, "/providers/Microsoft.App/jobs/tf-azrm-caj",
 		"azurerm Container App Job id must include canonical ARM path; got %s", azrmCAJ)
+	var eventScale struct {
+		MaxExecutions   int `json:"max_executions"`
+		PollingInterval int `json:"polling_interval_in_seconds"`
+		Rules           []struct {
+			Type     string            `json:"custom_rule_type"`
+			Metadata map[string]string `json:"metadata"`
+		} `json:"rules"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(outputs.must(t, "azrm_container_app_event_job_scale")), &eventScale))
+	require.Equal(t, 5, eventScale.MaxExecutions)
+	require.Equal(t, 10, eventScale.PollingInterval)
+	require.Len(t, eventScale.Rules, 1, "the event-driven job's scale rule reads back")
+	require.Equal(t, "azure-queue", eventScale.Rules[0].Type)
+	require.Equal(t, "1", eventScale.Rules[0].Metadata["queueLength"])
 
 	azrmCAEStorage := outputs.must(t, "azrm_container_app_env_storage_id")
 	require.Contains(t, azrmCAEStorage,
@@ -771,6 +800,67 @@ func readOutputs(t *testing.T, dir string) tfOutputs {
 	var outputs tfOutputs
 	require.NoError(t, json.Unmarshal(out, &outputs))
 	return outputs
+}
+
+// assertBlobListedAsCurrentVersion lists the versioned container with every
+// version included: with blob_properties.versioning_enabled the provider's
+// upload is the blob's current version.
+func assertBlobListedAsCurrentVersion(t *testing.T, blobEndpoint, sas string) {
+	t.Helper()
+	client, err := trustedHTTPClient(caCertFile)
+	require.NoError(t, err)
+	resp, err := client.Get(strings.TrimRight(blobEndpoint, "/") + "/versioned?restype=container&comp=list&include=versions&" +
+		strings.TrimPrefix(sas, "?"))
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	var listing struct {
+		Blobs []struct {
+			Name             string `xml:"Name"`
+			VersionID        string `xml:"VersionId"`
+			IsCurrentVersion bool   `xml:"IsCurrentVersion"`
+		} `xml:"Blobs>Blob"`
+	}
+	require.NoError(t, xml.Unmarshal(body, &listing))
+	require.Len(t, listing.Blobs, 1, "%s", body)
+	require.Equal(t, "history.txt", listing.Blobs[0].Name)
+	require.NotEmpty(t, listing.Blobs[0].VersionID, "the upload created a version")
+	require.True(t, listing.Blobs[0].IsCurrentVersion)
+}
+
+// assertContainerHasImmutabilityPolicy reads the worm container's properties
+// from the Blob data plane, which reports the policy
+// azurerm_storage_container_immutability_policy set through the resource
+// provider.
+func assertContainerHasImmutabilityPolicy(t *testing.T, blobEndpoint, sas string) {
+	t.Helper()
+	client, err := trustedHTTPClient(caCertFile)
+	require.NoError(t, err)
+	resp, err := client.Get(strings.TrimRight(blobEndpoint, "/") + "/worm?restype=container&" + strings.TrimPrefix(sas, "?"))
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	require.Equal(t, "true", resp.Header.Get("x-ms-has-immutability-policy"))
+	require.Equal(t, "false", resp.Header.Get("x-ms-has-legal-hold"))
+}
+
+// assertContainerSupportsVersionLevelWorm reads the ledger container of the
+// account created with version-level immutability, which inherits support.
+func assertContainerSupportsVersionLevelWorm(t *testing.T, blobEndpoint, sas string) {
+	t.Helper()
+	client, err := trustedHTTPClient(caCertFile)
+	require.NoError(t, err)
+	resp, err := client.Get(strings.TrimRight(blobEndpoint, "/") + "/ledger?restype=container&" + strings.TrimPrefix(sas, "?"))
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	require.Equal(t, "true", resp.Header.Get("x-ms-immutable-storage-with-versioning-enabled"))
 }
 
 // assertBlobCORSPreflight sends a browser preflight to the Blob endpoint: the

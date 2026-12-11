@@ -3,7 +3,10 @@
 package nodeagent_test
 
 import (
+	"bytes"
 	"context"
+	"debug/elf"
+	"errors"
 	"fmt"
 	"net/netip"
 	"os"
@@ -25,7 +28,7 @@ import (
 
 const memberImage = "mirror.gcr.io/library/busybox:latest"
 
-const guestImage = "mirror.gcr.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
+const guestImage = "mirror.gcr.io/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d"
 
 // The agent's proof, on a host with /dev/kvm: the agent starts as a container
 // on an engine network, a guest built from an OCI image boots on that network
@@ -123,6 +126,24 @@ func TestNodeAgentBootsAGuestFromAnOCIImage(t *testing.T) {
 	if strings.TrimSpace(out.Stdout) != "arithmetic" || out.ExitCode != 0 {
 		t.Fatalf("exec answered %+v", out)
 	}
+	// A terminal session runs on a terminal of its own, takes its input and
+	// window, and reports its exit.
+	terminal, err := handle.Session(execCtx, placement.SessionSpec{Command: []string{"sh", "-c", "tty; read line; stty size; echo got:$line; exit 4"}, TTY: true, Rows: 30, Cols: 100})
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	if err := terminal.Resize(40, 120); err != nil {
+		t.Fatalf("resize: %v", err)
+	}
+	if _, err := terminal.Write([]byte("typed\n")); err != nil {
+		t.Fatalf("session input: %v", err)
+	}
+	var termOut strings.Builder
+	code, err := terminal.Stream(&termOut, &termOut)
+	_ = terminal.Close()
+	if err != nil || code != 4 || !strings.Contains(termOut.String(), "/dev/pts/") || !strings.Contains(termOut.String(), "40 120") || !strings.Contains(termOut.String(), "got:typed") {
+		t.Fatalf("the terminal session exited %d (%v) after writing %q", code, err, termOut.String())
+	}
 	hosts, err := handle.Exec(execCtx, []string{"cat", "/etc/hosts"})
 	if err != nil {
 		t.Fatalf("exec: %v", err)
@@ -178,6 +199,46 @@ func TestNodeAgentBootsAGuestFromAnOCIImage(t *testing.T) {
 	}
 	if out, err := member.Exec(execCtx, []string{"cat", "/www/hello"}); err != nil || strings.TrimSpace(out.Stdout) != "from the member" {
 		t.Fatalf("exec in the member answered %+v (%v)", out, err)
+	}
+	// guestinit reads a member's process as a platform helper with permission
+	// to trace it: its mapping table, an ELF core, and a refusal once the PID
+	// names another command line.
+	procs, err := member.Processes(execCtx)
+	if err != nil || len(procs) == 0 {
+		t.Fatalf("the member's processes are %+v (%v)", procs, err)
+	}
+	httpd := procs[0]
+	maps, err := member.ReadProcess(execCtx, httpd, placement.ProcessMappings)
+	if err != nil || !strings.Contains(string(maps), "/bin/") {
+		t.Fatalf("the member's mapping table is %q (%v)", maps, err)
+	}
+	core, err := member.ReadProcess(execCtx, httpd, placement.ProcessCore)
+	if err != nil {
+		t.Fatalf("the member's core: %v", err)
+	}
+	if file, err := elf.NewFile(bytes.NewReader(core)); err != nil || file.Type != elf.ET_CORE {
+		t.Fatalf("the member's core is not an ELF core (%v)", err)
+	}
+	moved := httpd
+	moved.CommandLine += " moved"
+	if _, err := member.ReadProcess(execCtx, moved, placement.ProcessMappings); !errors.Is(err, placement.ErrProcessGone) {
+		t.Fatalf("a PID running another command line read as %v, want ErrProcessGone", err)
+	}
+	piped, err := member.Session(execCtx, placement.SessionSpec{Command: []string{"sh", "-c", "cat /www/hello -; echo to-stderr >&2"}})
+	if err != nil {
+		t.Fatalf("member session: %v", err)
+	}
+	if _, err := piped.Write([]byte("from stdin")); err != nil {
+		t.Fatalf("member session input: %v", err)
+	}
+	if err := piped.CloseStdin(); err != nil {
+		t.Fatalf("member session end of input: %v", err)
+	}
+	var pipedOut, pipedErr strings.Builder
+	code, err = piped.Stream(&pipedOut, &pipedErr)
+	_ = piped.Close()
+	if err != nil || code != 0 || pipedOut.String() != "from the member\nfrom stdin" || pipedErr.String() != "to-stderr\n" {
+		t.Fatalf("the member session exited %d (%v) with stdout %q and stderr %q", code, err, pipedOut.String(), pipedErr.String())
 	}
 	if out, err := handle.Exec(execCtx, []string{"cat", "/www/hello"}); err != nil || out.ExitCode == 0 {
 		t.Fatalf("the member's file is visible from the first process's root: %+v (%v)", out, err)

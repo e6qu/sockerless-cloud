@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/md5"  //nolint:gosec // MD5 is one of the checksum algorithms S3 offers, not a security control.
 	"crypto/sha1" //nolint:gosec // SHA-1 is one of the checksum algorithms S3 offers, not a security control.
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"errors"
 	"hash"
@@ -13,7 +15,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/zeebo/xxh3"
 )
 
 type hashWriter = hash.Hash
@@ -28,6 +32,43 @@ var s3ChecksumAlgorithms = map[string]func() hash.Hash{
 	"CRC64NVME": func() hash.Hash { return crc64.New(s3CRC64NVMETable) },
 	"SHA1":      sha1.New,
 	"SHA256":    sha256.New,
+	"MD5":       md5.New,
+	"SHA512":    sha512.New,
+	"XXHASH64":  func() hash.Hash { return xxhash.New() },
+	"XXHASH3":   func() hash.Hash { return xxh3.New() },
+	"XXHASH128": func() hash.Hash { return xxh3.New128() },
+}
+
+// A multipart upload takes a full object checksum only of the CRC algorithms,
+// which linearize, and a composite one of every algorithm but CRC64NVME, as
+// s3-checking-object-integrity-upload's multipart table says.
+var s3FullObjectChecksums = map[string]bool{"CRC32": true, "CRC32C": true, "CRC64NVME": true}
+
+// The algorithms a CompleteMultipartUpload may state a checksum of when its
+// CreateMultipartUpload named none: S3 accepts and ignores it. Any other
+// algorithm must have been named at creation.
+var s3UnnamedCompleteChecksums = map[string]bool{"CRC32": true, "CRC32C": true, "SHA1": true, "SHA256": true}
+
+// s3MultipartChecksumProblem names what is wrong with the algorithm and type
+// a CreateMultipartUpload asks for.
+func s3MultipartChecksumProblem(algorithm, kind string) string {
+	if _, known := s3ChecksumAlgorithms[algorithm]; algorithm != "" && !known {
+		return "Checksum algorithm provided is unsupported."
+	}
+	switch kind {
+	case "":
+	case "FULL_OBJECT":
+		if algorithm != "" && !s3FullObjectChecksums[algorithm] {
+			return "The FULL_OBJECT checksum type cannot be used with the " + algorithm + " checksum algorithm."
+		}
+	case "COMPOSITE":
+		if algorithm == "CRC64NVME" {
+			return "The COMPOSITE checksum type cannot be used with the CRC64NVME checksum algorithm."
+		}
+	default:
+		return "Value for x-amz-checksum-type header is invalid."
+	}
+	return ""
 }
 
 // CRC-64/NVME is the reflected polynomial 0xad93d23594c93659; crc64 takes its

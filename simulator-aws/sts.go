@@ -547,7 +547,7 @@ func handleSTSAssumeRole(w http.ResponseWriter, r *http.Request) {
 
 // stsAssumedRoleArn is the ARN of a session of role, in the role's account.
 func stsAssumedRoleArn(role IAMRole, sessionName string) string {
-	return fmt.Sprintf("arn:aws:sts::%s:assumed-role/%s/%s", iamArnAccount(role.Arn), role.RoleName, sessionName)
+	return awsARNOf("sts", "", iamArnAccount(role.Arn), fmt.Sprintf("assumed-role/%s/%s", role.RoleName, sessionName))
 }
 
 func handleSTSAssumeRoleWithWebIdentity(w http.ResponseWriter, r *http.Request) {
@@ -716,7 +716,7 @@ func handleSTSGetFederationToken(w http.ResponseWriter, r *http.Request) {
 	exp := time.Now().UTC().Add(time.Duration(duration) * time.Second)
 	akid, secret, token := stsMintTempCred(exp)
 	fedAccount := iamRequestAccount(r)
-	fedArn := fmt.Sprintf("arn:aws:sts::%s:federated-user/%s", fedAccount, name)
+	fedArn := awsARNOf("sts", "", fedAccount, fmt.Sprintf("federated-user/%s", name))
 	fedUserID := fedAccount + ":" + name
 	iamTempCreds.Put(akid, IAMTempCred{
 		AccessKeyID: akid, SecretAccessKey: secret, SessionToken: token, PrincipalArn: fedArn,
@@ -896,9 +896,9 @@ func handleSTSAssumeRoot(w http.ResponseWriter, r *http.Request) {
 		stsErrorXML(w, "ValidationError", "TaskPolicyArn is required", http.StatusBadRequest)
 		return
 	}
-	if _, ok := stsRootTaskPolicies[taskPolicy]; !ok {
+	if _, ok := stsRootTaskPolicy(taskPolicy); !ok {
 		stsErrorXML(w, "ValidationError",
-			fmt.Sprintf("The TaskPolicyArn %s is not one of the root-task policies under arn:aws:iam::aws:policy/root-task/.", taskPolicy),
+			fmt.Sprintf("The TaskPolicyArn %s is not one of the root-task policies under %s.", taskPolicy, awsARNOf("iam", "", "aws", "policy/root-task/")),
 			http.StatusBadRequest)
 		return
 	}
@@ -907,14 +907,16 @@ func handleSTSAssumeRoot(w http.ResponseWriter, r *http.Request) {
 		reqErr.write(w)
 		return
 	}
-	target = strings.TrimSuffix(strings.TrimPrefix(target, "arn:aws:iam::"), ":root")
+	if root, ok := awsARNOfService(target, "iam"); ok && root.Resource == "root" {
+		target = root.AccountID
+	}
 	if reqErr := stsAssumeRootAllowed(r, target); reqErr != nil {
 		reqErr.write(w)
 		return
 	}
 	exp := time.Now().UTC().Add(time.Duration(duration) * time.Second)
 	akid, secret, token := stsMintTempCred(exp)
-	rootArn := fmt.Sprintf("arn:aws:iam::%s:root", target)
+	rootArn := awsARNOf("iam", "", target, "root")
 	iamTempCreds.Put(akid, IAMTempCred{
 		AccessKeyID: akid, SecretAccessKey: secret, SessionToken: token, PrincipalArn: rootArn,
 		Expiration: exp.Format(time.RFC3339), CreatedAt: time.Now().UTC().Format(time.RFC3339),
@@ -953,7 +955,7 @@ func stsAssumeRootAllowed(r *http.Request, target string) *stsRequestError {
 	}
 	member, ok := orgAccounts.Get(target)
 	if !ok || target == org.MasterAccountId || member.Status != "ACTIVE" {
-		return stsAccessDenied("User: %s is not authorized to perform: sts:AssumeRoot on resource: arn:aws:iam::%s:root because it is not a member account of the organization.", caller.Arn, target)
+		return stsAccessDenied("User: %s is not authorized to perform: sts:AssumeRoot on resource: %s because it is not a member account of the organization.", caller.Arn, iamRootArn(target))
 	}
 	return nil
 }

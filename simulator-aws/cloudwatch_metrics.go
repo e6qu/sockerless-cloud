@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/metricstat"
 	"github.com/fxamacker/cbor/v2"
 	"github.com/rs/zerolog"
 )
@@ -46,6 +47,17 @@ type CWMetricDatum struct {
 	Value      float64       `json:"value" cbor:"Value"`
 	Timestamp  float64       `json:"timestamp" cbor:"Timestamp"`
 	Unit       string        `json:"unit,omitempty" cbor:"Unit,omitempty"`
+	// Weight is how many times Value occurred; zero means once.
+	Weight float64 `json:"weight,omitempty" cbor:"-"`
+	// StatisticValues replaces Value for a datum published as a statistic set.
+	StatisticValues *metricstat.Set `json:"statisticValues,omitempty" cbor:"-"`
+}
+
+func (d CWMetricDatum) weight() float64 {
+	if d.Weight == 0 {
+		return 1
+	}
+	return d.Weight
 }
 
 type CWDimension struct {
@@ -157,55 +169,37 @@ func handleCWGetMetricData(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
+// cwApplyStat computes a basic statistic over plain values, each observed
+// once.
 func cwApplyStat(stat string, vals []float64) float64 {
-	if len(vals) == 0 {
-		return 0
+	var p metricstat.Period
+	for _, v := range vals {
+		p.Add(v, 1)
 	}
-	switch stat {
-	case "Sum":
-		sum := 0.0
-		for _, v := range vals {
-			sum += v
-		}
-		return sum
-	case "Minimum":
-		m := vals[0]
-		for _, v := range vals {
-			if v < m {
-				m = v
-			}
-		}
-		return m
-	case "Maximum":
-		m := vals[0]
-		for _, v := range vals {
-			if v > m {
-				m = v
-			}
-		}
-		return m
-	case "SampleCount":
-		return float64(len(vals))
-	default:
-		sum := 0.0
-		for _, v := range vals {
-			sum += v
-		}
-		return sum / float64(len(vals))
-	}
-}
-
-type putMetricDataRequest struct {
-	Namespace  string          `cbor:"Namespace"`
-	MetricData []putMetricItem `cbor:"MetricData"`
+	v, _ := cwStatistic{name: stat, kind: stat}.of(&p)
+	return v
 }
 
 type putMetricItem struct {
-	MetricName string        `cbor:"MetricName"`
-	Dimensions []CWDimension `cbor:"Dimensions,omitempty"`
-	Value      float64       `cbor:"Value"`
-	Timestamp  time.Time     `cbor:"Timestamp"`
-	Unit       string        `cbor:"Unit,omitempty"`
+	MetricName        string               `cbor:"MetricName" json:"MetricName"`
+	Dimensions        []CWDimension        `cbor:"Dimensions,omitempty" json:"Dimensions"`
+	Value             *float64             `cbor:"Value" json:"Value"`
+	StatisticValues   *cwStatisticSetInput `cbor:"StatisticValues" json:"StatisticValues"`
+	Values            []float64            `cbor:"Values" json:"Values"`
+	Counts            []float64            `cbor:"Counts" json:"Counts"`
+	Unit              string               `cbor:"Unit,omitempty" json:"Unit"`
+	StorageResolution *int64               `cbor:"StorageResolution" json:"StorageResolution"`
+}
+
+func (it putMetricItem) input(ts time.Time) cwMetricInput {
+	return cwMetricInput{MetricName: it.MetricName, Dimensions: it.Dimensions, Timestamp: ts, Unit: it.Unit,
+		Value: it.Value, StatisticValues: it.StatisticValues, Values: it.Values, Counts: it.Counts,
+		StorageResolution: it.StorageResolution}
+}
+
+type putMetricItemCBOR struct {
+	putMetricItem
+	Timestamp time.Time `cbor:"Timestamp"`
 }
 
 func handleCWPutMetricData(w http.ResponseWriter, r *http.Request) {
@@ -214,26 +208,29 @@ func handleCWPutMetricData(w http.ResponseWriter, r *http.Request) {
 		cwWriteCBORError(w, "InvalidParameterValue", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	var req putMetricDataRequest
+	var req struct {
+		Namespace        string              `cbor:"Namespace"`
+		MetricData       []putMetricItemCBOR `cbor:"MetricData"`
+		EntityMetricData []struct {
+			MetricData []putMetricItemCBOR `cbor:"MetricData"`
+		} `cbor:"EntityMetricData"`
+	}
 	if err := cbor.Unmarshal(raw, &req); err != nil {
 		cwWriteCBORError(w, "InvalidParameterValue", "Invalid CBOR request", http.StatusBadRequest)
 		return
 	}
-
-	for _, item := range req.MetricData {
-		ts := item.Timestamp
-		if ts.IsZero() {
-			ts = time.Now().UTC() // CloudWatch defaults an omitted timestamp to now.
+	var items []cwMetricInput
+	for _, it := range req.MetricData {
+		items = append(items, it.input(it.Timestamp))
+	}
+	for _, e := range req.EntityMetricData {
+		for _, it := range e.MetricData {
+			items = append(items, it.input(it.Timestamp))
 		}
-		datum := CWMetricDatum{
-			Namespace:  req.Namespace,
-			MetricName: item.MetricName,
-			Dimensions: item.Dimensions,
-			Value:      item.Value,
-			Timestamp:  float64(ts.Unix()),
-			Unit:       item.Unit,
-		}
-		cwStoreDatum(datum)
+	}
+	if perr := cwIngestMetricData(req.Namespace, items); perr != nil {
+		cwWriteCBORError(w, perr.Code, perr.Message, http.StatusBadRequest)
+		return
 	}
 
 	data, _ := cbor.Marshal(map[string]any{})

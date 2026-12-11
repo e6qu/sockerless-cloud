@@ -202,7 +202,7 @@ func wafARN(scope, resourceType, name, id string) string {
 		region = "us-east-1"
 		scopePath = "global"
 	}
-	return fmt.Sprintf("arn:aws:wafv2:%s:%s:%s/%s/%s/%s", region, awsAccountID(), scopePath, resourceType, name, id)
+	return awsARNOf("wafv2", region, awsAccountID(), fmt.Sprintf("%s/%s/%s/%s", scopePath, resourceType, name, id))
 }
 
 // wafKey keys a resource by "<scope>/<id>", as AWS WAF lets one Name and Id exist in both scopes.
@@ -746,23 +746,7 @@ func handleWAFUpdateIPSet(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleWAFDeleteIPSet(w http.ResponseWriter, r *http.Request) {
-	var req wafDeleteReq
-	if err := sim.ReadJSON(r, &req); err != nil {
-		wafWriteError(w, "WAFInvalidParameterException", "could not decode: "+err.Error())
-		return
-	}
-	key := wafKey(req.Scope, req.Id)
-	stored, ok := wafIPSets.Get(key)
-	if !ok {
-		wafWriteError(w, "WAFNonexistentItemException", "IPSet not found")
-		return
-	}
-	if req.LockToken != stored.LockToken {
-		wafWriteError(w, "WAFOptimisticLockException", "LockToken does not match")
-		return
-	}
-	wafIPSets.Delete(key)
-	wafWriteJSON(w, struct{}{})
+	wafDeleteLocked(w, r, wafIPSets, "IPSet", func(s wafStoredIPSet) string { return s.LockToken })
 }
 
 func handleWAFListIPSets(w http.ResponseWriter, r *http.Request) {
@@ -891,23 +875,7 @@ func readBodyJSON(r interface{ Read([]byte) (int, error) }) ([]byte, error) {
 }
 
 func handleWAFDeleteRuleGroup(w http.ResponseWriter, r *http.Request) {
-	var req wafDeleteReq
-	if err := sim.ReadJSON(r, &req); err != nil {
-		wafWriteError(w, "WAFInvalidParameterException", "could not decode: "+err.Error())
-		return
-	}
-	key := wafKey(req.Scope, req.Id)
-	stored, ok := wafRuleGroups.Get(key)
-	if !ok {
-		wafWriteError(w, "WAFNonexistentItemException", "RuleGroup not found")
-		return
-	}
-	if req.LockToken != stored.LockToken {
-		wafWriteError(w, "WAFOptimisticLockException", "LockToken does not match")
-		return
-	}
-	wafRuleGroups.Delete(key)
-	wafWriteJSON(w, struct{}{})
+	wafDeleteLocked(w, r, wafRuleGroups, "RuleGroup", func(s wafStoredRuleGroup) string { return s.LockToken })
 }
 
 func handleWAFListRuleGroups(w http.ResponseWriter, r *http.Request) {
@@ -1004,23 +972,7 @@ func handleWAFUpdateRegexSet(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleWAFDeleteRegexSet(w http.ResponseWriter, r *http.Request) {
-	var req wafDeleteReq
-	if err := sim.ReadJSON(r, &req); err != nil {
-		wafWriteError(w, "WAFInvalidParameterException", "could not decode: "+err.Error())
-		return
-	}
-	key := wafKey(req.Scope, req.Id)
-	stored, ok := wafRegexSets.Get(key)
-	if !ok {
-		wafWriteError(w, "WAFNonexistentItemException", "RegexPatternSet not found")
-		return
-	}
-	if req.LockToken != stored.LockToken {
-		wafWriteError(w, "WAFOptimisticLockException", "LockToken does not match")
-		return
-	}
-	wafRegexSets.Delete(key)
-	wafWriteJSON(w, struct{}{})
+	wafDeleteLocked(w, r, wafRegexSets, "RegexPatternSet", func(s wafStoredRegex) string { return s.LockToken })
 }
 
 func handleWAFListRegexSets(w http.ResponseWriter, r *http.Request) {
@@ -1175,7 +1127,7 @@ func handleWAFListTagsForResource(w http.ResponseWriter, r *http.Request) {
 
 // wafScopeFromARN derives the Scope from a web ACL ARN's "global/" or "regional/" path.
 func wafScopeFromARN(arn string) string {
-	if strings.Contains(arn, ":global/") {
+	if parsed, ok := parseAWSARN(arn); ok && strings.HasPrefix(parsed.Resource, "global/") {
 		return "CLOUDFRONT"
 	}
 	return "REGIONAL"
@@ -1957,7 +1909,7 @@ func handleWAFDescribeManagedRuleGroup(w http.ResponseWriter, r *http.Request) {
 		"LabelNamespace":  "awswaf:managed:" + strings.ToLower(entry.VendorName) + ":" + entry.Name + ":",
 		"AvailableLabels": labels,
 		"ConsumedLabels":  []map[string]string{},
-		"SnsTopicArn":     "arn:aws:sns:us-east-1:" + awsAccountID() + ":" + entry.Name,
+		"SnsTopicArn":     awsARNOf("sns", "us-east-1", awsAccountID(), entry.Name),
 	}
 	if entry.VersioningSupported {
 		vn := req.VersionName
@@ -1977,7 +1929,7 @@ func wafProductDescriptor(e wafManagedRuleGroupEntry) map[string]any {
 		"ProductLink":              "https://docs.aws.amazon.com/waf/latest/developerguide/aws-managed-rule-groups-list.html",
 		"ProductTitle":             e.Name,
 		"ProductDescription":       e.Description,
-		"SnsTopicArn":              "arn:aws:sns:us-east-1:" + awsAccountID() + ":" + e.Name,
+		"SnsTopicArn":              awsARNOf("sns", "us-east-1", awsAccountID(), e.Name),
 		"IsVersioningSupported":    e.VersioningSupported,
 		"IsAdvancedManagedRuleSet": false,
 	}
@@ -2630,4 +2582,25 @@ func wafListSummaries[T any](w http.ResponseWriter, r *http.Request, store sim.S
 		resp["NextMarker"] = next
 	}
 	wafWriteJSON(w, resp)
+}
+
+// wafDeleteLocked deletes the entity the request names when the request carries its current lock token.
+func wafDeleteLocked[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], kind string, lockToken func(T) string) {
+	var req wafDeleteReq
+	if err := sim.ReadJSON(r, &req); err != nil {
+		wafWriteError(w, "WAFInvalidParameterException", "could not decode: "+err.Error())
+		return
+	}
+	key := wafKey(req.Scope, req.Id)
+	stored, ok := store.Get(key)
+	if !ok {
+		wafWriteError(w, "WAFNonexistentItemException", kind+" not found")
+		return
+	}
+	if req.LockToken != lockToken(stored) {
+		wafWriteError(w, "WAFOptimisticLockException", "LockToken does not match")
+		return
+	}
+	store.Delete(key)
+	wafWriteJSON(w, struct{}{})
 }

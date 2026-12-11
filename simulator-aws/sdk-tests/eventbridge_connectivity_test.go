@@ -328,7 +328,6 @@ func TestEventBridge_UpdateArchiveCancelReplaySDK(t *testing.T) {
 	require.NotNil(t, descArchive.RetentionDays)
 	assert.EqualValues(t, 30, *descArchive.RetentionDays)
 
-	// The replay completes before StartReplay returns.
 	replay, err := eb.StartReplay(ctx, &eventbridge.StartReplayInput{
 		ReplayName:     aws.String("eb-sdk-uacr-replay"),
 		EventSourceArn: archive.ArchiveArn,
@@ -338,6 +337,7 @@ func TestEventBridge_UpdateArchiveCancelReplaySDK(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, aws.ToString(replay.ReplayArn))
+	require.Equal(t, ebtypes.ReplayStateCompleted, waitForEBReplay(t, eb, "eb-sdk-uacr-replay").State)
 
 	_, err = eb.CancelReplay(ctx, &eventbridge.CancelReplayInput{ReplayName: aws.String("eb-sdk-uacr-replay")})
 	require.Error(t, err)

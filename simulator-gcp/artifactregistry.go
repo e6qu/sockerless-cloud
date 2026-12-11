@@ -1,13 +1,10 @@
 package main
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -15,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
-	dockerclient "github.com/moby/moby/client"
 )
 
 // Repository represents an Artifact Registry repository.
@@ -239,7 +235,7 @@ func registerArtifactRegistry(srv *sim.Server) {
 			arSyncDockerFiles(repoName)
 		},
 		HydrateManifest: func(reg *sim.OCIRegistry, scope, repo, ref string) bool {
-			if err := hydrateOCIImageFromLocalDocker(reg, scope, dockerImagesForHooks, repo, ref); err != nil {
+			if err := arHydrateRemote(reg, scope, repo, ref); err != nil {
 				fmt.Fprintf(os.Stderr, "[sim-gcp-ar] local docker cache miss for %s:%s: %v\n", repo, ref, err)
 				return false
 			}
@@ -666,132 +662,25 @@ func arRemoteUpstreamRef(imageName, reference string) (string, error) {
 	}
 	docker, _ := repo.RemoteRepositoryConfig["dockerRepository"].(map[string]any)
 	if public, _ := docker["publicRepository"].(string); public == "DOCKER_HUB" {
-		return strings.TrimPrefix(imagePath, "library/") + ":" + reference, nil
+		return sim.OCIUpstreamReference("docker.io", imagePath, reference), nil
 	}
 	custom, _ := docker["customRepository"].(map[string]any)
 	if uri, _ := custom["uri"].(string); uri != "" {
-		host := strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(uri, "https://"), "http://"), "/")
-		return host + "/" + imagePath + ":" + reference, nil
+		return sim.OCIUpstreamReference(uri, imagePath, reference), nil
 	}
 	return "", fmt.Errorf("remote repository %s names no Docker upstream", repoID)
 }
 
-// hydrateOCIImageFromLocalDocker is the AR pull-through cache: on a manifest
-// miss in a remote repository it saves the upstream image from the local
-// Docker daemon and populates the shared registry's blobs + manifest.
-func hydrateOCIImageFromLocalDocker(reg *sim.OCIRegistry, scope string, dockerImages sim.Store[DockerImage], imageName, reference string) error {
-	localRef, err := arRemoteUpstreamRef(imageName, reference)
+// arHydrateRemote is a remote repository's cache: on a manifest miss it
+// fetches the image from the repository's upstream and stores it as a push
+// would, which registers its Docker image.
+func arHydrateRemote(reg *sim.OCIRegistry, scope, imageName, reference string) error {
+	upstream, err := arRemoteUpstreamRef(imageName, reference)
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
-	cli, err := dockerclient.New(dockerclient.FromEnv)
-	if err != nil {
-		return fmt.Errorf("docker client: %w", err)
-	}
-	defer func() { _ = cli.Close() }()
-
-	rc, err := cli.ImageSave(ctx, []string{localRef})
-	if err != nil {
-		return fmt.Errorf("docker image save %q: %w", localRef, err)
-	}
-	defer rc.Close()
-
-	manifestData, files, err := readDockerImageSave(rc)
-	if err != nil {
-		return err
-	}
-	var saved []struct {
-		Config   string   `json:"Config"`
-		RepoTags []string `json:"RepoTags"`
-		Layers   []string `json:"Layers"`
-	}
-	if err := json.Unmarshal(manifestData, &saved); err != nil {
-		return fmt.Errorf("decode docker save manifest: %w", err)
-	}
-	if len(saved) == 0 {
-		return fmt.Errorf("docker save manifest is empty")
-	}
-	image := saved[0]
-	configData, ok := files[image.Config]
-	if !ok {
-		return fmt.Errorf("docker save config %q missing", image.Config)
-	}
-
-	// Label the `docker save` config blob, byte-compatible with the OCI image
-	// config, with the OCI config media type: docker build's FROM rejects a mixed
-	// OCI-manifest / Docker-config image.
-	configDigest := digestBytes(configData)
-	reg.PutBlob(scope, imageName, configDigest, "application/vnd.oci.image.config.v1+json", configData)
-
-	type descriptor struct {
-		MediaType string `json:"mediaType"`
-		Size      int64  `json:"size"`
-		Digest    string `json:"digest"`
-	}
-	layerDescriptors := make([]descriptor, 0, len(image.Layers))
-	for _, layerPath := range image.Layers {
-		layerData, ok := files[layerPath]
-		if !ok {
-			return fmt.Errorf("docker save layer %q missing", layerPath)
-		}
-		layerDigest := digestBytes(layerData)
-		reg.PutBlob(scope, imageName, layerDigest, "application/vnd.oci.image.layer.v1.tar", layerData)
-		layerDescriptors = append(layerDescriptors, descriptor{
-			MediaType: "application/vnd.oci.image.layer.v1.tar",
-			Size:      int64(len(layerData)),
-			Digest:    layerDigest,
-		})
-	}
-
-	manifest := map[string]any{
-		"schemaVersion": 2,
-		"mediaType":     "application/vnd.oci.image.manifest.v1+json",
-		"config": descriptor{
-			MediaType: "application/vnd.oci.image.config.v1+json",
-			Size:      int64(len(configData)),
-			Digest:    configDigest,
-		},
-		"layers": layerDescriptors,
-	}
-	ociManifest, err := json.Marshal(manifest)
-	if err != nil {
-		return fmt.Errorf("encode OCI manifest: %w", err)
-	}
-	reg.PutManifest(scope, imageName, reference, "application/vnd.oci.image.manifest.v1+json", ociManifest)
-	registerDockerImageFromManifest(dockerImages, imageName, reference, "application/vnd.oci.image.manifest.v1+json", ociManifest)
-	return nil
-}
-
-func readDockerImageSave(r io.Reader) ([]byte, map[string][]byte, error) {
-	tr := tar.NewReader(r)
-	files := make(map[string][]byte)
-	var manifest []byte
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("read docker save tar: %w", err)
-		}
-		if hdr.Typeflag == tar.TypeDir {
-			continue
-		}
-		var buf bytes.Buffer
-		if _, err := io.Copy(&buf, tr); err != nil {
-			return nil, nil, fmt.Errorf("read docker save entry %q: %w", hdr.Name, err)
-		}
-		data := buf.Bytes()
-		if hdr.Name == "manifest.json" {
-			manifest = data
-		}
-		files[hdr.Name] = data
-	}
-	if len(manifest) == 0 {
-		return nil, nil, fmt.Errorf("docker save manifest.json missing")
-	}
-	return manifest, files, nil
+	_, err = reg.IngestEngineImage(context.Background(), scope, imageName, reference, upstream)
+	return err
 }
 
 func digestBytes(data []byte) string {

@@ -110,7 +110,7 @@ within 15 minutes, so the suites are sharded:
 | `Verified on its pull request`, `PR title is a Conventional Commit`, `At most one PR open`, `Branch rebased on origin/main` | The pull request's own shape |
 | `build-gates` | The hooks' repository checks again, the builds, the support-module pin check and the installable build with `GOWORK=off` |
 | `release platform build (…)` | linux/arm64, darwin/amd64 and darwin/arm64 builds of every simulator |
-| `lint (simulators)`, `lint (support)`, `simulators (dead code + copy-paste)`, `ui`, `check-deps (deps + actions + scripts)` | Lint, dead code, the consoles' build, dependency freshness |
+| `lint (simulators)`, `lint (support)`, `simulators (dead code + copy-paste)`, `ui`, `check-deps (deps + actions + scripts)` | Lint, dead code, the consoles' build, dependency freshness; `lint (simulators)` passes when `lint (aws)`, `lint (gcp)` and `lint (azure)` do |
 | `race (sim)`, `race (simulator-<cloud>)` | Unit tests under the race detector |
 | `firecracker (microVM arithmetic)` | The node agent on a KVM runner |
 | `browser (simulator-<cloud>)` | Each console's Playwright flows against its simulator |

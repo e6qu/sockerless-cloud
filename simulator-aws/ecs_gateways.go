@@ -116,7 +116,6 @@ type ECSGateway struct {
 	Tags                  []ECSTag                    `json:"tags,omitempty"`
 	CreatedAt             float64                     `json:"createdAt"`
 	UpdatedAt             float64                     `json:"updatedAt"`
-	ClientToken           string                      `json:"clientToken,omitempty"`
 	LoadBalancers         []ECSGatewayLoadBalancer    `json:"loadBalancers,omitempty"`
 	// An update applying an older configuration does not report over a newer one.
 	UpdateGeneration int `json:"updateGeneration,omitempty"`
@@ -335,7 +334,6 @@ func handleECSCreateGateway(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name                  string          `json:"name"`
 		InfrastructureRoleArn string          `json:"infrastructureRoleArn"`
-		ClientToken           string          `json:"clientToken"`
 		DeletionProtection    *bool           `json:"deletionProtection"`
 		Configuration         json.RawMessage `json:"configuration"`
 		Tags                  []ECSTag        `json:"tags"`
@@ -378,11 +376,7 @@ func handleECSCreateGateway(w http.ResponseWriter, r *http.Request) {
 
 	ecsGatewayMu.Lock()
 	defer ecsGatewayMu.Unlock()
-	if existing, ok := ecsResolveGateway(req.Name); ok {
-		if req.ClientToken != "" && existing.ClientToken == req.ClientToken {
-			sim.WriteJSON(w, http.StatusOK, ecsGatewaySummaryJSON(existing))
-			return
-		}
+	if _, ok := ecsResolveGateway(req.Name); ok {
 		AWSErrorf(w, "InvalidParameterException", http.StatusBadRequest,
 			"A gateway named %s already exists in this account and Region.", req.Name)
 		return
@@ -411,7 +405,6 @@ func handleECSCreateGateway(w http.ResponseWriter, r *http.Request) {
 		Tags:                  req.Tags,
 		CreatedAt:             now,
 		UpdatedAt:             now,
-		ClientToken:           req.ClientToken,
 	}
 	ecsGateways.Put(arn, gateway)
 	sim.WriteJSON(w, http.StatusOK, ecsGatewaySummaryJSON(gateway))
@@ -908,10 +901,8 @@ func handleECSDescribeGatewayRoute(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidParameterException", "gatewayRouteArn is required", http.StatusBadRequest)
 		return
 	}
-	route, ok := ecsGatewayRoutes.Get(req.GatewayRouteArn)
+	route, ok := awsFind(w, ecsGatewayRoutes, req.GatewayRouteArn, "ResourceNotFoundException", "The gateway route %s was not found.")
 	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest,
-			"The gateway route %s was not found.", req.GatewayRouteArn)
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"gatewayRoute": ecsGatewayRouteJSON(route)})

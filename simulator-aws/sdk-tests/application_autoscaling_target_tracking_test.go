@@ -141,10 +141,10 @@ func TestAppScaling_TargetTrackingScalesECSService(t *testing.T) {
 		}
 	}
 
-	// putCPU records copies datapoints of value for each of the last minutes, as
+	// putCPU records copies datapoints of value for each of the last completed minutes, as
 	// the Amazon ECS agent reports one a minute.
 	putCPU := func(value float64, minutes, copies int) {
-		now := time.Now()
+		now := completedMinute()
 		var data []cwtypes.MetricDatum
 		for minute := 0; minute < minutes; minute++ {
 			for range copies {

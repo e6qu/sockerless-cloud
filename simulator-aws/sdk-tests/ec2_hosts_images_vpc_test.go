@@ -173,9 +173,8 @@ func TestEC2_ImageAttrLifecycleSDK(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, aws.ToString(cr.ImageId))
 
-	rb, err := c.RestoreImageFromRecycleBin(ctx, &ec2.RestoreImageFromRecycleBinInput{ImageId: aws.String(amiID)})
-	require.NoError(t, err)
-	assert.True(t, aws.ToBool(rb.Return))
+	_, err = c.RestoreImageFromRecycleBin(ctx, &ec2.RestoreImageFromRecycleBinInput{ImageId: aws.String(amiID)})
+	requireAWSErrorCode(t, err, "InvalidAMIID.NotFound")
 }
 
 // TestEC2_SnapshotAttrLifecycleSDK covers createVolumePermission and the

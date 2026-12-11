@@ -42,19 +42,20 @@ fi
 grep -hoE '^func Test[A-Za-z0-9_]+\(' "$cli_dir"/*.go \
   | sed -E 's/^func //; s/\($//' | sort -u | grep -v '^TestMain$' > "$test_file"
 
+# One awk pass prints each test with the number of shard regexes it matches:
+# awk reads the same extended regular expressions grep -E does, and a grep per
+# test and shard forks tens of thousands of processes.
+counts=$(awk '
+  FILENAME == ARGV[1] { if ($0 != "") re[++n] = $0; next }
+  $0 != "" { m = 0; for (i = 1; i <= n; i++) if ($0 ~ re[i]) m++; print $0 "\t" m }
+' "$regex_file" "$test_file")
+
 orphans=0
 doubles=0
 n_tests=0
-while IFS= read -r t; do
+while IFS=$'\t' read -r t matches; do
   [ -n "$t" ] || continue
   n_tests=$((n_tests + 1))
-  matches=0
-  while IFS= read -r re; do
-    [ -n "$re" ] || continue
-    if printf '%s\n' "$t" | grep -qE "$re"; then
-      matches=$((matches + 1))
-    fi
-  done < "$regex_file"
   if [ "$matches" -eq 0 ]; then
     echo "FAIL: Azure CLI test $t matches NO shard regex — it never runs in CI" >&2
     orphans=$((orphans + 1))
@@ -62,7 +63,7 @@ while IFS= read -r t; do
     echo "FAIL: Azure CLI test $t matches $matches shard regexes — runs more than once" >&2
     doubles=$((doubles + 1))
   fi
-done < "$test_file"
+done <<<"$counts"
 
 n_shards=$(grep -c . "$regex_file")
 if [ "$orphans" -ne 0 ] || [ "$doubles" -ne 0 ]; then

@@ -12,20 +12,33 @@ import (
 func useLogMemoryStores(t *testing.T) {
 	t.Helper()
 	bg.Await()
-	groups, streams, events, policies := cwLogGroups, cwLogStreams, cwLogEvents, cwAccountPolicies
-	transformers, subscriptions, metricFilters, metrics := cwTransformers, cwSubscriptionFilters, cwMetricFilters, cwMetrics
-	cwLogGroups = sim.MakeStore[CWLogGroup](nil, "cw_log_groups")
-	cwLogStreams = sim.MakeStore[CWLogStream](nil, "cw_log_streams")
+	events, metrics := cwLogEvents, cwMetrics
 	cwLogEvents = cwNewLogEvents(nil)
-	cwAccountPolicies = sim.MakeStore[CWAccountPolicy](nil, "cw_account_policies")
-	cwTransformers = sim.MakeStore[CWTransformer](nil, "cw_transformers")
-	cwSubscriptionFilters = sim.MakeStore[CWSubscriptionFilter](nil, "cw_subscription_filters")
-	cwMetricFilters = sim.MakeStore[CWMetricFilter](nil, "cw_metric_filters")
 	cwMetrics = newCWMetricStore(nil)
-	t.Cleanup(func() {
-		cwLogGroups, cwLogStreams, cwLogEvents, cwAccountPolicies = groups, streams, events, policies
-		cwTransformers, cwSubscriptionFilters, cwMetricFilters, cwMetrics = transformers, subscriptions, metricFilters, metrics
-	})
+	t.Cleanup(func() { cwLogEvents, cwMetrics = events, metrics })
+	useMemoryStore(t, &cwLogGroups, "cw_log_groups")
+	useMemoryStore(t, &cwLogStreams, "cw_log_streams")
+	useMemoryStore(t, &cwAccountPolicies, "cw_account_policies")
+	useMemoryStore(t, &cwTransformers, "cw_transformers")
+	useMemoryStore(t, &cwSubscriptionFilters, "cw_subscription_filters")
+	useMemoryStore(t, &cwMetricFilters, "cw_metric_filters")
+	useMemoryStore(t, &cwDataProtection, "cw_data_protection")
+	useMemoryStore(t, &cwIndexPolicies, "cw_index_policies")
+	useMemoryStore(t, &cwFieldIndexStates, "cw_field_index_states")
+	useMemoryStore(t, &cwLogAnomalyDetectors, "cw_log_anomaly_detectors")
+	useMemoryStore(t, &cwLogAnomalyModels, "cw_log_anomaly_models")
+	useMemoryStore(t, &cwLogAnomalies, "cw_log_anomalies")
+	useMemoryStore(t, &cwStorageTierPolicies, "cw_storage_tier_policies")
+	useMemoryStore(t, &cwLogAlarms, "cw_log_alarms")
+	useMemoryStore(t, &cwSequences, "cw_sequences")
+	useMemoryStore(t, &cwDataSourceSchemas, "cw_data_source_schemas")
+}
+
+// useMemoryStore points store at an empty memory store for the test.
+func useMemoryStore[T any](t *testing.T, store *sim.Store[T], name string) {
+	saved := *store
+	*store = sim.MakeStore[T](nil, name)
+	t.Cleanup(func() { *store = saved })
 }
 
 func cwPutTestEvents(key string, events []CWLogEvent) {

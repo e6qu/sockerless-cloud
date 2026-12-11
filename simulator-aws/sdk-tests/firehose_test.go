@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -19,7 +20,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	"github.com/golang/snappy"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -280,11 +284,12 @@ func TestFirehose_SNSAndCloudWatchDeliverThroughPublicAPIs(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = cwc.DeleteMetricStream(ctx, &cloudwatch.DeleteMetricStreamInput{Name: aws.String(streamName)})
 	})
+	minute := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
 	_, err = cwc.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String("Custom/Firehose"),
 		MetricData: []cwtypes.MetricDatum{{
 			MetricName: aws.String("Delivered"), Value: aws.Float64(7),
-			Timestamp: aws.Time(time.Unix(1234, 0).UTC()), Unit: cwtypes.StandardUnitCount,
+			Timestamp: aws.Time(minute.Add(34 * time.Second)), Unit: cwtypes.StandardUnitCount,
 		}},
 	})
 	require.NoError(t, err)
@@ -293,17 +298,24 @@ func TestFirehose_SNSAndCloudWatchDeliverThroughPublicAPIs(t *testing.T) {
 	objects, err := s3c.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String("initial/")})
 	require.NoError(t, err)
 	require.Len(t, objects.Contents, 2)
-	metricObject, err := s3c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: objects.Contents[1].Key})
-	require.NoError(t, err)
-	defer metricObject.Body.Close()
-	data, err := io.ReadAll(metricObject.Body)
-	require.NoError(t, err)
+	// Object keys order by the second of delivery and then a UUID, so the
+	// metric stream's object is the one that is not the SNS message.
 	var metric map[string]any
-	require.NoError(t, json.Unmarshal(data, &metric))
+	for _, object := range objects.Contents {
+		got, err := s3c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: object.Key})
+		require.NoError(t, err)
+		data, err := io.ReadAll(got.Body)
+		_ = got.Body.Close()
+		require.NoError(t, err)
+		if !strings.Contains(string(data), "from-sns") {
+			require.NoError(t, json.Unmarshal(data, &metric))
+		}
+	}
+	require.NotNil(t, metric, "the metric stream delivered an object")
 	assert.Equal(t, streamName, metric["metric_stream_name"])
 	assert.Equal(t, "Custom/Firehose", metric["namespace"])
 	assert.Equal(t, "Delivered", metric["metric_name"])
-	assert.Equal(t, float64(1234000), metric["timestamp"])
+	assert.Equal(t, float64(minute.UnixMilli()), metric["timestamp"], "a regular-resolution datum is stored at its minute")
 }
 
 func TestFirehose_DocumentedS3CompressionFormats(t *testing.T) {
@@ -405,4 +417,131 @@ func TestFirehose_DocumentedS3CompressionFormats(t *testing.T) {
 			assert.Equal(t, "compressed-firehose-record\n", string(format.decode(t, data)))
 		})
 	}
+}
+
+// TestFirehose_AcceptsRecordsItCannotDeliverAndRetries revokes the delivery
+// role's s3:PutObject: PutRecord still accepts the record, Firehose holds it
+// and delivers it once the role can write again, as firehose-retry.md.gz
+// describes for an Amazon S3 destination.
+func TestFirehose_AcceptsRecordsItCannotDeliverAndRetries(t *testing.T) {
+	t.Parallel()
+	const name = "sdk-firehose-retry"
+	_, bucket := createImmediateFirehose(t, name)
+	client := firehoseClient()
+	s3c := s3Client()
+	sqsc := sqsClient()
+	iamc := iamClient()
+	bucketARN := "arn:aws:s3:::" + bucket
+
+	queueURL, queueARN := queueArnAndURL(t, sqsc, "firehose-retry-q")
+	_, err := sqsc.SetQueueAttributes(ctx, &sqs.SetQueueAttributesInput{
+		QueueUrl: aws.String(queueURL),
+		Attributes: map[string]string{string(sqstypes.QueueAttributeNamePolicy): fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{
+			"Effect":"Allow","Principal":{"Service":"s3.amazonaws.com"},"Action":"sqs:SendMessage","Resource":%q,
+			"Condition":{"ArnLike":{"aws:SourceArn":%q}}}]}`, queueARN, bucketARN)},
+	})
+	require.NoError(t, err)
+	_, err = s3c.PutBucketNotificationConfiguration(ctx, &s3.PutBucketNotificationConfigurationInput{
+		Bucket: aws.String(bucket),
+		NotificationConfiguration: &s3types.NotificationConfiguration{QueueConfigurations: []s3types.QueueConfiguration{{
+			QueueArn: aws.String(queueARN), Events: []s3types.Event{"s3:ObjectCreated:*"},
+		}}},
+	})
+	require.NoError(t, err)
+	_, got := receiveOne(t, sqsc, queueURL, 20)
+	require.True(t, got, "Amazon S3 sends the validated queue a test event")
+
+	deliveryPolicy := func(actions ...string) {
+		policy, err := json.Marshal(map[string]any{
+			"Version":   "2012-10-17",
+			"Statement": []map[string]any{{"Effect": "Allow", "Action": actions, "Resource": []string{bucketARN, bucketARN + "/*"}}},
+		})
+		require.NoError(t, err)
+		_, err = iamc.PutRolePolicy(ctx, &iam.PutRolePolicyInput{
+			RoleName: aws.String(name + "-delivery"), PolicyName: aws.String("delivery"), PolicyDocument: aws.String(string(policy)),
+		})
+		require.NoError(t, err)
+	}
+	deliveryPolicy("s3:GetBucketLocation", "s3:ListBucket")
+
+	put, err := client.PutRecord(ctx, &firehose.PutRecordInput{
+		DeliveryStreamName: aws.String(name),
+		Record:             &firehosetypes.Record{Data: []byte("held\n")},
+	})
+	require.NoError(t, err, "Firehose accepts a record it cannot deliver yet")
+	assert.NotEmpty(t, aws.ToString(put.RecordId))
+	listed, err := s3c.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket)})
+	require.NoError(t, err)
+	assert.Empty(t, listed.Contents)
+
+	_, err = client.DeleteDeliveryStream(ctx, &firehose.DeleteDeliveryStreamInput{DeliveryStreamName: aws.String(name)})
+	var inUse *firehosetypes.ResourceInUseException
+	require.ErrorAs(t, err, &inUse, "the stream still holds the record")
+
+	deliveryPolicy("s3:GetBucketLocation", "s3:ListBucket", "s3:PutObject")
+	body, got := receiveOne(t, sqsc, queueURL, 20)
+	require.True(t, got, "Firehose delivers the held record once the role can write")
+	var event struct {
+		Records []struct {
+			S3 struct {
+				Object struct {
+					Key string `json:"key"`
+				} `json:"object"`
+			} `json:"s3"`
+		} `json:"Records"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &event))
+	require.Len(t, event.Records, 1)
+	key := event.Records[0].S3.Object.Key
+	assert.Regexp(t, `^initial/`+name+`-1-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}-[0-9a-f-]{36}$`, key,
+		"<prefix><stream name>-<version>-<date and time>-<uuid>, as firehose-s3-object-name.md.gz names it")
+	assert.Equal(t, "held\n", readOnlyS3ObjectWithPrefix(t, bucket, "initial/"))
+}
+
+// TestFirehose_MetricStreamOfItsOwnDeliveries: a metric stream that takes
+// every namespace also takes the Amazon S3 request metrics its Firehose
+// delivery stream's own PutObject calls produce, and the delivery stream goes
+// on delivering.
+func TestFirehose_MetricStreamOfItsOwnDeliveries(t *testing.T) {
+	t.Parallel()
+	const name = "sdk-firehose-own-metrics"
+	arn, bucket := createImmediateFirehose(t, name)
+	cwc := cloudwatchClient()
+	roleARN := createFirehoseServiceRole(t, name+"-cloudwatch", "streams.metrics.cloudwatch.amazonaws.com",
+		[]string{"firehose:PutRecord"}, []string{arn})
+	_, err := cwc.PutMetricStream(ctx, &cloudwatch.PutMetricStreamInput{
+		Name: aws.String(name), FirehoseArn: aws.String(arn), RoleArn: aws.String(roleARN),
+		OutputFormat: cwtypes.MetricStreamOutputFormatJson,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = cwc.DeleteMetricStream(ctx, &cloudwatch.DeleteMetricStreamInput{Name: aws.String(name)})
+	})
+	minute := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
+	_, err = cwc.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
+		Namespace: aws.String("Custom/OwnDeliveries"),
+		MetricData: []cwtypes.MetricDatum{{
+			MetricName: aws.String("Seen"), Value: aws.Float64(1), Timestamp: aws.Time(minute.Add(5 * time.Second)),
+		}},
+	})
+	require.NoError(t, err)
+	_, err = firehoseClient().PutRecord(ctx, &firehose.PutRecordInput{
+		DeliveryStreamName: aws.String(name), Record: &firehosetypes.Record{Data: []byte("after-the-metric\n")},
+	})
+	require.NoError(t, err)
+
+	s3c := s3Client()
+	objects, err := s3c.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(bucket), Prefix: aws.String("initial/")})
+	require.NoError(t, err)
+	var delivered strings.Builder
+	for _, object := range objects.Contents {
+		got, err := s3c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: object.Key})
+		require.NoError(t, err)
+		data, err := io.ReadAll(got.Body)
+		_ = got.Body.Close()
+		require.NoError(t, err)
+		delivered.Write(data)
+	}
+	assert.Contains(t, delivered.String(), `"namespace":"Custom/OwnDeliveries"`)
+	assert.Contains(t, delivered.String(), "after-the-metric")
 }

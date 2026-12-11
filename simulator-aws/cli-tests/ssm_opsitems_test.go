@@ -127,7 +127,7 @@ func TestSSMCLI_OpsItemLifecycle(t *testing.T) {
 // TestSSMCLI_MaintenanceWindowExecution schedules a window a few seconds
 // ahead with a Run Command task on a managed node, waits for the window to
 // run, and reads the execution, task and invocation, whose command wrote its
-// output on the node.
+// output, with the pseudo parameters the window replaced, on the node.
 func TestSSMCLI_MaintenanceWindowExecution(t *testing.T) {
 	t.Parallel()
 	q := func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) }
@@ -164,7 +164,7 @@ func TestSSMCLI_MaintenanceWindowExecution(t *testing.T) {
 		"--task-type", "RUN_COMMAND", "--priority", "1",
 		"--max-concurrency", "1", "--max-errors", "1", "--service-role-arn", role,
 		"--targets", "Key=WindowTargetIds,Values="+targetID,
-		"--task-invocation-parameters", `{"RunCommand":{"Parameters":{"commands":["echo cli window ran"]}}}`,
+		"--task-invocation-parameters", `{"RunCommand":{"Parameters":{"commands":["echo cli window ran on {{TARGET_TYPE}} {{WINDOW_TARGET_ID}}"]}}}`,
 		"--query", "WindowTaskId", "--output", "text")
 	require.Equal(t, "AWS-RunShellScript", q("ssm", "get-maintenance-window-task",
 		"--window-id", windowID, "--window-task-id", windowTaskID, "--query", "TaskArn", "--output", "text"))
@@ -202,7 +202,7 @@ func TestSSMCLI_MaintenanceWindowExecution(t *testing.T) {
 	require.Equal(t, "SUCCESS", q("ssm", "get-maintenance-window-execution-task-invocation",
 		"--window-execution-id", execID, "--task-id", taskExecID, "--invocation-id", invocation.InvocationId,
 		"--query", "Status", "--output", "text"))
-	require.Equal(t, "cli window ran", q("ssm", "get-command-invocation",
+	require.Equal(t, "cli window ran on INSTANCE "+targetID, q("ssm", "get-command-invocation",
 		"--command-id", invocation.ExecutionId, "--instance-id", instanceID,
 		"--query", "StandardOutputContent", "--output", "text"))
 

@@ -3,10 +3,12 @@ package aws_sdk_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	kmstypes "github.com/aws/aws-sdk-go-v2/service/kms/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -183,12 +185,53 @@ func TestKMS_DescribeAndScheduleDeletion(t *testing.T) {
 	}
 	assert.True(t, found, "ListKeys must include the new key")
 
+	_, err = c.ScheduleKeyDeletion(ctx, &kms.ScheduleKeyDeletionInput{
+		KeyId:               aws.String(keyId),
+		PendingWindowInDays: aws.Int32(6),
+	})
+	var validation smithy.APIError
+	require.ErrorAs(t, err, &validation, "the waiting period runs 7 to 30 days")
+	assert.Equal(t, "ValidationException", validation.ErrorCode())
+
+	requested := time.Now()
 	delOut, err := c.ScheduleKeyDeletion(ctx, &kms.ScheduleKeyDeletionInput{
 		KeyId:               aws.String(keyId),
 		PendingWindowInDays: aws.Int32(7),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "PendingDeletion", string(delOut.KeyState))
+	assert.Equal(t, *createOut.KeyMetadata.Arn, aws.ToString(delOut.KeyId), "the response names the key by its ARN")
+	assert.Equal(t, int32(7), aws.ToInt32(delOut.PendingWindowInDays))
+	require.NotNil(t, delOut.DeletionDate)
+	assert.WithinDuration(t, requested.AddDate(0, 0, 7), *delOut.DeletionDate, 5*time.Second)
+
+	desc, err = c.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: aws.String(keyId)})
+	require.NoError(t, err)
+	assert.Equal(t, kmstypes.KeyStatePendingDeletion, desc.KeyMetadata.KeyState)
+	require.NotNil(t, desc.KeyMetadata.DeletionDate)
+	assert.True(t, delOut.DeletionDate.Equal(*desc.KeyMetadata.DeletionDate), "DescribeKey reports the scheduled DeletionDate")
+
+	// kms-key-state.md.gz: a key pending deletion refuses EnableKey and Encrypt.
+	_, err = c.EnableKey(ctx, &kms.EnableKeyInput{KeyId: aws.String(keyId)})
+	var invalidState *kmstypes.KMSInvalidStateException
+	require.ErrorAs(t, err, &invalidState)
+	_, err = c.Encrypt(ctx, &kms.EncryptInput{KeyId: aws.String(keyId), Plaintext: []byte("x")})
+	var disabled *kmstypes.DisabledException
+	require.ErrorAs(t, err, &disabled)
+	assert.Contains(t, disabled.ErrorMessage(), "pending deletion")
+
+	cancelOut, err := c.CancelKeyDeletion(ctx, &kms.CancelKeyDeletionInput{KeyId: aws.String(keyId)})
+	require.NoError(t, err)
+	assert.Equal(t, *createOut.KeyMetadata.Arn, aws.ToString(cancelOut.KeyId))
+	desc, err = c.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: aws.String(keyId)})
+	require.NoError(t, err)
+	assert.Equal(t, kmstypes.KeyStateDisabled, desc.KeyMetadata.KeyState)
+	assert.Nil(t, desc.KeyMetadata.DeletionDate)
+	_, err = c.CancelKeyDeletion(ctx, &kms.CancelKeyDeletionInput{KeyId: aws.String(keyId)})
+	require.ErrorAs(t, err, &invalidState)
+
+	_, err = c.ScheduleKeyDeletion(ctx, &kms.ScheduleKeyDeletionInput{KeyId: aws.String(keyId)})
+	require.NoError(t, err)
 }
 
 // TestKMS_GetKeyPolicyRoundTrip: terraform-provider-aws reads GetKeyPolicy on

@@ -57,7 +57,7 @@ func ddbDeleteIfStillExpired(table DDBTable, itemKey, attribute string, now time
 	if !ok || !ddbItemExpired(item, attribute, now) {
 		return false
 	}
-	ddbDeleteItem(table, itemKey)
+	ddbRemoveItem(table, itemKey, true)
 	return true
 }
 

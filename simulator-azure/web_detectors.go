@@ -3,16 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
-	mobycontainer "github.com/moby/moby/api/types/container"
-	mobyclient "github.com/moby/moby/client"
-
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/placement"
 )
 
 // App Service diagnostics: a site's diagnostic categories, their detectors and
@@ -130,10 +129,13 @@ type webSiteObservation struct {
 	from, to   time.Time
 
 	containerID string
-	inspect     *mobycontainer.InspectResponse
-	stats       *mobycontainer.StatsResponse
-	processes   []webProcess
-	events      []WebSiteEvent
+	running     bool
+	startedAt   time.Time
+	// exit is how the workload ended, when it has.
+	exit      *sim.ProcessResult
+	stats     *placement.Stats
+	processes []placement.Process
+	events    []WebSiteEvent
 }
 
 // A site with no workload container is observed too: "there is no container"
@@ -147,34 +149,32 @@ func observeWebSite(site Site, resourceID string, from, to time.Time) webSiteObs
 		to:         to,
 		events:     webSiteEventsFor(resourceID, from, to),
 	}
-	inst := azfInstanceFor(site.Name)
-	obs.containerID, _ = inst.running()
-	if obs.containerID == "" {
+	_, handle := azfInstanceFor(site.Name).running()
+	if handle == nil {
 		return obs
 	}
-	cli := sim.DockerClient()
-	if cli == nil {
+	obs.containerID, obs.startedAt = handle.ID(), handle.StartedAt()
+	select {
+	case <-handle.Exited():
+		result := handle.Wait()
+		obs.exit = &result
 		return obs
+	default:
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	obs.running = true
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if res, err := cli.ContainerInspect(ctx, obs.containerID, mobyclient.ContainerInspectOptions{}); err == nil {
-		inspect := res.Container
-		obs.inspect = &inspect
+	if stats, err := webInstanceStats(ctx, handle); err == nil {
+		obs.stats = &stats
+	} else {
+		log.Printf("detectors for %s: read the instance's statistics: %v", site.Name, err)
 	}
-	if obs.inspect != nil && obs.inspect.State != nil && obs.inspect.State.Running {
-		if stats, err := webContainerStats(obs.containerID); err == nil {
-			obs.stats = &stats
-		}
-		if procs, err := webProcessTable(obs.containerID); err == nil {
-			obs.processes = procs
-		}
+	if procs, err := webProcessTable(ctx, handle); err == nil {
+		obs.processes = procs
+	} else {
+		log.Printf("detectors for %s: read the instance's processes: %v", site.Name, err)
 	}
 	return obs
-}
-
-func (o webSiteObservation) running() bool {
-	return o.inspect != nil && o.inspect.State != nil && o.inspect.State.Running
 }
 
 type webDetectorFinding struct {
@@ -323,10 +323,9 @@ func webNoContainerFinding(what string) webDetectorFinding {
 }
 
 func measureSiteCrashes(o webSiteObservation) webDetectorFinding {
-	if o.inspect == nil || o.inspect.State == nil {
+	if !o.running && o.exit == nil {
 		return webNoContainerFinding("its terminal state")
 	}
-	state := o.inspect.State
 	finding := webDetectorFinding{
 		tableName: "SiteCrashEvents",
 		columns: []webDetectorColumn{
@@ -338,21 +337,21 @@ func measureSiteCrashes(o webSiteObservation) webDetectorFinding {
 			{"Error", "String", "string"},
 		},
 	}
-	crashed := !state.Running && (state.ExitCode != 0 || state.OOMKilled || state.Dead)
-	at := webParseDockerTime(state.FinishedAt)
-	if at.IsZero() {
-		at = o.readAt
-	}
-	if crashed {
+	if exit := o.exit; exit != nil && (exit.ExitCode != 0 || exit.OOMKilled || exit.Error != nil) {
+		at := exit.StoppedAt.UTC()
+		message := ""
+		if exit.Error != nil {
+			message = exit.Error.Error()
+		}
 		finding.issueDetected = true
 		finding.status = "Critical"
-		finding.message = fmt.Sprintf("The site's container exited with code %d.", state.ExitCode)
-		if state.OOMKilled {
+		finding.message = fmt.Sprintf("The site's container exited with code %d.", exit.ExitCode)
+		if exit.OOMKilled {
 			finding.message = "The site's container was killed for exceeding its memory limit."
 		}
 		finding.rows = append(finding.rows, []string{
-			at.Format(time.RFC3339), o.containerID, string(state.Status),
-			strconv.Itoa(state.ExitCode), strconv.FormatBool(state.OOMKilled), state.Error,
+			at.Format(time.RFC3339), o.containerID, "exited",
+			strconv.Itoa(exit.ExitCode), strconv.FormatBool(exit.OOMKilled), message,
 		})
 		finding.abnormal = append(finding.abnormal, webDetectorEvent{
 			start: at, end: at, message: finding.message, issueType: "AppCrash",
@@ -361,10 +360,9 @@ func measureSiteCrashes(o webSiteObservation) webDetectorFinding {
 	}
 	finding.status = "Success"
 	finding.message = "The site's container has not crashed."
-	if state.Running {
+	if o.running {
 		finding.rows = append(finding.rows, []string{
-			webParseDockerTime(state.StartedAt).Format(time.RFC3339), o.containerID,
-			string(state.Status), "0", "false", "",
+			o.startedAt.UTC().Format(time.RFC3339), o.containerID, "running", "0", "false", "",
 		})
 	}
 	return finding
@@ -376,7 +374,7 @@ func measureSiteCPU(o webSiteObservation) webDetectorFinding {
 	}
 	stats := o.stats
 	percent := webContainerCPUPercent(*stats)
-	throttled := stats.CPUStats.ThrottlingData.ThrottledPeriods
+	throttled := stats.CPU.ThrottledPeriods
 	finding := webDetectorFinding{
 		tableName: "CpuAnalysis",
 		columns: []webDetectorColumn{
@@ -389,9 +387,9 @@ func measureSiteCPU(o webSiteObservation) webDetectorFinding {
 		rows: [][]string{{
 			stats.Read.UTC().Format(time.RFC3339),
 			strconv.FormatFloat(percent, 'f', 2, 64),
-			strconv.FormatUint(uint64(stats.CPUStats.OnlineCPUs), 10),
+			strconv.FormatUint(uint64(stats.CPU.OnlineCPUs), 10),
 			strconv.FormatUint(throttled, 10),
-			strconv.FormatUint(stats.CPUStats.ThrottlingData.ThrottledTime, 10),
+			strconv.FormatUint(stats.CPU.ThrottledNanos, 10),
 		}},
 		metrics: []map[string]any{webDetectorMetric("CPU Percentage", "Percent", stats.PreRead, stats.Read, o.containerID, percent)},
 	}
@@ -410,17 +408,17 @@ func measureSiteCPU(o webSiteObservation) webDetectorFinding {
 	return finding
 }
 
-// Computed as the engine's client computes it: the container's CPU-time delta
-// over the host's, times the CPUs it may use.
-func webContainerCPUPercent(stats mobycontainer.StatsResponse) float64 {
-	cpuDelta := float64(stats.CPUStats.CPUUsage.TotalUsage) - float64(stats.PreCPUStats.CPUUsage.TotalUsage)
-	systemDelta := float64(stats.CPUStats.SystemUsage) - float64(stats.PreCPUStats.SystemUsage)
+// Computed as the engine's client computes it: the workload's CPU-time delta
+// over the machine's, times the CPUs it may use.
+func webContainerCPUPercent(stats placement.Stats) float64 {
+	cpuDelta := float64(stats.CPU.TotalNanos) - float64(stats.PreCPU.TotalNanos)
+	systemDelta := float64(stats.CPU.SystemNanos) - float64(stats.PreCPU.SystemNanos)
 	if cpuDelta <= 0 || systemDelta <= 0 {
 		return 0
 	}
-	cpus := float64(stats.CPUStats.OnlineCPUs)
+	cpus := float64(stats.CPU.OnlineCPUs)
 	if cpus == 0 {
-		cpus = float64(len(stats.CPUStats.CPUUsage.PercpuUsage))
+		cpus = float64(len(stats.CPU.PerCPUNanos))
 	}
 	if cpus == 0 {
 		cpus = 1
@@ -429,10 +427,6 @@ func webContainerCPUPercent(stats mobycontainer.StatsResponse) float64 {
 }
 
 func measureSiteMemory(o webSiteObservation) webDetectorFinding {
-	if o.stats == nil {
-		return webNoContainerFinding("its memory usage")
-	}
-	mem := o.stats.MemoryStats
 	finding := webDetectorFinding{
 		tableName: "PhysicalMemoryAnalysis",
 		columns: []webDetectorColumn{
@@ -443,29 +437,29 @@ func measureSiteMemory(o webSiteObservation) webDetectorFinding {
 			{"OOMKilled", "Boolean", "bool"},
 		},
 	}
-	oomKilled := o.inspect != nil && o.inspect.State != nil && o.inspect.State.OOMKilled
+	if o.exit != nil && o.exit.OOMKilled {
+		at := o.exit.StoppedAt.UTC()
+		finding.issueDetected = true
+		finding.status = "Critical"
+		finding.message = "The site's container was killed for exceeding the memory limit it runs under."
+		finding.abnormal = append(finding.abnormal, webDetectorEvent{
+			start: at, end: at, message: finding.message, issueType: "AppCrash",
+		})
+		return finding
+	}
+	if o.stats == nil {
+		return webNoContainerFinding("its memory usage")
+	}
+	mem := o.stats.Memory
 	finding.rows = [][]string{{
 		o.stats.Read.UTC().Format(time.RFC3339),
 		strconv.FormatUint(mem.Usage, 10),
 		strconv.FormatUint(mem.MaxUsage, 10),
 		strconv.FormatUint(mem.Limit, 10),
-		strconv.FormatBool(oomKilled),
+		"false",
 	}}
 	finding.metrics = []map[string]any{
 		webDetectorMetric("Memory Usage", "Bytes", o.stats.PreRead, o.stats.Read, o.containerID, float64(mem.Usage)),
-	}
-	if oomKilled {
-		finding.issueDetected = true
-		finding.status = "Critical"
-		finding.message = "The site's container was killed for exceeding the memory limit it runs under."
-		at := webParseDockerTime(o.inspect.State.FinishedAt)
-		if at.IsZero() {
-			at = o.readAt
-		}
-		finding.abnormal = append(finding.abnormal, webDetectorEvent{
-			start: at, end: at, message: finding.message, issueType: "AppCrash",
-		})
-		return finding
 	}
 	finding.status = "Success"
 	finding.message = fmt.Sprintf("The site's container used %d bytes of memory when sampled.", mem.Usage)
@@ -473,7 +467,7 @@ func measureSiteMemory(o webSiteObservation) webDetectorFinding {
 }
 
 func measureSiteThreads(o webSiteObservation) webDetectorFinding {
-	if !o.running() {
+	if !o.running {
 		return webNoContainerFinding("its thread count")
 	}
 	finding := webDetectorFinding{
@@ -488,9 +482,9 @@ func measureSiteThreads(o webSiteObservation) webDetectorFinding {
 	}
 	total := 0
 	for _, proc := range o.processes {
-		total += proc.Threads
+		total += len(proc.Threads)
 		finding.rows = append(finding.rows, []string{
-			o.readAt.Format(time.RFC3339), strconv.Itoa(proc.PID), proc.CommandLine, strconv.Itoa(proc.Threads),
+			o.readAt.Format(time.RFC3339), strconv.Itoa(proc.PID), proc.CommandLine, strconv.Itoa(len(proc.Threads)),
 		})
 	}
 	finding.message = fmt.Sprintf("The site's container runs %d process(es) with %d thread(s) in total.",

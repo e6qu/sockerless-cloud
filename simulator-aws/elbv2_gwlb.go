@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"net/http"
 	"net/netip"
 	"os"
@@ -201,6 +202,10 @@ var (
 	// Closed and replaced whenever what a node's state reads may have changed.
 	elbv2GatewayStateMu      sync.Mutex
 	elbv2GatewayStateChanged = make(chan struct{})
+	// The state version each node last asked from, which it has applied, and
+	// a channel closed and replaced whenever a node reports one.
+	elbv2GatewayHeld        = map[string]string{}
+	elbv2GatewayHeldChanged = make(chan struct{})
 )
 
 func elbv2RequestGatewayReconcile() {
@@ -222,6 +227,53 @@ func elbv2GatewayStateSignal() <-chan struct{} {
 	elbv2GatewayStateMu.Lock()
 	defer elbv2GatewayStateMu.Unlock()
 	return elbv2GatewayStateChanged
+}
+
+func elbv2GatewayNodeHolds(nodeName, version string) {
+	elbv2GatewayStateMu.Lock()
+	defer elbv2GatewayStateMu.Unlock()
+	if elbv2GatewayHeld[nodeName] == version {
+		return
+	}
+	elbv2GatewayHeld[nodeName] = version
+	close(elbv2GatewayHeldChanged)
+	elbv2GatewayHeldChanged = make(chan struct{})
+}
+
+// elbv2AwaitGatewayState wakes the nodes and waits until each holds the state
+// the stores now give it, so the flows that follow a change the API answered
+// for see it. A node that does not ask within a long poll's time is starting
+// or gone, and the reconcile hands it the state when it asks.
+func elbv2AwaitGatewayState(ctx context.Context) {
+	elbv2NotifyGatewayState()
+	ctx, cancel := context.WithTimeout(ctx, gwlb.StateWaitSeconds*time.Second)
+	defer cancel()
+	for {
+		elbv2GatewayStateMu.Lock()
+		reported := elbv2GatewayHeldChanged
+		held := maps.Clone(elbv2GatewayHeld)
+		elbv2GatewayStateMu.Unlock()
+		elbv2GatewayNodesMu.Lock()
+		names := make([]string, 0, len(elbv2GatewayNodes))
+		for _, node := range elbv2GatewayNodes {
+			names = append(names, node.instance)
+		}
+		elbv2GatewayNodesMu.Unlock()
+		behind := false
+		for _, name := range names {
+			if state, ok := elbv2GatewayNodeStateFor(name); ok && held[name] != state.Version {
+				behind = true
+			}
+		}
+		if !behind {
+			return
+		}
+		select {
+		case <-reported:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 func registerELBv2GatewayNodeState(srv *sim.Server) {
@@ -411,6 +463,9 @@ func elbv2StopGatewayNode(key elbv2GatewayNodeKey) {
 	// Cut the node off before it stops, so nothing it asks while it winds
 	// down reaches the node that replaces it.
 	sim.UnregisterSidecarToken(node.token)
+	elbv2GatewayStateMu.Lock()
+	delete(elbv2GatewayHeld, node.instance)
+	elbv2GatewayStateMu.Unlock()
 	if node.handle != nil {
 		sim.StopContainer(node.handle.ContainerID, elbv2GatewayNodeStopGrace)
 		node.handle.Cancel()
@@ -439,6 +494,7 @@ func handleELBv2GatewayNodeState(w http.ResponseWriter, r *http.Request) {
 	}
 	held := r.URL.Query().Get("version")
 	if held != "" {
+		elbv2GatewayNodeHolds(nodeName, held)
 		elbv2GatewayEndpointsServed(nodeName)
 	}
 	deadline := time.NewTimer(gwlb.StateWaitSeconds * time.Second)

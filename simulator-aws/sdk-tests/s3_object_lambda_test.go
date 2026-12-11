@@ -3,15 +3,18 @@ package aws_sdk_test
 import (
 	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3control"
 	s3ctypes "github.com/aws/aws-sdk-go-v2/service/s3control/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -225,6 +228,23 @@ func TestS3_ObjectLambdaGetObject(t *testing.T) {
 	original, err := io.ReadAll(direct.Body)
 	require.NoError(t, err)
 	assert.Equal(t, stored, string(original))
+
+	// A function Lambda throttles never calls WriteGetObjectResponse, so the
+	// caller receives 500 (Internal Server Error) (s3-olap-writing-lambda.md.gz).
+	_, err = lc.PutFunctionConcurrency(ctx, &lambda.PutFunctionConcurrencyInput{
+		FunctionName: aws.String(fnName), ReservedConcurrentExecutions: aws.Int32(0),
+	})
+	require.NoError(t, err)
+	_, err = s3ObjectLambdaS3Client().GetObject(ctx, &s3.GetObjectInput{
+		Bucket: createdOLAP.ObjectLambdaAccessPointArn,
+		Key:    aws.String(key),
+	})
+	var failed *awshttp.ResponseError
+	require.ErrorAs(t, err, &failed)
+	assert.Equal(t, http.StatusInternalServerError, failed.HTTPStatusCode())
+	var apiErr smithy.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, "InternalError", apiErr.ErrorCode())
 }
 
 // TestS3_CreateObjectLambdaRejectsDanglingConfiguration expects

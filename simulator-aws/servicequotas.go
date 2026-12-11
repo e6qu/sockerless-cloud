@@ -245,7 +245,7 @@ func sqRegionQuotaLimit(region, serviceCode, quotaCode string) int {
 }
 
 func sqQuotaARN(region, account string, q sqCatalogQuota) string {
-	return "arn:aws:servicequotas:" + region + ":" + account + ":" + q.ServiceCode + "/" + q.QuotaCode
+	return awsARNOf("servicequotas", region, account, q.ServiceCode+"/"+q.QuotaCode)
 }
 
 func sqServiceExists(service string) bool {
@@ -926,7 +926,7 @@ func sqApplyTemplate(account string) {
 	if associated, _ := sqAssociation.Get(orgSingletonKey); !associated {
 		return
 	}
-	requester := fmt.Sprintf(`{"accountId":"%s","callerArn":"arn:aws:iam::%s:root"}`, account, account)
+	requester := fmt.Sprintf(`{"accountId":"%s","callerArn":"%s"}`, account, iamRootArn(account))
 	for _, e := range sqTemplate.List() {
 		q, ok := sqCatalogIndex[e.ServiceCode+"/"+e.QuotaCode]
 		if !ok || e.DesiredValue <= sqAppliedQuota(account, e.AwsRegion, q) {

@@ -9,7 +9,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/elasticache"
 	ectypes "github.com/aws/aws-sdk-go-v2/service/elasticache/types"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -224,13 +226,43 @@ func TestElastiCache_SnapshotRestore(t *testing.T) {
 		}]
 	}`, bucket))})
 	require.NoError(t, err)
+	// The export writes through PutObject, so the bucket's default encryption
+	// applies, under a key whose policy lets ElastiCache generate data keys.
+	key, err := kmsClient().CreateKey(ctx, &kms.CreateKeyInput{Description: aws.String("elasticache export"), Policy: aws.String(`{
+		"Version": "2012-10-17",
+		"Statement": [{
+			"Sid": "Enable IAM User Permissions",
+			"Effect": "Allow",
+			"Principal": {"AWS": "arn:aws:iam::123456789012:root"},
+			"Action": "kms:*",
+			"Resource": "*"
+		}, {
+			"Sid": "ElastiCacheSnapshotExport",
+			"Effect": "Allow",
+			"Principal": {"Service": "us-east-1.elasticache-snapshot.amazonaws.com"},
+			"Action": ["kms:GenerateDataKey", "kms:Decrypt"],
+			"Resource": "*"
+		}]
+	}`)})
+	require.NoError(t, err)
+	_, err = s3c.PutBucketEncryption(ctx, &s3.PutBucketEncryptionInput{
+		Bucket: aws.String(bucket),
+		ServerSideEncryptionConfiguration: &s3types.ServerSideEncryptionConfiguration{Rules: []s3types.ServerSideEncryptionRule{{
+			ApplyServerSideEncryptionByDefault: &s3types.ServerSideEncryptionByDefault{
+				SSEAlgorithm: s3types.ServerSideEncryptionAwsKms, KMSMasterKeyID: key.KeyMetadata.Arn,
+			},
+		}}},
+	})
+	require.NoError(t, err)
 	_, err = c.ExportServerlessCacheSnapshot(ctx, &elasticache.ExportServerlessCacheSnapshotInput{
 		ServerlessCacheSnapshotName: aws.String(slSnap), S3BucketName: aws.String(bucket),
 	})
 	require.NoError(t, err)
 	object := slSnap + "-0001.rdb"
-	_, err = s3c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(object)})
+	head, err := s3c.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(bucket), Key: aws.String(object)})
 	require.NoError(t, err, "the export writes the snapshot's RDB file")
+	assert.Equal(t, s3types.ServerSideEncryptionAwsKms, head.ServerSideEncryption)
+	assert.Equal(t, aws.ToString(key.KeyMetadata.Arn), aws.ToString(head.SSEKMSKeyId))
 
 	seededID := uniquename.New("snap-seeded")
 	_, err = c.CreateCacheCluster(ctx, &elasticache.CreateCacheClusterInput{

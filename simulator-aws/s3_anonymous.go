@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"html"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -65,7 +66,7 @@ func s3WriteAnonymousDeny(w http.ResponseWriter, r *http.Request) {
 // anonymous principal its action. A bucket that does not exist grants
 // nothing and refuses nothing: S3 answers NoSuchBucket.
 func s3AnonymousAllowed(r *http.Request, target iamAuthorizationTarget) bool {
-	path, general := strings.CutPrefix(target.resource, "arn:aws:s3:::")
+	path, general := awsBareARNResource(target.resource, "s3")
 	if !general {
 		return false
 	}
@@ -82,23 +83,48 @@ func s3AnonymousAllowed(r *http.Request, target iamAuthorizationTarget) bool {
 	case "explicitDeny":
 		return false
 	case "allowed":
-		if !block.RestrictPublicBuckets {
+		// RestrictPublicBuckets holds back only a public policy
+		// (s3-access-control-block-public-access).
+		policy, _, _, _ := getStoredBucketSubresource(bucket, "policy")
+		if !block.RestrictPublicBuckets || !s3PolicyIsPublic(string(policy)) {
 			return true
 		}
 	}
-	if block.IgnorePublicAcls || s3BucketOwnerEnforced(bucket) {
+	if s3BucketOwnerEnforced(bucket) {
 		return false
 	}
 	permission, onObject := s3ACLPermissionFor(target.action)
 	if permission == "" {
 		return false
 	}
-	if !onObject {
-		acl, _, _, _ := getStoredBucketSubresource(bucket, "acl")
-		return s3ACLGrants(acl, s3AllUsersGroup, permission)
+	var acl []byte
+	if onObject {
+		object, ok := s3Objects.Get(s3ObjectKey(bucket, key))
+		if !ok {
+			return false
+		}
+		acl = object.ACL
+	} else {
+		acl, _, _, _ = getStoredBucketSubresource(bucket, "acl")
 	}
-	object, ok := s3Objects.Get(s3ObjectKey(bucket, key))
-	return ok && s3ACLGrants(object.ACL, s3AllUsersGroup, permission)
+	if !block.IgnorePublicAcls && s3ACLGrants(acl, s3AllUsersGroup, permission) {
+		return true
+	}
+	user, ok := s3ServiceCanonicalUser(r)
+	return ok && s3ACLGrantsCanonicalUser(acl, user, permission)
+}
+
+// s3ServiceCanonicalUser is the canonical user an AWS service calling as its
+// own principal acts as on a bucket that grants it access through an ACL.
+func s3ServiceCanonicalUser(r *http.Request) (string, bool) {
+	src := iamDeliverySource(r)
+	if src == nil || !sim.InProcess(r) {
+		return "", false
+	}
+	if src.Service == ecSnapshotService().Service {
+		return ecS3CanonicalUser, true
+	}
+	return "", false
 }
 
 // s3ACLPermissionFor is the ACL permission that grants an action, and whether
@@ -127,10 +153,35 @@ func s3ACLPermissionFor(action string) (string, bool) {
 type s3AccessControlPolicy struct {
 	Grants []struct {
 		Grantee struct {
-			URI string `xml:"URI"`
+			URI          string `xml:"URI"`
+			ID           string `xml:"ID"`
+			EmailAddress string `xml:"EmailAddress"`
 		} `xml:"Grantee"`
 		Permission string `xml:"Permission"`
 	} `xml:"AccessControlList>Grant"`
+}
+
+// s3SameACLGrants reports whether two access control policies grant the same
+// permissions to the same grantees, an object without a policy granting its
+// owner FULL_CONTROL.
+func s3SameACLGrants(a, b []byte) bool {
+	grants := func(acl []byte) map[string]bool {
+		set := map[string]bool{}
+		if len(acl) == 0 {
+			set["\x00"+awsAccountID()+"\x00\x00FULL_CONTROL"] = true
+			return set
+		}
+		var policy s3AccessControlPolicy
+		if xml.Unmarshal(acl, &policy) != nil {
+			set[string(acl)] = true
+			return set
+		}
+		for _, grant := range policy.Grants {
+			set[grant.Grantee.URI+"\x00"+grant.Grantee.ID+"\x00"+grant.Grantee.EmailAddress+"\x00"+grant.Permission] = true
+		}
+		return set
+	}
+	return maps.Equal(grants(a), grants(b))
 }
 
 // s3ACLGrants reports whether an AccessControlPolicy grants a group a
@@ -151,19 +202,40 @@ func s3ACLGrants(acl []byte, group, permission string) bool {
 	return false
 }
 
+// s3ACLGrantsCanonicalUser reports whether an AccessControlPolicy grants a
+// canonical user a permission, directly or through FULL_CONTROL.
+func s3ACLGrantsCanonicalUser(acl []byte, id, permission string) bool {
+	if len(acl) == 0 {
+		return false
+	}
+	var policy s3AccessControlPolicy
+	if xml.Unmarshal(acl, &policy) != nil {
+		return false
+	}
+	for _, grant := range policy.Grants {
+		if grant.Grantee.ID == id && (grant.Permission == permission || grant.Permission == "FULL_CONTROL") {
+			return true
+		}
+	}
+	return false
+}
+
 func s3BucketPublicAccessBlockOf(bucket string) s3PublicAccessBlock {
 	var block s3PublicAccessBlock
 	if body, _, _, ok := getStoredBucketSubresource(bucket, "publicAccessBlock"); ok {
 		_ = xml.Unmarshal(body, &block)
 	}
-	return block
+	return block.mostRestrictive(s3AccountPublicAccessBlockOf(awsAccountID()))
 }
 
 func s3BucketOwnerEnforced(bucket string) bool {
 	body, _, _, ok := getStoredBucketSubresource(bucket, "ownershipControls")
-	if !ok {
-		return false
-	}
+	return ok && s3OwnershipControlsEnforce(body)
+}
+
+// s3OwnershipControlsEnforce reports whether an OwnershipControls document
+// sets Bucket owner enforced.
+func s3OwnershipControlsEnforce(body []byte) bool {
 	var controls struct {
 		Rules []struct {
 			ObjectOwnership string `xml:"ObjectOwnership"`
@@ -206,9 +278,6 @@ func s3RequestACL(w http.ResponseWriter, r *http.Request, body []byte) ([]byte, 
 	return policy, ok
 }
 
-// s3CannedACLPolicy is the AccessControlPolicy a canned ACL stands for, as
-// the Amazon S3 User Guide's canned ACL table grants it; ok is false for a
-// name S3 does not define.
 // s3HeaderGrant is one grantee an x-amz-grant-* header names: kind is the
 // header value's key (id, uri or emailAddress).
 type s3HeaderGrant struct{ kind, value, permission string }
@@ -265,6 +334,9 @@ func s3GrantsPolicy(grants []s3HeaderGrant) []byte {
 	return []byte(b.String())
 }
 
+// s3CannedACLPolicy is the AccessControlPolicy a canned ACL stands for, as
+// the Amazon S3 User Guide's canned ACL table grants it; ok is false for a
+// name S3 does not define.
 func s3CannedACLPolicy(canned string) (policy []byte, ok bool) {
 	type grant struct{ group, permission string }
 	var grants []grant

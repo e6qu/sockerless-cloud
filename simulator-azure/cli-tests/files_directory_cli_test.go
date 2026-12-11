@@ -144,6 +144,8 @@ func TestFilesDirectoryMetadataAndShareOperationsCLI(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "az storage share list --include-snapshots must name the snapshot: %s", out)
+	failure := runStorageCLIExpectFailure(t, azStorageFile("share", "delete", "--name", share))
+	assert.Contains(t, failure, "ShareHasSnapshots", "a share with snapshots is not deleted without --delete-snapshots")
 
 	runCLI(t, azStorageFile("share", "policy", "create", "--share-name", share,
 		"--name", "cli-policy", "--permissions", "rl"))
@@ -154,6 +156,10 @@ func TestFilesDirectoryMetadataAndShareOperationsCLI(t *testing.T) {
 	parseJSON(t, out, &policy)
 	assert.Equal(t, "rl", policy.Permission,
 		"az storage share policy show must read back the stored permission: %s", out)
+
+	runCLI(t, azStorageFile("share", "delete", "--name", share, "--delete-snapshots", "include"))
+	failure = runStorageCLIExpectFailure(t, azStorageFile("share", "show", "--name", share))
+	assert.Contains(t, failure, "ShareNotFound", "--delete-snapshots include takes the share with its snapshot")
 }
 
 // metadataValue reads a metadata entry regardless of the case az reports its

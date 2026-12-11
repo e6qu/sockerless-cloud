@@ -62,8 +62,8 @@ print(t.strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"
 # Fixture registries.
 # One HTTP server answers for the Terraform registry under /terraform... and
 # for the GitHub API under /github. It serves the file at the request path,
-# or the directory's .index file when the path names a directory (a provider's
-# version index sits at the same path its version documents sit under), and
+# or the directory's .index file when the path names a directory (a Docker Hub
+# tag list sits at the same path its tag documents sit under), and
 # 404s anything absent, as the registries do. Like the GitHub API, it answers
 # an unauthenticated request and refuses a credential it does not know with
 # 401 Bad credentials.
@@ -137,7 +137,11 @@ goproxy="file://$fixture/goproxy,https://proxy.golang.org"
 
 # Every run reads the fixture registries. A case that needs another registry
 # names it in its own arguments, which env applies after these.
+# GOTOOLCHAIN=local and the fixtures' go 1.21 keep the go command from
+# fetching a toolchain into each fresh GOMODCACHE below: the host's Go runs the
+# fixtures as it is, or fails saying it is too old.
 registry_env=(
+	"GOTOOLCHAIN=local"
 	"GOPROXY=$goproxy"
 	"DEPS_TERRAFORM_REGISTRY_URL=$registry_url/terraform"
 	"DEPS_GITHUB_API_URL=$registry_url/github"
@@ -218,11 +222,11 @@ go_repo="$(new_repo go)"
 cat >"$go_repo/go.mod" <<'GOMOD'
 module example.invalid/latest-deps-fixture
 
-go 1.25
+go 1.21
 
 require github.com/stretchr/testify v1.11.1
 GOMOD
-(cd "$go_repo" && GOWORK=off GOFLAGS=-mod=mod GOPROXY="$goproxy" go mod download github.com/stretchr/testify >/dev/null)
+(cd "$go_repo" && GOTOOLCHAIN=local GOWORK=off GOFLAGS=-mod=mod GOPROXY="$goproxy" go mod download github.com/stretchr/testify >/dev/null)
 commit_repo "$go_repo"
 
 # A release older than the window, behind the pin: still drift, still red. This
@@ -281,7 +285,7 @@ printf '{"Version":"v1.12.0"}' >"$proxy_dir/v1.12.0.info"
 cat >"$notime_repo/go.mod" <<'GOMOD'
 module example.invalid/latest-deps-notime-fixture
 
-go 1.25
+go 1.21
 
 require github.com/stretchr/testify v1.11.1
 GOMOD
@@ -405,14 +409,20 @@ expect_says 'tags could not be read' 'actions: a rejected credential fails loudl
 # upstream release.
 tf_provider=example/null
 tf_fresh="$(rfc3339_ago 3600)"
-tf_index="terraform/v1/providers/$tf_provider"
-fixture_doc "$tf_index/.index" \
-	'{"namespace": "example", "name": "null", "version": "3.3.3", "versions": ["2.1.2", "3.2.3", "3.2.4", "3.3.2", "3.3.3"]}'
-fixture_doc "$tf_index/2.1.2" '{"version": "2.1.2", "published_at": "2020-11-30T16:23:46Z"}'
-fixture_doc "$tf_index/3.2.3" '{"version": "3.2.3", "published_at": "2024-09-11T19:39:45Z"}'
-fixture_doc "$tf_index/3.2.4" '{"version": "3.2.4", "published_at": "2025-04-22T13:25:13Z"}'
-fixture_doc "$tf_index/3.3.2" '{"version": "3.3.2", "published_at": "2026-09-10T16:04:21Z"}'
-fixture_doc "$tf_index/3.3.3" "{\"version\": \"3.3.3\", \"published_at\": \"$tf_fresh\"}"
+# tf_versions_doc prints the registry's provider document listing versions,
+# each given as <version>=<published-at>; an empty time leaves the version's
+# published-at out.
+tf_versions_doc() {
+	printf '%s\n' "$@" | jq -Rn --arg name "$tf_provider" '{
+		data: {type: "providers", attributes: {"full-name": $name}},
+		included: [inputs | split("=") | {type: "provider-versions",
+			attributes: ({version: .[0]} + (if .[1] != "" then {"published-at": .[1]} else {} end))}]
+	}'
+}
+tf_published=(2.1.2=2020-11-30T16:23:46Z 3.2.3=2024-09-11T19:39:45Z 3.2.4=2025-04-22T13:25:13Z
+	3.3.2=2026-09-10T16:04:21Z)
+tf_doc="terraform/v2/providers/$tf_provider"
+fixture_doc "$tf_doc" "$(tf_versions_doc "${tf_published[@]}" "3.3.3=$tf_fresh")"
 
 tf_repo="$(new_repo terraform)"
 write_tf() {
@@ -502,8 +512,8 @@ expect_status 0 'terraform: a range constraint inside the window is held'
 expect_says 'HELD' 'terraform: a range constraint inside the window is held'
 expect_silent_about 'FAIL' 'terraform: a range constraint inside the window is held'
 
-# Recover when the index lists a release before the first metadata read has its timestamp.
-fixture_doc "$tf_index/3.3.3.once" '{"version": "3.3.3"}'
+# Recover when the first read lists a release before it carries its timestamp.
+fixture_doc "$tf_doc.once" "$(tf_versions_doc "${tf_published[@]}" 3.3.3=)"
 write_tf 3.3.2
 run_check "$tf_repo"
 expect_status 0 'terraform: retry an incomplete publication document'
@@ -515,10 +525,8 @@ expect_silent_about 'FAIL' 'terraform: retry an incomplete publication document'
 # document carries published_at. A version of unknown age is never adopted, so
 # that is a failure naming the version, not a release to skip or to take.
 cp -R "$registry_root/terraform" "$registry_root/terraform-unpublished"
-tf_unpublished="terraform-unpublished/v1/providers/$tf_provider"
-fixture_doc "$tf_unpublished/.index" \
-	'{"namespace": "example", "name": "null", "version": "3.3.4", "versions": ["2.1.2", "3.2.3", "3.2.4", "3.3.2", "3.3.3", "3.3.4"]}'
-fixture_doc "$tf_unpublished/3.3.4" '{"version": "3.3.4"}'
+tf_unpublished="terraform-unpublished/v2/providers/$tf_provider"
+fixture_doc "$tf_unpublished" "$(tf_versions_doc "${tf_published[@]}" "3.3.3=$tf_fresh" 3.3.4=)"
 run_check "$tf_repo" "DEPS_TERRAFORM_REGISTRY_URL=$registry_url/terraform-unpublished"
 expect_status 1 'terraform: a version without a publication time fails loudly'
 expect_says "$tf_provider) publication time for 3.3.4 could not be determined from the Terraform registry" \

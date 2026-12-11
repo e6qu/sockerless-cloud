@@ -659,7 +659,7 @@ func cleanupECSTaskProcesses(ctx context.Context, taskID string, p *ecsTaskProce
 func ecsTaskVolumePrefix(taskID string) string { return "sockerless-ecs-task-" + taskID + "-" }
 
 func ecsArn(resourceType, id string) string {
-	return fmt.Sprintf("arn:aws:ecs:"+awsRegion()+":"+awsAccountID()+":%s/%s", resourceType, id)
+	return awsRegionalARN("ecs", resourceType+"/"+id)
 }
 
 func registerECS(r *AWSRouter, srv *sim.Server) {
@@ -700,6 +700,7 @@ func registerECS(r *AWSRouter, srv *sim.Server) {
 	registerECSDaemons(r, srv)
 	registerECSServiceDeployments(r, srv)
 	registerECSStartTask(r, srv)
+	registerECSClientTokens(r, srv)
 	r.Register("AmazonEC2ContainerServiceV20141113.DeleteTaskDefinitions", handleECSDeleteTaskDefinitions)
 
 	srv.HandleFunc("GET /ecs-exec/{sessionId}", func(w http.ResponseWriter, r *http.Request) {
@@ -776,10 +777,20 @@ func (discardLogSink) WriteLog(sim.LogLine) {}
 type cwLogSink struct {
 	logGroup  string
 	logStream string
+	resume    *cwResumeFilter
 }
 
 func (s *cwLogSink) WriteLog(line sim.LogLine) {
+	if s.resume != nil && s.resume.held(line) {
+		return
+	}
 	cwIngestWorkloadLogLine(s.logGroup, s.logStream, line.Text, line.Timestamp)
+}
+
+// resuming is the sink for the same stream once the simulator adopts the
+// workload across a restart.
+func (s *cwLogSink) resuming() *cwLogSink {
+	return &cwLogSink{logGroup: s.logGroup, logStream: s.logStream, resume: cwResumeFrom(s.logGroup, s.logStream)}
 }
 
 // `family:<family>` is the documented default.

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -93,28 +94,30 @@ func handleLambdaUpdateFunctionCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		ZipFile         string   `json:"ZipFile"`
-		S3Bucket        string   `json:"S3Bucket"`
-		S3Key           string   `json:"S3Key"`
-		S3ObjectVersion string   `json:"S3ObjectVersion"`
-		ImageUri        string   `json:"ImageUri"`
-		Architectures   []string `json:"Architectures"`
-		SourceKMSKeyArn string   `json:"SourceKMSKeyArn"`
-		DryRun          bool     `json:"DryRun"`
-		Publish         bool     `json:"Publish"`
-		RevisionId      string   `json:"RevisionId"`
+		ZipFile             string   `json:"ZipFile"`
+		S3Bucket            string   `json:"S3Bucket"`
+		S3Key               string   `json:"S3Key"`
+		S3ObjectVersion     string   `json:"S3ObjectVersion"`
+		S3ObjectStorageMode string   `json:"S3ObjectStorageMode"`
+		ImageUri            string   `json:"ImageUri"`
+		Architectures       []string `json:"Architectures"`
+		SourceKMSKeyArn     string   `json:"SourceKMSKeyArn"`
+		DryRun              bool     `json:"DryRun"`
+		Publish             bool     `json:"Publish"`
+		RevisionId          string   `json:"RevisionId"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterValueException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
 	newCode := &LambdaFunctionCode{
-		S3Bucket:        req.S3Bucket,
-		S3Key:           req.S3Key,
-		S3ObjectVersion: req.S3ObjectVersion,
-		ImageUri:        req.ImageUri,
-		ZipFile:         req.ZipFile,
-		SourceKMSKeyArn: req.SourceKMSKeyArn,
+		S3Bucket:            req.S3Bucket,
+		S3Key:               req.S3Key,
+		S3ObjectVersion:     req.S3ObjectVersion,
+		S3ObjectStorageMode: req.S3ObjectStorageMode,
+		ImageUri:            req.ImageUri,
+		ZipFile:             req.ZipFile,
+		SourceKMSKeyArn:     req.SourceKMSKeyArn,
 	}
 	fn, _ := lambdaFunctions.Get(name)
 	if req.RevisionId != "" && req.RevisionId != fn.RevisionId {
@@ -129,15 +132,39 @@ func handleLambdaUpdateFunctionCode(w http.ResponseWriter, r *http.Request) {
 				"ImageUri is required for an Image function", http.StatusBadRequest)
 			return
 		}
-	} else if err := validateLambdaDeploymentPackage(newCode); err != nil {
-		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
+	}
+	var codeSize int64
+	var codeSha256 string
+	if fn.PackageType != "Image" {
+		stored, archive, err := lambdaFetchDeploymentPackage(r, newCode, fn.FunctionArn)
+		if err == nil {
+			err = validateLambdaArchive(archive)
+		}
+		if err != nil {
+			AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
+			return
+		}
+		newCode, codeSize, codeSha256 = stored, int64(len(archive)), lambdaArchiveSha256(archive)
+	}
+	var added, released int64
+	packageType := fn.PackageType
+	if req.ImageUri != "" {
+		packageType = "Image"
+	}
+	if lambdaManagedCode(packageType, newCode) {
+		added = codeSize
+		if req.Publish {
+			added *= 2
+		}
+	}
+	if lambdaManagedCode(fn.PackageType, fn.Code) {
+		released = fn.CodeSize
+	}
+	release, ok := lambdaReserveCodeStorage(w, added, released)
+	if !ok {
 		return
 	}
-	codeSize, err := lambdaDeploymentPackageSize(newCode)
-	if err != nil {
-		AWSError(w, "InvalidParameterValueException", err.Error(), http.StatusBadRequest)
-		return
-	}
+	defer release()
 	// DryRun validates without persisting; return the current config unchanged.
 	if req.DryRun {
 		sim.WriteJSON(w, http.StatusOK, lambdaConfiguration(fn))
@@ -149,7 +176,7 @@ func handleLambdaUpdateFunctionCode(w http.ResponseWriter, r *http.Request) {
 			fn.PackageType = "Image"
 			fn.CodeSha256 = ""
 		} else {
-			fn.CodeSha256 = lambdaCodeSha256(newCode)
+			fn.CodeSha256 = codeSha256
 		}
 		// A code change re-stamps size, revision and last-modified, as Lambda does after
 		// a deployment-package swap.
@@ -264,7 +291,7 @@ type LambdaCapacityProvider struct {
 var lambdaCapacityProviders sim.Store[LambdaCapacityProvider]
 
 func lambdaCapacityProviderArn(name string) string {
-	return fmt.Sprintf("arn:aws:lambda:%s:%s:capacity-provider:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("lambda", fmt.Sprintf("capacity-provider:%s", name))
 }
 
 func lambdaCapacityProviderBody(cp LambdaCapacityProvider) map[string]any {
@@ -525,6 +552,71 @@ func handleLambdaInvokeAsync(w http.ResponseWriter, r *http.Request) {
 	// The deprecated InvokeAsync response binds Status to the HTTP code (202)
 	// and carries no body.
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// awsEventStreamRead decodes the next AWS event-stream frame from r,
+// checking both of its CRCs, and returns its string headers and payload.
+// Headers of the other value types are skipped by their declared widths.
+func awsEventStreamRead(r io.Reader) (map[string]string, []byte, error) {
+	var prelude [12]byte
+	if _, err := io.ReadFull(r, prelude[:]); err != nil {
+		return nil, nil, err
+	}
+	if crc32.ChecksumIEEE(prelude[:8]) != binary.BigEndian.Uint32(prelude[8:12]) {
+		return nil, nil, errors.New("event stream: prelude CRC mismatch")
+	}
+	total := binary.BigEndian.Uint32(prelude[0:4])
+	headersLen := binary.BigEndian.Uint32(prelude[4:8])
+	if total < 16 || headersLen > total-16 {
+		return nil, nil, fmt.Errorf("event stream: frame of %d bytes declares %d bytes of headers", total, headersLen)
+	}
+	rest := make([]byte, total-12)
+	if _, err := io.ReadFull(r, rest); err != nil {
+		return nil, nil, err
+	}
+	body, crc := rest[:len(rest)-4], binary.BigEndian.Uint32(rest[len(rest)-4:])
+	if crc32.Update(crc32.ChecksumIEEE(prelude[:]), crc32.IEEETable, body) != crc {
+		return nil, nil, errors.New("event stream: message CRC mismatch")
+	}
+	headers := map[string]string{}
+	raw := body[:headersLen]
+	for len(raw) > 0 {
+		nameLen := int(raw[0])
+		if len(raw) < 2+nameLen {
+			return nil, nil, errors.New("event stream: truncated header")
+		}
+		name, kind := string(raw[1:1+nameLen]), raw[1+nameLen]
+		raw = raw[2+nameLen:]
+		width := 0
+		switch kind {
+		case 0, 1:
+		case 2:
+			width = 1
+		case 3:
+			width = 2
+		case 4:
+			width = 4
+		case 5, 8:
+			width = 8
+		case 9:
+			width = 16
+		case 6, 7:
+			if len(raw) < 2 {
+				return nil, nil, errors.New("event stream: truncated header")
+			}
+			width = 2 + int(binary.BigEndian.Uint16(raw))
+		default:
+			return nil, nil, fmt.Errorf("event stream: header %q has unknown value type %d", name, kind)
+		}
+		if len(raw) < width {
+			return nil, nil, errors.New("event stream: truncated header")
+		}
+		if kind == 7 {
+			headers[name] = string(raw[2:width])
+		}
+		raw = raw[width:]
+	}
+	return headers, body[headersLen:], nil
 }
 
 // awsEventStreamMessage encodes a single AWS event-stream (vnd.amazon.eventstream)

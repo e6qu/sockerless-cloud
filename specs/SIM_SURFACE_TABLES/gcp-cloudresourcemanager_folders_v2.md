@@ -17,13 +17,13 @@ The extractor reads the route out of a single string literal, so a registration 
 
 | Op (verb + path) | sim handler | sdk-test | tf-test | paged-shape verified | notes |
 |---|---|---|---|---|---|
-| `GET /v2/folders` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:104::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v2/folders:search` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:116::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /v2/folders/{folder}` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:121::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `PATCH /v2/folders/{folder}` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:130::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /v2/folders/{folder}` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:163::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v2/folders/{folderAction}` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:176::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /v2/folders` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:76::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v2/folders` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:105::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v2/folders:search` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:117::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `GET /v2/folders/{folder}` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:122::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `PATCH /v2/folders/{folder}` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:131::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `DELETE /v2/folders/{folder}` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:164::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v2/folders/{folderAction}` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:177::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `POST /v2/folders` | ✓ `simulator-gcp/cloudresourcemanager_folders_v2.go:77::func` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

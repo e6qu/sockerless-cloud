@@ -40,7 +40,7 @@ func registerComputeInstances(srv *sim.Server, networks sim.Store[ComputeNetwork
 		} else if !strings.Contains(inst.MachineType, "/") {
 			inst.MachineType = fmt.Sprintf("projects/%s/zones/%s/machineTypes/%s", project, zone, inst.MachineType)
 		}
-		if _, ok := gcpLookupMachineType(inst.MachineType); !ok {
+		if _, ok := gcpZoneMachineType(inst.MachineType, zone); !ok {
 			return computeFieldRefusal{reason: "invalid", message: fmt.Sprintf(
 				"Invalid value for field 'resource.machineType': '%s'. Machine type with name '%s' does not exist in zone '%s'.",
 				inst.MachineType, inst.MachineType[strings.LastIndex(inst.MachineType, "/")+1:], zone)}
@@ -98,6 +98,9 @@ func registerComputeInstances(srv *sim.Server, networks sim.Store[ComputeNetwork
 			}}
 		}
 		if err := gcpRefuseUnbootableImage(*inst); err != nil {
+			return err
+		}
+		if err := computeRefuseInstanceDiskSizes(project, zone, *inst); err != nil {
 			return err
 		}
 		for i := range inst.NetworkInterfaces {
@@ -168,8 +171,7 @@ func registerComputeInstances(srv *sim.Server, networks sim.Store[ComputeNetwork
 		if len(inst.NetworkInterfaces) == 0 {
 			return computeFieldRefusal{reason: "required", message: "Required field 'resource.networkInterfaces' not specified"}
 		}
-		gcpRecordInstanceDisks(project, zone, inst)
-		return nil
+		return gcpRecordInstanceDisks(project, zone, inst)
 	}
 	gcpNormalizeInstance = normalizeInstance
 

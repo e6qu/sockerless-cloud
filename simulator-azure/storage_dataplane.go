@@ -154,10 +154,16 @@ func registerStorageDataPlane(srv *sim.Server) {
 	if err := queueMigrateMessages(srv.DB()); err != nil {
 		log.Fatalf("queue storage: %v", err)
 	}
+	if err := queueMigrateARMQueues(srv.DB()); err != nil {
+		log.Fatalf("queue storage: %v", err)
+	}
 	tableData = sim.MakeStore[TableData](srv.DB(), "table_data")
 	tableEntities = sim.MakeStore[TableEntity](srv.DB(), "table_entities")
 	registerFilesDataPlaneStores(srv)
 	registerQueuesDataPlaneStores(srv)
+	startStorageDeletions(srv)
+	startStorageLifecycle()
+	startBlobRehydration()
 
 	srv.WrapHandler(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -371,40 +377,56 @@ func handleFilesDeleteShare(w http.ResponseWriter, r *http.Request, account, sha
 		writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
 		return
 	}
+	deleteSnapshots := r.Header.Get("x-ms-delete-snapshots")
 	if snapshot := r.URL.Query().Get("sharesnapshot"); snapshot != "" {
-		snapKey := fileShareSnapshotKey(account, share, snapshot)
-		if _, ok := fileShareSnapshots.Get(snapKey); !ok {
-			writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
+		if deleteSnapshots != "" {
+			writeStorageError(w, "InvalidQueryParameterValue",
+				"Value for one of the query parameters specified in the request URI is invalid.", http.StatusBadRequest)
 			return
 		}
-		if err := os.RemoveAll(fileShareSnapshotHostDir(account, share, snapshot)); err != nil {
-			writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		if err := filesDeleteShareSnapshot(account, share, snapshot, r.Header.Get("x-ms-lease-id")); err != nil {
+			writeFilesRefusal(w, err)
 			return
 		}
-		fileShareSnapshots.Delete(snapKey)
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}
-	if !filesRequireLease(w, r, account, share, "", "share") {
+	switch deleteSnapshots {
+	case "", "include", "include-leased":
+	default:
+		writeStorageError(w, "InvalidHeaderValue",
+			"The value for one of the HTTP headers is not in the correct format: x-ms-delete-snapshots.", http.StatusBadRequest)
 		return
 	}
-	fileShareData.Delete(key)
-	deleteFileObjectProperties(account, share)
-	if err := filesDeleteShareContents(account, share); err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+	if err := filesShareDeletable(account, share, r.Header.Get("x-ms-lease-id"), deleteSnapshots); err != nil {
+		writeFilesRefusal(w, err)
 		return
 	}
-	if filesSoftDeleteRetentionDays(account) > 0 {
-		if err := filesSoftDeleteShare(account, share, data); err != nil {
-			writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-			return
-		}
-	} else if err := removeFileShareHostDir(account, share); err != nil {
+	if err := filesDeleteShare(account, share, data); err != nil {
 		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
 		return
 	}
 	deleteFileShareARMProjection(account, share)
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// filesDeleteShareSnapshot is Delete Share on one snapshot of the share, which
+// a lease on the snapshot guards as one on the share guards the share.
+func filesDeleteShareSnapshot(account, share, snapshot, leaseID string) error {
+	snapKey := fileShareSnapshotKey(account, share, snapshot)
+	if _, ok := fileShareSnapshots.Get(snapKey); !ok {
+		return &filesRefusal{"ShareNotFound", "The specified share does not exist.", http.StatusNotFound}
+	}
+	leasePath := filesSnapshotLeasePath(snapshot)
+	if err := filesLeaseRefusal(account, share, leasePath, "share", leaseID, true); err != nil {
+		return err
+	}
+	fileLeases.Delete(fileLeaseKey(account, share, leasePath))
+	if err := os.RemoveAll(fileShareSnapshotHostDir(account, share, snapshot)); err != nil {
+		return err
+	}
+	fileShareSnapshots.Delete(snapKey)
+	return nil
 }
 
 func handleFilesGetShareProperties(w http.ResponseWriter, r *http.Request, account, share string) {
@@ -413,6 +435,7 @@ func handleFilesGetShareProperties(w http.ResponseWriter, r *http.Request, accou
 		writeStorageError(w, "ShareNotFound", "The specified share does not exist.", http.StatusNotFound)
 		return
 	}
+	leasePath := ""
 	if snapshot := r.URL.Query().Get("sharesnapshot"); snapshot != "" {
 		snap, ok := fileShareSnapshots.Get(fileShareSnapshotKey(account, share, snapshot))
 		if !ok {
@@ -420,8 +443,11 @@ func handleFilesGetShareProperties(w http.ResponseWriter, r *http.Request, accou
 			return
 		}
 		s.Quota, s.Metadata, s.Created, s.ETag = snap.Quota, snap.Metadata, snap.Created, snap.ETag
+		leasePath = filesSnapshotLeasePath(snapshot)
 	}
-	lease, held := filesActiveLease(account, share, "")
+	if !filesReadAdmitted(w, r, account, share, leasePath, "share") {
+		return
+	}
 	w.Header().Set("Last-Modified", s.Created)
 	w.Header().Set("ETag", s.ETag)
 	w.Header().Set("x-ms-share-quota", fmt.Sprintf("%d", s.Quota))
@@ -431,17 +457,7 @@ func handleFilesGetShareProperties(w http.ResponseWriter, r *http.Request, accou
 	if s.RootSquash != "" {
 		w.Header().Set("x-ms-root-squash", s.RootSquash)
 	}
-	w.Header().Set("x-ms-lease-state", filesLeaseState(lease, held))
-	if held {
-		w.Header().Set("x-ms-lease-status", "locked")
-		if lease.Duration > 0 {
-			w.Header().Set("x-ms-lease-duration", "fixed")
-		} else {
-			w.Header().Set("x-ms-lease-duration", "infinite")
-		}
-	} else {
-		w.Header().Set("x-ms-lease-status", "unlocked")
-	}
+	writeFilesLeaseHeaders(w, account, share, leasePath)
 	for k, v := range s.Metadata {
 		w.Header().Set("x-ms-meta-"+k, v)
 	}
@@ -455,10 +471,15 @@ func handleFilesGetShareProperties(w http.ResponseWriter, r *http.Request, accou
 // page.
 func handleFilesListShares(w http.ResponseWriter, r *http.Request, account string) {
 	type shareProperties struct {
-		LastModified string `xml:"Last-Modified"`
-		ETag         string `xml:"Etag"`
-		Quota        int    `xml:"Quota"`
-		AccessTier   string `xml:"AccessTier,omitempty"`
+		LastModified           string `xml:"Last-Modified"`
+		ETag                   string `xml:"Etag"`
+		Quota                  int    `xml:"Quota"`
+		DeletedTime            string `xml:"DeletedTime,omitempty"`
+		RemainingRetentionDays *int32 `xml:"RemainingRetentionDays,omitempty"`
+		AccessTier             string `xml:"AccessTier,omitempty"`
+		LeaseStatus            string `xml:"LeaseStatus,omitempty"`
+		LeaseState             string `xml:"LeaseState,omitempty"`
+		LeaseDuration          string `xml:"LeaseDuration,omitempty"`
 	}
 	type shareEntry struct {
 		Name       string          `xml:"Name"`
@@ -475,6 +496,14 @@ func handleFilesListShares(w http.ResponseWriter, r *http.Request, account strin
 		MaxResults      *int32       `xml:"MaxResults,omitempty"`
 		Shares          []shareEntry `xml:"Shares>Share"`
 		NextMarker      string       `xml:"NextMarker"`
+	}
+	withFilesLease := func(p shareProperties, account, share, leasePath string) shareProperties {
+		lease, state := filesLease(account, share, leasePath)
+		p.LeaseState, p.LeaseStatus = state, "unlocked"
+		if filesLeaseLocks(state) {
+			p.LeaseStatus, p.LeaseDuration = "locked", filesLeaseDurationWord(lease)
+		}
+		return p
 	}
 	q := r.URL.Query()
 	prefix, marker := q.Get("prefix"), q.Get("marker")
@@ -510,12 +539,12 @@ func handleFilesListShares(w http.ResponseWriter, r *http.Request, account strin
 		}
 		candidates = append(candidates, shareEntry{
 			Name: s.Name,
-			Properties: shareProperties{
+			Properties: withFilesLease(shareProperties{
 				LastModified: s.Created,
 				ETag:         s.ETag,
 				Quota:        s.Quota,
 				AccessTier:   s.AccessTier,
-			},
+			}, account, s.Name, ""),
 		})
 		if !includeSnapshots {
 			continue
@@ -524,23 +553,27 @@ func handleFilesListShares(w http.ResponseWriter, r *http.Request, account strin
 			candidates = append(candidates, shareEntry{
 				Name:     s.Name,
 				Snapshot: snap.Snapshot,
-				Properties: shareProperties{
+				Properties: withFilesLease(shareProperties{
 					LastModified: snap.Created,
 					ETag:         snap.ETag,
 					Quota:        snap.Quota,
-				},
+				}, account, s.Name, filesSnapshotLeasePath(snap.Snapshot)),
 			})
 		}
 	}
 	if includeDeleted {
+		now := time.Now()
 		for _, deleted := range fileDeletedSharesUnder(account + "/") {
+			remaining := storageRemainingRetentionDays(deleted.Deleted, int32(deleted.RetentionDays), now)
 			candidates = append(candidates, shareEntry{
 				Name:    deleted.Share,
 				Deleted: true,
 				Version: deleted.Version,
 				Properties: shareProperties{
-					LastModified: deleted.Deleted,
-					Quota:        deleted.Quota,
+					LastModified:           deleted.Deleted,
+					Quota:                  deleted.Quota,
+					DeletedTime:            deleted.Deleted,
+					RemainingRetentionDays: &remaining,
 				},
 			})
 		}
@@ -811,7 +844,7 @@ func statShareFileForRead(w http.ResponseWriter, r *http.Request, account, share
 
 func handleFilesGetFile(w http.ResponseWriter, r *http.Request, account, share, filePath string) {
 	hostPath, info, props, ok := statShareFileForRead(w, r, account, share, filePath)
-	if !ok {
+	if !ok || !filesFileReadAdmitted(w, r, account, share, filePath) {
 		return
 	}
 	start, end, partial, ok := azureStorageReadRange(w, r, info.Size())
@@ -830,15 +863,14 @@ func handleFilesGetFile(w http.ResponseWriter, r *http.Request, account, share, 
 
 func handleFilesHeadFile(w http.ResponseWriter, r *http.Request, account, share, filePath string) {
 	_, info, props, ok := statShareFileForRead(w, r, account, share, filePath)
-	if !ok {
+	if !ok || !filesFileReadAdmitted(w, r, account, share, filePath) {
 		return
 	}
 	writeFileHeaders(w, props, info)
-	lease, held := filesActiveLease(account, share, filePath)
-	w.Header().Set("x-ms-lease-state", filesLeaseState(lease, held))
-	if held {
-		w.Header().Set("x-ms-lease-status", "locked")
+	if r.URL.Query().Get("sharesnapshot") == "" {
+		writeFilesLeaseHeaders(w, account, share, filePath)
 	} else {
+		w.Header().Set("x-ms-lease-state", filesLeaseAvailable)
 		w.Header().Set("x-ms-lease-status", "unlocked")
 	}
 	writeFileSMBHeaders(w, share, filePath, info, "", "")

@@ -175,7 +175,6 @@ func registerEC2HostsImagesVpc(r *AWSQueryRouter, srv *sim.Server) {
 	r.Register("ExportImage", handleExportImage)
 	r.Register("ImportImage", handleImportImage)
 	r.Register("CreateRestoreImageTask", handleCreateRestoreImageTask)
-	r.Register("RestoreImageFromRecycleBin", handleRestoreImageFromRecycleBin)
 
 	r.Register("DescribeSnapshotAttribute", handleDescribeSnapshotAttribute)
 	r.Register("ModifySnapshotAttribute", handleModifySnapshotAttribute)
@@ -384,39 +383,14 @@ func handleDescribeHosts(w http.ResponseWriter, r *http.Request) {
 func ec2HostFilters(r *http.Request) map[string][]string { return ec2Filters(r) }
 
 func ec2HostMatchesFilters(h EC2Host, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "availability-zone":
-			if !ec2StrInValues(h.AvailabilityZone, vals) {
-				return false
-			}
-		case "availability-zone-id":
-			if !ec2StrInValues(h.AvailabilityZoneId, vals) {
-				return false
-			}
-		case "instance-type":
-			if !ec2StrInValues(h.InstanceType, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(h.State, vals) {
-				return false
-			}
-		case "auto-placement":
-			if !ec2StrInValues(h.AutoPlacement, vals) {
-				return false
-			}
-		case "client-token":
-			if !ec2StrInValues(h.ClientToken, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, h.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"availability-zone":    h.AvailabilityZone,
+		"availability-zone-id": h.AvailabilityZoneId,
+		"instance-type":        h.InstanceType,
+		"state":                h.State,
+		"auto-placement":       h.AutoPlacement,
+		"client-token":         h.ClientToken,
+	}, h.Tags)
 }
 
 func handleModifyHosts(w http.ResponseWriter, r *http.Request) {
@@ -1123,6 +1097,7 @@ func handleImportImage(w http.ResponseWriter, r *http.Request) {
 		Encrypted:     r.FormValue("Encrypted") == "true",
 		KmsKeyId:      r.FormValue("KmsKeyId"),
 		BootMode:      r.FormValue("BootMode"),
+		RoleName:      r.FormValue("RoleName"),
 		Status:        "active",
 		StatusMessage: "pending",
 		Progress:      "0",
@@ -1167,7 +1142,7 @@ func ec2RunImportImage(task EC2ImportImageTask) {
 			}
 			continue
 		}
-		snapshot, imageSize, failure := ec2ImportDiskImage(task.ImportTaskId, disk.Format, disk.S3Bucket, disk.S3Key, task.Encrypted, task.KmsKeyId)
+		snapshot, imageSize, failure := ec2ImportDiskImage(task.ImportTaskId, task.RoleName, disk.Format, disk.S3Bucket, disk.S3Key, task.Encrypted, task.KmsKeyId)
 		disk.DiskImageSize = float64(imageSize)
 		if failure != "" {
 			disk.Status, disk.StatusMessage = "deleted", failure
@@ -1231,17 +1206,6 @@ func handleCreateRestoreImageTask(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<CreateRestoreImageTaskResponse %s><requestId>%s</requestId><imageId>%s</imageId></CreateRestoreImageTaskResponse>`,
 		ec2Xmlns(), sim.NewUUID(), img.ImageId)
-}
-
-func handleRestoreImageFromRecycleBin(w http.ResponseWriter, r *http.Request) {
-	imageID := r.FormValue("ImageId")
-	if img, ok := ec2Images.Get(imageID); ok {
-		img.State = "available"
-		ec2Images.Put(imageID, img)
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<RestoreImageFromRecycleBinResponse %s><requestId>%s</requestId><return>true</return></RestoreImageFromRecycleBinResponse>`,
-		ec2Xmlns(), sim.NewUUID())
 }
 
 func ec2Default(v, def string) string {
@@ -1779,7 +1743,7 @@ func handleCreateVpcBlockPublicAccessExclusion(w http.ResponseWriter, r *http.Re
 	e := EC2VpcBpaExclusion{
 		ExclusionId:                  ec2ID("vpcbpa-exclude"),
 		InternetGatewayExclusionMode: mode,
-		ResourceArn:                  fmt.Sprintf("arn:aws:ec2:%s:%s:%s/%s", awsRegion(), ec2Owner(), resType, resource),
+		ResourceArn:                  awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("%s/%s", resType, resource)),
 		State:                        "create-in-progress",
 		CreationTimestamp:            now,
 		LastUpdateTimestamp:          now,

@@ -63,7 +63,7 @@ Each diff carries a one-line comment naming the constraint and pointing at the c
 
 The rule extends to `simulator-<cloud>/terraform-tests/` with the same shape:
 
-- Every `provider "<cloud>" {}` block in `main.tf` must use the canonical configuration documented by the upstream `terraform-provider-<cloud>` — endpoint overrides (`endpoints { s3 = "<sim>" }`, etc.) are the only allowed diff.
+- Every `provider "<cloud>" {}` block in `main.tf` must use the canonical configuration documented by the upstream `terraform-provider-<cloud>` — the endpoint is the only allowed diff. For `hashicorp/aws` it comes from `AWS_ENDPOINT_URL` in the environment, not an `endpoints {}` block.
 - `skip_credentials_validation = true` / `skip_metadata_api_check = true` are allowed *with a comment* naming the sim-listener as the reason; never as the path of least resistance.
 - Terraform-provider resources must match real-cloud resource names — `aws_s3_bucket_versioning`, not a sim-specific variant.
 

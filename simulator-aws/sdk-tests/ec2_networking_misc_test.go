@@ -86,12 +86,22 @@ func TestEC2_ByoipCidrLifecycleSDK(t *testing.T) {
 	require.NotNil(t, found, "provisioned CIDR must round-trip in DescribeByoipCidrs")
 	assert.Equal(t, "byoip-test", aws.ToString(found.Description))
 
+	poolID := publicIpv4PoolHolding(t, c, "203.0.113.0")
+	pools, err := c.DescribePublicIpv4Pools(ctx, &ec2.DescribePublicIpv4PoolsInput{PoolIds: []string{poolID}})
+	require.NoError(t, err)
+	require.Len(t, pools.PublicIpv4Pools, 1)
+	assert.Equal(t, int32(256), aws.ToInt32(pools.PublicIpv4Pools[0].TotalAddressCount), "the pool holds every address of the /24")
+	assert.Equal(t, "203.0.113.255", aws.ToString(pools.PublicIpv4Pools[0].PoolAddressRanges[0].LastAddress))
+
 	wd, err := c.WithdrawByoipCidr(ctx, &ec2.WithdrawByoipCidrInput{Cidr: aws.String(cidr)})
 	require.NoError(t, err)
 	assert.Equal(t, types.ByoipCidrStateProvisioned, wd.ByoipCidr.State)
 
 	_, err = c.DeprovisionByoipCidr(ctx, &ec2.DeprovisionByoipCidrInput{Cidr: aws.String(cidr)})
 	require.NoError(t, err)
+	gone, err := c.DescribePublicIpv4Pools(ctx, &ec2.DescribePublicIpv4PoolsInput{PoolIds: []string{poolID}})
+	require.NoError(t, err)
+	assert.Empty(t, gone.PublicIpv4Pools, "deprovisioning removes the CIDR's pool")
 }
 
 func TestEC2_PublicIpv4PoolLifecycleSDK(t *testing.T) {
@@ -106,15 +116,28 @@ func TestEC2_PublicIpv4PoolLifecycleSDK(t *testing.T) {
 	require.NotEmpty(t, poolID)
 	defer func() { _, _ = c.DeletePublicIpv4Pool(ctx, &ec2.DeletePublicIpv4PoolInput{PoolId: aws.String(poolID)}) }()
 
+	ipamPool, _ := ipamPublicFixturePool(t, c, types.IpamPoolPublicIpSourceByoip)
+	_, err = c.ProvisionIpamPoolCidr(ctx, &ec2.ProvisionIpamPoolCidrInput{IpamPoolId: aws.String(ipamPool), Cidr: aws.String("198.18.4.0/24")})
+	require.NoError(t, err)
+
 	prov, err := c.ProvisionPublicIpv4PoolCidr(ctx, &ec2.ProvisionPublicIpv4PoolCidrInput{
 		PoolId:        aws.String(poolID),
-		IpamPoolId:    aws.String("ipam-pool-00000000000000000"),
+		IpamPoolId:    aws.String(ipamPool),
 		NetmaskLength: aws.Int32(28),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, poolID, aws.ToString(prov.PoolId))
 	require.NotNil(t, prov.PoolAddressRange)
 	assert.Equal(t, int32(16), aws.ToInt32(prov.PoolAddressRange.AddressCount))
+	assert.Equal(t, "198.18.4.0", aws.ToString(prov.PoolAddressRange.FirstAddress), "the range comes from the IPAM pool")
+	assert.Equal(t, "198.18.4.15", aws.ToString(prov.PoolAddressRange.LastAddress))
+
+	allocs, err := c.GetIpamPoolAllocations(ctx, &ec2.GetIpamPoolAllocationsInput{IpamPoolId: aws.String(ipamPool)})
+	require.NoError(t, err)
+	require.Len(t, allocs.IpamPoolAllocations, 1)
+	assert.Equal(t, "198.18.4.0/28", aws.ToString(allocs.IpamPoolAllocations[0].Cidr))
+	assert.Equal(t, types.IpamPoolAllocationResourceTypeEc2PublicIpv4Pool, allocs.IpamPoolAllocations[0].ResourceType)
+	assert.Equal(t, poolID, aws.ToString(allocs.IpamPoolAllocations[0].ResourceId))
 
 	desc, err := c.DescribePublicIpv4Pools(ctx, &ec2.DescribePublicIpv4PoolsInput{
 		PoolIds: []string{poolID},
@@ -126,11 +149,14 @@ func TestEC2_PublicIpv4PoolLifecycleSDK(t *testing.T) {
 
 	deprov, err := c.DeprovisionPublicIpv4PoolCidr(ctx, &ec2.DeprovisionPublicIpv4PoolCidrInput{
 		PoolId: aws.String(poolID),
-		Cidr:   aws.String("10.0.0.0/28"),
+		Cidr:   aws.String("198.18.4.0/28"),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, poolID, aws.ToString(deprov.PoolId))
-	assert.Contains(t, deprov.DeprovisionedAddresses, "10.0.0.0/28")
+	assert.Contains(t, deprov.DeprovisionedAddresses, "198.18.4.0/28")
+	allocs, err = c.GetIpamPoolAllocations(ctx, &ec2.GetIpamPoolAllocationsInput{IpamPoolId: aws.String(ipamPool)})
+	require.NoError(t, err)
+	assert.Empty(t, allocs.IpamPoolAllocations, "deprovisioning releases the IPAM allocation")
 }
 
 func TestEC2_NatGatewayAddressLifecycleSDK(t *testing.T) {

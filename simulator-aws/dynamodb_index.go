@@ -89,13 +89,21 @@ func ddbPutItem(t DDBTable, key string, item map[string]any) {
 	ddbItems.Put(key, item)
 	ddbItemNames.Put(key, key)
 	ddbReindexItem(t, key, old, hadOld, item, true)
+	ddbStreamCapture(t, key, old, hadOld, item, true, false)
 }
 
 func ddbDeleteItem(t DDBTable, key string) {
+	ddbRemoveItem(t, key, false)
+}
+
+// ddbRemoveItem deletes the item; expired marks a delete Time to Live made,
+// which its stream record attributes to the service.
+func ddbRemoveItem(t DDBTable, key string, expired bool) {
 	old, hadOld := ddbItems.Get(key)
 	ddbItems.Delete(key)
 	ddbItemNames.Delete(key)
 	ddbReindexItem(t, key, old, hadOld, nil, false)
+	ddbStreamCapture(t, key, old, hadOld, nil, false, expired)
 }
 
 // Backfills a new index and rebuilds entries at startup.

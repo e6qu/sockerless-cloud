@@ -2,13 +2,19 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
 }
 
-variable "endpoint" {
-  type = string
+variable "quota_limit" {
+  type    = number
+  default = 5000
+}
+
+variable "method_rate_limit" {
+  type    = number
+  default = 5
 }
 
 provider "aws" {
@@ -17,12 +23,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    apigateway = var.endpoint
-    iam        = var.endpoint
-    logs       = var.endpoint
-  }
 }
 
 resource "aws_iam_role" "tf_cloudwatch" {
@@ -56,6 +56,25 @@ resource "aws_api_gateway_method" "tf_get" {
   authorization = "NONE"
 }
 
+resource "aws_api_gateway_model" "tf_order" {
+  rest_api_id  = aws_api_gateway_rest_api.tf_api.id
+  name         = "Order"
+  content_type = "application/json"
+  schema       = jsonencode({ type = "object", properties = { id = { type = "string" } } })
+}
+
+# Destroy removes the method response before the model it names, since
+# API Gateway refuses to delete a model a method still references.
+resource "aws_api_gateway_method_response" "tf_get_200" {
+  rest_api_id = aws_api_gateway_rest_api.tf_api.id
+  resource_id = aws_api_gateway_rest_api.tf_api.root_resource_id
+  http_method = aws_api_gateway_method.tf_get.http_method
+  status_code = "200"
+  response_models = {
+    "application/json" = aws_api_gateway_model.tf_order.name
+  }
+}
+
 resource "aws_api_gateway_integration" "tf_get" {
   rest_api_id = aws_api_gateway_rest_api.tf_api.id
   resource_id = aws_api_gateway_rest_api.tf_api.root_resource_id
@@ -68,6 +87,24 @@ resource "aws_api_gateway_deployment" "tf_deployment" {
   depends_on  = [aws_api_gateway_integration.tf_get]
 }
 
+resource "aws_api_gateway_documentation_part" "tf_get" {
+  rest_api_id = aws_api_gateway_rest_api.tf_api.id
+  properties  = jsonencode({ description = "Lists the orders." })
+
+  location {
+    type   = "METHOD"
+    path   = "/"
+    method = "GET"
+  }
+}
+
+resource "aws_api_gateway_documentation_version" "tf_v1" {
+  rest_api_id = aws_api_gateway_rest_api.tf_api.id
+  version     = "v1"
+  description = "first release"
+  depends_on  = [aws_api_gateway_documentation_part.tf_get]
+}
+
 resource "aws_api_gateway_client_certificate" "tf_backend" {
   description = "orders backend"
 }
@@ -78,6 +115,7 @@ resource "aws_api_gateway_stage" "tf_prod" {
   stage_name            = "prod"
   client_certificate_id = aws_api_gateway_client_certificate.tf_backend.id
   description           = "production"
+  documentation_version = aws_api_gateway_documentation_version.tf_v1.version
   xray_tracing_enabled  = true
   cache_cluster_enabled = true
   cache_cluster_size    = "0.5"
@@ -108,6 +146,37 @@ resource "aws_api_gateway_method_settings" "tf_all" {
     throttling_burst_limit = 100
     throttling_rate_limit  = 50
   }
+}
+
+resource "aws_api_gateway_usage_plan" "tf_plan" {
+  name         = "orders-plan"
+  product_code = "orders"
+
+  api_stages {
+    api_id = aws_api_gateway_rest_api.tf_api.id
+    stage  = aws_api_gateway_stage.tf_prod.stage_name
+
+    throttle {
+      path        = "//GET"
+      burst_limit = 10
+      rate_limit  = var.method_rate_limit
+    }
+  }
+
+  quota_settings {
+    limit  = var.quota_limit
+    offset = 2
+    period = "WEEK"
+  }
+
+  throttle_settings {
+    burst_limit = 20
+    rate_limit  = 10
+  }
+}
+
+output "usage_plan_id" {
+  value = aws_api_gateway_usage_plan.tf_plan.id
 }
 
 output "stage_arn" {

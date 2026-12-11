@@ -16,8 +16,7 @@ import (
 // within 30 characters of the data where the guide requires a keyword.
 
 const (
-	cwDataIdentifierArnPrefix = "arn:aws:dataprotection::aws:data-identifier/"
-	cwKeywordProximity        = 30
+	cwKeywordProximity = 30
 )
 
 type cwDataDetector struct {
@@ -636,4 +635,14 @@ func init() {
 		keywords: kw("fahrgestellnummer", "niv", "numarul de identificare", "numarul seriei de sasiu", "serie sasiu", "numer vin", "número de identificação do veículo", "número de identificación de automóviles", "numéro d'identification du véhicule", "vehicle identification number", "vin", "vin numeris"),
 		valid:    cwHasLetterAndDigit,
 	})
+}
+
+// cwManagedDataIdentifierName reads a managed data identifier's ARN,
+// arn:<partition>:dataprotection::aws:data-identifier/<name>.
+func cwManagedDataIdentifierName(id string) (string, bool) {
+	identifier, ok := awsARNOfService(id, "dataprotection")
+	if !ok || identifier.Region != "" || identifier.AccountID != "aws" {
+		return "", false
+	}
+	return strings.CutPrefix(identifier.Resource, "data-identifier/")
 }

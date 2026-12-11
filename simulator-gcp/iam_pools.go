@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // iamLROs holds the long-running operations the IAM admin surface returns for
@@ -70,11 +71,30 @@ func iamOperationMetadata(r *http.Request, target, typeName string) map[string]a
 	}
 }
 
+// iamPatchResource applies the request body's fields under the updateMask to
+// the stored resource name and returns the patched resource.
+func iamPatchResource(w http.ResponseWriter, r *http.Request, name string) (map[string]any, bool) {
+	res, ok := iamResources.Get(name)
+	if !ok {
+		GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "%s not found", name)
+		return nil, false
+	}
+	var body map[string]any
+	if err := sim.ReadJSON(r, &body); err != nil {
+		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
+		return nil, false
+	}
+	iamApplyMask(res, body, r.URL.Query().Get("updateMask"))
+	iamResources.Put(name, res)
+	return res, true
+}
+
 // iamApplyMask copies the masked fields from src into dst. An empty mask copies
 // every field present in src (real GCP treats a missing updateMask on these
 // resources as a full update of the provided fields).
 func iamApplyMask(dst, src map[string]any, mask string) {
-	if strings.TrimSpace(mask) == "" {
+	paths := fieldmask.Parse(mask)
+	if paths.Empty() {
 		for k, v := range src {
 			if k == "name" || k == "state" {
 				continue
@@ -83,17 +103,13 @@ func iamApplyMask(dst, src map[string]any, mask string) {
 		}
 		return
 	}
-	for _, f := range strings.Split(mask, ",") {
-		f = strings.TrimSpace(f)
-		if f == "" || f == "name" || f == "state" {
-			continue
-		}
-		if v, ok := src[f]; ok {
-			dst[f] = v
-		} else {
-			delete(dst, f)
+	var writable fieldmask.Mask
+	for _, p := range paths {
+		if top, _, _ := strings.Cut(p, "."); top != "name" && top != "state" {
+			writable = append(writable, p)
 		}
 	}
+	writable.Apply(dst, src)
 }
 
 // iamGenericCRUD wires the standard list/get/create/patch/delete/undelete +
@@ -268,18 +284,10 @@ func (c iamCollection) register() {
 	// Patch (returns an LRO)
 	c.srv.HandleFunc("PATCH "+c.collPath+"/{id}", func(w http.ResponseWriter, r *http.Request) {
 		name := c.name(r, sim.PathParam(r, "id"))
-		res, ok := iamResources.Get(name)
+		res, ok := iamPatchResource(w, r, name)
 		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "%s not found", name)
 			return
 		}
-		var body map[string]any
-		if err := sim.ReadJSON(r, &body); err != nil {
-			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
-			return
-		}
-		iamApplyMask(res, body, r.URL.Query().Get("updateMask"))
-		iamResources.Put(name, res)
 		op := newIAMLRO(r, name, res, c.resType)
 		sim.WriteJSON(w, http.StatusOK, op)
 	})
@@ -616,19 +624,9 @@ func registerOAuthClients(srv *sim.Server) {
 
 	// Patch client.
 	srv.HandleFunc("PATCH "+base+"/{client}", func(w http.ResponseWriter, r *http.Request) {
-		res, ok := iamResources.Get(clientName(r))
-		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "%s not found", clientName(r))
-			return
+		if res, ok := iamPatchResource(w, r, clientName(r)); ok {
+			sim.WriteJSON(w, http.StatusOK, res)
 		}
-		var body map[string]any
-		if err := sim.ReadJSON(r, &body); err != nil {
-			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
-			return
-		}
-		iamApplyMask(res, body, r.URL.Query().Get("updateMask"))
-		iamResources.Put(clientName(r), res)
-		sim.WriteJSON(w, http.StatusOK, res)
 	})
 
 	// Delete client — soft-delete, returns the resource.
@@ -696,19 +694,9 @@ func registerOAuthClients(srv *sim.Server) {
 		sim.WriteJSON(w, http.StatusOK, res)
 	})
 	srv.HandleFunc("PATCH "+base+"/{client}/credentials/{cred}", func(w http.ResponseWriter, r *http.Request) {
-		res, ok := iamResources.Get(credName(r))
-		if !ok {
-			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "%s not found", credName(r))
-			return
+		if res, ok := iamPatchResource(w, r, credName(r)); ok {
+			sim.WriteJSON(w, http.StatusOK, res)
 		}
-		var body map[string]any
-		if err := sim.ReadJSON(r, &body); err != nil {
-			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
-			return
-		}
-		iamApplyMask(res, body, r.URL.Query().Get("updateMask"))
-		iamResources.Put(credName(r), res)
-		sim.WriteJSON(w, http.StatusOK, res)
 	})
 	srv.HandleFunc("DELETE "+base+"/{client}/credentials/{cred}", func(w http.ResponseWriter, r *http.Request) {
 		if !iamResources.Delete(credName(r)) {

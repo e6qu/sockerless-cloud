@@ -3,6 +3,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/archive"
+	"github.com/e6qu/sockerless-cloud/sim/placement"
 )
 
 // The rest of Kudu's diagnostics over the site's /home: the zip API
@@ -387,10 +389,10 @@ func kuduContainerLogs(w http.ResponseWriter, r *http.Request, site *Site, zippe
 // and GET /{id}/dump reads its memory image, raw or zipped.
 func serveKuduProcesses(w http.ResponseWriter, r *http.Request, site *Site, rest string) {
 	instance, running := webSiteInstanceContainer(*site)
-	var procs []webProcess
+	var procs []placement.Process
 	if running {
 		var err error
-		if procs, err = webProcessTable(instance.ID()); err != nil {
+		if procs, err = webProcessTable(r.Context(), instance); err != nil {
 			kuduWebAPIError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -414,7 +416,7 @@ func serveKuduProcesses(w http.ResponseWriter, r *http.Request, site *Site, rest
 		kuduWebAPIError(w, http.StatusBadRequest, "The process identifier must be a number.")
 		return
 	}
-	var proc *webProcess
+	var proc *placement.Process
 	for i := range procs {
 		if procs[i].PID == pid {
 			proc = &procs[i]
@@ -447,7 +449,11 @@ func serveKuduProcesses(w http.ResponseWriter, r *http.Request, site *Site, rest
 			kuduWebAPIError(w, http.StatusBadRequest, fmt.Sprintf("Dump format '%s' is not supported.", format))
 			return
 		}
-		core, err := webReadProcess(r.Context(), instance.ID(), pid, "core")
+		core, err := instance.ReadProcess(r.Context(), *proc, placement.ProcessCore)
+		if errors.Is(err, placement.ErrProcessGone) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if err != nil {
 			kuduWebAPIError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -481,7 +487,7 @@ func serveKuduProcesses(w http.ResponseWriter, r *http.Request, site *Site, rest
 
 // The members of Azure Resource Manager's ProcessInfo, which proxies it, with
 // the process's own id, name and SCM-host links.
-func kuduProcessInfo(base string, proc webProcess, procs []webProcess, readAt time.Time) map[string]any {
+func kuduProcessInfo(base string, proc placement.Process, procs []placement.Process, readAt time.Time) map[string]any {
 	doc := webProcessDoc(base, "", proc, procs, readAt)
 	info, _ := doc["properties"].(map[string]any)
 	info["id"] = proc.PID

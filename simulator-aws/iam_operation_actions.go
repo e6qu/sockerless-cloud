@@ -155,7 +155,7 @@ func iamDynamoDBTableARN(r *http.Request, table string) string {
 	if region == "" {
 		region = awsRegion()
 	}
-	return "arn:aws:dynamodb:" + region + ":" + awsAccountID() + ":table/" + table
+	return awsARNOf("dynamodb", region, awsAccountID(), "table/"+table)
 }
 
 // s3AuthorizationTargets is what Amazon S3 authorizes an API operation as. A
@@ -187,6 +187,7 @@ func s3AuthorizationTargets(r *http.Request, operation string, resources []strin
 		}
 		if operation == "CopyObject" {
 			targets = append(targets, s3WriteSettingTargets(r, resources)...)
+			targets = append(targets, s3CopyAnnotationTargets(r, resources)...)
 		}
 		return targets
 	case "HeadObject":
@@ -216,7 +217,11 @@ func s3AuthorizationTargets(r *http.Request, operation string, resources []strin
 func s3WriteSettingTargets(r *http.Request, resources []string) []iamAuthorizationTarget {
 	var actions []string
 	h := r.Header
-	if h.Get("x-amz-acl") != "" || h.Get("x-amz-grant-full-control") != "" || h.Get("x-amz-grant-read") != "" ||
+	// s3-object-ownership-acl-prerequisites shows writes carrying the
+	// bucket-owner-full-control canned ACL succeeding under a policy that
+	// grants s3:PutObject alone.
+	canned := h.Get("x-amz-acl")
+	if (canned != "" && canned != "bucket-owner-full-control") || h.Get("x-amz-grant-full-control") != "" || h.Get("x-amz-grant-read") != "" ||
 		h.Get("x-amz-grant-read-acp") != "" || h.Get("x-amz-grant-write-acp") != "" {
 		actions = append(actions, "PutObjectAcl")
 	}
@@ -255,15 +260,15 @@ func s3CopySourceARN(r *http.Request) (arn, version string, ok bool) {
 	if !strings.Contains(path, "/") {
 		return "", "", false
 	}
-	return "arn:aws:s3:::" + path, version, true
+	return awsARNOf("s3", "", "", path), version, true
 }
 
 // s3DeleteObjectsTargets reads a DeleteObjects body and authorizes a delete of
 // each key, the body left in place for the handler.
 func s3DeleteObjectsTargets(r *http.Request) []iamAuthorizationTarget {
 	bucket := ""
-	if arn := s3RequestResourceARN(r); strings.HasPrefix(arn, "arn:aws:s3:::") {
-		bucket = strings.TrimPrefix(arn, "arn:aws:s3:::")
+	if path, ok := awsBareARNResource(s3RequestResourceARN(r), "s3"); ok {
+		bucket = path
 	}
 	if r.Body == nil || bucket == "" {
 		return nil
@@ -283,7 +288,7 @@ func s3DeleteObjectsTargets(r *http.Request) []iamAuthorizationTarget {
 	bypass := s3BypassesGovernance(r)
 	var targets []iamAuthorizationTarget
 	for _, object := range request.Objects {
-		resource := "arn:aws:s3:::" + bucket + "/" + object.Key
+		resource := awsARNOf("s3", "", "", bucket+"/"+object.Key)
 		target := iamAuthorizationTarget{action: "s3:DeleteObject", resource: resource, entry: &object}
 		// Each entry names its own version, so s3:versionid belongs to the
 		// entry's authorization and not to the request.

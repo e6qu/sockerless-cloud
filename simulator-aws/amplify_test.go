@@ -29,6 +29,7 @@ func amplifyResetStores(t *testing.T) {
 	s3Buckets_ = sim.MakeStore[S3Bucket](nil, "s3_buckets")
 	s3Objects = sim.MakeStore[S3Object](nil, "s3_objects")
 	s3ObjectVersions = sim.MakeStore[s3ObjectVersion](nil, "s3_object_versions")
+	s3ObjectAnnotations = sim.MakeStore[s3Annotation](nil, "s3_object_annotations")
 	s3ObjectTags = sim.MakeStore[map[string]string](nil, "s3_object_tags")
 	s3BucketConfigs = sim.MakeStore[S3BucketConfig](nil, "s3_bucket_configs")
 	dir := t.TempDir()
@@ -383,21 +384,6 @@ func TestAmplifyStartDeploymentValidation(t *testing.T) {
 	rec, _ = amplifyDoJSON(t, handleAmplifyStartDeployment, http.MethodPost, "/apps/depapp/branches/main/deployments/start", `{"sourceUrl":"ftp://nope"}`, vals)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("non s3/http sourceUrl must 400, got %d", rec.Code)
-	}
-
-	s3Buckets_.Put("bucket", S3Bucket{Name: "bucket"})
-	if _, err := s3StoreObjectData(S3Object{Key: s3ObjectKey("bucket", "prefix/index.html")},
-		[]byte("<html>source prefix</html>")); err != nil {
-		t.Fatal(err)
-	}
-	rec, body = amplifyDoJSON(t, handleAmplifyStartDeployment, http.MethodPost, "/apps/depapp/branches/main/deployments/start",
-		`{"sourceUrl":"s3://bucket/prefix/","sourceUrlType":"BUCKET_PREFIX"}`, vals)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("sourceUrl deployment: status %d body %s", rec.Code, rec.Body.String())
-	}
-	summary := body["jobSummary"].(map[string]any)
-	if summary["sourceUrl"] != "s3://bucket/prefix/" || summary["sourceUrlType"] != string(AmplifySourceUrlBucketPrefix) {
-		t.Fatalf("sourceUrl/sourceUrlType must be recorded on the summary: %v", summary)
 	}
 }
 

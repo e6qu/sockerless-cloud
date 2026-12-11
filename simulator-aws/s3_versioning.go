@@ -137,6 +137,7 @@ func s3DropNoncurrentNull(storeKey string) string {
 	if !ok || !s3ObjectVersions.Delete(id) {
 		return ""
 	}
+	s3DropVersionAnnotations(storeKey, "")
 	return version.Object.Body
 }
 
@@ -173,7 +174,6 @@ func s3PromoteNewest(bucket, key string) {
 	storeKey := s3ObjectKey(bucket, key)
 	versions := s3NoncurrentVersions(storeKey)
 	if len(versions) == 0 {
-		s3DeleteObjectAnnotations(bucket, key)
 		return
 	}
 	newest := versions[0]
@@ -217,7 +217,7 @@ type s3DeleteResult struct {
 // that one version is permanently removed and the next newest becomes
 // current, unless its Object Lock protects it, which fails with
 // errS3ObjectLocked.
-func s3DeleteObject(bucket, key, versionLabel string, bypassGovernance bool) (s3DeleteResult, error) {
+func s3DeleteObject(q *s3Requester, bucket, key, versionLabel string, bypassGovernance bool) (s3DeleteResult, error) {
 	storeKey := s3ObjectKey(bucket, key)
 	defer s3ObjectWriters.Lock(storeKey)()
 	if versionLabel != "" {
@@ -225,7 +225,7 @@ func s3DeleteObject(bucket, key, versionLabel string, bypassGovernance bool) (s3
 			s3VersionProtected(version.Object, bypassGovernance, time.Now()) {
 			return s3DeleteResult{}, errS3ObjectLocked
 		}
-		return s3DeleteVersion(bucket, key, versionLabel)
+		return s3DeleteVersion(q, bucket, key, versionLabel)
 	}
 	status := s3VersioningStatus(bucket)
 	var released []string
@@ -242,11 +242,13 @@ func s3DeleteObject(bucket, key, versionLabel string, bypassGovernance bool) (s3
 		s3ObjectTags.Delete(storeKey)
 		released = append(released, current.Body)
 	}
+	if existed && current.VersionID == "" && status != s3VersioningEnabled {
+		s3DropVersionAnnotations(storeKey, "")
+	}
 	err := s3RemoveBodies(released)
 	if status == "" {
-		s3DeleteObjectAnnotations(bucket, key)
 		if existed {
-			s3FireObjectNotifications(bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, "")
+			s3FireObjectNotifications(q, bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, "")
 		}
 		return s3DeleteResult{}, err
 	}
@@ -255,22 +257,23 @@ func s3DeleteObject(bucket, key, versionLabel string, bypassGovernance bool) (s3
 		marker.VersionID = s3NewVersionID()
 	}
 	s3ObjectVersions.Put(s3VersionStoreKey(storeKey, marker.VersionID), s3ObjectVersion{Object: marker, DeleteMarker: true})
-	s3FireObjectNotifications(bucket, key, "ObjectRemoved:DeleteMarkerCreated", "", 0, s3VersionLabel(marker.VersionID))
+	s3FireObjectNotifications(q, bucket, key, "ObjectRemoved:DeleteMarkerCreated", "", 0, s3VersionLabel(marker.VersionID))
 	return s3DeleteResult{VersionID: s3VersionLabel(marker.VersionID), DeleteMarker: true, MarkerCreated: true}, err
 }
 
 // s3DeleteVersion permanently removes one version of a key. A version that is
 // not there is reported deleted, as S3 reports it. The caller holds the key's
 // write lock.
-func s3DeleteVersion(bucket, key, versionLabel string) (s3DeleteResult, error) {
+func s3DeleteVersion(q *s3Requester, bucket, key, versionLabel string) (s3DeleteResult, error) {
 	storeKey := s3ObjectKey(bucket, key)
 	versionID := s3VersionIDFromLabel(versionLabel)
 	result := s3DeleteResult{VersionID: versionLabel}
 	if current, ok := s3Objects.Get(storeKey); ok && current.VersionID == versionID {
 		s3Objects.Delete(storeKey)
 		s3ObjectTags.Delete(storeKey)
+		s3DropVersionAnnotations(storeKey, versionID)
 		s3PromoteNewest(bucket, key)
-		s3FireObjectNotifications(bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, versionLabel)
+		s3FireObjectNotifications(q, bucket, key, "ObjectRemoved:Delete", current.ETag, current.Size, versionLabel)
 		return result, s3RemoveBodies([]string{current.Body})
 	}
 	id := s3VersionStoreKey(storeKey, versionID)
@@ -278,12 +281,13 @@ func s3DeleteVersion(bucket, key, versionLabel string) (s3DeleteResult, error) {
 	if !ok || !s3ObjectVersions.Delete(id) {
 		return result, nil
 	}
+	s3DropVersionAnnotations(storeKey, versionID)
 	if _, hasCurrent := s3Objects.Get(storeKey); !hasCurrent {
 		s3PromoteNewest(bucket, key)
 	}
 	result.DeleteMarker = version.DeleteMarker
 	if !version.DeleteMarker {
-		s3FireObjectNotifications(bucket, key, "ObjectRemoved:Delete", version.Object.ETag, version.Object.Size, versionLabel)
+		s3FireObjectNotifications(q, bucket, key, "ObjectRemoved:Delete", version.Object.ETag, version.Object.Size, versionLabel)
 	}
 	return result, s3RemoveBodies([]string{version.Object.Body})
 }
@@ -307,6 +311,27 @@ func s3SetDeleteHeaders(w http.ResponseWriter, result s3DeleteResult) {
 	}
 }
 
+// s3MissingKeyRefused reports whether a read of a key that does not exist
+// answers 403 rather than NoSuchKey: GetObject, HeadObject and
+// GetObjectAttributes on a general purpose bucket reveal the absence only to a
+// caller allowed s3:ListBucket on the bucket.
+func s3MissingKeyRefused(r *http.Request, bucket string) bool {
+	switch s3ObjectOperationName(r, nil) {
+	case "GetObject", "HeadObject", "GetObjectAttributes":
+	default:
+		return false
+	}
+	if s3DirectoryBucketZone(bucket) != "" {
+		return false
+	}
+	target := iamAuthorizationTarget{action: "s3:ListBucket", resource: s3BucketARN(bucket)}
+	if iamAccessKeyIDFromRequest(r) == "" {
+		return !s3AnonymousAllowed(r, target)
+	}
+	allowed, _, registered := iamAuthorizeWithContext(r, target.action, target.resource, nil)
+	return registered && !allowed
+}
+
 // s3AddressedVersion resolves the object version a request addresses: the
 // version its versionId query names, or the current object. When there is
 // none it writes the error S3 answers and reports false: NoSuchVersion for a
@@ -320,6 +345,10 @@ func s3AddressedVersion(w http.ResponseWriter, r *http.Request) (s3ObjectVersion
 		if current, ok := s3Objects.Get(storeKey); ok {
 			tags, _ := s3ObjectTags.Get(storeKey)
 			return s3ObjectVersion{Object: current, Tags: tags}, true
+		}
+		if s3MissingKeyRefused(r, bucket) {
+			S3ErrorXML(w, "AccessDenied", "Access Denied", key, sim.RequestID(r.Context()), http.StatusForbidden)
+			return s3ObjectVersion{}, false
 		}
 		if marker, ok := s3LatestDeleteMarker(storeKey); ok {
 			w.Header().Set("x-amz-delete-marker", "true")

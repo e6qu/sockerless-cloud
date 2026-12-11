@@ -74,6 +74,11 @@ type BlobObject struct {
 	// Snapshot is empty for the base blob and carries the snapshot timestamp
 	// (`?snapshot=<ts>`) for a snapshot, which is how Azure addresses one.
 	Snapshot string
+	// VersionID identifies the version a record holds while its account
+	// versions blobs: the current version on the base row, and a previous
+	// version on a row PreviousVersion marks, addressed `?versionid=<id>`.
+	VersionID       string `json:"versionId,omitempty"`
+	PreviousVersion bool   `json:"previousVersion,omitempty"`
 	// Body references the blob's contents in blobBodies; empty for an empty
 	// blob. A row is decoded whole on every read, so the bytes are not in it.
 	Body string `json:"body,omitempty"`
@@ -103,6 +108,19 @@ type BlobObject struct {
 	AccessTierChangeTime string
 	ExpiresOn            string
 
+	// LastAccessTime is when the blob was last read or written while its
+	// account tracked access time.
+	LastAccessTime string `json:"lastAccessTime,omitempty"`
+	// AutoTierToHot marks a blob a lifecycle rule with
+	// enableAutoTierToHotFromCool moved to the cool tier; the next read moves
+	// it back to hot, no more than once in 30 days (AutoTieredToHot).
+	AutoTierToHot   bool   `json:"autoTierToHot,omitempty"`
+	AutoTieredToHot string `json:"autoTieredToHot,omitempty"`
+	// ArchiveStatus is rehydrate-pending-to-<tier> while an archived blob
+	// rehydrates, at RehydratePriority.
+	ArchiveStatus     string `json:"archiveStatus,omitempty"`
+	RehydratePriority string `json:"rehydratePriority,omitempty"`
+
 	SequenceNumber      int64
 	CommittedBlockCount int32
 	Sealed              bool
@@ -118,10 +136,11 @@ type BlobObject struct {
 	LegalHold                bool
 
 	// Deleted marks a soft-deleted blob, retained because the account's blob
-	// service properties declare a delete-retention policy.
-	Deleted                bool
-	DeletedTime            string
-	RemainingRetentionDays int32
+	// service properties declare a delete-retention policy. RetentionDays is the
+	// policy's period when the blob was deleted, which fixes its expiry.
+	Deleted       bool
+	DeletedTime   string
+	RetentionDays int32 `json:"RemainingRetentionDays"`
 
 	CopyID                  string
 	CopyStatus              string
@@ -146,9 +165,9 @@ type BlobContainerData struct {
 	Lease             BlobLease
 	SignedIdentifiers []BlobSignedIdentifier
 
-	Deleted                bool
-	DeletedTime            string
-	RemainingRetentionDays int32
+	Deleted       bool
+	DeletedTime   string
+	RetentionDays int32 `json:"RemainingRetentionDays"`
 }
 
 type BlobBlockData struct {
@@ -250,7 +269,17 @@ func putBlobObject(b BlobObject) {
 // empty, a snapshot otherwise — releases its contents, and keeps the container
 // index in step.
 func deleteBlobSnapshot(account, container, name, snapshot string) {
-	if b, ok := removeBlobRecord(account, container, name, snapshot); ok {
+	deleteBlobAt(account, container, name, blobSnapshotKey(account, container, name, snapshot))
+}
+
+// deleteBlobRecord removes the stored record b is, whichever of the base blob,
+// a snapshot or a previous version it is.
+func deleteBlobRecord(b BlobObject) {
+	deleteBlobAt(b.Account, b.Container, b.Name, blobObjectKeyOf(b))
+}
+
+func deleteBlobAt(account, container, name, key string) {
+	if b, ok := removeBlobAt(account, container, name, key); ok {
 		blobReleaseBody(b.Body)
 	}
 }
@@ -259,7 +288,14 @@ func deleteBlobSnapshot(account, container, name, snapshot string) {
 // keeps its contents: it is the first half of moving a record to a new key,
 // whose row takes the contents over.
 func removeBlobRecord(account, container, name, snapshot string) (BlobObject, bool) {
-	key := blobSnapshotKey(account, container, name, snapshot)
+	return removeBlobAt(account, container, name, blobSnapshotKey(account, container, name, snapshot))
+}
+
+func removeBlobRecordOf(b BlobObject) (BlobObject, bool) {
+	return removeBlobAt(b.Account, b.Container, b.Name, blobObjectKeyOf(b))
+}
+
+func removeBlobAt(account, container, name, key string) (BlobObject, bool) {
 	blobIndexMu.Lock()
 	indexRemove(blobIndex, blobContainerKey(account, container), key)
 	indexRemove(recordsByBlob, blobObjectKey(account, container, name), key)
@@ -348,6 +384,7 @@ func registerBlobDataPlane(srv *sim.Server) {
 	blobServicePropsStore = sim.MakeStore[BlobServiceConfig](srv.DB(), "blob_dataplane_service_properties")
 	blobDelegationKeys = sim.MakeStore[BlobUserDelegationKey](srv.DB(), "blob_user_delegation_keys")
 	blobOpenBodies(srv)
+	registerBlobRehydration(srv)
 
 	// Rebuild the secondary indexes from any persisted store contents so a
 	// restart with a SQLite-backed store starts consistent.
@@ -605,6 +642,9 @@ func blobSnapshotKey(account, container, name, snapshot string) string {
 }
 
 func blobObjectKeyOf(b BlobObject) string {
+	if b.PreviousVersion {
+		return blobVersionKey(b.Account, b.Container, b.Name, b.VersionID)
+	}
 	return blobSnapshotKey(b.Account, b.Container, b.Name, b.Snapshot)
 }
 
@@ -617,7 +657,13 @@ func blobContainerKey(account, container string) string {
 // every retained deleted row have to coexist; Azure distinguishes them by the
 // version Restore Container takes.
 func blobDeletedContainerKey(account, container, version string) string {
-	return account + "/" + container + "#deleted#" + version
+	return blobContainerKey(account, blobDeletedContainerLabel(container, version))
+}
+
+// blobDeletedContainerLabel is the container label a soft-deleted container's
+// blobs are filed under, apart from a live container of the same name.
+func blobDeletedContainerLabel(container, version string) string {
+	return container + "#deleted#" + version
 }
 func blobBlockKey(account, container, blob, blockID string) string {
 	return account + "/" + container + "/" + blob + "/" + blockID
@@ -911,11 +957,6 @@ func mirrorARMContainerToBlobPlane(account, container, publicAccess string, meta
 	if _, ok := blobContainersData.Get(key); ok {
 		return
 	}
-	if publicAccess == "None" {
-		// The data plane spells "no public access" as an absent header, not as
-		// the Azure Resource Manager plane's "None" enum member.
-		publicAccess = ""
-	}
 	blobContainersData.Put(key, BlobContainerData{
 		Account:      account,
 		Name:         container,
@@ -923,20 +964,43 @@ func mirrorARMContainerToBlobPlane(account, container, publicAccess string, meta
 		ETag:         `"` + sim.NewUUID() + `"`,
 		Metadata:     metadata,
 		Version:      sim.NewUUID(),
-		PublicAccess: publicAccess,
+		PublicAccess: blobPublicAccessFromARM(publicAccess),
+	})
+}
+
+// blobPublicAccessFromARM spells the resource provider's PublicAccess enum as
+// the data plane's x-ms-blob-public-access value, which says "no public access"
+// by omitting the header.
+func blobPublicAccessFromARM(access string) string {
+	if strings.EqualFold(access, "None") {
+		return ""
+	}
+	return strings.ToLower(access)
+}
+
+// mirrorARMContainerUpdateToBlobPlane carries an ARM container update's access
+// level and metadata onto the data-plane container, as Set Container ACL and
+// Set Container Metadata would; an empty field leaves its value alone.
+func mirrorARMContainerUpdateToBlobPlane(account, container, publicAccess string, metadata map[string]string) {
+	blobContainersData.Update(blobContainerKey(account, container), func(c *BlobContainerData) {
+		if publicAccess != "" {
+			c.PublicAccess = blobPublicAccessFromARM(publicAccess)
+		}
+		if metadata != nil {
+			c.Metadata = metadata
+		}
+		c.Created = blobNowHTTP()
+		c.ETag = `"` + sim.NewUUID() + `"`
 	})
 }
 
 // removeARMContainerFromBlobPlane deletes the data-plane side of a container
-// the Azure Resource Manager plane removed, with the blobs it held — deleting
-// a container deletes its contents.
+// the Azure Resource Manager plane removed, under the account's container
+// delete-retention policy as Delete Container would.
 func removeARMContainerFromBlobPlane(account, container string) {
-	for _, key := range blobKeysInContainer(account, container) {
-		if obj, ok := blobObjects.Get(key); ok {
-			deleteBlobSnapshot(obj.Account, obj.Container, obj.Name, obj.Snapshot)
-		}
+	if c, ok := blobContainersData.Get(blobContainerKey(account, container)); ok {
+		blobDeleteContainer(account, container, c)
 	}
-	blobContainersData.Delete(blobContainerKey(account, container))
 }
 
 func handleCreateContainer(w http.ResponseWriter, r *http.Request, account, container string) {
@@ -956,6 +1020,7 @@ func handleCreateContainer(w http.ResponseWriter, r *http.Request, account, cont
 		PublicAccess: r.Header.Get("x-ms-blob-public-access"),
 	}
 	blobContainersData.Put(key, c)
+	upsertBlobContainerARMProjection(c)
 	w.Header().Set("ETag", c.ETag)
 	w.Header().Set("Last-Modified", c.Created)
 	w.WriteHeader(http.StatusCreated)
@@ -972,18 +1037,26 @@ func handleDeleteContainer(w http.ResponseWriter, r *http.Request, account, cont
 	if !blobContainerWriteAllowed(w, r, c) {
 		return
 	}
-	blobContainersData.Delete(key)
+	blobDeleteContainer(account, container, c)
+	w.WriteHeader(http.StatusAccepted)
+}
 
-	// With a container delete-retention policy in force the container and its
-	// contents are retained for the policy's window and Restore Container brings
-	// them back; without one the delete is permanent.
+// blobDeleteContainer deletes a container. With a container delete-retention
+// policy in force the container and its contents are kept for the policy's
+// period and Restore Container brings them back; without one the delete is
+// permanent.
+func blobDeleteContainer(account, container string, c BlobContainerData) {
+	blobContainersData.Delete(blobContainerKey(account, container))
+	deleteBlobContainerARMProjection(account, container)
 	if days, soft := blobContainerSoftDeleteDays(account); soft {
 		c.Deleted = true
 		c.DeletedTime = blobNowHTTP()
-		c.RemainingRetentionDays = days
+		c.RetentionDays = days
 		c.Lease = BlobLease{}
-		blobContainersData.Put(blobDeletedContainerKey(account, container, c.Version), c)
-		w.WriteHeader(http.StatusAccepted)
+		deletedKey := blobDeletedContainerKey(account, container, c.Version)
+		blobContainersData.Put(deletedKey, c)
+		blobMoveContainerContents(account, container, blobDeletedContainerLabel(container, c.Version))
+		blobScheduleContainerExpiry(deletedKey, c)
 		return
 	}
 
@@ -991,7 +1064,7 @@ func handleDeleteContainer(w http.ResponseWriter, r *http.Request, account, cont
 	// via the secondary indexes, touching only the container's own keys.
 	for _, key := range blobKeysInContainer(account, container) {
 		if b, ok := blobObjects.Get(key); ok {
-			deleteBlobSnapshot(b.Account, b.Container, b.Name, b.Snapshot)
+			deleteBlobRecord(b)
 		}
 	}
 	for _, key := range blockKeysInContainer(account, container) {
@@ -999,7 +1072,6 @@ func handleDeleteContainer(w http.ResponseWriter, r *http.Request, account, cont
 			deleteBlobBlock(bl.Account, bl.Container, bl.Blob, bl.BlockID)
 		}
 	}
-	w.WriteHeader(http.StatusAccepted)
 }
 
 func handleGetContainer(w http.ResponseWriter, r *http.Request, account, container string) {
@@ -1014,7 +1086,8 @@ func handleGetContainer(w http.ResponseWriter, r *http.Request, account, contain
 }
 
 // writeContainerHeaders emits the container property headers Get Container
-// Properties answers with: identity, metadata, lease state and access level.
+// Properties answers with: identity, metadata, lease state, access level and
+// the immutability the container's resource-provider settings impose.
 func writeContainerHeaders(w http.ResponseWriter, c BlobContainerData) {
 	w.Header().Set("Last-Modified", c.Created)
 	w.Header().Set("ETag", c.ETag)
@@ -1025,23 +1098,28 @@ func writeContainerHeaders(w http.ResponseWriter, c BlobContainerData) {
 	if c.PublicAccess != "" {
 		w.Header().Set("x-ms-blob-public-access", c.PublicAccess)
 	}
-	w.Header().Set("x-ms-has-immutability-policy", "false")
-	w.Header().Set("x-ms-has-legal-hold", "false")
+	worm := blobContainerWormOf(c.Account, c.Name)
+	w.Header().Set("x-ms-has-immutability-policy", strconv.FormatBool(worm.hasPolicy))
+	w.Header().Set("x-ms-has-legal-hold", strconv.FormatBool(worm.legalHold))
+	if worm.versionLevel {
+		w.Header().Set("x-ms-immutable-storage-with-versioning-enabled", "true")
+	}
 }
 
 // blobListContainerProperties is the <Properties> element of one container in a
 // List Containers response.
 type blobListContainerProperties struct {
-	LastModified           string `xml:"Last-Modified"`
-	ETag                   string `xml:"Etag"`
-	LeaseStatus            string `xml:"LeaseStatus,omitempty"`
-	LeaseState             string `xml:"LeaseState,omitempty"`
-	LeaseDuration          string `xml:"LeaseDuration,omitempty"`
-	PublicAccess           string `xml:"PublicAccess,omitempty"`
-	HasImmutabilityPolicy  bool   `xml:"HasImmutabilityPolicy"`
-	HasLegalHold           bool   `xml:"HasLegalHold"`
-	DeletedTime            string `xml:"DeletedTime,omitempty"`
-	RemainingRetentionDays *int32 `xml:"RemainingRetentionDays,omitempty"`
+	LastModified                          string `xml:"Last-Modified"`
+	ETag                                  string `xml:"Etag"`
+	LeaseStatus                           string `xml:"LeaseStatus,omitempty"`
+	LeaseState                            string `xml:"LeaseState,omitempty"`
+	LeaseDuration                         string `xml:"LeaseDuration,omitempty"`
+	PublicAccess                          string `xml:"PublicAccess,omitempty"`
+	HasImmutabilityPolicy                 bool   `xml:"HasImmutabilityPolicy"`
+	HasLegalHold                          bool   `xml:"HasLegalHold"`
+	ImmutableStorageWithVersioningEnabled bool   `xml:"ImmutableStorageWithVersioningEnabled,omitempty"`
+	DeletedTime                           string `xml:"DeletedTime,omitempty"`
+	RemainingRetentionDays                *int32 `xml:"RemainingRetentionDays,omitempty"`
 }
 
 type blobListContainerEntry struct {
@@ -1116,9 +1194,15 @@ func handleListContainers(w http.ResponseWriter, r *http.Request, account string
 				PublicAccess:  c.PublicAccess,
 			},
 		}
+		if !c.Deleted {
+			worm := blobContainerWormOf(account, c.Name)
+			entry.Properties.HasImmutabilityPolicy = worm.hasPolicy
+			entry.Properties.HasLegalHold = worm.legalHold
+			entry.Properties.ImmutableStorageWithVersioningEnabled = worm.versionLevel
+		}
 		if c.Deleted {
 			deleted := true
-			retention := c.RemainingRetentionDays
+			retention := storageRemainingRetentionDays(c.DeletedTime, c.RetentionDays, time.Now())
 			entry.Deleted = &deleted
 			entry.Version = c.Version
 			entry.Properties.DeletedTime = c.DeletedTime
@@ -1194,6 +1278,9 @@ func handleListBlobs(w http.ResponseWriter, r *http.Request, account, container 
 		if b.Snapshot != "" && !include["snapshots"] {
 			continue
 		}
+		if b.PreviousVersion && !include["versions"] {
+			continue
+		}
 		if b.Deleted && !include["deleted"] {
 			continue
 		}
@@ -1203,7 +1290,7 @@ func handleListBlobs(w http.ResponseWriter, r *http.Request, account, container 
 	// With a delimiter, names that continue past the request prefix to it roll
 	// up into one <BlobPrefix>; maxresults and the marker count both kinds.
 	entries := blobstore.RollUp(listed, func(b BlobObject) string { return b.Name },
-		func(b BlobObject) string { return b.Name + "\x00" + b.Snapshot }, reqPrefix, delimiter)
+		func(b BlobObject) string { return b.Name + "\x00" + b.Snapshot + "\x00" + b.VersionID }, reqPrefix, delimiter)
 	page, marker, ok := blobStoragePage(w, r, entries)
 	if !ok {
 		return
@@ -1236,7 +1323,11 @@ func handlePutBlob(w http.ResponseWriter, r *http.Request, account, container, b
 		exists = false
 		existing = BlobObject{}
 	}
-	if !blobWriteAllowed(w, r, existing, exists, blobstore.Create) {
+	if !blobWriteAllowed(w, r, existing, exists, blobstore.Create, blobWormOverwrite) {
+		return
+	}
+	immutability, ok := readBlobRequestedImmutability(w, r)
+	if !ok {
 		return
 	}
 	blobType := r.Header.Get("x-ms-blob-type")
@@ -1316,7 +1407,16 @@ func handlePutBlob(w http.ResponseWriter, r *http.Request, account, container, b
 		return
 	}
 	b.ContentMD5 = digests.MD5Base64()
+	versionID, err := blobKeepOverwrittenState(account, container, blob, blobType)
+	if err != nil {
+		blobReleaseBody(b.Body)
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
+	b.VersionID = versionID
+	immutability.stampNewVersion(&b)
 	putBlobObject(b)
+	writeBlobVersionHeader(w, versionID)
 
 	w.Header().Set("ETag", b.ETag)
 	w.Header().Set("Last-Modified", b.LastModified)
@@ -1363,7 +1463,7 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 			"The specified copy source is invalid.", http.StatusNotFound)
 		return
 	}
-	source, ok := blobObjects.Get(blobSnapshotKey(srcAccount, srcContainer, srcBlob, blobCopySourceSnapshot(sourceURL)))
+	source, ok := blobObjects.Get(blobCopySourceKey(sourceURL, srcAccount, srcContainer, srcBlob))
 	if !ok || source.Deleted {
 		writeCopySourceBlobNotFound(w)
 		return
@@ -1374,7 +1474,11 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 		exists = false
 		existing = BlobObject{}
 	}
-	if !blobWriteAllowed(w, r, existing, exists, blobstore.Create) {
+	if !blobWriteAllowed(w, r, existing, exists, blobstore.Create, blobWormOverwrite) {
+		return
+	}
+	immutability, ok := readBlobRequestedImmutability(w, r)
+	if !ok {
 		return
 	}
 
@@ -1433,12 +1537,25 @@ func handleCopyBlob(w http.ResponseWriter, r *http.Request, account, container, 
 		dst.AccessTierInferred = false
 		dst.AccessTierChangeTime = completion
 	}
+	if source.AccessTier == "Archive" && !blobCopyArchivedSource(w, r, source, &dst, sync) {
+		blobReleaseBody(dst.Body)
+		return
+	}
 	blobTouch(&dst)
+	versionID, err := blobKeepOverwrittenState(account, container, blob, dst.BlobType)
+	if err != nil {
+		blobReleaseBody(dst.Body)
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
+	dst.VersionID = versionID
+	immutability.stampNewVersion(&dst)
 	putBlobObject(dst)
+	writeBlobVersionHeader(w, versionID)
 	w.Header().Set("ETag", dst.ETag)
 	w.Header().Set("Last-Modified", dst.LastModified)
 	w.Header().Set("x-ms-copy-id", copyID)
-	w.Header().Set("x-ms-copy-status", "success")
+	w.Header().Set("x-ms-copy-status", dst.CopyStatus)
 	// Copy Blob From URL is the synchronous spelling: it carries
 	// x-ms-requires-sync and answers with the copied content's CRC64, and with
 	// its MD5 when the request stated the source's.
@@ -1461,6 +1578,18 @@ func blobCopySourceSnapshot(raw string) string {
 		return ""
 	}
 	return u.Query().Get("snapshot")
+}
+
+// blobCopySourceKey is the store key of the record a copy source URL
+// addresses, so copying from a snapshot or a previous version copies its
+// bytes. Copying a previous version over its blob is how Azure promotes it to
+// the current version.
+func blobCopySourceKey(raw, account, container, blob string) string {
+	var q url.Values
+	if u, err := url.Parse(raw); err == nil {
+		q = u.Query()
+	}
+	return blobAddressedKey(q, account, container, blob)
 }
 
 func parseBlobCopySource(raw string) (account, container, blob string, ok bool) {
@@ -1587,7 +1716,11 @@ func handleCommitBlockList(w http.ResponseWriter, r *http.Request, account, cont
 	if priorExists && priorBlob.Deleted {
 		priorExists, priorBlob = false, BlobObject{}
 	}
-	if !blobWriteAllowed(w, r, priorBlob, priorExists, blobstore.Create) {
+	if !blobWriteAllowed(w, r, priorBlob, priorExists, blobstore.Create, blobWormOverwrite) {
+		return
+	}
+	immutability, ok := readBlobRequestedImmutability(w, r)
+	if !ok {
 		return
 	}
 	defer r.Body.Close()
@@ -1714,7 +1847,16 @@ func handleCommitBlockList(w http.ResponseWriter, r *http.Request, account, cont
 		committedBlob.AccessTierChangeTime = blobNowHTTP()
 	}
 	blobTouch(&committedBlob)
+	versionID, err := blobKeepOverwrittenState(account, container, blob, "BlockBlob")
+	if err != nil {
+		blobReleaseBody(committedBlob.Body)
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return
+	}
+	committedBlob.VersionID = versionID
+	immutability.stampNewVersion(&committedBlob)
 	putBlobObject(committedBlob)
+	writeBlobVersionHeader(w, versionID)
 	w.Header().Set("ETag", committedBlob.ETag)
 	w.Header().Set("Last-Modified", committedBlob.LastModified)
 	blobBodyChecksums.respond(w, r, account, listMD5Base64, listCRC64, "")
@@ -1786,6 +1928,9 @@ func handleGetBlob(w http.ResponseWriter, r *http.Request, account, container, b
 			"The specified blob does not exist.", http.StatusNotFound)
 		return
 	}
+	if blobArchived(w, b) {
+		return
+	}
 	b, body, err := blobOpen(b)
 	if err != nil {
 		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
@@ -1799,6 +1944,7 @@ func handleGetBlob(w http.ResponseWriter, r *http.Request, account, container, b
 	if !ok {
 		return // azureStorageReadRange has written the error.
 	}
+	blobRecordRead(b)
 	writeBlobHeaders(w, b)
 	azureStorageServeRead(w, r, body, b.Size, start, end, partial)
 }
@@ -1872,14 +2018,13 @@ func handleHeadBlob(w http.ResponseWriter, r *http.Request, account, container, 
 }
 
 func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container, blob string) {
-	snapshot := r.URL.Query().Get("snapshot")
-	existing, exists := blobObjects.Get(blobSnapshotKey(account, container, blob, snapshot))
+	existing, exists := blobObjects.Get(blobAddressedKey(r.URL.Query(), account, container, blob))
 	if !exists || existing.Deleted {
 		writeStorageError(w, "BlobNotFound",
 			"The specified blob does not exist.", http.StatusNotFound)
 		return
 	}
-	if !blobWriteAllowed(w, r, existing, true, blobstore.Modify) {
+	if !blobWriteAllowed(w, r, existing, true, blobstore.Modify, blobWormDelete) {
 		return
 	}
 
@@ -1888,7 +2033,7 @@ func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container
 	// omitting the header on a blob that has snapshots is an error.
 	deleteSnapshots := strings.ToLower(r.Header.Get("x-ms-delete-snapshots"))
 	var snapshots []BlobObject
-	if snapshot == "" {
+	if existing.isCurrent() {
 		for _, s := range blobRecords(account, container, blob) {
 			if s.Snapshot != "" && !s.Deleted {
 				snapshots = append(snapshots, s)
@@ -1902,40 +2047,52 @@ func handleDeleteBlob(w http.ResponseWriter, r *http.Request, account, container
 		}
 	}
 
-	days, soft := blobSoftDeleteDays(account)
-	removeOne := func(b BlobObject) {
-		if soft {
-			b.Deleted = true
-			b.DeletedTime = blobNowHTTP()
-			b.RemainingRetentionDays = days
-			b.Lease = BlobLease{}
-			putBlobObject(b)
+	if existing.isCurrent() {
+		for _, s := range snapshots {
+			blobDiscardRecord(s)
+		}
+		if deleteSnapshots == "only" {
+			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		deleteBlobSnapshot(b.Account, b.Container, b.Name, b.Snapshot)
-		if b.Snapshot == "" {
-			for _, key := range blockKeysForBlob(b.Account, b.Container, b.Name) {
-				if block, ok := blobBlocks.Get(key); ok {
-					deleteBlobBlock(block.Account, block.Container, block.Blob, block.BlockID)
-				}
-			}
-		}
 	}
-
-	if snapshot == "" && deleteSnapshots == "only" {
-		for _, s := range snapshots {
-			removeOne(s)
-		}
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-	if snapshot == "" {
-		for _, s := range snapshots {
-			removeOne(s)
-		}
-	}
-	removeOne(existing)
+	w.Header().Set("x-ms-delete-type-permanent", strconv.FormatBool(blobDiscardRecord(existing)))
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// blobDiscardRecord deletes one record as Delete Blob does: a versioned
+// account's current version becomes a previous version, and anything else is
+// soft-deleted under the account's delete retention policy or removed. It
+// reports whether the delete was permanent.
+func blobDiscardRecord(b BlobObject) bool {
+	if b.isCurrent() && blobVersioningEnabled(b.Account) {
+		blobRetireCurrentVersion(b)
+		blobDeleteBlocks(b)
+		return false
+	}
+	if days, soft := blobSoftDeleteDays(b.Account); soft {
+		b.Deleted = true
+		b.DeletedTime = blobNowHTTP()
+		b.RetentionDays = days
+		b.Lease = BlobLease{}
+		putBlobObject(b)
+		blobScheduleExpiry(b)
+		return false
+	}
+	deleteBlobRecord(b)
+	if b.isCurrent() {
+		blobDeleteBlocks(b)
+	}
+	return true
+}
+
+// blobDeleteBlocks deletes the blocks staged and committed under a blob.
+func blobDeleteBlocks(b BlobObject) {
+	for _, key := range blockKeysForBlob(b.Account, b.Container, b.Name) {
+		if block, ok := blobBlocks.Get(key); ok {
+			deleteBlobBlock(block.Account, block.Container, block.Blob, block.BlockID)
+		}
+	}
 }
 
 func writeBlobHeaders(w http.ResponseWriter, b BlobObject) {
@@ -1993,6 +2150,13 @@ func writeBlobHeaders(w http.ResponseWriter, b BlobObject) {
 	if b.AccessTierChangeTime != "" {
 		w.Header().Set("x-ms-access-tier-change-time", b.AccessTierChangeTime)
 	}
+	if b.LastAccessTime != "" {
+		w.Header().Set("x-ms-last-access-time", b.LastAccessTime)
+	}
+	if b.ArchiveStatus != "" {
+		w.Header().Set("x-ms-archive-status", b.ArchiveStatus)
+		w.Header().Set("x-ms-rehydrate-priority", b.RehydratePriority)
+	}
 	if b.ExpiresOn != "" {
 		w.Header().Set("x-ms-expiry-time", b.ExpiresOn)
 	}
@@ -2007,7 +2171,7 @@ func writeBlobHeaders(w http.ResponseWriter, b BlobObject) {
 	}
 	if b.ImmutabilityPolicyExpiry != "" {
 		w.Header().Set("x-ms-immutability-policy-until-date", b.ImmutabilityPolicyExpiry)
-		w.Header().Set("x-ms-immutability-policy-mode", b.ImmutabilityPolicyMode)
+		w.Header().Set("x-ms-immutability-policy-mode", strings.ToLower(b.ImmutabilityPolicyMode))
 	}
 	if b.LegalHold {
 		w.Header().Set("x-ms-legal-hold", "true")
@@ -2017,6 +2181,12 @@ func writeBlobHeaders(w http.ResponseWriter, b BlobObject) {
 	}
 	if b.Snapshot != "" {
 		w.Header().Set("x-ms-snapshot", b.Snapshot)
+	}
+	if b.VersionID != "" {
+		w.Header().Set("x-ms-version-id", b.VersionID)
+		if b.isCurrent() {
+			w.Header().Set("x-ms-is-current-version", "true")
+		}
 	}
 	writeBlobLeaseHeaders(w, b.Lease, time.Now())
 	w.Header().Set("x-ms-server-encrypted", "true")

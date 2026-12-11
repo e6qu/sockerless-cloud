@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/xml"
@@ -56,6 +57,9 @@ type S3Object struct {
 	// ACL holds the raw <AccessControlPolicy> PutObjectAcl stored; when it is empty,
 	// GetObjectAcl renders the owner-FULL_CONTROL default.
 	ACL []byte
+	// OwnerOverridden marks a replica the replication owner override handed
+	// to the destination bucket owner.
+	OwnerOverridden bool `json:",omitempty"`
 	// LegalHoldStatus is the Object Lock legal-hold status ("ON"/"OFF"),
 	// empty when never set.
 	LegalHoldStatus string
@@ -64,16 +68,27 @@ type S3Object struct {
 	// when no retention is configured.
 	RetentionMode   string
 	RetainUntilDate string
+	// EventHold ("ON"/"OFF") and its duration make the retention variable:
+	// while the hold is on the version stays locked until now plus the
+	// duration, and RetainUntilDate is the floor that date never drops under.
+	EventHold         string              `json:",omitempty"`
+	EventHoldDuration s3EventHoldDuration `json:",omitzero"`
 	// RestoreRequested, RestoreInProgress and RestoreExpiryDate track a
 	// RestoreObject request against an archived object.
 	RestoreRequested  bool
 	RestoreInProgress bool
 	RestoreExpiryDate string
-	// SSEAlgorithm and SSEKMSKeyID hold the encryption UpdateObjectEncryption set,
-	// surfaced as the x-amz-server-side-encryption[-aws-kms-key-id] headers; empty
-	// means none recorded.
-	SSEAlgorithm string
-	SSEKMSKeyID  string
+	// SSEAlgorithm and SSEKMSKeyID hold the encryption the write or
+	// UpdateObjectEncryption gave the object; empty for an object written
+	// before the simulator recorded it.
+	SSEAlgorithm        string
+	SSEKMSKeyID         string
+	SSEBucketKeyEnabled bool              `json:",omitempty"`
+	SSEContext          map[string]string `json:",omitempty"`
+	// SSEDataKey is the object's data key as AWS KMS wrapped it.
+	SSEDataKey []byte `json:",omitempty"`
+	// SSECustomer is the SSE-C key the object was written with, as S3 keeps it.
+	SSECustomer s3CustomerKey `json:",omitzero"`
 	// StorageClass is the class the object was written in; a row without one was written STANDARD.
 	StorageClass string `json:",omitempty"`
 	// VersionID is the version id S3 assigned the object, empty for the null
@@ -83,6 +98,13 @@ type S3Object struct {
 	VersionSeq int64 `json:",omitempty"`
 	// Checksum is the additional checksum S3 validated and keeps with the object.
 	Checksum s3ObjectChecksum `json:",omitzero"`
+	System   s3SystemMetadata `json:",omitzero"`
+	// PartSizes are the sizes of the parts a multipart upload assembled the
+	// object from, in order; a composite checksum covers them part by part.
+	PartSizes []int64 `json:",omitempty"`
+	// ReplicationStatus is PENDING, COMPLETED or FAILED on a version
+	// replication selected, and REPLICA on a replica.
+	ReplicationStatus string `json:",omitempty"`
 }
 
 type s3ListAllMyBucketsResult struct {
@@ -139,11 +161,13 @@ func s3ObjectKey(bucket, key string) string {
 	return bucket + "/" + key
 }
 
-// s3PutServiceObject stores bytes through the Amazon S3 object data plane on
-// behalf of another AWS service (Amazon Data Firehose, AWS Private CA audit
-// reports and CRLs), with PutObject's representation and notifications.
+// s3PutServiceObject stores bytes in a bucket an AWS service owns, such as the
+// one AWS Glue serves system logs from, with PutObject's representation and
+// notifications. A write into a customer's bucket goes through awsCall instead,
+// so the bucket's policy and default encryption decide.
 func s3PutServiceObject(bucket, key string, body []byte, contentType string, metadata map[string]string) (S3Object, error) {
-	return s3PutObjectIf(bucket, key, bytes.NewReader(body), contentType, metadata, "STANDARD", s3ObjectLock{}, nil, nil)
+	return s3PutObjectIf(nil, bucket, key, bytes.NewReader(body), contentType, metadata, s3SystemMetadata{}, "STANDARD", s3ObjectLock{}, nil, nil,
+		s3SSE{Algorithm: s3SSES3Algorithm}, nil)
 }
 
 // s3EnsureServiceBucket creates, on first use, the bucket a service keeps the
@@ -248,9 +272,9 @@ func s3WriteCondition(h http.Header) func(existing S3Object, exists bool) bool {
 // Lock settings lock, when condition, given the object as it stands, holds; a
 // nil condition always does. It fails with errS3NoSuchBucket or
 // errS3PreconditionFailed.
-func s3PutObjectIf(bucket, key string, body io.Reader, contentType string, metadata map[string]string,
-	storageClass string, lock s3ObjectLock, condition func(existing S3Object, exists bool) bool,
-	checksum *s3ObjectChecksum,
+func s3PutObjectIf(q *s3Requester, bucket, key string, body io.Reader, contentType string, metadata map[string]string,
+	system s3SystemMetadata, storageClass string, lock s3ObjectLock, condition func(existing S3Object, exists bool) bool,
+	checksum *s3ObjectChecksum, sse s3SSE, acl []byte,
 ) (S3Object, error) {
 	if _, ok := s3Buckets_.Get(bucket); !ok {
 		return S3Object{}, fmt.Errorf("bucket %q: %w", bucket, errS3NoSuchBucket)
@@ -278,9 +302,12 @@ func s3PutObjectIf(bucket, key string, body io.Reader, contentType string, metad
 		ETag:         etag,
 		LastModified: time.Now(),
 		Metadata:     metadata,
+		System:       system,
 		StorageClass: storageClass,
+		ACL:          acl,
 	}
 	lock.apply(&stored)
+	sse.apply(&stored)
 	if checksum != nil {
 		stored.Checksum = *checksum
 	}
@@ -289,16 +316,25 @@ func s3PutObjectIf(bucket, key string, body io.Reader, contentType string, metad
 	if err != nil {
 		return S3Object{}, err
 	}
-	s3FireObjectNotifications(bucket, key, "ObjectCreated:Put", etag, obj.Size, s3VersionLabel(obj.VersionID))
+	s3FireObjectNotifications(q, bucket, key, "ObjectCreated:Put", etag, obj.Size, s3VersionLabel(obj.VersionID))
 	return obj, nil
+}
+
+// s3IsBucketARN reports whether arn names a bucket, arn:<partition>:s3:::<bucket>,
+// rather than an access point, an Access Grants instance or another resource
+// of the s3 service.
+func s3IsBucketARN(arn string) bool {
+	_, ok := awsBareARNResource(arn, "s3")
+	return ok
 }
 
 // s3BucketARN returns the bucket's ARN; S3 bucket ARNs are global (arn:aws:s3:::bucket-name).
 func s3BucketARN(bucket string) string {
-	return "arn:aws:s3:::" + bucket
+	return awsARNOf("s3", "", "", bucket)
 }
 
 func registerS3(srv *sim.Server) {
+	s3ReplicationServer = srv
 	// Object-level ops are CloudTrail DATA events (excluded from LookupEvents);
 	// bucket-level ops (ListBuckets, CreateBucket, …) are management events.
 	cloudTrailDeclareDataEvents("s3.amazonaws.com",
@@ -310,6 +346,7 @@ func registerS3(srv *sim.Server) {
 	s3Objects = sim.MakeStore[S3Object](srv.DB(), "s3_objects")
 	s3ObjectVersions = sim.MakeStore[s3ObjectVersion](srv.DB(), "s3_object_versions")
 	s3ObjectAnnotations = sim.MakeStore[s3Annotation](srv.DB(), "s3_object_annotations")
+	s3RekeyObjectAnnotations()
 	s3BucketConfigs = sim.MakeStore[S3BucketConfig](srv.DB(), "s3_bucket_configs")
 	s3MultipartUploads = sim.MakeStore[S3MultipartUpload](srv.DB(), "s3_multipart_uploads")
 	s3ObjectTags = sim.MakeStore[map[string]string](srv.DB(), "s3_object_tags")
@@ -317,6 +354,8 @@ func registerS3(srv *sim.Server) {
 	s3MetadataTableConfigs = sim.MakeStore[s3MetadataTableConfig](srv.DB(), "s3_metadata_table_configs")
 	s3AbacStatus = sim.MakeStore[string](srv.DB(), "s3_abac_status")
 	s3OpenBodies(srv)
+	registerS3Lifecycle(srv)
+	startS3ReplicationMetricsPublisher(srv)
 
 	mux := srv
 
@@ -362,6 +401,11 @@ func registerS3(srv *sim.Server) {
 // bucket's grants to everyone authorize (s3RefuseAnonymous).
 func s3Enforced(opName func(*http.Request, []byte) string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// Amazon S3 names a request by x-amz-request-id and x-amz-id-2, not
+		// x-amzn-RequestId.
+		w.Header().Del("x-amzn-RequestId")
+		w.Header().Set("x-amz-request-id", sim.RequestID(r.Context()))
+		r = s3WithHostID(w, r)
 		// Authenticate first. A request with no credential is anonymous, and only what
 		// its bucket grants everyone authorizes it; an invalid signature is refused. S3
 		// clients declare the payload hash in x-amz-content-sha256, so the body is never
@@ -425,9 +469,9 @@ func s3RequestResourceARN(r *http.Request) string {
 		return "*"
 	}
 	if key := sim.PathParam(r, "key"); key != "" {
-		return "arn:aws:s3:::" + bucket + "/" + key
+		return awsARNOf("s3", "", "", bucket+"/"+key)
 	}
-	return "arn:aws:s3:::" + bucket
+	return awsARNOf("s3", "", "", bucket)
 }
 
 func s3WriteIAMDeny(w http.ResponseWriter, r *http.Request, d iamDenial) {
@@ -858,7 +902,29 @@ func handleS3CreateBucket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	ownership := cmp.Or(r.Header.Get("x-amz-object-ownership"), s3DefaultObjectOwnership)
+	var acl []byte
+	if r.Header.Get("x-amz-acl") != "" || len(s3HeaderGrants(r)) > 0 {
+		var ok bool
+		if acl, ok = s3RequestACL(w, r, nil); !ok {
+			return
+		}
+		if ownership == "BucketOwnerEnforced" && !s3OwnerOnlyACL(acl) {
+			s3InvalidBucketACLWithOwnership(w, r, bucket)
+			return
+		}
+		if s3ACLIsPublic(acl) {
+			S3ErrorXML(w, "AccessDenied", "Access Denied", bucket, sim.RequestID(r.Context()), http.StatusForbidden)
+			return
+		}
+	}
 	s3Buckets_.Put(bucket, b)
+	if createConfig.Bucket.Type != "Directory" {
+		s3ApplyNewBucketDefaults(bucket, ownership)
+	}
+	if acl != nil {
+		s3PutBucketConfig(bucket, "acl", acl)
+	}
 	if strings.EqualFold(r.Header.Get("x-amz-bucket-object-lock-enabled"), "true") {
 		s3EnableObjectLockAtCreate(bucket)
 	}
@@ -928,14 +994,8 @@ func handleS3DeleteBucket(w http.ResponseWriter, r *http.Request) {
 	s3MetadataConfigs.Delete(bucket)
 	s3MetadataTableConfigs.Delete(bucket)
 	s3AbacStatus.Delete(bucket)
-	for _, annotation := range s3ObjectAnnotations.Filter(func(annotation s3Annotation) bool {
-		return strings.HasPrefix(annotation.Owner, bucket+"/")
-	}) {
-		s3ObjectAnnotations.Delete(s3AnnotationKey(
-			bucket,
-			strings.TrimPrefix(annotation.Owner, bucket+"/"),
-			annotation.Name,
-		))
+	for _, row := range s3ObjectAnnotations.ListPrefix(bucket + "/") {
+		s3ObjectAnnotations.Delete(row.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1008,19 +1068,13 @@ func handleS3GetBucket(w http.ResponseWriter, r *http.Request) {
 		emitStoredOr404(w, r, bucket, "tagging", "NoSuchTagSet", "The TagSet does not exist")
 		return
 	case q.Has("policyStatus"):
-		// PolicyStatus derives from the stored bucket policy: no policy is 404
-		// NoSuchBucketPolicy, and IsPublic is set when the policy text names Principal
-		// "*" or "AWS":"*". AWS evaluates the policy, conditions included; this
-		// substring scan does not.
 		policy, _, _, ok := getStoredBucketSubresource(bucket, "policy")
 		if !ok {
 			S3ErrorXML(w, "NoSuchBucketPolicy", "The bucket policy does not exist",
 				bucket, sim.RequestID(r.Context()), http.StatusNotFound)
 			return
 		}
-		isPublic := strings.Contains(string(policy), `"Principal":"*"`) ||
-			strings.Contains(string(policy), `"AWS":"*"`) ||
-			strings.Contains(string(policy), `"Principal": "*"`)
+		isPublic := s3PolicyIsPublic(string(policy))
 		w.Header().Set("Content-Type", "application/xml")
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w,
@@ -1084,7 +1138,7 @@ func handleS3GetBucket(w http.ResponseWriter, r *http.Request) {
 	case q.Has("acl"):
 		// GetBucketAcl returns the owner-only ACL even on a BucketOwnerEnforced bucket
 		// (200, where PutBucketAcl answers 400).
-		if body, ct, _, ok := getStoredBucketSubresource(bucket, "acl"); ok {
+		if body, ct, _, ok := getStoredBucketSubresource(bucket, "acl"); ok && !s3BucketOwnerEnforced(bucket) {
 			if ct == "" {
 				ct = "application/xml"
 			}
@@ -1165,12 +1219,8 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	condition := s3WriteCondition(r.Header)
-	// x-amz-tagging carries the new object's tag set as a URL-encoded query
-	// string.
-	tags, err := s3RequestObjectTagging(r.Header.Get("x-amz-tagging"))
-	if err != nil {
-		S3ErrorXML(w, "InvalidArgument", "The header 'x-amz-tagging' shall be encoded as UTF-8 then URLEncoded URL query parameters without tag name duplicates.",
-			key, sim.RequestID(r.Context()), http.StatusBadRequest)
+	tags, ok := s3RequestedTags(w, r, key)
+	if !ok {
 		return
 	}
 
@@ -1181,6 +1231,10 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 	if lock != (s3ObjectLock{}) && !s3HasIntegrityCheck(r.Header) {
 		S3ErrorXML(w, "InvalidRequest", "Content-MD5 OR x-amz-checksum- HTTP header is required for Put Object requests with Object Lock parameters",
 			key, sim.RequestID(r.Context()), http.StatusBadRequest)
+		return
+	}
+	acl, ok := s3WriteRequestACL(w, r, bucket)
+	if !ok {
 		return
 	}
 
@@ -1194,16 +1248,14 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 	}
 	contentType := r.Header.Get("Content-Type")
 
-	metadata := make(map[string]string)
-	for k, v := range r.Header {
-		lower := strings.ToLower(k)
-		if strings.HasPrefix(lower, "x-amz-meta-") && len(v) > 0 {
-			metaKey := strings.TrimPrefix(lower, "x-amz-meta-")
-			metadata[metaKey] = v[0]
-		}
-	}
+	metadata := s3RequestMetadata(r.Header)
 
-	obj, err := s3PutObjectIf(bucket, key, bodyReader, contentType, metadata, storageClass, lock, condition, &bodyReader.Result)
+	sse, refusal := s3RequestedEncryption(r, bucket, key)
+	if refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
+	obj, err := s3PutObjectIf(s3RequesterOf(r), bucket, key, bodyReader, contentType, metadata, s3RequestSystemMetadata(r.Header), storageClass, lock, condition, &bodyReader.Result, sse, acl)
 	if s3UploadBodyRefused(w, r, key, err) {
 		return
 	}
@@ -1221,17 +1273,33 @@ func handleS3PutObject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The tags belong to the object this write made, so an overwrite that
-	// carries none leaves the new object untagged.
-	if len(tags) > 0 {
-		s3ObjectTags.Put(bucket+"/"+key, tags)
-	} else {
-		s3ObjectTags.Delete(bucket + "/" + key)
-	}
+	s3SetObjectTags(bucket, key, tags)
+	s3ScheduleReplication(bucket, key, obj, tags)
 
 	w.Header().Set("ETag", obj.ETag)
+	if obj.Checksum.Algorithm != "" {
+		w.Header().Set("x-amz-checksum-"+strings.ToLower(obj.Checksum.Algorithm), obj.Checksum.Value)
+		w.Header().Set("x-amz-checksum-type", obj.Checksum.Type)
+	}
 	s3SetVersionHeader(w, bucket, obj.VersionID)
+	s3SetExpirationHeader(w, obj)
+	s3SetObjectEncryptionHeaders(w, obj)
+	if sse.RequestContext != "" {
+		w.Header().Set(s3SSEContextHeader, sse.RequestContext)
+	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// s3RequestMetadata reads a write's x-amz-meta-* headers; S3 stores the keys
+// in lowercase.
+func s3RequestMetadata(h http.Header) map[string]string {
+	metadata := map[string]string{}
+	for name, values := range h {
+		if lower := strings.ToLower(name); strings.HasPrefix(lower, "x-amz-meta-") && len(values) > 0 {
+			metadata[strings.TrimPrefix(lower, "x-amz-meta-")] = values[0]
+		}
+	}
+	return metadata
 }
 
 // s3RequestObjectTagging parses the x-amz-tagging header: URL-encoded
@@ -1264,12 +1332,24 @@ func handleS3GetObject(w http.ResponseWriter, r *http.Request) {
 		s3InvalidObjectState(w, r, key, version.Object)
 		return
 	}
+	if refusal := s3RefuseReadEncryptionHeaders(r, version.Object); refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
+	if refusal := s3OpenDataKey(r, s3ObjectSSE(version.Object)); refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
 	s3ServeObject(w, r, version.Object, key)
 }
 
 func handleS3HeadObject(w http.ResponseWriter, r *http.Request) {
 	version, ok := s3AddressedVersion(w, r)
 	if !ok {
+		return
+	}
+	if refusal := s3RefuseReadEncryptionHeaders(r, version.Object); refusal != nil {
+		refusal.write(w, r, sim.PathParam(r, "key"))
 		return
 	}
 	s3ServeObject(w, r, version.Object, sim.PathParam(r, "key"))
@@ -1282,6 +1362,9 @@ var s3RangeGrammar = blobstore.RangeOpts{AllowSuffix: true, AllowOpenEnd: true, 
 // headers first, then a Range. S3 serves a single range and serves the whole
 // object for a Range it cannot parse, a list of ranges included.
 func s3ServeObject(w http.ResponseWriter, r *http.Request, obj S3Object, key string) {
+	if s3RefuseAnonymousOverrides(w, r, key) {
+		return
+	}
 	obj, body, err := s3OpenObject(obj)
 	if err != nil {
 		S3ErrorXML(w, "InternalError", err.Error(), key, sim.RequestID(r.Context()), http.StatusInternalServerError)
@@ -1308,9 +1391,14 @@ func s3ServeObject(w http.ResponseWriter, r *http.Request, obj S3Object, key str
 	if r.Header.Get("Range") == "" {
 		s3WriteChecksumHeaders(w, r, obj.Checksum)
 	}
+	// S3 stores user-defined metadata keys in lowercase and returns them so;
+	// Set would canonicalize them, and clients that keep a header's case, such
+	// as botocore, would read the capitalized key.
 	for k, v := range obj.Metadata {
-		h.Set("x-amz-meta-"+k, v)
+		h["x-amz-meta-"+k] = []string{v}
 	}
+	obj.System.setHeaders(h)
+	s3ApplyResponseOverrides(h, r)
 	s3SetObjectStateHeaders(w, obj)
 
 	if raw := r.Header.Get("Range"); raw != "" {
@@ -1330,23 +1418,10 @@ func s3ServeObject(w http.ResponseWriter, r *http.Request, obj S3Object, key str
 	blobstore.ServeWhole(w, r, body, obj.Size)
 }
 
-// s3SetObjectEncryptionHeaders emits the x-amz-server-side-encryption
-// response headers for an object whose SSE was set by
-// UpdateObjectEncryption.
-func s3SetObjectEncryptionHeaders(w http.ResponseWriter, obj S3Object) {
-	if obj.SSEAlgorithm == "" {
-		return
-	}
-	w.Header().Set("x-amz-server-side-encryption", obj.SSEAlgorithm)
-	if obj.SSEKMSKeyID != "" {
-		w.Header().Set("x-amz-server-side-encryption-aws-kms-key-id", obj.SSEKMSKeyID)
-	}
-}
-
 func handleS3DeleteObject(w http.ResponseWriter, r *http.Request) {
 	bucket := sim.PathParam(r, "bucket")
 	key := sim.PathParam(r, "key")
-	result, err := s3DeleteObject(bucket, key, r.URL.Query().Get("versionId"), s3BypassesGovernance(r))
+	result, err := s3DeleteObject(s3RequesterOf(r), bucket, key, r.URL.Query().Get("versionId"), s3BypassesGovernance(r))
 	if errors.Is(err, errS3ObjectLocked) {
 		s3WriteObjectLocked(w, r, key)
 		return
@@ -1355,6 +1430,9 @@ func handleS3DeleteObject(w http.ResponseWriter, r *http.Request) {
 		// The rows are gone and nothing references the contents any more;
 		// the next start's sweep removes the file. The delete succeeded.
 		log.Printf("s3: release the contents of %s: %v", s3ObjectKey(bucket, key), err)
+	}
+	if result.MarkerCreated {
+		s3ScheduleDeleteMarkerReplication(bucket, key, result.VersionID)
 	}
 	s3SetDeleteHeaders(w, result)
 	// S3 answers 204 whether or not there was anything to delete.

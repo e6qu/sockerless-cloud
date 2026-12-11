@@ -144,6 +144,47 @@ func TestLambda_ExecutionEnvironmentIsReused(t *testing.T) {
 	assert.NotContains(t, reports[2], "Init Duration:")
 }
 
+// A function that crashes during the Invoke phase resets its execution
+// environment rather than losing it: the next invocation runs a new runtime
+// in the same environment, finds what the crashed one left in /tmp, writes to
+// the same log stream, and reports its re-run Init phase inside Duration with
+// no Init Duration (lambda-runtime-environment.md.gz).
+func TestLambda_CrashResetsTheEnvironmentInPlace(t *testing.T) {
+	t.Parallel()
+	lc := lambdaClient()
+	name := uniquename.New("env-reset-fn")
+	createCountingFunction(t, lc, name, false)
+
+	crashed, err := lc.Invoke(ctx, &lambda.InvokeInput{FunctionName: aws.String(name), Payload: []byte(`{"action":"crash","note":"kept"}`)})
+	require.NoError(t, err)
+	assert.Equal(t, "Unhandled", aws.ToString(crashed.FunctionError))
+	assert.Contains(t, string(crashed.Payload), `"errorType":"Runtime.ExitError"`)
+
+	recalled, err := lc.Invoke(ctx, &lambda.InvokeInput{FunctionName: aws.String(name), Payload: []byte(`{"action":"recall"}`)})
+	require.NoError(t, err)
+	require.Empty(t, aws.ToString(recalled.FunctionError), "%s", recalled.Payload)
+	assert.JSONEq(t, `{"note":"kept","invocations":1}`, string(recalled.Payload),
+		"a new runtime reads the /tmp the crashed one wrote")
+
+	cw := cwLogsClient()
+	streams, err := cw.DescribeLogStreams(ctx, &cloudwatchlogs.DescribeLogStreamsInput{LogGroupName: aws.String("/aws/lambda/" + name)})
+	require.NoError(t, err)
+	require.Len(t, streams.LogStreams, 1, "the reset environment keeps its log stream")
+	events, err := cw.GetLogEvents(ctx, &cloudwatchlogs.GetLogEventsInput{
+		LogGroupName: aws.String("/aws/lambda/" + name), LogStreamName: streams.LogStreams[0].LogStreamName, StartFromHead: aws.Bool(true),
+	})
+	require.NoError(t, err)
+	var reports []string
+	for _, event := range events.Events {
+		if strings.HasPrefix(aws.ToString(event.Message), "REPORT RequestId:") {
+			reports = append(reports, aws.ToString(event.Message))
+		}
+	}
+	require.Len(t, reports, 2)
+	assert.Contains(t, reports[0], "Init Duration:")
+	assert.NotContains(t, reports[1], "Init Duration:", "a suppressed init is not reported on its own")
+}
+
 func TestLambda_ConfigurationUpdateStartsNewEnvironments(t *testing.T) {
 	t.Parallel()
 	lc := lambdaClient()
@@ -316,6 +357,48 @@ func TestLambda_ProvisionedConcurrencyWarmsEnvironments(t *testing.T) {
 	})
 	var invalid *lambdatypes.InvalidParameterValueException
 	assert.True(t, errors.As(err, &invalid), "provisioned concurrency on $LATEST: %v", err)
+}
+
+// Provisioned concurrency on a weighted alias splits between its two versions
+// by the routing weight, so the configuration allocates from both and an
+// invocation of either version finds a warm environment; the API documents
+// that on a weighted alias the allocated value "fluctuates depending on the
+// amount of concurrency that is provisioned for the function versions".
+func TestLambda_ProvisionedConcurrencyOnAWeightedAlias(t *testing.T) {
+	t.Parallel()
+	lc := lambdaClient()
+	const name = "env-weighted-pc-fn"
+	first := aws.ToString(createCountingFunction(t, lc, name, true).Version)
+	_, err := lc.UpdateFunctionConfiguration(ctx, &lambda.UpdateFunctionConfigurationInput{
+		FunctionName: aws.String(name),
+		Environment:  &lambdatypes.Environment{Variables: map[string]string{"RELEASE": "second"}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, lambda.NewFunctionUpdatedV2Waiter(lc, func(o *lambda.FunctionUpdatedV2WaiterOptions) {
+		o.MinDelay = waiterMinDelay
+	}).Wait(ctx, &lambda.GetFunctionInput{FunctionName: aws.String(name)}, 2*time.Minute))
+	published, err := lc.PublishVersion(ctx, &lambda.PublishVersionInput{FunctionName: aws.String(name)})
+	require.NoError(t, err)
+	second := aws.ToString(published.Version)
+	require.NotEqual(t, first, second)
+
+	_, err = lc.CreateAlias(ctx, &lambda.CreateAliasInput{
+		FunctionName: aws.String(name), Name: aws.String("live"), FunctionVersion: aws.String(first),
+		RoutingConfig: &lambdatypes.AliasRoutingConfiguration{AdditionalVersionWeights: map[string]float64{second: 0.5}},
+	})
+	require.NoError(t, err)
+	_, err = lc.PutProvisionedConcurrencyConfig(ctx, &lambda.PutProvisionedConcurrencyConfigInput{
+		FunctionName: aws.String(name), Qualifier: aws.String("live"), ProvisionedConcurrentExecutions: aws.Int32(2),
+	})
+	require.NoError(t, err)
+
+	ready := awaitProvisionedConcurrency(t, lc, name, "live")
+	assert.Equal(t, int32(2), aws.ToInt32(ready.AllocatedProvisionedConcurrentExecutions))
+	assert.Equal(t, int32(2), aws.ToInt32(ready.AvailableProvisionedConcurrentExecutions))
+	for _, version := range []string{first, second} {
+		assert.Equal(t, "provisioned-concurrency", invokeCount(t, lc, name, version).InitializationType,
+			"version %s runs on the alias's provisioned environment", version)
+	}
 }
 
 // awaitProvisionedConcurrency polls the configuration's documented Status until

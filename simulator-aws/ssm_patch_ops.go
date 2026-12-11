@@ -8,12 +8,10 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
-	"github.com/e6qu/sockerless-cloud/sim/listq"
 )
 
-// AWS Systems Manager Patch Manager patch groups and patch reads, OpsMetadata,
-// resource policies, and parameter history and labels, over awsJson1.1 with
-// epoch-second timestamps.
+// AWS Systems Manager Patch Manager patch groups and patch reads, OpsMetadata
+// and resource policies, over awsJson1.1 with epoch-second timestamps.
 // Patch Manager fills patch states and patch-group state from the scans the SSM
 // Agent on a managed node reports. The simulator's managed nodes run no patch
 // scan, so these reads return the real shapes with no rows and zero counts.
@@ -48,28 +46,10 @@ type SSMResourcePolicy struct {
 	Policy      string `json:"Policy"`
 }
 
-// SSMParameterVersionRow is one version of a parameter and the labels on it. The
-// parameter store keeps only the latest version; this store keeps every version
-// for GetParameterHistory and the label operations.
-type SSMParameterVersionRow struct {
-	Name             string   `json:"Name"`
-	Type             string   `json:"Type"`
-	Value            string   `json:"Value"`
-	Version          int64    `json:"Version"`
-	LastModifiedDate float64  `json:"LastModifiedDate"`
-	Description      string   `json:"Description,omitempty"`
-	KeyId            string   `json:"KeyId,omitempty"`
-	AllowedPattern   string   `json:"AllowedPattern,omitempty"`
-	Tier             string   `json:"Tier,omitempty"`
-	DataType         string   `json:"DataType,omitempty"`
-	Labels           []string `json:"Labels,omitempty"`
-}
-
 var (
-	ssmPatchGroups   sim.Store[SSMPatchGroupRegistration]
-	ssmOpsMetadata   sim.Store[SSMOpsMetadata]
-	ssmResPolicies   sim.Store[SSMResourcePolicy]
-	ssmParamVersions sim.Store[[]SSMParameterVersionRow]
+	ssmPatchGroups sim.Store[SSMPatchGroupRegistration]
+	ssmOpsMetadata sim.Store[SSMOpsMetadata]
+	ssmResPolicies sim.Store[SSMResourcePolicy]
 )
 
 func ssmPatchGroupKey(os, group string) string { return os + "/" + group }
@@ -78,7 +58,6 @@ func registerSSMPatchOps(r *AWSRouter, srv *sim.Server) {
 	ssmPatchGroups = sim.MakeStore[SSMPatchGroupRegistration](srv.DB(), "ssm_patch_groups")
 	ssmOpsMetadata = sim.MakeStore[SSMOpsMetadata](srv.DB(), "ssm_ops_metadata")
 	ssmResPolicies = sim.MakeStore[SSMResourcePolicy](srv.DB(), "ssm_resource_policies")
-	ssmParamVersions = sim.MakeStore[[]SSMParameterVersionRow](srv.DB(), "ssm_param_versions")
 
 	for target, h := range map[string]http.HandlerFunc{
 		"AmazonSSM.RegisterPatchBaselineForPatchGroup":       handleSSMRegisterPatchBaselineForPatchGroup,
@@ -102,9 +81,6 @@ func registerSSMPatchOps(r *AWSRouter, srv *sim.Server) {
 		"AmazonSSM.PutResourcePolicy":                        handleSSMPutResourcePolicy,
 		"AmazonSSM.GetResourcePolicies":                      handleSSMGetResourcePolicies,
 		"AmazonSSM.DeleteResourcePolicy":                     handleSSMDeleteResourcePolicy,
-		"AmazonSSM.GetParameterHistory":                      handleSSMGetParameterHistory,
-		"AmazonSSM.LabelParameterVersion":                    handleSSMLabelParameterVersion,
-		"AmazonSSM.UnlabelParameterVersion":                  handleSSMUnlabelParameterVersion,
 	} {
 		r.Register(target, h)
 	}
@@ -457,8 +433,7 @@ func ssmOpsMetadataArn(resourceID string) string {
 	// with the path of the Application Manager resource the ID names. The simulator
 	// substitutes a hash of the resource ID for that path.
 	h := sha256.Sum256([]byte(resourceID))
-	return "arn:aws:ssm:" + awsRegion() + ":" + awsAccountID() +
-		":opsmetadata/aws/ssm/" + hex.EncodeToString(h[:8]) + "/opsmetadata"
+	return awsRegionalARN("ssm", "opsmetadata/aws/ssm/"+hex.EncodeToString(h[:8])+"/opsmetadata")
 }
 
 func handleSSMCreateOpsMetadata(w http.ResponseWriter, r *http.Request) {
@@ -491,7 +466,7 @@ func handleSSMCreateOpsMetadata(w http.ResponseWriter, r *http.Request) {
 		Metadata:         md,
 		CreationDate:     now,
 		LastModifiedDate: now,
-		LastModifiedUser: "arn:aws:iam::" + awsAccountID() + ":root",
+		LastModifiedUser: awsGlobalARN("iam", "root"),
 	})
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"OpsMetadataArn": arn})
 }
@@ -749,241 +724,4 @@ func handleSSMDeleteResourcePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	ssmResPolicies.Delete(req.ResourceArn)
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
-}
-
-// ssmRecordParameterVersion records the version PutParameter just wrote.
-func ssmRecordParameterVersion(p SSMParameter) {
-	key := ensureLeadingSlash(p.Name)
-	rows, _ := ssmParamVersions.Get(key)
-	rows = append(rows, SSMParameterVersionRow{
-		Name:             p.Name,
-		Type:             p.Type,
-		Value:            p.Value,
-		Version:          p.Version,
-		LastModifiedDate: p.LastModifiedDate,
-		Description:      p.Description,
-		KeyId:            p.KeyId,
-		AllowedPattern:   p.AllowedPattern,
-		Tier:             p.Tier,
-		DataType:         p.DataType,
-	})
-	ssmParamVersions.Put(key, rows)
-}
-
-func ssmParameterVersionRows(p SSMParameter) []SSMParameterVersionRow {
-	rows, _ := ssmParamVersions.Get(ensureLeadingSlash(p.Name))
-	return rows
-}
-
-func handleSSMGetParameterHistory(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name       string `json:"Name"`
-		MaxResults int    `json:"MaxResults"`
-		NextToken  string `json:"NextToken"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.Name == "" {
-		AWSError(w, "ValidationException", "Name is required", http.StatusBadRequest)
-		return
-	}
-	cur, ok := ssmParams.Get(req.Name)
-	if !ok {
-		AWSErrorf(w, "ParameterNotFound", http.StatusBadRequest,
-			"Parameter %s not found.", req.Name)
-		return
-	}
-	rows := ssmParameterVersionRows(cur)
-	page, next, pageOK := awsKeyPage(w, ssmBadToken, rows, func(it SSMParameterVersionRow) string { return listq.IntKey(it.Version) }, req.NextToken, req.MaxResults, 50)
-	if !pageOK {
-		return
-	}
-	out := make([]map[string]any, 0, len(page))
-	for _, row := range page {
-		entry := map[string]any{
-			"Name":             row.Name,
-			"Type":             row.Type,
-			"Value":            row.Value,
-			"Version":          row.Version,
-			"LastModifiedDate": row.LastModifiedDate,
-		}
-		if row.Description != "" {
-			entry["Description"] = row.Description
-		}
-		if row.KeyId != "" {
-			entry["KeyId"] = row.KeyId
-		}
-		if row.AllowedPattern != "" {
-			entry["AllowedPattern"] = row.AllowedPattern
-		}
-		if row.Tier != "" {
-			entry["Tier"] = row.Tier
-		}
-		if row.DataType != "" {
-			entry["DataType"] = row.DataType
-		}
-		labels := row.Labels
-		if labels == nil {
-			labels = []string{}
-		}
-		entry["Labels"] = labels
-		out = append(out, entry)
-	}
-	resp := map[string]any{"Parameters": out}
-	if next != "" {
-		resp["NextToken"] = next
-	}
-	sim.WriteJSON(w, http.StatusOK, resp)
-}
-
-// ssmValidLabel enforces the label length limit of 100 and the ban on a leading
-// digit. Systems Manager also restricts labels to a documented character set,
-// which the simulator does not check.
-func ssmValidLabel(label string) bool {
-	if label == "" || len(label) > 100 {
-		return false
-	}
-	if label[0] >= '0' && label[0] <= '9' {
-		return false
-	}
-	return true
-}
-
-func handleSSMLabelParameterVersion(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name             string   `json:"Name"`
-		ParameterVersion *int64   `json:"ParameterVersion"`
-		Labels           []string `json:"Labels"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.Name == "" {
-		AWSError(w, "ValidationException", "Name is required", http.StatusBadRequest)
-		return
-	}
-	cur, ok := ssmParams.Get(req.Name)
-	if !ok {
-		AWSErrorf(w, "ParameterNotFound", http.StatusBadRequest,
-			"Parameter %s not found.", req.Name)
-		return
-	}
-	version := cur.Version
-	if req.ParameterVersion != nil {
-		version = *req.ParameterVersion
-	}
-	key := ensureLeadingSlash(req.Name)
-	rows := ssmParameterVersionRows(cur)
-	idx := -1
-	for i := range rows {
-		if rows[i].Version == version {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		AWSErrorf(w, "ParameterVersionNotFound", http.StatusBadRequest,
-			"Version %d of parameter %s not found.", version, req.Name)
-		return
-	}
-	var invalid []string
-	for _, l := range req.Labels {
-		if !ssmValidLabel(l) {
-			invalid = append(invalid, l)
-			continue
-		}
-		// A label names one version, so detach it from every other version first.
-		for j := range rows {
-			rows[j].Labels = ssmRemoveLabel(rows[j].Labels, l)
-		}
-		if !ssmHasLabel(rows[idx].Labels, l) {
-			rows[idx].Labels = append(rows[idx].Labels, l)
-		}
-	}
-	ssmParamVersions.Put(key, rows)
-	if invalid == nil {
-		invalid = []string{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"InvalidLabels":    invalid,
-		"ParameterVersion": version,
-	})
-}
-
-func handleSSMUnlabelParameterVersion(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name             string   `json:"Name"`
-		ParameterVersion *int64   `json:"ParameterVersion"`
-		Labels           []string `json:"Labels"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "InvalidRequest", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.Name == "" || req.ParameterVersion == nil {
-		AWSError(w, "ValidationException", "Name and ParameterVersion are required", http.StatusBadRequest)
-		return
-	}
-	cur, ok := ssmParams.Get(req.Name)
-	if !ok {
-		AWSErrorf(w, "ParameterNotFound", http.StatusBadRequest,
-			"Parameter %s not found.", req.Name)
-		return
-	}
-	key := ensureLeadingSlash(req.Name)
-	rows := ssmParameterVersionRows(cur)
-	idx := -1
-	for i := range rows {
-		if rows[i].Version == *req.ParameterVersion {
-			idx = i
-			break
-		}
-	}
-	if idx < 0 {
-		AWSErrorf(w, "ParameterVersionNotFound", http.StatusBadRequest,
-			"Version %d of parameter %s not found.", *req.ParameterVersion, req.Name)
-		return
-	}
-	var removed, invalid []string
-	for _, l := range req.Labels {
-		if ssmHasLabel(rows[idx].Labels, l) {
-			rows[idx].Labels = ssmRemoveLabel(rows[idx].Labels, l)
-			removed = append(removed, l)
-		} else {
-			invalid = append(invalid, l)
-		}
-	}
-	ssmParamVersions.Put(key, rows)
-	if removed == nil {
-		removed = []string{}
-	}
-	if invalid == nil {
-		invalid = []string{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"RemovedLabels": removed,
-		"InvalidLabels": invalid,
-	})
-}
-
-func ssmHasLabel(labels []string, l string) bool {
-	for _, x := range labels {
-		if x == l {
-			return true
-		}
-	}
-	return false
-}
-
-func ssmRemoveLabel(labels []string, l string) []string {
-	out := labels[:0]
-	for _, x := range labels {
-		if x != l {
-			out = append(out, x)
-		}
-	}
-	return out
 }

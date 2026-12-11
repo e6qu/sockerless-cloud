@@ -538,3 +538,34 @@ func TestNetworkProfileCLI(t *testing.T) {
 	out = runNetworkCLIExpectFailure(t, azRest("GET", url, ""))
 	assert.Contains(t, out, "ResourceNotFound")
 }
+
+// TestStorageAccountDeleteRemovesPrivateEndpointCLI: `az storage account
+// delete` removes the account's blob private endpoint with it, as
+// storage-account-recover describes, so `az network private-endpoint show`
+// no longer finds it.
+func TestStorageAccountDeleteRemovesPrivateEndpointCLI(t *testing.T) {
+	t.Parallel()
+	env := startAzLoginSimulator(t)
+	tagCLILogin(t, env, "sockerless-sa-pe-delete")
+
+	const rg, vnet, account, endpoint = "cli-sa-pe-rg", "cli-sa-pe-vnet", "clisapedelete", "cli-sa-pe"
+	runCLI(t, env.command("group", "create", "-n", rg, "-l", "eastus", "-o", "json"))
+	runCLI(t, env.command("network", "vnet", "create", "-g", rg, "-n", vnet, "-l", "eastus",
+		"--address-prefixes", "10.121.0.0/16", "--subnet-name", "pe", "--subnet-prefixes", "10.121.1.0/24", "-o", "json"))
+	runCLI(t, env.command("storage", "account", "create", "-n", account, "-g", rg,
+		"-l", "eastus", "--sku", "Standard_LRS", "-o", "json"))
+	accountID := strings.TrimSpace(runCLI(t, env.command("storage", "account", "show", "-n", account, "-g", rg, "--query", "id", "-o", "tsv")))
+	runCLI(t, env.command("network", "private-endpoint", "create", "-g", rg, "-n", endpoint, "-l", "eastus",
+		"--vnet-name", vnet, "--subnet", "pe", "--private-connection-resource-id", accountID,
+		"--group-id", "blob", "--connection-name", endpoint, "-o", "json"))
+	nicID := strings.TrimSpace(runCLI(t, env.command("network", "private-endpoint", "show", "-g", rg, "-n", endpoint,
+		"--query", "networkInterfaces[0].id", "-o", "tsv")))
+	require.NotEmpty(t, nicID)
+
+	runCLI(t, env.command("storage", "account", "delete", "-n", account, "-g", rg, "--yes"))
+
+	out := runCLIExpectFailure(t, env.command("network", "private-endpoint", "show", "-g", rg, "-n", endpoint, "-o", "json"))
+	assert.Contains(t, out, "ResourceNotFound")
+	out = runCLIExpectFailure(t, env.command("network", "nic", "show", "--ids", nicID, "-o", "json"))
+	assert.Contains(t, out, "ResourceNotFound")
+}

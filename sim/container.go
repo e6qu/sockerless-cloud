@@ -708,6 +708,17 @@ func StopContainer(containerID string, grace time.Duration) {
 	_, _ = dockerClient.ContainerStop(ctx, containerID, client.ContainerStopOptions{Timeout: &timeout})
 }
 
+// KillContainer sends the container SIGKILL, as the engine's kill does,
+// without the stop signal or a grace before it.
+func KillContainer(containerID string) {
+	if dockerClient == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, _ = dockerClient.ContainerKill(ctx, containerID, client.ContainerKillOptions{Signal: "KILL"})
+}
+
 // WaitContainerRemoved waits until the runtime no longer owns containerID.
 // Lifecycle callers use this after requesting a stop when the cloud resource
 // must not report its terminal state while its network endpoint or mounts are
@@ -1437,6 +1448,14 @@ func waitAndCaptureLogs(ctx context.Context, cli *client.Client, containerID str
 			StartedAt: startedAt,
 			StoppedAt: time.Now(),
 		}
+		inspectCtx, inspectCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		switch inspected, err := cli.ContainerInspect(inspectCtx, containerID, client.ContainerInspectOptions{}); {
+		case err != nil:
+			log.Printf("container %s exited %d; reading whether the kernel killed it for memory: %v", containerID, status.StatusCode, err)
+		case inspected.Container.State != nil:
+			result.OOMKilled = inspected.Container.State.OOMKilled
+		}
+		inspectCancel()
 	case <-ctx.Done():
 		killCancelledContainer()
 		result = ProcessResult{
@@ -1745,8 +1764,8 @@ func RemoveDockerNetworkContext(ctx context.Context, name string) error {
 }
 
 // ConnectContainerToNetwork connects a running container to a Docker
-// network with the given DNS aliases. Idempotent: if the container is
-// already on the network, the call updates aliases and returns nil.
+// network with the given DNS aliases. The engine refuses a container already
+// on the network.
 func ConnectContainerToNetwork(containerName, networkName string, aliases []string) error {
 	cli := DockerClient()
 	if err := RequireContainerRuntime("attaching a container to a network"); err != nil {

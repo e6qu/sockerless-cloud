@@ -226,35 +226,35 @@ func recoverElastiCache() error {
 }
 
 func ecReservedNodeARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:reserved-instance:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("reserved-instance:%s", id))
 }
 
 func ecClusterARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:cluster:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("cluster:%s", id))
 }
 
 func ecReplGroupARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:replicationgroup:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("replicationgroup:%s", id))
 }
 
 func ecSubnetGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:subnetgroup:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("subnetgroup:%s", name))
 }
 
 func ecParamGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:parametergroup:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("parametergroup:%s", name))
 }
 
 func ecSnapshotARN(name string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:snapshot:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("elasticache", fmt.Sprintf("snapshot:%s", name))
 }
 
 func ecUserARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:user:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("user:%s", id))
 }
 
 func ecUserGroupARN(id string) string {
-	return fmt.Sprintf("arn:aws:elasticache:%s:%s:usergroup:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("elasticache", fmt.Sprintf("usergroup:%s", id))
 }
 
 func ecXMLResponse(w http.ResponseWriter, op string, body string, requestID string) {
@@ -322,23 +322,8 @@ func handleECCreateSubnetGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleECDescribeSubnetGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("CacheSubnetGroupName")
-	var b strings.Builder
-	b.WriteString("<CacheSubnetGroups>")
-	matched := false
-	for _, g := range ecSubnetGrps.List() {
-		if wanted != "" && g.Name != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderECSubnetGroup(g))
-	}
-	if wanted != "" && !matched {
-		ecErrorXML(w, "CacheSubnetGroupNotFoundFault", fmt.Sprintf("Cache subnet group %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</CacheSubnetGroups>")
-	ecXMLResponse(w, "DescribeCacheSubnetGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(ecQuery, w, r, ecSubnetGrps.List(), "CacheSubnetGroupName", func(it ECSubnetGroup) string { return it.Name }, renderECSubnetGroup,
+		"DescribeCacheSubnetGroups", "CacheSubnetGroups", "CacheSubnetGroupNotFoundFault", "Cache subnet group")
 }
 
 func handleECModifySubnetGroup(w http.ResponseWriter, r *http.Request) {
@@ -402,23 +387,8 @@ func handleECCreateParamGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleECDescribeParamGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("CacheParameterGroupName")
-	var b strings.Builder
-	b.WriteString("<CacheParameterGroups>")
-	matched := false
-	for _, g := range ecParamGroups.List() {
-		if wanted != "" && g.Name != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderECParamGroup(g))
-	}
-	if wanted != "" && !matched {
-		ecErrorXML(w, "CacheParameterGroupNotFound", fmt.Sprintf("Cache parameter group %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	b.WriteString("</CacheParameterGroups>")
-	ecXMLResponse(w, "DescribeCacheParameterGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(ecQuery, w, r, ecParamGroups.List(), "CacheParameterGroupName", func(it ECParameterGroup) string { return it.Name }, renderECParamGroup,
+		"DescribeCacheParameterGroups", "CacheParameterGroups", "CacheParameterGroupNotFound", "Cache parameter group")
 }
 
 func handleECDeleteParamGroup(w http.ResponseWriter, r *http.Request) {
@@ -857,20 +827,27 @@ func handleECDescribeSnapshots(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleECDeleteSnapshot(w http.ResponseWriter, r *http.Request) {
-	name := r.FormValue("SnapshotName")
-	s, ok := ecSnapshots.Get(name)
+	ecDeleteSnapshotOf(w, r, ecSnapshots, "SnapshotName", "Snapshot", "SnapshotNotFoundFault", "InvalidSnapshotState",
+		func(s *ECSnapshot) *string { return &s.SnapshotStatus }, ecNodeSnapshotKey, renderECSnapshot, "DeleteSnapshot")
+}
+
+// ecDeleteSnapshotOf deletes an available snapshot and releases its stored content.
+func ecDeleteSnapshotOf[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], param, kind, missingCode, stateCode string,
+	status func(*T) *string, contentKey func(string) string, render func(T) string, action string) {
+	name := r.FormValue(param)
+	s, ok := store.Get(name)
 	if !ok {
-		ecErrorXML(w, "SnapshotNotFoundFault", "Snapshot not found", http.StatusNotFound, sim.RequestID(r.Context()))
+		ecErrorXML(w, missingCode, kind+" not found", http.StatusNotFound, sim.RequestID(r.Context()))
 		return
 	}
-	if s.SnapshotStatus != "available" {
-		ecErrorXML(w, "InvalidSnapshotState", fmt.Sprintf("Snapshot %s is %s, not available.", name, s.SnapshotStatus), http.StatusBadRequest, sim.RequestID(r.Context()))
+	if st := status(&s); *st != "available" {
+		ecErrorXML(w, stateCode, fmt.Sprintf("%s %s is %s, not available.", kind, name, *st), http.StatusBadRequest, sim.RequestID(r.Context()))
 		return
 	}
-	s.SnapshotStatus = "deleting"
-	ecSnapshots.Delete(name)
-	ecReleaseSnapshotContent(ecNodeSnapshotKey(name))
-	ecXMLResponse(w, "DeleteSnapshot", renderECSnapshot(s), sim.RequestID(r.Context()))
+	*status(&s) = "deleting"
+	store.Delete(name)
+	ecReleaseSnapshotContent(contentKey(name))
+	ecXMLResponse(w, action, render(s), sim.RequestID(r.Context()))
 }
 
 // With TargetBucket, the copy is the snapshot's RDB files exported to that

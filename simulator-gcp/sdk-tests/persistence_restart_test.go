@@ -244,6 +244,11 @@ func TestGCPServiceStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 	require.NoError(t, err)
 	operationName := firewallOp.Name
 	require.NotEmpty(t, operationName)
+	_, err = computeSvc.Addresses.Insert(project, "us-central1", &compute.Address{Name: "persist-address"}).Do()
+	require.NoError(t, err)
+	heldAddress, err := computeSvc.Addresses.Get(project, "us-central1", "persist-address").Do()
+	require.NoError(t, err)
+	require.NotEmpty(t, heldAddress.Address)
 
 	preRestartToken, err := simTokenFetcher{base: endpoint}.Token()
 	require.NoError(t, err)
@@ -306,6 +311,11 @@ func TestGCPServiceStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 	waitedOp, err := computeSvc.GlobalOperations.Wait(project, operationName).Do()
 	require.NoError(t, err)
 	assert.Equal(t, "DONE", waitedOp.Status)
+	_, err = computeSvc.Addresses.Insert(project, "us-central1", &compute.Address{Name: "persist-address-after"}).Do()
+	require.NoError(t, err)
+	nextAddress, err := computeSvc.Addresses.Get(project, "us-central1", "persist-address-after").Do()
+	require.NoError(t, err)
+	assert.NotEqual(t, heldAddress.Address, nextAddress.Address, "an address reserved after the restart took one a stored address holds")
 
 	// The restarted simulator verifies the pre-restart token against the same
 	// persisted signing key.

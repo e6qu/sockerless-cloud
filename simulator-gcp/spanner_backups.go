@@ -13,6 +13,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/cron"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -392,8 +393,8 @@ func handleSpannerUpdateBackup(w http.ResponseWriter, r *http.Request, instance,
 		return
 	}
 	for _, field := range strings.Split(mask, ",") {
-		switch strings.TrimSpace(field) {
-		case "expireTime", "expire_time":
+		switch fieldmask.Camel(strings.TrimSpace(field)) {
+		case "expireTime":
 			if _, err := time.Parse(time.RFC3339Nano, req.ExpireTime); err != nil {
 				GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "expireTime must be a timestamp: %v", err)
 				return
@@ -648,12 +649,12 @@ func handleSpannerUpdateBackupSchedule(w http.ResponseWriter, r *http.Request, d
 		return
 	}
 	for _, field := range strings.Split(mask, ",") {
-		switch strings.TrimSpace(field) {
+		switch fieldmask.Camel(strings.TrimSpace(field)) {
 		case "spec.cronSpec.text", "spec":
 			stored.Spec = req.Spec
-		case "retentionDuration", "retention_duration":
+		case "retentionDuration":
 			stored.RetentionDuration = req.RetentionDuration
-		case "encryptionConfig", "encryption_config":
+		case "encryptionConfig":
 			stored.EncryptionConfig = req.EncryptionConfig
 		default:
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT",

@@ -119,3 +119,57 @@ func TestS3CLI_MetadataAnnotationTableConfiguration(t *testing.T) {
 		t.Fatalf("AnnotationTableConfigurationResult.Role = %q", role)
 	}
 }
+
+// TestS3CLI_ObjectAnnotationsPerVersionAndCopy: an annotation hangs off one
+// object version, copy-object carries the source's annotations unless
+// --annotation-directive is EXCLUDE, and a reserved name is refused.
+func TestS3CLI_ObjectAnnotationsPerVersionAndCopy(t *testing.T) {
+	t.Parallel()
+	bucket := fmt.Sprintf("cli-annotation-versions-%d", time.Now().UnixNano())
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	runCLI(t, awsCLI("s3api", "put-bucket-versioning", "--bucket", bucket,
+		"--versioning-configuration", "Status=Enabled"))
+	body := filepath.Join(t.TempDir(), "doc.txt")
+	if err := os.WriteFile(body, []byte("v1"), 0o600); err != nil {
+		t.Fatalf("write object body: %v", err)
+	}
+	first := strings.TrimSpace(runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket, "--key", "doc",
+		"--body", body, "--query", "VersionId", "--output", "text")))
+	payload := filepath.Join(t.TempDir(), "review.json")
+	if err := os.WriteFile(payload, []byte(`{"review":"approved"}`), 0o600); err != nil {
+		t.Fatalf("write annotation payload: %v", err)
+	}
+	onVersion := strings.TrimSpace(runCLI(t, awsCLI("s3api", "put-object-annotation", "--bucket", bucket, "--key", "doc",
+		"--annotation-name", "review", "--annotation-payload", payload, "--query", "ObjectVersionId", "--output", "text")))
+	if onVersion != first {
+		t.Fatalf("annotation's ObjectVersionId = %q, want %q", onVersion, first)
+	}
+	refusal := runCLIExpectError(t, awsCLI("s3api", "put-object-annotation", "--bucket", bucket, "--key", "doc",
+		"--annotation-name", "aws-reserved", "--annotation-payload", payload))
+	if !strings.Contains(refusal, "InvalidAnnotationName") {
+		t.Fatalf("reserved annotation name refusal = %s", refusal)
+	}
+
+	runCLI(t, awsCLI("s3api", "copy-object", "--bucket", bucket, "--key", "kept", "--copy-source", bucket+"/doc"))
+	runCLI(t, awsCLI("s3api", "copy-object", "--bucket", bucket, "--key", "bare", "--copy-source", bucket+"/doc",
+		"--annotation-directive", "EXCLUDE"))
+	countOf := func(key string, extra ...string) string {
+		args := append([]string{"s3api", "list-object-annotations", "--bucket", bucket, "--key", key,
+			"--query", "length(Annotations)", "--output", "text"}, extra...)
+		return strings.TrimSpace(runCLI(t, awsCLI(args...)))
+	}
+	if got := countOf("kept"); got != "1" {
+		t.Fatalf("copied object's annotations = %s, want 1", got)
+	}
+	if got := countOf("bare"); got != "0" {
+		t.Fatalf("EXCLUDE copy's annotations = %s, want 0", got)
+	}
+
+	runCLI(t, awsCLI("s3api", "put-object", "--bucket", bucket, "--key", "doc", "--body", body))
+	if got := countOf("doc"); got != "0" {
+		t.Fatalf("new version's annotations = %s, want 0", got)
+	}
+	if got := countOf("doc", "--version-id", first); got != "1" {
+		t.Fatalf("first version's annotations = %s, want 1", got)
+	}
+}

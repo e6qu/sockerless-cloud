@@ -512,9 +512,10 @@ make simulator-azure/terraform-test \
 - **Terraform suite** (`terraform-tests/`) needs `terraform` and `caddy` (or
   `CADDY=/path/to/caddy`). It starts the simulator, then the gateway on free
   ports with its own Caddy state, and runs one test per configuration:
-  `main.tf` and the `entra`, `subscription`, `tutorial`, `webslots`,
-  `webkvscm`, `kvconsumers`, `forwardedheaders`, `redis`, `rbac`, `rgdelete`
-  and `rgmissing` stacks. `TERRAFORM_TEST_ARGS` selects one (`-run TestTerraformApplyDestroy`)
+  `main.tf` and the `acrcache`, `entra`, `forwardedheaders`, `gallery`,
+  `kvconsumers`, `kvrecover`, `manageddisk`, `rbac`, `redis`, `rgdelete`,
+  `rgmissing`, `sapedelete`, `subscription`, `tutorial`, `webkvscm` and
+  `webslots` stacks. `TERRAFORM_TEST_ARGS` selects one (`-run TestTerraformApplyDestroy`)
   and `TERRAFORM_TEST_TIMEOUT` bounds it. On macOS the suite runs in the
   Linux test image, because Go there ignores `SSL_CERT_FILE`.
 

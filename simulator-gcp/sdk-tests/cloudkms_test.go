@@ -323,8 +323,9 @@ func TestCloudKMSCryptoKeyManagementSDK(t *testing.T) {
 	require.Equal(t, "ENABLED", gotVer.State)
 
 	patched, err := svc.Projects.Locations.KeyRings.CryptoKeys.Patch(keyName, &cloudkms.CryptoKey{
-		RotationPeriod: "604800s",
-	}).UpdateMask("rotationPeriod").Do()
+		RotationPeriod:   "604800s",
+		NextRotationTime: time.Now().UTC().Add(7 * 24 * time.Hour).Format(time.RFC3339),
+	}).UpdateMask("rotationPeriod,nextRotationTime").Do()
 	require.NoError(t, err)
 	require.Equal(t, "604800s", patched.RotationPeriod)
 

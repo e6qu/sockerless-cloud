@@ -278,3 +278,85 @@ func TestSchedulerStopsTheUnhealthyTaskOnceItsReplacementIsInService(t *testing.
 	require.Len(t, service.Deployments, 1)
 	require.Equal(t, "COMPLETED", service.Deployments[0].RolloutState)
 }
+
+// A task whose essential container fails its health check is unhealthy to the
+// scheduler even while its load balancer target passes, and it stops, with the
+// container health check's reason, once its replacement passes both.
+func TestSchedulerReplacesATaskWhoseContainerHealthCheckFails(t *testing.T) {
+	ecsSchedulerTestStores()
+	cluster, taskDefinitionArn := ecsSchedulerTestCluster("container-health-cluster", "container-health-task")
+	const (
+		serviceName    = "container-health-svc"
+		containerPort  = 8080
+		failingAddress = "10.0.1.5"
+		healthyAddress = "10.0.1.6"
+	)
+	ecsHealthTestTargetGroup(t, containerPort, failingAddress, healthyAddress)
+	key := ecsHealthTestService(t, cluster, serviceName, taskDefinitionArn, containerPort)
+
+	failing := ecsHealthTestTaskAged(cluster, serviceName, taskDefinitionArn, failingAddress, 10*time.Minute)
+	replacement := ecsHealthTestTaskAged(cluster, serviceName, taskDefinitionArn, healthyAddress, time.Minute)
+	ecsTasks.Update(failing.TaskID(), func(task *ECSTask) { task.HealthStatus = ecsHealthUnhealthy })
+	ecsTasks.Update(replacement.TaskID(), func(task *ECSTask) { task.HealthStatus = ecsHealthUnknown })
+	ecsHealthTestRecordTargetHealth(t, containerPort, map[string]string{
+		failingAddress: elbv2TargetStateHealthy,
+		healthyAddress: elbv2TargetStateHealthy,
+	})
+
+	ecsReconcileService(key)
+	kept, ok := ecsTasks.Get(failing.TaskID())
+	require.True(t, ok)
+	require.Equal(t, ECSTaskStatusRunning, kept.DesiredStatus,
+		"the unhealthy task stops only once its replacement passes its own health check")
+
+	ecsTasks.Update(replacement.TaskID(), func(task *ECSTask) { task.HealthStatus = ecsHealthHealthy })
+	ecsReconcileService(key)
+	stopping, ok := ecsTasks.Get(failing.TaskID())
+	require.True(t, ok)
+	require.Equal(t, ECSTaskStatusStopped, stopping.DesiredStatus,
+		"the task whose container health check failed was not asked to stop")
+	require.Equal(t, ecsUnhealthyContainerTaskReplacedReason, stopping.StoppedReason)
+	awaitECSTaskStop(t, failing.TaskID())
+	bg.Await()
+
+	running, ok := ecsTasks.Get(replacement.TaskID())
+	require.True(t, ok)
+	require.Equal(t, ECSTaskStatusRunning, running.LastStatus)
+}
+
+// When the replacement fails its container health check too, the scheduler
+// stops the existing unhealthy task to bring the service back to its desired
+// count.
+func TestSchedulerStopsTheExistingTaskWhenItsReplacementIsUnhealthyToo(t *testing.T) {
+	ecsSchedulerTestStores()
+	cluster, taskDefinitionArn := ecsSchedulerTestCluster("both-unhealthy-cluster", "both-unhealthy-task")
+	const (
+		serviceName     = "both-unhealthy-svc"
+		containerPort   = 8080
+		existingAddress = "10.0.2.5"
+		newAddress      = "10.0.2.6"
+	)
+	ecsHealthTestTargetGroup(t, containerPort, existingAddress, newAddress)
+	key := ecsHealthTestService(t, cluster, serviceName, taskDefinitionArn, containerPort)
+
+	existing := ecsHealthTestTaskAged(cluster, serviceName, taskDefinitionArn, existingAddress, 10*time.Minute)
+	replacement := ecsHealthTestTaskAged(cluster, serviceName, taskDefinitionArn, newAddress, time.Minute)
+	for _, task := range []ECSTask{existing, replacement} {
+		ecsTasks.Update(task.TaskID(), func(task *ECSTask) { task.HealthStatus = ecsHealthUnhealthy })
+	}
+	ecsHealthTestRecordTargetHealth(t, containerPort, map[string]string{
+		existingAddress: elbv2TargetStateHealthy,
+		newAddress:      elbv2TargetStateHealthy,
+	})
+
+	ecsReconcileService(key)
+	stopping, ok := ecsTasks.Get(existing.TaskID())
+	require.True(t, ok)
+	require.Equal(t, ECSTaskStatusStopped, stopping.DesiredStatus)
+	require.Equal(t, ecsUnhealthyContainerTaskReplacedReason, stopping.StoppedReason)
+	kept, ok := ecsTasks.Get(replacement.TaskID())
+	require.True(t, ok)
+	require.Equal(t, ECSTaskStatusRunning, kept.DesiredStatus, "one task stops, to the desired count")
+	awaitECSTaskStop(t, existing.TaskID())
+	bg.Await()
+}

@@ -21,6 +21,7 @@ func TestCloudTrail_TrailLifecycleSDK(t *testing.T) {
 	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = s3c.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(bucket)}) })
+	allowCloudTrail(t, bucket, "", trail)
 	t.Cleanup(func() { _, _ = ct.DeleteTrail(ctx, &cloudtrail.DeleteTrailInput{Name: aws.String(trail)}) })
 
 	created, err := ct.CreateTrail(ctx, &cloudtrail.CreateTrailInput{
@@ -66,6 +67,7 @@ func TestCloudTrail_TrailLifecycleSDK(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, aws.ToBool(status.IsLogging))
 
+	allowCloudTrail(t, bucket, "logs", trail)
 	_, err = ct.UpdateTrail(ctx, &cloudtrail.UpdateTrailInput{
 		Name:        aws.String(trail),
 		S3KeyPrefix: aws.String("logs"),

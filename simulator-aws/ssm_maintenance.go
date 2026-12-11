@@ -467,17 +467,7 @@ func handleSSMDeregisterTarget(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	key := ssmWindowKey(req.WindowId, req.WindowTargetId)
-	if _, ok := ssmWindowTargets.Get(key); !ok {
-		AWSErrorf(w, "DoesNotExistException", http.StatusBadRequest,
-			"Target %s doesn't exist in maintenance window %s.", req.WindowTargetId, req.WindowId)
-		return
-	}
-	ssmWindowTargets.Delete(key)
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"WindowId":       req.WindowId,
-		"WindowTargetId": req.WindowTargetId,
-	})
+	ssmDeregisterFromWindow(w, ssmWindowTargets, req.WindowId, req.WindowTargetId, "Target", "WindowTargetId")
 }
 
 func handleSSMDeregisterTask(w http.ResponseWriter, r *http.Request) {
@@ -489,17 +479,7 @@ func handleSSMDeregisterTask(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "ValidationException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	key := ssmWindowKey(req.WindowId, req.WindowTaskId)
-	if _, ok := ssmWindowTasks.Get(key); !ok {
-		AWSErrorf(w, "DoesNotExistException", http.StatusBadRequest,
-			"Task %s doesn't exist in maintenance window %s.", req.WindowTaskId, req.WindowId)
-		return
-	}
-	ssmWindowTasks.Delete(key)
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"WindowId":     req.WindowId,
-		"WindowTaskId": req.WindowTaskId,
-	})
+	ssmDeregisterFromWindow(w, ssmWindowTasks, req.WindowId, req.WindowTaskId, "Task", "WindowTaskId")
 }
 
 func handleSSMDescribeTargets(w http.ResponseWriter, r *http.Request) {
@@ -656,4 +636,16 @@ func ssmDescribePage[T any](w http.ResponseWriter, r *http.Request, store sim.St
 // (ssm-service-linked-role.md.gz).
 func ssmEnsureServiceLinkedRole() string {
 	return iamEnsureServiceLinkedRole(awsAccountID(), "ssm.amazonaws.com", "Provides access to AWS Resources managed or used by Amazon SSM")
+}
+
+// ssmDeregisterFromWindow removes a maintenance window's target or task, refusing one the window does not have.
+func ssmDeregisterFromWindow[T any](w http.ResponseWriter, store sim.Store[T], windowID, childID, kind, idField string) {
+	key := ssmWindowKey(windowID, childID)
+	if _, ok := store.Get(key); !ok {
+		AWSErrorf(w, "DoesNotExistException", http.StatusBadRequest,
+			"%s %s doesn't exist in maintenance window %s.", kind, childID, windowID)
+		return
+	}
+	store.Delete(key)
+	sim.WriteJSON(w, http.StatusOK, map[string]any{"WindowId": windowID, idField: childID})
 }

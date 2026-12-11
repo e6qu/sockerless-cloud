@@ -2,13 +2,9 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
-}
-
-variable "endpoint" {
-  type = string
 }
 
 variable "success_sample_rate" {
@@ -21,12 +17,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    iam = var.endpoint
-    sns = var.endpoint
-    sts = var.endpoint
-  }
 }
 
 resource "aws_iam_role" "feedback" {

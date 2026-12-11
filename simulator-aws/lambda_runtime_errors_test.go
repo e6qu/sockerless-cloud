@@ -40,7 +40,7 @@ func TestLambdaRuntimeAPIAnswersWithItsOwnErrorShape(t *testing.T) {
 		done:      make(chan struct{}),
 		ended:     make(chan struct{}),
 	}
-	sidecar := &runtimeAPISidecar{current: inv, initFailed: make(chan struct{})}
+	sidecar := &runtimeAPISidecar{current: inv, runtime: newRuntimeAPIRuntime()}
 
 	for name, handler := range map[string]http.HandlerFunc{"response": sidecar.handleResponse, "error": sidecar.handleInvocationError} {
 		expectRuntimeAPIError(t, name+" for another request ID",

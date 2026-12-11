@@ -4,7 +4,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
 }
@@ -17,47 +17,6 @@ provider "aws" {
   skip_metadata_api_check     = true
   skip_requesting_account_id  = true
 
-
-  endpoints {
-    ec2              = var.endpoint
-    ecs              = var.endpoint
-    sts              = var.endpoint
-    ecr              = var.endpoint
-    apigateway       = var.endpoint
-    apigatewayv2     = var.endpoint
-    servicediscovery = var.endpoint
-    cloudfront       = var.endpoint
-    acm              = var.endpoint
-    acmpca           = var.endpoint
-    route53          = var.endpoint
-    wafv2            = var.endpoint
-    amplify          = var.endpoint
-    iam              = var.endpoint
-    s3               = var.endpoint
-    dynamodb         = var.endpoint
-    efs              = var.endpoint
-    events           = var.endpoint
-    firehose         = var.endpoint
-    kinesis          = var.endpoint
-    kms              = var.endpoint
-    lambda           = var.endpoint
-    cloudwatchlogs   = var.endpoint
-    cloudwatch       = var.endpoint
-    elbv2            = var.endpoint
-    autoscaling      = var.endpoint
-    cloudtrail       = var.endpoint
-    secretsmanager   = var.endpoint
-    sqs              = var.endpoint
-    ssm              = var.endpoint
-    sfn              = var.endpoint
-    codebuild        = var.endpoint
-    glue             = var.endpoint
-    batch            = var.endpoint
-    appautoscaling   = var.endpoint
-    scheduler        = var.endpoint
-    budgets          = var.endpoint
-    organizations    = var.endpoint
-  }
 }
 
 data "aws_organizations_organization" "current" {}
@@ -349,7 +308,8 @@ resource "aws_cloudwatch_metric_alarm" "tf_alarm_p99" {
   alarm_name          = "tf-alarm-p99"
   alarm_description   = "terraform percentile alarm coverage"
   comparison_operator = "GreaterThanThreshold"
-  evaluation_periods  = 1
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
   metric_name         = "Latency"
   namespace           = "Custom/TF"
   period              = 300
@@ -874,6 +834,79 @@ resource "aws_api_gateway_rest_api" "tf_rest_api" {
   description = "terraform API Gateway REST API coverage"
 }
 
+resource "aws_api_gateway_rest_api" "tf_rest_api_regional" {
+  name                         = "tf-rest-api-regional"
+  binary_media_types           = ["image/png"]
+  minimum_compression_size     = "1024"
+  api_key_source               = "AUTHORIZER"
+  disable_execute_api_endpoint = true
+
+  endpoint_configuration {
+    types = ["REGIONAL"]
+  }
+}
+
+resource "aws_api_gateway_rest_api" "tf_rest_api_openapi" {
+  name = "tf-rest-api-openapi"
+  body = jsonencode({
+    openapi = "3.0.1"
+    info    = { title = "tf-rest-api-openapi", version = "1" }
+    paths = {
+      "/widgets/{id}" = {
+        get = {
+          operationId = "GetWidget"
+          parameters  = [{ name = "id", in = "path", required = true, schema = { type = "string" } }]
+          responses   = { "200" = { description = "ok" } }
+          "x-amazon-apigateway-integration" = {
+            type             = "mock"
+            requestTemplates = { "application/json" = "{\"statusCode\":200}" }
+            responses        = { default = { statusCode = "200" } }
+          }
+        }
+      }
+    }
+  })
+}
+
+data "aws_api_gateway_resource" "tf_openapi_widgets" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  path        = "/widgets"
+}
+
+data "aws_api_gateway_resource" "tf_openapi_widget" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  path        = "/widgets/{id}"
+}
+
+resource "aws_api_gateway_deployment" "tf_openapi_deployment" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  triggers    = { body = sha1(aws_api_gateway_rest_api.tf_rest_api_openapi.body) }
+}
+
+resource "aws_api_gateway_stage" "tf_openapi_stage" {
+  rest_api_id   = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  deployment_id = aws_api_gateway_deployment.tf_openapi_deployment.id
+  stage_name    = "v1"
+}
+
+data "aws_api_gateway_export" "tf_openapi_export" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api_openapi.id
+  stage_name  = aws_api_gateway_stage.tf_openapi_stage.stage_name
+  export_type = "oas30"
+  accepts     = "application/json"
+  parameters  = { extensions = "integrations" }
+}
+
+resource "aws_api_gateway_api_key" "tf_customer_key" {
+  name        = "tf-customer-key"
+  customer_id = "tf-customer"
+}
+
+data "aws_api_gateway_api_keys" "tf_customer_keys" {
+  customer_id    = aws_api_gateway_api_key.tf_customer_key.customer_id
+  include_values = true
+}
+
 resource "aws_api_gateway_resource" "tf_rest_resource" {
   rest_api_id = aws_api_gateway_rest_api.tf_rest_api.id
   parent_id   = aws_api_gateway_rest_api.tf_rest_api.root_resource_id
@@ -921,6 +954,45 @@ resource "aws_api_gateway_integration_response" "tf_rest_integration_response" {
   }
 }
 
+resource "aws_api_gateway_request_validator" "tf_rest_validator" {
+  rest_api_id                 = aws_api_gateway_rest_api.tf_rest_api.id
+  name                        = "tf-params"
+  validate_request_parameters = true
+}
+
+resource "aws_api_gateway_resource" "tf_rest_item" {
+  rest_api_id = aws_api_gateway_rest_api.tf_rest_api.id
+  parent_id   = aws_api_gateway_resource.tf_rest_resource.id
+  path_part   = "{id}"
+}
+
+resource "aws_api_gateway_method" "tf_rest_item_get" {
+  rest_api_id          = aws_api_gateway_rest_api.tf_rest_api.id
+  resource_id          = aws_api_gateway_resource.tf_rest_item.id
+  http_method          = "GET"
+  authorization        = "NONE"
+  operation_name       = "GetItem"
+  request_validator_id = aws_api_gateway_request_validator.tf_rest_validator.id
+
+  request_parameters = {
+    "method.request.path.id" = true
+  }
+}
+
+resource "aws_api_gateway_integration" "tf_rest_item_get" {
+  rest_api_id             = aws_api_gateway_rest_api.tf_rest_api.id
+  resource_id             = aws_api_gateway_resource.tf_rest_item.id
+  http_method             = aws_api_gateway_method.tf_rest_item_get.http_method
+  type                    = "HTTP"
+  integration_http_method = "GET"
+  uri                     = "https://items.example.com/{id}"
+  cache_key_parameters    = ["method.request.path.id"]
+
+  request_parameters = {
+    "integration.request.path.id" = "method.request.path.id"
+  }
+}
+
 resource "aws_api_gateway_deployment" "tf_rest_deployment" {
   rest_api_id = aws_api_gateway_rest_api.tf_rest_api.id
   description = "terraform API Gateway REST deployment"
@@ -928,6 +1000,7 @@ resource "aws_api_gateway_deployment" "tf_rest_deployment" {
   depends_on = [
     aws_api_gateway_integration.tf_rest_integration,
     aws_api_gateway_integration_response.tf_rest_integration_response,
+    aws_api_gateway_integration.tf_rest_item_get,
   ]
 }
 
@@ -1346,6 +1419,7 @@ resource "aws_acmpca_certificate_authority_certificate" "tf_root_ca" {
 }
 
 resource "aws_cloudtrail" "tf_trail" {
+  depends_on                    = [aws_s3_bucket_policy.tf_bucket_policy]
   name                          = "tf-trail"
   s3_bucket_name                = aws_s3_bucket.tf_bucket.id
   s3_key_prefix                 = "trail-logs"
@@ -1423,28 +1497,60 @@ resource "aws_s3_bucket_website_configuration" "tf_bucket_website" {
   }
 }
 
+# The bucket also receives tf-trail's log files, so it carries the two
+# statements cloudtrail-s3-bucket-policy gives a trail's bucket.
 resource "aws_s3_bucket_policy" "tf_bucket_policy" {
   bucket = aws_s3_bucket.tf_bucket.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = "*"
-      Action    = "s3:GetObject"
-      Resource  = "${aws_s3_bucket.tf_bucket.arn}/*"
-    }]
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:root" }
+        Action    = "s3:GetObject"
+        Resource  = "${aws_s3_bucket.tf_bucket.arn}/*"
+      },
+      {
+        Sid       = "AWSCloudTrailAclCheck20150319"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:GetBucketAcl"
+        Resource  = aws_s3_bucket.tf_bucket.arn
+        Condition = {
+          StringEquals = { "aws:SourceArn" = "arn:aws:cloudtrail:us-east-1:${data.aws_caller_identity.current.account_id}:trail/tf-trail" }
+        }
+      },
+      {
+        Sid       = "AWSCloudTrailWrite20150319"
+        Effect    = "Allow"
+        Principal = { Service = "cloudtrail.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "${aws_s3_bucket.tf_bucket.arn}/trail-logs/AWSLogs/${data.aws_caller_identity.current.account_id}/*"
+        Condition = {
+          StringEquals = {
+            "s3:x-amz-acl"  = "bucket-owner-full-control"
+            "aws:SourceArn" = "arn:aws:cloudtrail:us-east-1:${data.aws_caller_identity.current.account_id}:trail/tf-trail"
+          }
+        }
+      },
+    ]
   })
 }
 
 resource "aws_s3_bucket_replication_configuration" "tf_bucket_replication" {
-  bucket = aws_s3_bucket.tf_bucket.id
-  role   = "arn:aws:iam::000000000001:role/s3-replication"
+  depends_on = [aws_s3_bucket_versioning.tf_bucket_versioning]
+  bucket     = aws_s3_bucket.tf_bucket.id
+  role       = "arn:aws:iam::000000000001:role/s3-replication"
 
   rule {
-    id     = "replicate-logs"
-    status = "Enabled"
+    id       = "replicate-logs"
+    priority = 1
+    status   = "Enabled"
     filter {
       prefix = "logs/"
+    }
+    delete_marker_replication {
+      status = "Disabled"
     }
     destination {
       bucket = aws_s3_bucket.tf_bucket_replication_dest.arn
@@ -1666,6 +1772,46 @@ data "aws_kms_public_key" "tf_kms_mldsa" {
   key_id = aws_kms_key.tf_kms_mldsa.key_id
 }
 
+resource "aws_kms_key" "tf_kms_sm2" {
+  description              = "tf-test SM2 encryption key"
+  deletion_window_in_days  = 7
+  customer_master_key_spec = "SM2"
+  key_usage                = "ENCRYPT_DECRYPT"
+}
+
+data "aws_kms_public_key" "tf_kms_sm2" {
+  key_id = aws_kms_key.tf_kms_sm2.key_id
+}
+
+resource "aws_kms_key" "tf_kms_secp256k1" {
+  description              = "tf-test secp256k1 signing key"
+  deletion_window_in_days  = 7
+  customer_master_key_spec = "ECC_SECG_P256K1"
+  key_usage                = "SIGN_VERIFY"
+}
+
+data "aws_kms_public_key" "tf_kms_secp256k1" {
+  key_id = aws_kms_key.tf_kms_secp256k1.key_id
+}
+
+resource "aws_kms_ciphertext" "tf_kms_bound" {
+  key_id    = aws_kms_key.tf_kms.key_id
+  plaintext = "bound to its encryption context"
+  context = {
+    purpose = "terraform"
+  }
+}
+
+data "aws_kms_secrets" "tf_kms_bound" {
+  secret {
+    name    = "bound"
+    payload = aws_kms_ciphertext.tf_kms_bound.ciphertext_blob
+    context = {
+      purpose = "terraform"
+    }
+  }
+}
+
 resource "aws_kms_alias" "tf_kms_alias" {
   name          = "alias/tf-test-runner"
   target_key_id = aws_kms_key.tf_kms.key_id
@@ -1692,10 +1838,53 @@ resource "aws_secretsmanager_secret_version" "tf_secret_v1" {
   secret_string = "tf-test-runner-secret-payload"
 }
 
+# A version staged AWSPENDING, as a rotation stages it, leaves AWSCURRENT on
+# the first version.
+resource "aws_secretsmanager_secret_version" "tf_secret_pending" {
+  secret_id      = aws_secretsmanager_secret.tf_secret.id
+  secret_string  = "tf-test-runner-secret-pending"
+  version_stages = ["AWSPENDING"]
+
+  depends_on = [aws_secretsmanager_secret_version.tf_secret_v1]
+}
+
+data "aws_secretsmanager_secret_version" "tf_secret_current" {
+  secret_id = aws_secretsmanager_secret.tf_secret.id
+
+  depends_on = [aws_secretsmanager_secret_version.tf_secret_pending]
+}
+
 resource "aws_ssm_parameter" "tf_param" {
   name  = "/tf-test/runner/config"
   type  = "String"
   value = "tf-test-config-value"
+}
+
+resource "aws_ssm_parameter" "tf_secure_param" {
+  name        = "/tf-test/runner/token"
+  type        = "SecureString"
+  value       = "tf-test-token-value"
+  description = "token the runner reads"
+}
+
+resource "aws_ssm_parameter" "tf_advanced_param" {
+  name           = "/tf-test/runner/bundle"
+  type           = "String"
+  tier           = "Advanced"
+  insecure_value = join("", [for i in range(1000) : "bundle"])
+}
+
+data "aws_ssm_parameter" "tf_secure_sealed" {
+  name            = aws_ssm_parameter.tf_secure_param.name
+  with_decryption = false
+}
+
+data "aws_ssm_parameter" "tf_secure_opened" {
+  name = aws_ssm_parameter.tf_secure_param.name
+}
+
+data "aws_ssm_parameter" "tf_param_v1" {
+  name = "${aws_ssm_parameter.tf_param.name}:${aws_ssm_parameter.tf_param.version}"
 }
 
 output "cloudfront_arn" {
@@ -1859,6 +2048,9 @@ output "cloudwatch_dashboard_arn" {
 output "cloudwatch_alarm_arn" {
   value = aws_cloudwatch_metric_alarm.tf_alarm.arn
 }
+output "cloudwatch_alarm_p99_datapoints_to_alarm" {
+  value = tostring(aws_cloudwatch_metric_alarm.tf_alarm_p99.datapoints_to_alarm)
+}
 output "cloudwatch_composite_alarm_arn" {
   value = aws_cloudwatch_composite_alarm.tf_composite_alarm.arn
 }
@@ -1940,6 +2132,16 @@ output "kms_ed25519_public_key_pem" {
 output "kms_mldsa_signing_algorithms" {
   value = join(",", data.aws_kms_public_key.tf_kms_mldsa.signing_algorithms)
 }
+output "kms_sm2_encryption_algorithms" {
+  value = join(",", data.aws_kms_public_key.tf_kms_sm2.encryption_algorithms)
+}
+output "kms_secp256k1_public_key_pem" {
+  value = data.aws_kms_public_key.tf_kms_secp256k1.public_key_pem
+}
+output "kms_bound_plaintext" {
+  value     = data.aws_kms_secrets.tf_kms_bound.plaintext["bound"]
+  sensitive = true
+}
 output "kms_key_tag_env" {
   value = aws_kms_key.tf_kms.tags["env"]
 }
@@ -1953,8 +2155,45 @@ output "secretsmanager_secret_arn" {
 output "secretsmanager_secret_replica_region" {
   value = one(aws_secretsmanager_secret.tf_secret.replica[*].region)
 }
+output "secretsmanager_current_version_id" {
+  value = data.aws_secretsmanager_secret_version.tf_secret_current.version_id
+}
+output "secretsmanager_current_secret_string" {
+  value     = data.aws_secretsmanager_secret_version.tf_secret_current.secret_string
+  sensitive = true
+}
+output "secretsmanager_v1_version_id" {
+  value = aws_secretsmanager_secret_version.tf_secret_v1.version_id
+}
+output "secretsmanager_pending_version_stages" {
+  value = aws_secretsmanager_secret_version.tf_secret_pending.version_stages
+}
 output "ssm_parameter_arn" {
   value = aws_ssm_parameter.tf_param.arn
+}
+output "ssm_parameter_selected_value" {
+  value = data.aws_ssm_parameter.tf_param_v1.insecure_value
+}
+output "ssm_secure_parameter_key_id" {
+  value = aws_ssm_parameter.tf_secure_param.key_id
+}
+output "ssm_secure_parameter_description" {
+  value = aws_ssm_parameter.tf_secure_param.description
+}
+output "ssm_secure_parameter_read_sealed" {
+  value = nonsensitive(data.aws_ssm_parameter.tf_secure_sealed.value != "tf-test-token-value")
+}
+output "ssm_secure_parameter_read_opened" {
+  value = nonsensitive(data.aws_ssm_parameter.tf_secure_opened.value == "tf-test-token-value")
+}
+output "ssm_advanced_parameter_tier" {
+  value = aws_ssm_parameter.tf_advanced_param.tier
+}
+output "ssm_advanced_parameter_length" {
+  value = length(aws_ssm_parameter.tf_advanced_param.insecure_value)
+}
+output "ssm_parameter_selected_version" {
+  value = data.aws_ssm_parameter.tf_param_v1.version
 }
 output "s3_bucket_versioning_status" {
   value = aws_s3_bucket_versioning.tf_bucket_versioning.versioning_configuration[0].status
@@ -2222,6 +2461,169 @@ output "glue_database_id" {
 
 output "glue_job_name" {
   value = aws_glue_job.tf_glue_job.name
+}
+
+resource "aws_glue_trigger" "tf_glue_conditional" {
+  name = "tf-glue-conditional"
+  type = "CONDITIONAL"
+
+  predicate {
+    conditions {
+      job_name = aws_glue_job.tf_glue_job.name
+      state    = "SUCCEEDED"
+    }
+  }
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+    timeout  = 30
+  }
+}
+
+resource "aws_glue_trigger" "tf_glue_on_demand" {
+  name    = "tf-glue-on-demand"
+  type    = "ON_DEMAND"
+  enabled = false
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+resource "aws_glue_trigger" "tf_glue_scheduled" {
+  name     = "tf-glue-scheduled"
+  type     = "SCHEDULED"
+  schedule = "cron(15 12 * * ? *)"
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+resource "aws_glue_workflow" "tf_glue_workflow" {
+  name                = "tf-glue-workflow"
+  max_concurrent_runs = 1
+
+  default_run_properties = {
+    env = "terraform"
+  }
+}
+
+resource "aws_glue_trigger" "tf_glue_workflow_start" {
+  name          = "tf-glue-workflow-start"
+  workflow_name = aws_glue_workflow.tf_glue_workflow.name
+  type          = "ON_DEMAND"
+  enabled       = false
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+resource "aws_glue_trigger" "tf_glue_workflow_then" {
+  name          = "tf-glue-workflow-then"
+  workflow_name = aws_glue_workflow.tf_glue_workflow.name
+  type          = "CONDITIONAL"
+
+  predicate {
+    conditions {
+      job_name = aws_glue_job.tf_glue_job.name
+      state    = "SUCCEEDED"
+    }
+  }
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+resource "aws_glue_workflow" "tf_glue_event_workflow" {
+  name = "tf-glue-event-workflow"
+}
+
+resource "aws_glue_trigger" "tf_glue_event_start" {
+  name          = "tf-glue-event-start"
+  workflow_name = aws_glue_workflow.tf_glue_event_workflow.name
+  type          = "EVENT"
+
+  event_batching_condition {
+    batch_size   = 3
+    batch_window = 300
+  }
+
+  actions {
+    job_name = aws_glue_job.tf_glue_job.name
+  }
+}
+
+resource "aws_cloudwatch_event_rule" "tf_glue_event_rule" {
+  name          = "tf-glue-event-rule"
+  event_pattern = jsonencode({ source = ["tf.glue.event"] })
+}
+
+resource "aws_iam_role" "tf_glue_event_role" {
+  name = "tf-glue-event-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "events.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "tf_glue_event_policy" {
+  name = "tf-glue-event"
+  role = aws_iam_role.tf_glue_event_role.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["glue:notifyEvent"]
+      Resource = aws_glue_workflow.tf_glue_event_workflow.arn
+    }]
+  })
+}
+
+resource "aws_cloudwatch_event_target" "tf_glue_event_target" {
+  rule      = aws_cloudwatch_event_rule.tf_glue_event_rule.name
+  target_id = "tf-glue-event-workflow"
+  arn       = aws_glue_workflow.tf_glue_event_workflow.arn
+  role_arn  = aws_iam_role.tf_glue_event_role.arn
+}
+
+output "glue_event_trigger_batch_size" {
+  value = tostring(aws_glue_trigger.tf_glue_event_start.event_batching_condition[0].batch_size)
+}
+
+output "glue_event_target_is_workflow" {
+  value = tostring(aws_cloudwatch_event_target.tf_glue_event_target.arn == aws_glue_workflow.tf_glue_event_workflow.arn && endswith(aws_glue_workflow.tf_glue_event_workflow.arn, ":workflow/tf-glue-event-workflow"))
+}
+
+output "glue_workflow_max_concurrent_runs" {
+  value = tostring(aws_glue_workflow.tf_glue_workflow.max_concurrent_runs)
+}
+
+output "glue_workflow_then_state" {
+  value = aws_glue_trigger.tf_glue_workflow_then.state
+}
+
+output "glue_scheduled_trigger_state" {
+  value = aws_glue_trigger.tf_glue_scheduled.state
+}
+
+output "glue_job_timeout" {
+  value = tostring(aws_glue_job.tf_glue_job.timeout)
+}
+
+output "glue_conditional_trigger_state" {
+  value = aws_glue_trigger.tf_glue_conditional.state
+}
+
+output "glue_on_demand_trigger_state" {
+  value = aws_glue_trigger.tf_glue_on_demand.state
 }
 
 resource "aws_batch_compute_environment" "tf_batch_ce" {
@@ -2540,4 +2942,54 @@ output "ec2_default_subnet_cidr" {
 
 output "ec2_default_subnet_existing" {
   value = tostring(aws_default_subnet.tf_default_c.existing_default_subnet)
+}
+
+output "apigw_regional_endpoint" {
+  value = join(",", concat(aws_api_gateway_rest_api.tf_rest_api_regional.endpoint_configuration[0].types, [aws_api_gateway_rest_api.tf_rest_api_regional.endpoint_configuration[0].ip_address_type]))
+}
+
+output "apigw_regional_settings" {
+  value = join(",", concat(aws_api_gateway_rest_api.tf_rest_api_regional.binary_media_types, [
+    aws_api_gateway_rest_api.tf_rest_api_regional.minimum_compression_size,
+    aws_api_gateway_rest_api.tf_rest_api_regional.api_key_source,
+    tostring(aws_api_gateway_rest_api.tf_rest_api_regional.disable_execute_api_endpoint),
+  ]))
+}
+
+output "apigw_item_method" {
+  value = join(",", [
+    aws_api_gateway_resource.tf_rest_item.path,
+    aws_api_gateway_method.tf_rest_item_get.operation_name,
+    aws_api_gateway_method.tf_rest_item_get.request_validator_id == aws_api_gateway_request_validator.tf_rest_validator.id ? "validated" : "unvalidated",
+    aws_api_gateway_integration.tf_rest_item_get.cache_namespace == aws_api_gateway_resource.tf_rest_item.id ? "own-namespace" : aws_api_gateway_integration.tf_rest_item_get.cache_namespace,
+    aws_api_gateway_integration.tf_rest_item_get.connection_type,
+    aws_api_gateway_integration.tf_rest_item_get.passthrough_behavior,
+    tostring(aws_api_gateway_integration.tf_rest_item_get.timeout_milliseconds),
+  ])
+}
+
+output "apigw_customer_keys" {
+  value = join(",", [
+    length(data.aws_api_gateway_api_keys.tf_customer_keys.items),
+    data.aws_api_gateway_api_keys.tf_customer_keys.items[0].name,
+    data.aws_api_gateway_api_keys.tf_customer_keys.items[0].value == aws_api_gateway_api_key.tf_customer_key.value ? "valued" : "hidden",
+  ])
+  sensitive = true
+}
+
+output "apigw_openapi_export" {
+  value = join(",", [
+    data.aws_api_gateway_export.tf_openapi_export.content_type,
+    jsondecode(data.aws_api_gateway_export.tf_openapi_export.body).paths["/widgets/{id}"].get.operationId,
+    jsondecode(data.aws_api_gateway_export.tf_openapi_export.body).paths["/widgets/{id}"].get["x-amazon-apigateway-integration"].type,
+    jsondecode(data.aws_api_gateway_export.tf_openapi_export.body).servers[0].variables.basePath.default,
+  ])
+}
+
+output "apigw_openapi_widget" {
+  value = join(",", [
+    data.aws_api_gateway_resource.tf_openapi_widget.path_part,
+    data.aws_api_gateway_resource.tf_openapi_widget.parent_id == data.aws_api_gateway_resource.tf_openapi_widgets.id ? "nested" : "flat",
+    data.aws_api_gateway_resource.tf_openapi_widgets.parent_id == aws_api_gateway_rest_api.tf_rest_api_openapi.root_resource_id ? "under-root" : "elsewhere",
+  ])
 }

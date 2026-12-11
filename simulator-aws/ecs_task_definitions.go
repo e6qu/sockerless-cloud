@@ -70,7 +70,7 @@ func handleECSRegisterTaskDefinition(w http.ResponseWriter, r *http.Request) {
 	ecsRevisionMu.Unlock()
 
 	td := ECSTaskDefinition{
-		TaskDefinitionArn:       fmt.Sprintf("arn:aws:ecs:"+awsRegion()+":"+awsAccountID()+":task-definition/%s:%d", req.Family, revision),
+		TaskDefinitionArn:       awsRegionalARN("ecs", fmt.Sprintf("task-definition/%s:%d", req.Family, revision)),
 		Family:                  req.Family,
 		Revision:                revision,
 		ContainerDefinitions:    req.ContainerDefinitions,

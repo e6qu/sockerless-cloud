@@ -86,6 +86,12 @@ func iamValidateServiceRole(roleARN, service string, actions map[string]string) 
 // ecs:cluster a RunTask names, are part of each action's context. A nil
 // request is a call that has no request of its own to read.
 func iamValidateServiceRoleCall(roleARN, service string, request *http.Request, actions map[string]string) error {
+	return iamValidateServiceRoleAs(roleARN, service, "", request, actions)
+}
+
+// iamValidateServiceRoleAs is iamValidateServiceRoleCall for a service that
+// presents externalID as sts:ExternalId when it assumes the role.
+func iamValidateServiceRoleAs(roleARN, service, externalID string, request *http.Request, actions map[string]string) error {
 	acct := iamArnAccount(roleARN)
 	roleName := iamRoleNameFromArn(roleARN)
 	role, ok := iamRolesIn(acct).Get(roleName)
@@ -99,7 +105,7 @@ func iamValidateServiceRoleCall(roleARN, service string, request *http.Request, 
 	src := iamServiceSource{Service: service}
 	if decision, _ := iamEvalDecisionForPrincipal(
 		[]iamPolicyDoc{trust}, "sts:AssumeRole", roleARN, "service:"+service,
-		iamServiceInitiatedConditionContext(src),
+		iamServiceTrustContext(src, externalID),
 	); decision != "allowed" {
 		return fmt.Errorf("IAM role %s does not trust %s", roleARN, service)
 	}
@@ -118,6 +124,12 @@ func iamValidateServiceRoleCall(roleARN, service string, request *http.Request, 
 // behalf of sourceArn. A role created moments before qualifies: IAM in the
 // simulator has no propagation delay.
 func iamServiceTrustedRole(ref, service, sourceArn string) (IAMRole, error) {
+	return iamServiceTrustedRoleAs(ref, service, sourceArn, "")
+}
+
+// iamServiceTrustedRoleAs is iamServiceTrustedRole for a service that
+// presents externalID as sts:ExternalId when it assumes the role.
+func iamServiceTrustedRoleAs(ref, service, sourceArn, externalID string) (IAMRole, error) {
 	acct := iamArnAccount(ref)
 	role, ok := iamRolesIn(acct).Get(iamRoleNameFromArn(ref))
 	if !ok || (strings.Contains(ref, ":") && role.Arn != ref) {
@@ -129,7 +141,7 @@ func iamServiceTrustedRole(ref, service, sourceArn string) (IAMRole, error) {
 	}
 	src := iamServiceSource{Service: service, SourceArn: sourceArn, SourceAccount: awsAccountID()}
 	if decision, _ := iamEvalDecisionForPrincipal([]iamPolicyDoc{trust}, "sts:AssumeRole", role.Arn,
-		"service:"+service, iamServiceInitiatedConditionContext(src)); decision != "allowed" {
+		"service:"+service, iamServiceTrustContext(src, externalID)); decision != "allowed" {
 		return IAMRole{}, fmt.Errorf("%s is not authorized to perform: sts:AssumeRole on resource: %s", service, role.Arn)
 	}
 	return role, nil
@@ -171,6 +183,17 @@ func iamEvalServiceInitiated(docs []iamPolicyDoc, action, resource string, src i
 // service-initiated delivery evaluates against. The source keys live only here:
 // a direct client call is not a service, so the request path never carries
 // them.
+// iamServiceTrustContext is the context a service's sts:AssumeRole is
+// authorized against: the service-initiation keys and the external ID the
+// service presents, if any.
+func iamServiceTrustContext(src iamServiceSource, externalID string) map[string][]string {
+	ctx := iamServiceInitiatedConditionContext(src)
+	if externalID != "" {
+		ctx["sts:ExternalId"] = []string{externalID}
+	}
+	return ctx
+}
+
 func iamServiceInitiatedConditionContext(src iamServiceSource) map[string][]string {
 	ctx := map[string][]string{"aws:ViaAWSService": {"true"}}
 	if src.Service != "" {

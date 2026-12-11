@@ -6,16 +6,14 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/json"
-	"encoding/pem"
 	"fmt"
-	"math/big"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 type APIGWClientCertificate struct {
@@ -45,10 +43,11 @@ type APIGWDocumentationPart struct {
 
 // Keyed by `<restApiId>/<version>`.
 type APIGWDocumentationVersion struct {
-	Version     string `json:"version"`
-	CreatedDate int64  `json:"createdDate,omitempty"`
-	Description string `json:"description,omitempty"`
-	RestApiId   string `json:"-"`
+	Version     string                   `json:"version"`
+	CreatedDate int64                    `json:"createdDate,omitempty"`
+	Description string                   `json:"description,omitempty"`
+	RestApiId   string                   `json:"-"`
+	Parts       []APIGWDocumentationPart `json:"-"`
 }
 
 // Keyed by `<restApiId>/<responseType>`.
@@ -248,7 +247,7 @@ func handleAPIGWListClientCertificates(w http.ResponseWriter, r *http.Request) {
 	if all == nil {
 		all = []APIGWClientCertificate{}
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": all})
+	apigwWritePage(w, r, all, func(c APIGWClientCertificate) string { return c.ClientCertificateId })
 }
 
 func handleAPIGWGetClientCertificate(w http.ResponseWriter, r *http.Request) {
@@ -306,28 +305,22 @@ func apigwIssueClientCertificate(id string, notBefore time.Time) (certPEM, keyPE
 	if err != nil {
 		return "", "", err
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if err != nil {
-		return "", "", err
-	}
 	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: id},
-		NotBefore:    notBefore,
-		NotAfter:     notBefore.AddDate(1, 0, 0),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		Subject:     pkix.Name{CommonName: id},
+		NotBefore:   notBefore,
+		NotAfter:    notBefore.AddDate(1, 0, 0),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	cert, err := simca.SelfSign(tmpl, key)
 	if err != nil {
 		return "", "", err
 	}
-	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	keyPEM, err = simca.PrivateKeyPEM(key)
 	if err != nil {
 		return "", "", err
 	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
-		string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})), nil
+	return cert.PEM(), keyPEM, nil
 }
 
 func apigwRequireRestAPI(w http.ResponseWriter, id string) bool {
@@ -338,41 +331,8 @@ func apigwRequireRestAPI(w http.ResponseWriter, id string) bool {
 	return true
 }
 
-func handleAPIGWCreateDocumentationPart(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	var req struct {
-		Location   APIGWDocumentationPartLocation `json:"location"`
-		Properties string                         `json:"properties"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	p := APIGWDocumentationPart{
-		Id:         apigwRandomLower(10),
-		Location:   req.Location,
-		Properties: req.Properties,
-		RestApiId:  restApiId,
-	}
-	apigwDocParts.Put(restApiId+"/"+p.Id, p)
-	sim.WriteJSON(w, http.StatusCreated, p)
-}
-
 func handleAPIGWListDocumentationParts(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	out := []APIGWDocumentationPart{}
-	for _, p := range apigwDocParts.List() {
-		if p.RestApiId == restApiId {
-			out = append(out, p)
-		}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWriteApiPage(w, r, apigwDocParts, func(p APIGWDocumentationPart) string { return p.Id })
 }
 
 func handleAPIGWGetDocumentationPart(w http.ResponseWriter, r *http.Request) {
@@ -409,78 +369,8 @@ func handleAPIGWDeleteDocumentationPart(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusAccepted)
 }
 
-func handleAPIGWImportDocumentationParts(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	var req struct {
-		Body string `json:"body"`
-		Mode string `json:"mode"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	// Mode overwrite replaces the API's existing parts.
-	if strings.EqualFold(req.Mode, "overwrite") {
-		for _, p := range apigwDocParts.List() {
-			if p.RestApiId == restApiId {
-				apigwDocParts.Delete(restApiId + "/" + p.Id)
-			}
-		}
-	}
-	// Record the imported OpenAPI document as one API-level documentation part.
-	p := APIGWDocumentationPart{
-		Id:         apigwRandomLower(10),
-		Location:   APIGWDocumentationPartLocation{Type: "API"},
-		Properties: req.Body,
-		RestApiId:  restApiId,
-	}
-	apigwDocParts.Put(restApiId+"/"+p.Id, p)
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"ids": []string{p.Id}})
-}
-
-func handleAPIGWCreateDocumentationVersion(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	var req struct {
-		DocumentationVersion string `json:"documentationVersion"`
-		StageName            string `json:"stageName"`
-		Description          string `json:"description"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.DocumentationVersion == "" {
-		AWSError(w, "BadRequestException", "Documentation version identifier must be specified", http.StatusBadRequest)
-		return
-	}
-	v := APIGWDocumentationVersion{
-		Version:     req.DocumentationVersion,
-		CreatedDate: time.Now().Unix(),
-		Description: req.Description,
-		RestApiId:   restApiId,
-	}
-	apigwDocVersions.Put(restApiId+"/"+v.Version, v)
-	sim.WriteJSON(w, http.StatusCreated, v)
-}
-
 func handleAPIGWListDocumentationVersions(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	if !apigwRequireRestAPI(w, restApiId) {
-		return
-	}
-	out := []APIGWDocumentationVersion{}
-	for _, v := range apigwDocVersions.List() {
-		if v.RestApiId == restApiId {
-			out = append(out, v)
-		}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWriteApiPage(w, r, apigwDocVersions, func(v APIGWDocumentationVersion) string { return v.Version })
 }
 
 func handleAPIGWGetDocumentationVersion(w http.ResponseWriter, r *http.Request) {
@@ -568,7 +458,7 @@ func handleAPIGWListGatewayResponses(w http.ResponseWriter, r *http.Request) {
 			RestApiId:       restApiId,
 		})
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": out})
+	apigwWritePage(w, r, out, func(g APIGWGatewayResponse) string { return g.ResponseType })
 }
 
 func handleAPIGWGetGatewayResponse(w http.ResponseWriter, r *http.Request) {
@@ -749,77 +639,6 @@ func handleAPIGWUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusOK, acct)
 }
 
-func handleAPIGWGetExport(w http.ResponseWriter, r *http.Request) {
-	restApiId := sim.PathParam(r, "restApiId")
-	stageName := sim.PathParam(r, "stageName")
-	exportType := sim.PathParam(r, "exportType")
-	api, ok := apigwRestApis.Get(restApiId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid REST API identifier specified")
-		return
-	}
-	if _, ok := apigwStages.Get(restApiId + "/" + stageName); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid stage identifier specified")
-		return
-	}
-	if exportType != "oas30" && exportType != "swagger" {
-		AWSError(w, "BadRequestException", "No export type called "+exportType+" exists", http.StatusBadRequest)
-		return
-	}
-	body := apigwOpenAPIExport(api, stageName, exportType)
-	accepts := r.URL.Query().Get("accepts")
-	if accepts == "" {
-		accepts = "application/json"
-	}
-	w.Header().Set("Content-Type", accepts)
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s_%s_%s.json", restApiId, stageName, exportType))
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
-}
-
-func apigwOpenAPIExport(api APIGWRestApi, stageName, exportType string) []byte {
-	version := "3.0.1"
-	if exportType == "swagger" {
-		version = "2.0"
-	}
-	doc := map[string]any{
-		"openapi": version,
-		"info": map[string]any{
-			"title":   api.Name,
-			"version": time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-		},
-		"paths": apigwExportPaths(api.Id),
-	}
-	if exportType == "swagger" {
-		delete(doc, "openapi")
-		doc["swagger"] = "2.0"
-		doc["basePath"] = "/" + stageName
-	}
-	out, _ := json.Marshal(doc)
-	return out
-}
-
-func apigwExportPaths(restApiId string) map[string]any {
-	paths := map[string]any{}
-	for _, res := range apigwResources.List() {
-		if res.RestApiId != restApiId || res.Path == "" {
-			continue
-		}
-		methods := map[string]any{}
-		for _, m := range apigwMethods.List() {
-			if m.RestApiId == restApiId && m.ResourceId == res.Id {
-				methods[strings.ToLower(m.HttpMethod)] = map[string]any{
-					"responses": map[string]any{"200": map[string]any{"description": "200 response"}},
-				}
-			}
-		}
-		if len(methods) > 0 {
-			paths[res.Path] = methods
-		}
-	}
-	return paths
-}
-
 func handleAPIGWGetSdk(w http.ResponseWriter, r *http.Request) {
 	restApiId := sim.PathParam(r, "restApiId")
 	stageName := sim.PathParam(r, "stageName")
@@ -851,7 +670,7 @@ func apigwSdkZip(restApiId, stageName, sdkType string) []byte {
 }
 
 func handleAPIGWListSdkTypes(w http.ResponseWriter, r *http.Request) {
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"item": apigwSdkTypes()})
+	apigwWritePage(w, r, apigwSdkTypes(), func(t map[string]any) string { return fmt.Sprint(t["id"]) })
 }
 
 func handleAPIGWGetSdkType(w http.ResponseWriter, r *http.Request) {
@@ -872,40 +691,6 @@ func apigwSdkTypeExists(id string) bool {
 		}
 	}
 	return false
-}
-
-func handleAPIGWGetUsage(w http.ResponseWriter, r *http.Request) {
-	usagePlanId := sim.PathParam(r, "usagePlanId")
-	up, ok := apigwUsagePlans.Get(usagePlanId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Usage Plan ID specified")
-		return
-	}
-	startDate := r.URL.Query().Get("startDate")
-	endDate := r.URL.Query().Get("endDate")
-	if startDate == "" {
-		startDate = time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
-	}
-	if endDate == "" {
-		endDate = time.Now().UTC().Format("2006-01-02")
-	}
-	// Without traffic the usage is zero against the plan's quota.
-	limit := 0
-	if up.Quota != nil {
-		limit = up.Quota.Limit
-	}
-	values := map[string][][]int64{}
-	for _, k := range apigwUsagePlanKeys.List() {
-		if k.UsagePlanId == usagePlanId {
-			values[k.Id] = [][]int64{{0, int64(limit)}}
-		}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"usagePlanId": usagePlanId,
-		"startDate":   startDate,
-		"endDate":     endDate,
-		"values":      values,
-	})
 }
 
 func handleAPIGWGetTags(w http.ResponseWriter, r *http.Request) {

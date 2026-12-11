@@ -203,18 +203,18 @@ func registerRDSProxiesRoles(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func rdsProxyARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:db-proxy:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("db-proxy:%s", name))
 }
 
 func rdsProxyEndpointARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:db-proxy-endpoint:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("db-proxy-endpoint:%s", name))
 }
 
 // rdsTargetGroupARN builds the ARN AWS publishes for a proxy target group:
 // "target-group:<id>", one identifier rather than the proxy and group names
 // that address it in a request.
 func rdsTargetGroupARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:target-group:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("rds", fmt.Sprintf("target-group:%s", id))
 }
 
 // rdsTargetGroupID mints the identifier AWS assigns a proxy target group,
@@ -224,19 +224,19 @@ func rdsTargetGroupID() string {
 }
 
 func rdsSecurityGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:secgrp:%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("rds", fmt.Sprintf("secgrp:%s", name))
 }
 
 func rdsCertificateARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s::cert:%s", awsRegion(), id)
+	return awsARNOf("rds", awsRegion(), "", fmt.Sprintf("cert:%s", id))
 }
 
 func rdsInstanceAutoBackupARN(resID string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:auto-backup:%s", awsRegion(), awsAccountID(), resID)
+	return awsRegionalARN("rds", fmt.Sprintf("auto-backup:%s", resID))
 }
 
 func rdsClusterAutoBackupARN(resID string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:cluster-auto-backup:%s", awsRegion(), awsAccountID(), resID)
+	return awsRegionalARN("rds", fmt.Sprintf("cluster-auto-backup:%s", resID))
 }
 
 func renderRDSProxyInner(p RDSProxy) string {
@@ -331,23 +331,8 @@ func handleRDSCreateProxy(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRDSDescribeProxies(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("DBProxyName")
-	matched := false
-	var b strings.Builder
-	b.WriteString("<DBProxies>")
-	for _, p := range rdsProxies.List() {
-		if wanted != "" && p.DBProxyName != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderRDSProxyMember(p))
-	}
-	b.WriteString("</DBProxies>")
-	if wanted != "" && !matched {
-		rdsErrorXML(w, "DBProxyNotFoundFault", fmt.Sprintf("DBProxy %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	rdsXMLResponse(w, "DescribeDBProxies", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(rdsQuery, w, r, rdsProxies.List(), "DBProxyName", func(it RDSProxy) string { return it.DBProxyName }, renderRDSProxyMember,
+		"DescribeDBProxies", "DBProxies", "DBProxyNotFoundFault", "DBProxy")
 }
 
 func handleRDSModifyProxy(w http.ResponseWriter, r *http.Request) {
@@ -758,53 +743,45 @@ func rdsRemoveRole(store sim.Store[rdsRoleSet], resID, roleArn, feature string) 
 }
 
 func handleRDSAddRoleToCluster(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("DBClusterIdentifier")
-	roleArn := r.FormValue("RoleArn")
-	if _, ok := rdsClusterIn(r, id); !ok {
-		rdsErrorXML(w, "DBClusterNotFoundFault", fmt.Sprintf("DBCluster %q not found", id), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	if roleArn == "" {
-		rdsErrorXML(w, "MissingParameter", "RoleArn is required", http.StatusBadRequest, sim.RequestID(r.Context()))
-		return
-	}
-	rdsAddRole(rdsClusterRoles, id, roleArn, r.FormValue("FeatureName"))
-	rdsXMLResponse(w, "AddRoleToDBCluster", "", sim.RequestID(r.Context()))
+	rdsChangeClusterRole(w, r, rdsAddRole, "AddRoleToDBCluster")
 }
 
 func handleRDSRemoveRoleFromCluster(w http.ResponseWriter, r *http.Request) {
+	rdsChangeClusterRole(w, r, rdsRemoveRole, "RemoveRoleFromDBCluster")
+}
+
+func rdsChangeClusterRole(w http.ResponseWriter, r *http.Request, change func(store sim.Store[rdsRoleSet], resID, roleArn, feature string), action string) {
 	id := r.FormValue("DBClusterIdentifier")
 	if _, ok := rdsClusterIn(r, id); !ok {
 		rdsErrorXML(w, "DBClusterNotFoundFault", fmt.Sprintf("DBCluster %q not found", id), http.StatusNotFound, sim.RequestID(r.Context()))
 		return
 	}
-	rdsRemoveRole(rdsClusterRoles, id, r.FormValue("RoleArn"), r.FormValue("FeatureName"))
-	rdsXMLResponse(w, "RemoveRoleFromDBCluster", "", sim.RequestID(r.Context()))
+	rdsChangeRole(w, r, rdsClusterRoles, id, change, action, "RoleArn")
 }
 
 func handleRDSAddRoleToInstance(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("DBInstanceIdentifier")
-	roleArn := r.FormValue("RoleArn")
-	if _, ok := rdsInstanceIn(r, id); !ok {
-		rdsErrorXML(w, "DBInstanceNotFound", fmt.Sprintf("DBInstance %q not found", id), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	if roleArn == "" {
-		rdsErrorXML(w, "MissingParameter", "RoleArn is required", http.StatusBadRequest, sim.RequestID(r.Context()))
-		return
-	}
-	rdsAddRole(rdsInstanceRoles, id, roleArn, r.FormValue("FeatureName"))
-	rdsXMLResponse(w, "AddRoleToDBInstance", "", sim.RequestID(r.Context()))
+	rdsChangeInstanceRole(w, r, rdsAddRole, "AddRoleToDBInstance")
 }
 
 func handleRDSRemoveRoleFromInstance(w http.ResponseWriter, r *http.Request) {
+	rdsChangeInstanceRole(w, r, rdsRemoveRole, "RemoveRoleFromDBInstance")
+}
+
+func rdsChangeInstanceRole(w http.ResponseWriter, r *http.Request, change func(store sim.Store[rdsRoleSet], resID, roleArn, feature string), action string) {
 	id := r.FormValue("DBInstanceIdentifier")
 	if _, ok := rdsInstanceIn(r, id); !ok {
 		rdsErrorXML(w, "DBInstanceNotFound", fmt.Sprintf("DBInstance %q not found", id), http.StatusNotFound, sim.RequestID(r.Context()))
 		return
 	}
-	rdsRemoveRole(rdsInstanceRoles, id, r.FormValue("RoleArn"), r.FormValue("FeatureName"))
-	rdsXMLResponse(w, "RemoveRoleFromDBInstance", "", sim.RequestID(r.Context()))
+	rdsChangeRole(w, r, rdsInstanceRoles, id, change, action, "RoleArn", "FeatureName")
+}
+
+func rdsChangeRole(w http.ResponseWriter, r *http.Request, store sim.Store[rdsRoleSet], id string, change func(store sim.Store[rdsRoleSet], resID, roleArn, feature string), action string, required ...string) {
+	if !rdsRequireParams(w, r, required...) {
+		return
+	}
+	change(store, id, r.FormValue("RoleArn"), r.FormValue("FeatureName"))
+	rdsXMLResponse(w, action, "", sim.RequestID(r.Context()))
 }
 
 func renderRDSDBSecurityGroup(g RDSDBSecurityGroup) string {
@@ -862,23 +839,8 @@ func handleRDSCreateSecurityGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRDSDescribeSecurityGroups(w http.ResponseWriter, r *http.Request) {
-	wanted := r.FormValue("DBSecurityGroupName")
-	matched := false
-	var b strings.Builder
-	b.WriteString("<DBSecurityGroups>")
-	for _, g := range rdsDBSecurityGroups.List() {
-		if wanted != "" && g.DBSecurityGroupName != wanted {
-			continue
-		}
-		matched = true
-		b.WriteString(renderRDSDBSecurityGroup(g))
-	}
-	b.WriteString("</DBSecurityGroups>")
-	if wanted != "" && !matched {
-		rdsErrorXML(w, "DBSecurityGroupNotFound", fmt.Sprintf("DBSecurityGroup %q not found", wanted), http.StatusNotFound, sim.RequestID(r.Context()))
-		return
-	}
-	rdsXMLResponse(w, "DescribeDBSecurityGroups", b.String(), sim.RequestID(r.Context()))
+	awsQueryDescribeNamed(rdsQuery, w, r, rdsDBSecurityGroups.List(), "DBSecurityGroupName", func(it RDSDBSecurityGroup) string { return it.DBSecurityGroupName }, renderRDSDBSecurityGroup,
+		"DescribeDBSecurityGroups", "DBSecurityGroups", "DBSecurityGroupNotFound", "DBSecurityGroup")
 }
 
 func handleRDSDeleteSecurityGroup(w http.ResponseWriter, r *http.Request) {

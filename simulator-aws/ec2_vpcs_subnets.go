@@ -24,6 +24,15 @@ func handleCreateVpc(w http.ResponseWriter, r *http.Request) {
 		tenancy = "default"
 	}
 	tags := parseTags(r)
+	var poolBlock string
+	if pool := r.FormValue("Ipv6Pool"); pool != "" {
+		block, problem := ec2Ipv6PoolBlock(pool, r.FormValue("Ipv6CidrBlock"))
+		if problem != nil {
+			ec2ErrorXML(w, problem.code, problem.message, http.StatusBadRequest)
+			return
+		}
+		poolBlock = block
+	}
 	id := ec2ID("vpc")
 
 	vpc := EC2Vpc{
@@ -38,8 +47,11 @@ func handleCreateVpc(w http.ResponseWriter, r *http.Request) {
 		EnableDnsHostnames: false,
 	}
 	ec2Vpcs.Put(id, vpc)
-	if r.FormValue("AmazonProvidedIpv6CidrBlock") == "true" {
-		ec2AssociateVpcIpv6Block(id, ec2AmazonProvidedIpv6Block())
+	switch {
+	case poolBlock != "":
+		ec2AssociateVpcIpv6Block(id, poolBlock, r.FormValue("Ipv6Pool"))
+	case r.FormValue("AmazonProvidedIpv6CidrBlock") == "true":
+		ec2AssociateVpcIpv6Block(id, ec2AmazonProvidedIpv6Block(), "Amazon")
 	}
 	ec2CreateDefaultSecurityGroup(id)
 	ec2EnsureDefaultNetworkAcl(id)
@@ -122,36 +134,9 @@ func ec2VpcIpv6AssocBodyXML(assoc EC2VpcCidrAssoc) string {
 		assoc.AssociationId, assoc.Ipv6CidrBlock, assoc.State, assoc.NetworkBorderGroup, assoc.Ipv6Pool)
 }
 
-func vpcItemXML(vpc EC2Vpc) string {
-	return "<item>" + vpcItemBodyXML(vpc) + "</item>"
-}
-
 func handleDescribeVpcs(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "VpcId")
-	for _, id := range ids {
-		if _, ok := ec2Vpcs.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidVpcID.NotFound", fmt.Sprintf("The vpc ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	filters := ec2Filters(r)
-
-	var items strings.Builder
-	for _, v := range ec2Vpcs.List() {
-		if len(ids) > 0 && !ec2StrInValues(v.VpcId, ids) {
-			continue
-		}
-		if !ec2VpcMatchesFilters(v, filters) {
-			continue
-		}
-		items.WriteString(vpcItemXML(v))
-	}
-
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeVpcsResponse %s>
-  <requestId>%s</requestId>
-  <vpcSet>%s</vpcSet>
-</DescribeVpcsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeMatching(w, r, ec2Vpcs, "VpcId", "InvalidVpcID.NotFound", "The vpc ID '%s' does not exist",
+		func(v EC2Vpc) string { return v.VpcId }, ec2VpcMatchesFilters, vpcItemBodyXML, "DescribeVpcs", "vpcSet")
 }
 
 func ec2VpcMatchesFilters(v EC2Vpc, filters map[string][]string) bool {
@@ -428,7 +413,7 @@ func ec2SubnetAvailableIPs(cidr string) int {
 }
 
 func subnetArn(s EC2Subnet) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:subnet/%s", awsRegion(), s.OwnerId, s.SubnetId)
+	return awsARNOf("ec2", awsRegion(), s.OwnerId, fmt.Sprintf("subnet/%s", s.SubnetId))
 }
 
 func ec2SubnetIpv6AssociationID(subnetID string) string {
@@ -475,10 +460,6 @@ func subnetItemBodyXML(s EC2Subnet) string {
 		s.Ipv6Native, s.DefaultForAz,
 		hostnameType, s.EnableResourceNameDnsARecordOnLaunch, s.EnableResourceNameDnsAAAARecordOnLaunch,
 		subnetArn(s), s.OwnerId, ipv6, writeTagSetXML(s.Tags))
-}
-
-func subnetItemXML(s EC2Subnet) string {
-	return "<item>" + subnetItemBodyXML(s) + "</item>"
 }
 
 func ec2SubnetMatchesFilters(s EC2Subnet, filters map[string][]string) bool {
@@ -538,31 +519,8 @@ func ec2SubnetMatchesFilters(s EC2Subnet, filters map[string][]string) bool {
 }
 
 func handleDescribeSubnets(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "SubnetId")
-	for _, id := range ids {
-		if _, ok := ec2Subnets.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidSubnetID.NotFound", fmt.Sprintf("The subnet ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	filters := ec2Filters(r)
-
-	var items strings.Builder
-	for _, s := range ec2Subnets.List() {
-		if len(ids) > 0 && !ec2StrInValues(s.SubnetId, ids) {
-			continue
-		}
-		if !ec2SubnetMatchesFilters(s, filters) {
-			continue
-		}
-		items.WriteString(subnetItemXML(s))
-	}
-
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeSubnetsResponse %s>
-  <requestId>%s</requestId>
-  <subnetSet>%s</subnetSet>
-</DescribeSubnetsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeMatching(w, r, ec2Subnets, "SubnetId", "InvalidSubnetID.NotFound", "The subnet ID '%s' does not exist",
+		func(s EC2Subnet) string { return s.SubnetId }, ec2SubnetMatchesFilters, subnetItemBodyXML, "DescribeSubnets", "subnetSet")
 }
 
 func handleModifySubnetAttribute(w http.ResponseWriter, r *http.Request) {

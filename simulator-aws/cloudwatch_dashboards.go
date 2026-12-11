@@ -24,7 +24,7 @@ var cwDashboards sim.Store[CWDashboard]
 
 func cwDashboardArn(name string) string {
 	// Dashboard ARNs carry no Region.
-	return fmt.Sprintf("arn:aws:cloudwatch::%s:dashboard/%s", awsAccountID(), name)
+	return awsGlobalARN("cloudwatch", fmt.Sprintf("dashboard/%s", name))
 }
 
 func cwPutDashboard(name, body string) {
@@ -176,7 +176,7 @@ func handleCWCBORGetDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	d, ok := cwDashboards.Get(req.DashboardName)
 	if !ok {
-		cwWriteCBORErrorf(w, "ResourceNotFound", http.StatusBadRequest, "Dashboard %s does not exist", req.DashboardName)
+		cwWriteCBORErrorf(w, "DashboardNotFoundError", http.StatusBadRequest, "Dashboard %s does not exist", req.DashboardName)
 		return
 	}
 	cwWriteCBOR(w, map[string]any{
@@ -217,7 +217,7 @@ func handleCWCBORDeleteDashboards(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, n := range req.DashboardNames {
 		if _, ok := cwDashboards.Get(n); !ok {
-			cwWriteCBORErrorf(w, "ResourceNotFound", http.StatusBadRequest, "Dashboard %s does not exist", n)
+			cwWriteCBORErrorf(w, "DashboardNotFoundError", http.StatusBadRequest, "Dashboard %s does not exist", n)
 			return
 		}
 	}

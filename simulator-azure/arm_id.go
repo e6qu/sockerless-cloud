@@ -1,5 +1,7 @@
 package main
 
+import "strings"
+
 // Azure Resource Manager resource IDs: a scope, then for a resource the
 // provider namespace and alternating resource types and names, as in
 // /subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.Web/sites/{site}/slots/{slot}.
@@ -37,4 +39,20 @@ func armChildID(parentID string, typeAndNames ...string) string {
 		id += "/" + segment
 	}
 	return id
+}
+
+// armParseResourceID splits the ID of a top-level namespace/resourceType
+// resource in a resource group, matching the fixed segments case-insensitively
+// as Azure Resource Manager does.
+func armParseResourceID(id, namespace, resourceType string) (sub, rg, name string, ok bool) {
+	parts := strings.Split(strings.Trim(id, "/"), "/")
+	if len(parts) != 8 ||
+		!strings.EqualFold(parts[0], "subscriptions") ||
+		!strings.EqualFold(parts[2], "resourceGroups") ||
+		!strings.EqualFold(parts[4], "providers") ||
+		!strings.EqualFold(parts[5], namespace) ||
+		!strings.EqualFold(parts[6], resourceType) {
+		return "", "", "", false
+	}
+	return parts[1], parts[3], parts[7], true
 }

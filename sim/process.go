@@ -38,4 +38,6 @@ type ProcessResult struct {
 	StartedAt time.Time
 	StoppedAt time.Time
 	Error     error
+	// OOMKilled marks a workload the kernel's out-of-memory killer ended.
+	OOMKilled bool
 }

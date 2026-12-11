@@ -2,13 +2,9 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
-}
-
-variable "endpoint" {
-  type = string
 }
 
 provider "aws" {
@@ -16,18 +12,6 @@ provider "aws" {
   access_key                  = "test"
   secret_key                  = "test"
   skip_credentials_validation = true
-
-  endpoints {
-    ec2      = var.endpoint
-    ecs      = var.endpoint
-    elbv2    = var.endpoint
-    logs     = var.endpoint
-    dynamodb = var.endpoint
-    ecr      = var.endpoint
-    acm      = var.endpoint
-    route53  = var.endpoint
-    sts      = var.endpoint
-  }
 }
 
 resource "aws_vpc" "main" {

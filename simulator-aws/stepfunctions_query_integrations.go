@@ -223,7 +223,7 @@ func sfnInvokeQueryService(ctx context.Context, actor awsActor, service, action 
 	for _, key := range keys {
 		sfnEncodeQueryValue(form, key, inputValues[key], config.EC2Syntax)
 	}
-	status, body, err := awsCall(ctx, actor, sfnSigningName(service), http.MethodPost, "/",
+	status, _, body, err := awsCall(ctx, actor, sfnSigningName(service), http.MethodPost, "/",
 		http.Header{"Content-Type": {"application/x-www-form-urlencoded; charset=utf-8"}}, []byte(form.Encode()))
 	if err != nil {
 		return nil, sfnCallRefused(service+".", err)

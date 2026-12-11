@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -75,6 +76,7 @@ type GlueJob struct {
 	MaxCapacity      *float64          `json:"MaxCapacity,omitempty"`
 	WorkerType       string            `json:"WorkerType,omitempty"`
 	NumberOfWorkers  *int              `json:"NumberOfWorkers,omitempty"`
+	Timeout          int               `json:"Timeout,omitempty"`
 	CreatedOn        float64           `json:"CreatedOn"`
 	LastModifiedOn   float64           `json:"LastModifiedOn"`
 	Tags             map[string]string `json:"Tags,omitempty"`
@@ -90,6 +92,8 @@ type GlueJobRun struct {
 	Arguments     map[string]string `json:"Arguments,omitempty"`
 	ErrorMessage  string            `json:"ErrorMessage,omitempty"`
 	LogGroupName  string            `json:"LogGroupName,omitempty"`
+	Timeout       int               `json:"Timeout,omitempty"`
+	TriggerName   string            `json:"TriggerName,omitempty"`
 }
 
 type GluePartition struct {
@@ -104,19 +108,38 @@ type GluePartition struct {
 }
 
 type GlueCrawler struct {
-	Name         string            `json:"Name"`
-	Role         string            `json:"Role"`
-	Targets      map[string]any    `json:"Targets,omitempty"`
-	DatabaseName string            `json:"DatabaseName,omitempty"`
-	Description  string            `json:"Description,omitempty"`
-	Classifiers  []string          `json:"Classifiers,omitempty"`
-	TablePrefix  string            `json:"TablePrefix,omitempty"`
-	Schedule     *GlueSchedule     `json:"Schedule,omitempty"`
-	State        string            `json:"State"`
-	CreationTime float64           `json:"CreationTime"`
-	LastUpdated  float64           `json:"LastUpdated"`
-	Version      int               `json:"Version"`
-	Tags         map[string]string `json:"Tags,omitempty"`
+	Name                         string                  `json:"Name"`
+	Role                         string                  `json:"Role"`
+	Targets                      map[string]any          `json:"Targets,omitempty"`
+	DatabaseName                 string                  `json:"DatabaseName,omitempty"`
+	Description                  string                  `json:"Description,omitempty"`
+	Classifiers                  []string                `json:"Classifiers,omitempty"`
+	RecrawlPolicy                *GlueRecrawlPolicy      `json:"RecrawlPolicy,omitempty"`
+	SchemaChangePolicy           *GlueSchemaChangePolicy `json:"SchemaChangePolicy,omitempty"`
+	LineageConfiguration         map[string]any          `json:"LineageConfiguration,omitempty"`
+	TablePrefix                  string                  `json:"TablePrefix,omitempty"`
+	Schedule                     *GlueSchedule           `json:"Schedule,omitempty"`
+	State                        string                  `json:"State"`
+	CrawlElapsedTime             int64                   `json:"CrawlElapsedTime"`
+	CreationTime                 float64                 `json:"CreationTime"`
+	LastUpdated                  float64                 `json:"LastUpdated"`
+	LastCrawl                    *GlueLastCrawlInfo      `json:"LastCrawl,omitempty"`
+	Version                      int                     `json:"Version"`
+	Configuration                string                  `json:"Configuration,omitempty"`
+	CrawlerSecurityConfiguration string                  `json:"CrawlerSecurityConfiguration,omitempty"`
+	LakeFormationConfiguration   map[string]any          `json:"LakeFormationConfiguration,omitempty"`
+	Tags                         map[string]string       `json:"Tags,omitempty"`
+	CurrentCrawl                 string                  `json:"currentCrawl,omitempty"`
+	CurrentCrawlStart            float64                 `json:"currentCrawlStart,omitempty"`
+}
+
+type GlueRecrawlPolicy struct {
+	RecrawlBehavior string `json:"RecrawlBehavior,omitempty"`
+}
+
+type GlueSchemaChangePolicy struct {
+	UpdateBehavior string `json:"UpdateBehavior,omitempty"`
+	DeleteBehavior string `json:"DeleteBehavior,omitempty"`
 }
 
 type GlueSchedule struct {
@@ -135,6 +158,8 @@ type GlueTrigger struct {
 	Actions      []map[string]any  `json:"Actions,omitempty"`
 	Predicate    map[string]any    `json:"Predicate,omitempty"`
 	Tags         map[string]string `json:"Tags,omitempty"`
+
+	EventBatchingCondition *GlueEventBatchingCondition `json:"EventBatchingCondition,omitempty"`
 }
 
 type GlueConnection struct {
@@ -166,12 +191,29 @@ type GlueWorkflow struct {
 }
 
 type GlueWorkflowRun struct {
-	Name                  string            `json:"Name"`
-	WorkflowRunId         string            `json:"WorkflowRunId"`
-	WorkflowRunProperties map[string]string `json:"WorkflowRunProperties,omitempty"`
-	StartedOn             float64           `json:"StartedOn"`
-	CompletedOn           float64           `json:"CompletedOn"`
-	Status                string            `json:"Status"`
+	Name                  string                     `json:"Name"`
+	WorkflowRunId         string                     `json:"WorkflowRunId"`
+	PreviousRunId         string                     `json:"PreviousRunId,omitempty"`
+	WorkflowRunProperties map[string]string          `json:"WorkflowRunProperties,omitempty"`
+	StartedOn             float64                    `json:"StartedOn"`
+	CompletedOn           float64                    `json:"CompletedOn,omitempty"`
+	Status                string                     `json:"Status"`
+	ErrorMessage          string                     `json:"ErrorMessage,omitempty"`
+	Statistics            *GlueWorkflowRunStatistics `json:"Statistics,omitempty"`
+	Graph                 *GlueWorkflowGraph         `json:"Graph,omitempty"`
+
+	StartingEventBatchCondition *GlueStartingEventBatchCondition `json:"StartingEventBatchCondition,omitempty"`
+}
+
+type GlueWorkflowRunStatistics struct {
+	TotalActions     int `json:"TotalActions"`
+	TimeoutActions   int `json:"TimeoutActions"`
+	FailedActions    int `json:"FailedActions"`
+	StoppedActions   int `json:"StoppedActions"`
+	SucceededActions int `json:"SucceededActions"`
+	RunningActions   int `json:"RunningActions"`
+	ErroredActions   int `json:"ErroredActions"`
+	WaitingActions   int `json:"WaitingActions"`
 }
 
 // Exactly one sub-object is set, as in the Classifier union; store each
@@ -329,6 +371,7 @@ func registerGlue(r *AWSRouter, srv *sim.Server) {
 	glueSecConfigs = sim.MakeStore[GlueSecurityConfiguration](srv.DB(), "glue_security_configs")
 	glueWorkflows = sim.MakeStore[GlueWorkflow](srv.DB(), "glue_workflows")
 	glueWfRuns = sim.MakeStore[GlueWorkflowRun](srv.DB(), "glue_workflow_runs")
+	glueWfRunActions = sim.MakeStore[glueWorkflowRunActions](srv.DB(), "glue_workflow_run_actions")
 	glueClassifiers = sim.MakeStore[GlueClassifier](srv.DB(), "glue_classifiers")
 	glueUDFs = sim.MakeStore[GlueUserDefinedFunction](srv.DB(), "glue_user_defined_functions")
 	glueRegistries = sim.MakeStore[GlueRegistry](srv.DB(), "glue_registries")
@@ -337,6 +380,10 @@ func registerGlue(r *AWSRouter, srv *sim.Server) {
 	glueResourcePols = sim.MakeStore[GlueResourcePolicy](srv.DB(), "glue_resource_policies")
 	glueCatalogSettgs = sim.MakeStore[GlueCatalogSettings](srv.DB(), "glue_catalog_settings")
 	registerGlueCatalogExport(r, srv)
+	registerGlueCrawls(srv)
+	srv.StartBackground("AWS Glue job runs in progress", func(context.Context) { glueResumeJobRuns() })
+	startGlueScheduledTriggers(srv)
+	startGlueEventTriggers(srv)
 
 	r.Register("AWSGlue.CreateDatabase", handleGlueCreateDatabase)
 	r.Register("AWSGlue.GetDatabase", handleGlueGetDatabase)
@@ -449,6 +496,7 @@ func registerGlue(r *AWSRouter, srv *sim.Server) {
 	registerGlueEntityCatalog2(r, srv)
 	registerGlueUnfilteredDQ(r, srv)
 	registerGlueBusinessContext(r, srv)
+	registerGlueClientTokens(r, srv)
 }
 
 func glueEpochNow() float64 {
@@ -465,16 +513,16 @@ func glueWriteError(w http.ResponseWriter, code string, msg string) {
 	awsWriteError(w, awsErrorEnvelope{Protocol: awsJSON11, Model: "glue"}, http.StatusBadRequest, code, msg, "")
 }
 
-// glueResourceFromARN splits the last colon segment of a Glue ARN, so
-// arn:aws:glue:us-east-1:123:job/my-job yields ("job", "my-job").
 func glueResourceFromARN(arn string) (resType, name string) {
-	idx := strings.LastIndex(arn, ":")
-	resource := arn[idx+1:]
-	slash := strings.Index(resource, "/")
-	if slash < 0 {
+	resource := arn
+	if parsed, ok := parseAWSARN(arn); ok {
+		resource = parsed.Resource
+	}
+	resType, name, ok := strings.Cut(resource, "/")
+	if !ok {
 		return "job", resource
 	}
-	return resource[:slash], resource[slash+1:]
+	return resType, name
 }
 
 func glueString(v any) string {
@@ -513,7 +561,7 @@ func glueRFC3339() string {
 }
 
 func glueGlueArn(resource string) string {
-	return "arn:aws:glue:" + awsRegion() + ":" + awsAccountID() + ":" + resource
+	return awsRegionalARN("glue", resource)
 }
 
 func glueListNames[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], name func(T) string, field string, defaultMax int) {
@@ -540,6 +588,67 @@ func gluePage[T any](w http.ResponseWriter, r *http.Request, list func() []T, ke
 	resp := map[string]any{field: out}
 	if nextTok != "" {
 		resp["NextToken"] = nextTok
+	}
+	glueWriteJSON(w, http.StatusOK, resp)
+}
+
+func glueListItems[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], key func(T) string, field string, defaultMax int) {
+	gluePage(w, r, store.List, key, func(it T) any { return it }, field, defaultMax)
+}
+
+func glueWriteBatchGet[T any](w http.ResponseWriter, names []string, get func(string) (T, bool), foundField, missingField string) {
+	var found []T
+	var missing []string
+	for _, name := range names {
+		if it, ok := get(name); ok {
+			found = append(found, it)
+		} else {
+			missing = append(missing, name)
+		}
+	}
+	resp := map[string]any{}
+	if len(found) > 0 {
+		resp[foundField] = found
+	}
+	if len(missing) > 0 {
+		resp[missingField] = missing
+	}
+	glueWriteJSON(w, http.StatusOK, resp)
+}
+
+// glueDeleteWithChildren deletes a parent and every child whose childKey reports it belongs to that parent.
+func glueDeleteWithChildren[P, C any](w http.ResponseWriter, key, kind, respField string, parents sim.Store[P], children sim.Store[C], childKey func(C) (string, bool)) {
+	glueMu.Lock()
+	defer glueMu.Unlock()
+	if _, ok := parents.Get(key); !ok {
+		glueWriteError(w, "EntityNotFoundException", kind+" not found: "+key)
+		return
+	}
+	parents.Delete(key)
+	for _, c := range children.List() {
+		if k, ok := childKey(c); ok {
+			children.Delete(k)
+		}
+	}
+	glueWriteJSON(w, http.StatusOK, map[string]any{respField: key})
+}
+
+func glueDeleteEntity[T any](w http.ResponseWriter, store sim.Store[T], key, kind, respField string) {
+	glueDeleteKey(w, store, key, kind+" not found: "+key, respField)
+}
+
+// glueDeleteKey deletes the entity key names, answering {respField: key}, or an empty object when respField is empty.
+func glueDeleteKey[T any](w http.ResponseWriter, store sim.Store[T], key, missingMsg, respField string) {
+	glueMu.Lock()
+	defer glueMu.Unlock()
+	if _, ok := store.Get(key); !ok {
+		glueWriteError(w, "EntityNotFoundException", missingMsg)
+		return
+	}
+	store.Delete(key)
+	resp := map[string]any{}
+	if respField != "" {
+		resp[respField] = key
 	}
 	glueWriteJSON(w, http.StatusOK, resp)
 }

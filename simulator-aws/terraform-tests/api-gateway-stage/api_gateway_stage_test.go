@@ -13,8 +13,11 @@ import (
 
 // TestAPIGatewayStageTerraform applies a REST API stage with stage variables,
 // X-Ray tracing, a cache cluster, CloudWatch Logs access logging and tags,
-// a client certificate, plus method settings for every method, then checks a second plan is empty
-// and destroys the stack.
+// a client certificate, a documentation part and the documentation version
+// the stage publishes, a model a method response names, plus method settings
+// for every method, and a usage plan with a method throttle on the stage and a
+// quota, then checks a second plan is empty, changes the plan's quota and
+// method throttle in place, and destroys the stack.
 func TestAPIGatewayStageTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -36,5 +39,13 @@ func TestAPIGatewayStageTerraform(t *testing.T) {
 	require.Equal(t, outputs["client_certificate_id"].Value, cert.Subject.CommonName)
 
 	env.Terraform(t, "plan", "-detailed-exitcode")
-	env.Terraform(t, "destroy", "-auto-approve")
+
+	planID := outputs["usage_plan_id"].Value
+	changed := []string{"-var", "quota_limit=7000", "-var", "method_rate_limit=8"}
+	env.Terraform(t, append([]string{"apply", "-auto-approve"}, changed...)...)
+	env.Terraform(t, append([]string{"plan", "-detailed-exitcode"}, changed...)...)
+	require.NoError(t, json.Unmarshal(env.Terraform(t, "output", "-json"), &outputs))
+	require.Equal(t, planID, outputs["usage_plan_id"].Value, "the quota and throttle change in place")
+
+	env.Terraform(t, append([]string{"destroy", "-auto-approve"}, changed...)...)
 }

@@ -55,30 +55,27 @@ fi
 grep -hoE '^func Test[A-Za-z0-9_]+\(' "$sdk_dir"/*.go \
   | sed -E 's/^func //; s/\($//' | sort -u | grep -v '^TestMain$' > "$test_file"
 
+# One awk pass prints each test with the number of shards that run it: awk
+# reads the same extended regular expressions grep -E does, and a grep per test
+# and shard forks tens of thousands of processes. A test every container shard
+# skips runs on the guest shard that names it: what it proves holds only on
+# that backend.
+counts=$(awk -F'\t' '
+  FILENAME == ARGV[1] { if ($2 != "") { kind[++n] = $1; re[n] = $2; skip[n] = $3 }; next }
+  $0 != "" {
+    m = 0
+    for (i = 1; i <= n; i++) if (kind[i] == "shard" && $0 ~ re[i] && (skip[i] == "" || $0 !~ skip[i])) m++
+    if (m == 0) for (i = 1; i <= n; i++) if (kind[i] == "placement" && $0 ~ re[i]) { m = 1; break }
+    print $0 "\t" m
+  }
+' "$placement_file" "$test_file")
+
 orphans=0
 doubles=0
 n_tests=0
-while IFS= read -r t; do
+while IFS=$'\t' read -r t matches; do
   [ -n "$t" ] || continue
   n_tests=$((n_tests + 1))
-  matches=0
-  while IFS=$'\t' read -r re skip; do
-    [ -n "$re" ] || continue
-    if printf '%s\n' "$t" | grep -qE "$re" && { [ -z "$skip" ] || ! printf '%s\n' "$t" | grep -qE "$skip"; }; then
-      matches=$((matches + 1))
-    fi
-  done < "$regex_file"
-  # A test every container shard skips runs on the guest shard that names
-  # it: what it proves holds only on that backend.
-  if [ "$matches" -eq 0 ]; then
-    while IFS=$'\t' read -r re; do
-      [ -n "$re" ] || continue
-      if printf '%s\n' "$t" | grep -qE "$re"; then
-        matches=1
-        break
-      fi
-    done < <(awk -F'\t' '$1 == "placement" { print $2 }' "$placement_file")
-  fi
   if [ "$matches" -eq 0 ]; then
     echo "FAIL: SDK test $t matches NO shard regex — it never runs in CI" >&2
     orphans=$((orphans + 1))
@@ -86,7 +83,7 @@ while IFS= read -r t; do
     echo "FAIL: SDK test $t matches $matches shard regexes — runs more than once" >&2
     doubles=$((doubles + 1))
   fi
-done < "$test_file"
+done <<<"$counts"
 
 empty=0
 while IFS= read -r re; do

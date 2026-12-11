@@ -57,12 +57,20 @@ jobs:
     # The lint step keeps its own limit; the job's leaves room for the setup
     # before it and the cache save after it, which a missed build cache slows.
     timeout-minutes: 15
+    # One shard per simulator: linting all three on one runner takes about
+    # ten minutes on a cold cache, the AWS simulator alone nearly seven.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - shard: simulators
-            modules: simulator-aws simulator-gcp simulator-azure
+          - shard: aws
+            modules: simulator-aws
+            timeout_minutes: 10
+          - shard: gcp
+            modules: simulator-gcp
+            timeout_minutes: 10
+          - shard: azure
+            modules: simulator-azure
             timeout_minutes: 10
           - shard: support
             modules: sim testutil ui-auth
@@ -84,13 +92,14 @@ jobs:
           key: lint-go-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.work', '**/go.sum', '.golangci.yml') }}
           restore-keys: |
             lint-go-${{ matrix.shard }}-${{ runner.os }}-${{ runner.arch }}-
+            sim-go-${{ runner.os }}-${{ runner.arch }}-${{ matrix.shard }}-
             sim-go-${{ runner.os }}-${{ runner.arch }}-aws-
       - name: Install golangci-lint
         # Built from source through the Go module proxy rather than fetched
         # from the GitHub releases CDN: the install script's own downloader
         # has no retry knobs, and the warm Go build cache makes the build fast.
         run: |
-          GOBIN="$(go env GOPATH)/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+          GOBIN="$(go env GOPATH)/bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
           "$(go env GOPATH)/bin/golangci-lint" --version
       - name: Lint
         run: |
@@ -100,6 +109,21 @@ jobs:
             make "$module/lint"
           done
         timeout-minutes: ${{ matrix.timeout_minutes }}
+
+  # The required check `lint (simulators)` reports the three simulator lint
+  # shards as one verdict.
+  lint-simulators:
+    needs: [verified-on-pr, lint-go]
+    if: ${{ !cancelled() && needs.verified-on-pr.outputs.verified != 'true' }}
+    name: lint (simulators)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULT: ${{ needs.lint-go.result }}
+        run: |
+          echo "the lint shards ended: $RESULT"
+          [[ $RESULT == success ]]
 
   check-deps:
     needs: verified-on-pr
@@ -352,7 +376,10 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.cache/sockerless/base-images.tar
-          key: base-images-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
+          # A subset lives under its own prefix: a whole set's restore key
+          # would otherwise fall back to a newer three-image subset and fetch
+          # every other image from the registry.
+          key: ${{ (matrix.base_images || matrix.base_images_match) && 'base-images-subset' || 'base-images' }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
           restore-keys: ${{ !matrix.base_images && !matrix.base_images_match && format('base-images-{0}-{1}-{2}-', runner.os, runner.arch, matrix.cloud) || '' }}
       - name: Fetch the base images
         if: steps.base-images.outputs.cache-hit != 'true'
@@ -463,12 +490,13 @@ jobs:
             deadline: 9m
           # The Container Apps microVM shard places each replica and job
           # execution in one guest, its sidecars as members, at an address
-          # leased from the platform network.
+          # leased from the platform network; a container group runs there
+          # too, with its exec sessions on the guest's terminals.
           - cloud: azure
             suite: sdk
             shard: containerapps-microvm
-            run: '^Test(SDK_ContainerAppsApps_(StartsRealReplicaAndLogs|MultiContainerSharesLocalhost|DaprSidecarServesRealDaprAPI)|ContainerApps_(MultiContainerJobSharesLocalhost|ExecutionRunsCommand|ExecutionLogsRealOutput|StartJobInjectsLogs))'
-            placement: containerapps=microvm
+            run: '^Test(SDK_ContainerAppsApps_(StartsRealReplicaAndLogs|MultiContainerSharesLocalhost|DaprSidecarServesRealDaprAPI)|ContainerApps_(MultiContainerJobSharesLocalhost|ExecutionRunsCommand|ExecutionLogsRealOutput|StartJobInjectsLogs)|ContainerInstances_GroupLogsExecSDK)'
+            placement: containerapps=microvm,containerinstances=microvm
             deadline: 9m
           # App Service on guests: the site's persistent /home, which Kudu
           # and the WebJobs share, reaches the guest as a file share the
@@ -479,7 +507,7 @@ jobs:
           - cloud: azure
             suite: sdk
             shard: web-microvm
-            run: '^TestSDK_(WebApps_(FilesTheAppWritesPersist|KuduVFSCommandAndSettings|WebJobsRealRuns|ContainerLogs|SlotRunsItsOwnInstanceAndSwaps)|WebVnet_JoinsRealNetwork)'
+            run: '^TestSDK_(WebApps_(FilesTheAppWritesPersist|KuduVFSCommandAndSettings|WebJobsRealRuns|ContainerLogs|SlotRunsItsOwnInstanceAndSwaps|InstancesAndProcesses|ProcessModulesAndKill)|Diagnostics_(DetectorsMeasureTheWorkloadContainer|SiteCrashesReportsTheWorkloadsExit)|WebVnet_JoinsRealNetwork)'
             placement: web=microvm
             deadline: 9m
           - cloud: azure
@@ -629,21 +657,7 @@ jobs:
       - name: Install Azure CLI
         if: matrix.cloud == 'azure'
         run: |
-          # The installer runs apt-get with apt's default network timeouts, which
-          # let a stalled mirror hold the job; the timeouts ci-apt-install.sh
-          # passes apt-get apply to it through apt.conf.d.
-          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' \
-            | sudo tee /etc/apt/apt.conf.d/80ci-timeouts > /dev/null
-          for attempt in 1 2; do
-            curl --fail --location --show-error --silent \
-              --retry 5 --retry-all-errors --retry-delay 5 \
-              --connect-timeout 20 --max-time 300 --speed-limit 1024 --speed-time 30 \
-              -o /tmp/install-azure-cli.sh https://aka.ms/InstallAzureCLIDeb
-            if sudo timeout 240 bash /tmp/install-azure-cli.sh; then
-              break
-            fi
-            [ "$attempt" = 2 ] && exit 1
-          done
+          bash scripts/ci-install-azure-cli.sh
           hash -r
           az version
       - name: Install Caddy
@@ -831,10 +845,11 @@ jobs:
           # its ENI's address with the other containers as members: the
           # shared localhost, the ENI attachment, overrides, secrets, the
           # exit codes and stop codes, a managed EBS volume served to the
-          # guest from a share container, a service's tasks behind a load
-          # balancer, and the service lifecycle.
+          # guest from a share container, ECS Exec sessions in the task's
+          # working directory, a service's tasks behind a load balancer, and
+          # the service lifecycle.
           - suite: ecs-microvm
-            run: '^TestECS_(MultiContainerTaskSharesLocalhost|RunTask_AwsvpcAttachesElasticNetworkInterface|StopCodeUserInitiated|ExitCodeNilWhileRunning|RunTaskContainerOverridesApplyToRuntimeSDK|TaskDefinitionSecretsInjected|RunTask_RunningDoesNotWaitForTheApplication|ManagedEBSVolumeIsTheTasksOwnSDK|TaskVolumeIsSharedByItsContainersAndItsOwn)$'
+            run: '^TestECS_(MultiContainerTaskSharesLocalhost|RunTask_AwsvpcAttachesElasticNetworkInterface|StopCodeUserInitiated|ExitCodeNilWhileRunning|RunTaskContainerOverridesApplyToRuntimeSDK|TaskDefinitionSecretsInjected|RunTask_RunningDoesNotWaitForTheApplication|ManagedEBSVolumeIsTheTasksOwnSDK|TaskVolumeIsSharedByItsContainersAndItsOwn|ExecDataChannelHandshake|ExecRunsInTaskWorkingDirectory)$'
             placement: ecs:FARGATE=microvm
             deadline: 420s
           - suite: ecs-services-microvm
@@ -1143,7 +1158,7 @@ jobs:
             timeout: 1200s
             timeout_minutes: 15
           - suite: iam
-            run: '^Test(IAM|RDSCLI_OptionGroup)'
+            run: '^Test(IAM|RDSCLI_OptionGroup|RecycleBin)'
             timeout: 1200s
             timeout_minutes: 15
           # The EC2 shards and appdata2 split by measured cost, so each holds a
@@ -1474,7 +1489,7 @@ jobs:
             timeout_minutes: 14
           - suite: aws AWS Certificate Manager validation
             cloud: aws
-            tf_packages: "./acm-validation"
+            tf_packages: "./acm-validation ./acmpca-crl"
             timeout_minutes: 12
           - suite: aws Amazon API Gateway custom domain name
             cloud: aws
@@ -1486,7 +1501,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon ECS Express Mode
             cloud: aws
-            tf_packages: "./ecs-express"
+            tf_packages: "./ecs-express ./ecs-container-health"
             timeout_minutes: 12
           - suite: aws plan idempotency
             cloud: aws
@@ -1498,7 +1513,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon EC2 network interface
             cloud: aws
-            tf_packages: "./network-interface ./nat-gateway-regional"
+            tf_packages: "./network-interface ./nat-gateway-regional ./eip-pools"
             timeout_minutes: 12
           - suite: aws tutorial
             cloud: aws
@@ -1506,15 +1521,15 @@ jobs:
             timeout_minutes: 15
           - suite: aws S3 control plane
             cloud: aws
-            tf_packages: "./s3control ./s3-versioning ./s3-object-lock"
+            tf_packages: "./s3control ./s3-versioning ./s3-object-lock ./s3-encryption ./s3-object-metadata ./dynamodb-export-import ./codebuild-artifacts"
             timeout_minutes: 12
           - suite: aws Elastic Load Balancing
             cloud: aws
-            tf_packages: "./elb-trust-store ./alb-forwarded-headers ./cognito-user-pool"
+            tf_packages: "./elb-trust-store ./alb-forwarded-headers ./cognito-user-pool ./cloudfront-managed-policies ./cloudfront-distribution-references"
             timeout_minutes: 12
           - suite: aws Amazon ECR force delete
             cloud: aws
-            tf_packages: "./ecr-force-delete ./ecr-image-size"
+            tf_packages: "./ecr-force-delete ./ecr-image-size ./ecr-lifecycle-policy ./ecr-tag-immutability"
             timeout_minutes: 12
           - suite: aws AWS STS session tags
             cloud: aws
@@ -1522,19 +1537,23 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon SNS delivery status
             cloud: aws
-            tf_packages: "./sns-delivery-status ./iam-root-user ./iam-multi-account"
+            tf_packages: "./sns-delivery-status ./iam-root-user ./cloudtrail-member-account ./cloudtrail-organization-trail ./iam-organizations-service-linked-role"
+            timeout_minutes: 12
+          - suite: aws IAM multi-account
+            cloud: aws
+            tf_packages: "./iam-multi-account ./acm-certificate-tags ./ec2-tags ./glue-crawler ./ec2-ipv6-pool"
             timeout_minutes: 12
           - suite: aws AWS Lambda concurrency
             cloud: aws
-            tf_packages: "./lambda-concurrency ./cloudwatch-anomaly ./servicequotas"
+            tf_packages: "./lambda-concurrency ./cloudwatch-anomaly ./servicequotas ./rbin-rule ./secrets-rotation ./cloudtrail-delivery ./lambda-s3-code"
             timeout_minutes: 12
           - suite: aws Amazon CloudWatch composite alarm
             cloud: aws
-            tf_packages: "./cloudwatch-composite-alarm"
+            tf_packages: "./cloudwatch-composite-alarm ./cloudwatch-alarm-settings ./s3-notification-events ./s3-lifecycle ./ec2-snapshot-import"
             timeout_minutes: 12
           - suite: aws Amazon CloudWatch Logs transformer
             cloud: aws
-            tf_packages: "./logs-transformer"
+            tf_packages: "./logs-transformer ./s3-replica-sync ./s3-replication-metrics ./s3-public-access ./s3-account-public-access"
             timeout_minutes: 12
           - suite: aws Amazon CloudWatch Logs subscriptions
             cloud: aws
@@ -1546,7 +1565,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws AWS Systems Manager Automation
             cloud: aws
-            tf_packages: "./ssm-automation"
+            tf_packages: "./ssm-automation ./cloudtrail-request-parameters"
             timeout_minutes: 12
           - suite: gcp
             cloud: gcp
@@ -1579,7 +1598,12 @@ jobs:
           - suite: azure resource group delete
             cloud: azure
             tf_timeout: 600s
-            tf_run: TestTerraformResourceGroupDeleteTakesItsResources
+            tf_run: DeleteTakesIts
+            timeout_minutes: 12
+          - suite: azure key vault recover
+            cloud: azure
+            tf_timeout: 600s
+            tf_run: TestTerraformKeyVaultRecoversASoftDeletedVault
             timeout_minutes: 12
           - suite: azure missing resource group
             cloud: azure
@@ -1590,6 +1614,11 @@ jobs:
             cloud: azure
             tf_timeout: 600s
             tf_run: TestTerraformRedisCacheServesItsHostName
+            timeout_minutes: 12
+          - suite: azure container registry cache rule
+            cloud: azure
+            tf_timeout: 600s
+            tf_run: TestTerraformContainerRegistryCacheRule
             timeout_minutes: 12
           - suite: azure managed disks
             cloud: azure
@@ -1662,7 +1691,7 @@ jobs:
           # once for the whole workflow rather than once per job, which is
           # what a cap counted in bytes actually responds to. A changed set restores
           # the nearest earlier entry and fetches only the images it lacks.
-          key: base-images-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
+          key: ${{ (matrix.base_images) && 'base-images-subset' || 'base-images' }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
           # A stack's own small set falls back to nothing: an earlier entry is
           # the cloud's whole archive, and loading it is the cost the small
           # set exists to avoid.
@@ -1688,6 +1717,17 @@ jobs:
         timeout-minutes: 6
       - name: Install Caddy
         uses: ./.github/actions/install-caddy
+      # Compile the simulator and the stacks' test binaries while the base
+      # images load, so the timed test step holds the tests alone.
+      - name: Pre-build the simulator and the Terraform tests (warm build cache)
+        run: |
+          bash scripts/ci-go-mod-download.sh simulator-${{ matrix.cloud }}
+          bash scripts/ci-go-mod-download.sh simulator-${{ matrix.cloud }}/terraform-tests
+          make -C simulator-${{ matrix.cloud }} build-api
+          cd simulator-${{ matrix.cloud }}/terraform-tests
+          # shellcheck disable=SC2086
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/terraform-test-binaries/" ${{ matrix.tf_packages || '.' }}
+        timeout-minutes: 10
       - name: Wait for the base images
         # Priming a cache, not checking a dependency: if the registry refuses an
         # image here, the job carries on and whatever actually needs it fails at
@@ -1796,12 +1836,16 @@ jobs:
           - part: configuration
             cloud: aws
             run: TestDocs/docs/configuration.md
+          # Building every binary and vendoring specifications start no
+          # container either.
           - part: maintaining
             cloud: aws
             run: TestDocs/docs/maintaining.md
+            base_images: none
           - part: specifications
             cloud: aws
             run: TestDocs/docs/specifications.md
+            base_images: none
           - part: aws sdk-tests readme
             cloud: aws
             run: TestDocs/simulator-aws/sdk-tests/README.md
@@ -1872,7 +1916,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ~/.cache/sockerless/base-images.tar
-          key: base-images-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
+          key: ${{ (matrix.base_images_match) && 'base-images-subset' || 'base-images' }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.cloud }}-${{ steps.base-images-list.outputs.digest }}
           restore-keys: ${{ !matrix.base_images_match && format('base-images-{0}-{1}-{2}-', runner.os, runner.arch, matrix.cloud) || '' }}
       - name: Load or fetch the base images
         if: matrix.base_images != 'none'
@@ -1947,6 +1991,8 @@ jobs:
         uses: ./.github/actions/install-bun
       - run: cd ui && bun install --frozen-lockfile
         timeout-minutes: 3
+      - run: bun scripts/check-bun-lock-duplicates.ts
+        timeout-minutes: 1
       - run: cd ui && bunx turbo run build --no-daemon
         timeout-minutes: 4
       - run: cd ui && bunx turbo run typecheck --no-daemon
@@ -2027,9 +2073,14 @@ jobs:
       # unprivileged user namespace, and Ubuntu 24.04's AppArmor denies
       # capabilities there to every program without a profile granting them,
       # which the runner image leaves in force.
+      # A cached copy of the package keeps the archive's outages out of the job.
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/passt
+          key: passt-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-passt.sh') }}
       - name: Install pasta and allow unprivileged user namespaces
         run: |
-          bash scripts/install-passt.sh
+          bash scripts/install-passt.sh ~/.cache/passt
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
@@ -2225,14 +2276,14 @@ jobs:
       - name: Install Bun
         uses: ./.github/actions/install-bun
       - name: Install deadcode
-        run: go install golang.org/x/tools/cmd/deadcode@v0.52.0
+        run: go install golang.org/x/tools/cmd/deadcode@v0.54.0
       - name: Install dupl
         run: go install github.com/mibk/dupl@v1.1.0
       - name: Install UI deps
         run: cd ui && bun install --frozen-lockfile
       - name: simulators deadcode
         run: bash scripts/simulators-deadcode.sh
-      - name: simulators dupl (Go ≥150 tokens)
+      - name: simulators dupl (Go ≥100 tokens)
         run: bash scripts/simulators-dupl.sh
       - name: simulators knip (dead TS exports)
         run: bash scripts/simulators-knip.sh

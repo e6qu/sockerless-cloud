@@ -31,8 +31,8 @@ var sources embed.FS
 const (
 	firecrackerVersion = "v1.15.1"
 	kernelVersion      = "6.1.155"
-	goImage            = "mirror.gcr.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280"
-	runtimeImage       = "mirror.gcr.io/library/alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+	goImage            = "mirror.gcr.io/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d"
+	runtimeImage       = "mirror.gcr.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
 )
 
 // The release archives and CI kernels Firecracker publishes, by architecture.
@@ -41,7 +41,13 @@ var assets = map[string]struct{ firecracker, kernel string }{
 	"arm64": {"00654ac1e702a22744121ea9f10a4f792ebd7c3a744cba587dfac9fcb79b41a5", "e3544b10603acbf3db492cb52e000d22ba202cb4b63b9add027565683e11c591"},
 }
 
-const goMod = "module sockerless-nodeagent\n\ngo 1.26\n\nrequire golang.org/x/sys v0.49.0\n"
+// guestinit imports procimage under its path in this module; the build
+// carries it as a module of its own and replaces the path with it.
+const (
+	procImagePath = "github.com/e6qu/sockerless-cloud/sim/procimage"
+	goMod         = "module sockerless-nodeagent\n\ngo 1.26\n\nrequire (\n\tgolang.org/x/sys v0.49.0\n\t" + procImagePath + " v0.0.0\n)\n\nreplace " + procImagePath + " => ./procimage\n"
+	procImageMod  = "module " + procImagePath + "\n\ngo 1.26\n"
+)
 
 func dockerfile(arch string) string {
 	a := assets[arch]
@@ -51,6 +57,7 @@ WORKDIR /src
 COPY go.mod ./
 COPY nodeagent ./nodeagent
 COPY guestinit ./guestinit
+COPY procimage ./procimage
 ENV GOFLAGS=-mod=mod CGO_ENABLED=0
 # The module proxy resets streams under load; fetch the modules the build
 # reads, and only those, in bounded attempts before it reads them from the
@@ -155,8 +162,18 @@ func buildContext(arch string) (io.Reader, string, error) {
 	if err := add("go.mod", []byte(goMod)); err != nil {
 		return nil, "", err
 	}
-	for _, dir := range []string{"nodeagent", "guestinit"} {
-		entries, err := fs.ReadDir(sources, "cmd/"+dir)
+	if err := add("procimage/go.mod", []byte(procImageMod)); err != nil {
+		return nil, "", err
+	}
+	for _, tree := range []struct {
+		fsys      fs.FS
+		dir, into string
+	}{
+		{sources, "cmd/nodeagent", "nodeagent"},
+		{sources, "cmd/guestinit", "guestinit"},
+		{sim.ProcImageSource, "procimage", "procimage"},
+	} {
+		entries, err := fs.ReadDir(tree.fsys, tree.dir)
 		if err != nil {
 			return nil, "", err
 		}
@@ -164,11 +181,11 @@ func buildContext(arch string) (io.Reader, string, error) {
 			if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 				continue
 			}
-			data, err := sources.ReadFile("cmd/" + dir + "/" + e.Name())
+			data, err := fs.ReadFile(tree.fsys, tree.dir+"/"+e.Name())
 			if err != nil {
 				return nil, "", err
 			}
-			if err := add(dir+"/"+e.Name(), data); err != nil {
+			if err := add(tree.into+"/"+e.Name(), data); err != nil {
 				return nil, "", err
 			}
 		}

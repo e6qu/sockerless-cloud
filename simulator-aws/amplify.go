@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/md5"
 	"crypto/rand"
 	"encoding/binary"
@@ -289,16 +291,12 @@ func amplifyJobID() string {
 }
 
 func amplifyAppARN(id string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:apps/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("amplify", fmt.Sprintf("apps/%s", id))
 }
 
 func amplifyAppIDFromARN(arn string) string {
-	const marker = ":apps/"
-	index := strings.LastIndex(arn, marker)
-	if index < 0 {
-		return ""
-	}
-	return arn[index+len(marker):]
+	id, _ := awsARNResourceID(arn, "apps")
+	return id
 }
 
 func amplifySetWAFConfiguration(appARN, webACLARN string) bool {
@@ -328,13 +326,13 @@ func amplifyClearWAFConfiguration(appARN string) bool {
 	return true
 }
 func amplifyBranchARN(appID, branch string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:apps/%s/branches/%s", awsRegion(), awsAccountID(), appID, branch)
+	return awsRegionalARN("amplify", fmt.Sprintf("apps/%s/branches/%s", appID, branch))
 }
 func amplifyWebhookARN(id string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:webhooks/%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("amplify", fmt.Sprintf("webhooks/%s", id))
 }
 func amplifyJobARN(appID, branch, jobID string) string {
-	return fmt.Sprintf("arn:aws:amplify:%s:%s:apps/%s/branches/%s/jobs/%s", awsRegion(), awsAccountID(), appID, branch, jobID)
+	return awsRegionalARN("amplify", fmt.Sprintf("apps/%s/branches/%s/jobs/%s", appID, branch, jobID))
 }
 
 func amplifyArtifactID(jobID string) string {
@@ -1998,35 +1996,29 @@ func amplifyResolveDeploymentSource(r *http.Request, appID, branch, jobID, sourc
 			return nil, fmt.Errorf("sourceUrl must identify an Amazon S3 object or prefix")
 		}
 		bucket, key := parts[0], parts[1]
+		// deploy-with-sdks has the bucket policy match aws:SourceArn against
+		// the percent-encoded branch ARN, so Amplify presents it encoded.
+		actor := awsActor{Service: "amplify.amazonaws.com", Source: url.QueryEscape(amplifyBranchARN(appID, branch))}
 		if sourceType == AmplifySourceUrlZip {
-			object, ok := s3Objects.Get(s3ObjectKey(bucket, key))
-			if !ok {
-				return nil, fmt.Errorf("sourceUrl Amazon S3 object does not exist")
-			}
 			destination := destinationBase + "archive.zip"
-			object, data, err := s3OpenObjectData(object)
-			if err != nil {
-				return nil, err
-			}
-			if err := amplifyPutS3Object(destination, object.ContentType, data); err != nil {
+			if err := amplifyCopyS3Source(r.Context(), actor, bucket, key, destination); err != nil {
 				return nil, err
 			}
 			return []amplifyUploadedArtifact{{FileName: "archive.zip", Key: destination}}, nil
 		}
-		prefix := s3ObjectKey(bucket, strings.TrimSuffix(key, "/")+"/")
+		prefix := strings.TrimSuffix(key, "/") + "/"
+		keys, err := awsListObjectKeys(r.Context(), actor, bucket, prefix)
+		if err != nil {
+			return nil, fmt.Errorf("list sourceUrl %s: %w", source, err)
+		}
 		var uploads []amplifyUploadedArtifact
-		for _, row := range s3Objects.ListPrefix(prefix) {
-			object := row.Item
-			name := strings.TrimPrefix(row.ID, prefix)
+		for _, objectKey := range keys {
+			name := strings.TrimPrefix(objectKey, prefix)
 			if name == "" {
 				continue
 			}
 			destination := destinationBase + "files/" + name
-			object, data, err := s3OpenObjectData(object)
-			if err != nil {
-				return nil, err
-			}
-			if err := amplifyPutS3Object(destination, object.ContentType, data); err != nil {
+			if err := amplifyCopyS3Source(r.Context(), actor, bucket, objectKey, destination); err != nil {
 				return nil, err
 			}
 			uploads = append(uploads, amplifyUploadedArtifact{FileName: name, Key: destination})
@@ -2067,6 +2059,17 @@ func amplifyResolveDeploymentSource(r *http.Request, appID, branch, jobID, sourc
 		return nil, err
 	}
 	return []amplifyUploadedArtifact{{FileName: "archive.zip", Key: destination}}, nil
+}
+
+// amplifyCopyS3Source reads s3://bucket/key through GetObject as actor into
+// the job's artifact at destination.
+func amplifyCopyS3Source(ctx context.Context, actor awsActor, bucket, key, destination string) error {
+	var data bytes.Buffer
+	_, header, err := awsGetObjectHeaderTo(ctx, actor, bucket, key, &data)
+	if err != nil {
+		return fmt.Errorf("read s3://%s/%s: %w", bucket, key, err)
+	}
+	return amplifyPutS3Object(destination, header.Get("Content-Type"), data.Bytes())
 }
 
 func amplifyTagARN(r *http.Request) string {

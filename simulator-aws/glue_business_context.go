@@ -79,7 +79,6 @@ var (
 	glueBusinessFormTypes  sim.Store[GlueBusinessFormType]
 	glueBusinessAssetTypes sim.Store[GlueBusinessAssetType]
 	glueBusinessAssets     sim.Store[GlueBusinessAsset]
-	glueBusinessTokens     sim.Store[string]
 )
 
 func registerGlueBusinessContext(r *AWSRouter, srv *sim.Server) {
@@ -88,7 +87,6 @@ func registerGlueBusinessContext(r *AWSRouter, srv *sim.Server) {
 	glueBusinessFormTypes = sim.MakeStore[GlueBusinessFormType](srv.DB(), "glue_business_form_types")
 	glueBusinessAssetTypes = sim.MakeStore[GlueBusinessAssetType](srv.DB(), "glue_business_asset_types")
 	glueBusinessAssets = sim.MakeStore[GlueBusinessAsset](srv.DB(), "glue_business_assets")
-	glueBusinessTokens = sim.MakeStore[string](srv.DB(), "glue_business_idempotency_tokens")
 
 	registerGlueGlossaryOperations(r)
 	registerGlueAssetOperations(r)
@@ -150,10 +148,6 @@ func glueBusinessID(prefix string) string {
 	return prefix + strings.ReplaceAll(glueHashID(), "-", "")[:20]
 }
 
-func glueBusinessTokenKey(operation, token string) string {
-	return operation + "\x00" + token
-}
-
 func glueBusinessStringField(item map[string]any, field string) string {
 	value, _ := item[field].(string)
 	return value
@@ -198,14 +192,6 @@ func handleGlueCreateGlossary(w http.ResponseWriter, r *http.Request) {
 	}
 	glueMu.Lock()
 	defer glueMu.Unlock()
-	if req.ClientToken != "" {
-		if id, ok := glueBusinessTokens.Get(glueBusinessTokenKey("CreateGlossary", req.ClientToken)); ok {
-			if glossary, ok := glueBusinessGlossaries.Get(id); ok {
-				glueWriteJSON(w, http.StatusOK, glossary)
-				return
-			}
-		}
-	}
 	for _, glossary := range glueBusinessGlossaries.List() {
 		if glossary.Name == req.Name {
 			glueWriteError(w, "AlreadyExistsException", "Glossary already exists: "+req.Name)
@@ -216,9 +202,6 @@ func handleGlueCreateGlossary(w http.ResponseWriter, r *http.Request) {
 		Id: glueBusinessID("gl"), Name: req.Name, Description: req.Description,
 	}
 	glueBusinessGlossaries.Put(glossary.Id, glossary)
-	if req.ClientToken != "" {
-		glueBusinessTokens.Put(glueBusinessTokenKey("CreateGlossary", req.ClientToken), glossary.Id)
-	}
 	glueWriteJSON(w, http.StatusOK, glossary)
 }
 
@@ -336,14 +319,6 @@ func handleGlueCreateGlossaryTerm(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Glossary not found: "+req.GlossaryIdentifier)
 		return
 	}
-	if req.ClientToken != "" {
-		if id, ok := glueBusinessTokens.Get(glueBusinessTokenKey("CreateGlossaryTerm", req.ClientToken)); ok {
-			if term, ok := glueBusinessTerms.Get(id); ok {
-				glueWriteJSON(w, http.StatusOK, term)
-				return
-			}
-		}
-	}
 	for _, term := range glueBusinessTerms.List() {
 		if term.GlossaryId == glossary.Id && term.Name == req.Name {
 			glueWriteError(w, "AlreadyExistsException", "Glossary term already exists: "+req.Name)
@@ -355,9 +330,6 @@ func handleGlueCreateGlossaryTerm(w http.ResponseWriter, r *http.Request) {
 		ShortDescription: req.ShortDescription, LongDescription: req.LongDescription,
 	}
 	glueBusinessTerms.Put(term.Id, term)
-	if req.ClientToken != "" {
-		glueBusinessTokens.Put(glueBusinessTokenKey("CreateGlossaryTerm", req.ClientToken), term.Id)
-	}
 	glueWriteJSON(w, http.StatusOK, term)
 }
 
@@ -829,14 +801,7 @@ func handleGlueDeleteAsset(w http.ResponseWriter, r *http.Request) {
 	if !glueDecodeBusinessRequest(w, r, &req) {
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	if _, ok := glueBusinessAssets.Get(req.Identifier); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Asset not found: "+req.Identifier)
-		return
-	}
-	glueBusinessAssets.Delete(req.Identifier)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueBusinessAssets, req.Identifier, "Asset", "")
 }
 
 func handleGlueAssociateGlossaryTerms(w http.ResponseWriter, r *http.Request) {

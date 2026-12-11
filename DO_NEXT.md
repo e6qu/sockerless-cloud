@@ -19,8 +19,9 @@
   by service, each with its SDK, CLI and Terraform tests.
 
 - **M1 of `PLAN.md`: the App token**
-  (BUG-3465). Release v3.9.0 passed `scripts/verify-release-complete.sh` with
-  all 30 assets and three multi-architecture indexes. The owner creates a
+  (BUG-3465). Releases v3.9.0 to v3.9.3 passed
+  `scripts/verify-release-complete.sh` with all 30 assets and three
+  multi-architecture indexes. The owner creates a
   GitHub App with contents, pull-requests and workflows permissions, stores
   its ID and private key as Actions secrets, and release-please runs with its
   installation token.
@@ -41,29 +42,42 @@
 - **Core-service gaps.** Azure Managed Disks as block devices (BUG-3931),
   Cloud Monitoring (BUG-3522) and Filestore; the managed caches' remaining
   gaps (BUG-3835, BUG-3840 and BUG-3845).
-- **M4: the remaining cleanups.** The AWS ARN builder and parser and the
-  tag-set helpers; placement for the sites BUG-3609 names; clearing the 39
-  clone groups `dupl` finds at 120 tokens, then lowering
-  `scripts/simulators-dupl.sh` to 120.
-- **M3: the next shared libraries in ranked order** — the long-running
-  operation tracker, asymmetric cryptography in `sim/simkms`, time-bounded
-  soft delete (BUG-3606), then the build runner.
+- **M4: the remaining cleanups.** Placement for the sites BUG-3609 names.
+- **Gaps the copy-paste cleanup surfaced.** AWS Glue crawler targets other than Amazon S3,
+  the remaining built-in classifiers and custom classifiers (BUG-4096), CloudWatch PromQL alarms and evaluation intervals (BUG-4101), CloudFront public key
+  validation and the remaining distribution references (BUG-4097), API Gateway's Postman export and documentation propagation (BUG-4116) and the model delete message, domain owner filters and usage quota periods (BUG-4117),
+  Compute Engine's default and minimum CPU platform details (BUG-4118), Reachability
+  Analyzer's remaining components (BUG-4120), EC2 IPAM's Amazon-owned IPv6 blocks and BYOIP deprovision refusals
+  (BUG-4119), requester-managed network interface refusals (BUG-4121), AWS Glue's batched event IDs (BUG-4110) and
+  CloudTrail's parameters for ec2Query, Amazon S3 and the REST services without vendored record examples (BUG-4093).
+- **After M3's libraries** — every PLAN M3 item has landed; the
+  CloudWatch metric details BUG-4053 lists; the AWS Secrets Manager rotation details still open
+  (BUG-4047); the versioned-secret refusals no page fixes (BUG-4045); Key
+  Vault certificate details no page fixes (BUG-4050); Parameter Store's KMS permission
+  checks and the refusals no page fixes (BUG-4048); and the client-token
+  details no vendored source fixes (BUG-4044).
+  Back Cloud Build's `/workspace` with an engine volume and give the steps
+  the engine's socket (BUG-3343), and capture the Cloud Build facts
+  BUG-4040 lists, and the Amazon ECR lifecycle, archive and tag immutability
+  details BUG-4041 lists. Capture the immutable storage
+  refusals BUG-4016, the lifecycle management facts BUG-4018 and the archive
+  tier facts BUG-4020 list, and the S3 Lifecycle refusals and event samples
+  BUG-4089 lists, a replicating rule's S3 Replication metrics (BUG-4090), and
+  the public access refusals BUG-4091 and the SSE-C refusals BUG-4092 list.
+  Capture whether CloudTrail redelivers a failed digest (BUG-4077) and a
+  live digest's key details (BUG-4078).
+- **Key services.** Serve `CKM_AES_KEY_WRAP_PAD` and capture the symmetric key refusals (BUG-3999),
+  the `aws-cn` partition for SM2 (BUG-3997), real multi-Region KMS replicas
+  (BUG-4001); capture the refusals BUG-3998 and BUG-4009 list.
 - **Azure.** Close the Azure service gaps the M2 work left in view: Event
   Grid's Azure Functions, Event Hubs and Hybrid Connections destinations
   (BUG-3535), the Functions host's other stacks (BUG-3237), Azure Compute
-  Gallery applications and sharing (BUG-3932) and Azure Container Registry
-  cache rules (BUG-3612).
-- **Follow-ups of the M2 libraries.** Reset an AWS Lambda
-  environment in place (BUG-3700), keep an event source mapping's qualifier
-  (BUG-3701), and serve DynamoDB Streams as a `funcrt` source (BUG-3603);
-  deliver Amazon SNS to SQS and Lambda through `sim.Server.Call` (BUG-3641);
-  run Cloud Run liveness probes (BUG-3630); serve Cloud Tasks over gRPC
-  (BUG-3710).
+  Gallery applications and sharing (BUG-3932), and Azure Container Registry
+  cache rules' credential sets and creation refusals (BUG-4043).
 - **CI cost**: fold the simulator shards back from the parallel suites'
   measured durations (BUG-3437) and stop repeating builds and image loads
   per job (BUG-3151, BUG-3575, BUG-3515); watch the browser jobs, which
-  build a second simulator as the identity provider (BUG-3669); stop the
-  dependency-quarantine hook downloading a Go toolchain per run (BUG-3730).
+  build a second simulator as the identity provider (BUG-3669).
 
 ## Standing work
 

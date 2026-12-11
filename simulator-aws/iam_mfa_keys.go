@@ -282,7 +282,7 @@ func iamMFAArn(acct string, name, path string) string {
 	if path == "" {
 		path = "/"
 	}
-	return fmt.Sprintf("arn:aws:iam::%s:mfa%s%s", acct, path, name)
+	return awsARNOf("iam", "", acct, fmt.Sprintf("mfa%s%s", path, name))
 }
 
 // iamMFASeed returns a real RFC 3548 base32 secret (20 random bytes → 32 chars
@@ -521,7 +521,7 @@ func handleIAMTagMFADevice(w http.ResponseWriter, r *http.Request) {
 	serial := r.FormValue("SerialNumber")
 	newTags := iamParseTags(r)
 	if _, ok := iamAccountMFADevice(iamRequestAccount(r), serial); !ok || !iamVirtualMFADevices.Update(serial, func(d *IAMVirtualMFADevice) {
-		d.Tags = iamMergeTags(d.Tags, newTags)
+		d.Tags = awsMergeTags(d.Tags, newTags)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("VirtualMFADevice with serial number %s does not exist.", serial), http.StatusNotFound)
 		return
@@ -540,13 +540,7 @@ func handleIAMUntagMFADevice(w http.ResponseWriter, r *http.Request) {
 		remove[k] = true
 	}
 	if _, ok := iamAccountMFADevice(iamRequestAccount(r), serial); !ok || !iamVirtualMFADevices.Update(serial, func(d *IAMVirtualMFADevice) {
-		kept := d.Tags[:0]
-		for _, t := range d.Tags {
-			if !remove[t.Key] {
-				kept = append(kept, t)
-			}
-		}
-		d.Tags = kept
+		d.Tags = awsRemoveTags(d.Tags, remove)
 	}) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("VirtualMFADevice with serial number %s does not exist.", serial), http.StatusNotFound)
 		return

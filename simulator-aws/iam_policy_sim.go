@@ -733,17 +733,12 @@ func iamWriteSimulationResponse(w http.ResponseWriter, op string, docs []iamPoli
 }
 
 func iamRoleNameFromArn(arn string) string {
-	const marker = ":role/"
-	i := strings.Index(arn, marker)
-	if i < 0 {
+	path, ok := awsARNResourceID(arn, "role")
+	if !ok {
 		return arn
 	}
-	rest := arn[i+len(marker):]
 	// A path may precede the name; the name is the final segment.
-	if slash := strings.LastIndex(rest, "/"); slash >= 0 {
-		return rest[slash+1:]
-	}
-	return rest
+	return path[strings.LastIndex(path, "/")+1:]
 }
 
 func iamUniqueStrings(in []string) []string {

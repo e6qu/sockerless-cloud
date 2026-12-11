@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -290,7 +291,7 @@ func TestGlue_JobCRUD_CLI(t *testing.T) {
 
 	runCLI(t, awsCLI("glue", "create-job",
 		"--name", "glue-cli-job",
-		"--role", cliServiceRole(t, "glue.amazonaws.com"),
+		"--role", cliRoleAllowing(t, "glue.amazonaws.com", "s3:GetObject"),
 		"--command", `{"Name":"pythonshell","ScriptLocation":"s3://`+bucket+`/script.py"}`,
 		"--glue-version", "4.0",
 		"--worker-type", "G.1X",
@@ -467,11 +468,11 @@ func TestGlue_CrawlerCRUD_CLI(t *testing.T) {
 	assert.Equal(t, "updated crawler", get.Crawler.Description)
 
 	runCLI(t, awsCLI("glue", "start-crawler", "--name", "glue-cli-crawler"))
-	out = runCLI(t, awsCLI("glue", "get-crawler", "--name", "glue-cli-crawler"))
-	parseJSON(t, out, &get)
-	assert.Equal(t, "RUNNING", get.Crawler.State)
+	crawled := awaitCLIGlueCrawl(t, "glue-cli-crawler")
+	assert.Equal(t, "FAILED", crawled.LastCrawl.Status, "the crawl cannot list a bucket that does not exist")
+	assert.NotEmpty(t, crawled.LastCrawl.ErrorMessage)
 
-	runCLI(t, awsCLI("glue", "stop-crawler", "--name", "glue-cli-crawler"))
+	assert.Contains(t, runCLIExpectError(t, awsCLI("glue", "stop-crawler", "--name", "glue-cli-crawler")), "CrawlerNotRunningException")
 
 	out = runCLI(t, awsCLI("glue", "get-crawlers"))
 	var gcs struct {
@@ -1148,4 +1149,35 @@ func TestGlue_SchemaVersions_CLI(t *testing.T) {
 	parseJSON(t, out, &ls)
 	require.Len(t, ls.Schemas, 1)
 	assert.Equal(t, int64(1), ls.Schemas[0].VersionNumber)
+}
+
+// TestGlue_JobRunReadsItsScriptAsItsRole_CLI starts a job whose role grants
+// no Amazon S3 access: the run fails reading its script as the role.
+func TestGlue_JobRunReadsItsScriptAsItsRole_CLI(t *testing.T) {
+	t.Parallel()
+	name := uniquename.New("glue-cli-script-denied")
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", name))
+	scriptPath := filepath.Join(t.TempDir(), "script.py")
+	require.NoError(t, os.WriteFile(scriptPath, []byte("print('unread')\n"), 0o600))
+	runCLI(t, awsCLI("s3api", "put-object", "--bucket", name, "--key", "script.py", "--body", scriptPath))
+	runCLI(t, awsCLI("glue", "create-job", "--name", name, "--role", cliServiceRole(t, "glue.amazonaws.com"),
+		"--command", `{"Name":"pythonshell","ScriptLocation":"s3://`+name+`/script.py"}`))
+	t.Cleanup(func() { _ = awsCLI("glue", "delete-job", "--job-name", name).Run() })
+
+	var run struct {
+		JobRunID string `json:"JobRunId"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("glue", "start-job-run", "--job-name", name)), &run)
+	var got struct {
+		JobRun struct {
+			JobRunState  string `json:"JobRunState"`
+			ErrorMessage string `json:"ErrorMessage"`
+		} `json:"JobRun"`
+	}
+	require.Eventually(t, func() bool {
+		parseJSON(t, runCLI(t, awsCLI("glue", "get-job-run", "--job-name", name, "--run-id", run.JobRunID)), &got)
+		return got.JobRun.JobRunState == "FAILED" || got.JobRun.JobRunState == "SUCCEEDED"
+	}, glueJobRunCompletionBudget, 250*time.Millisecond)
+	assert.Equal(t, "FAILED", got.JobRun.JobRunState)
+	assert.Contains(t, got.JobRun.ErrorMessage, "s3://"+name+"/script.py: AccessDenied")
 }

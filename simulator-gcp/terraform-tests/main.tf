@@ -6,11 +6,11 @@ terraform {
     }
     google = {
       source  = "hashicorp/google"
-      version = "8.10.0"
+      version = "8.12.0"
     }
     google-beta = {
       source  = "hashicorp/google-beta"
-      version = "8.10.0"
+      version = "8.12.0"
     }
     random = {
       source  = "hashicorp/random"
@@ -646,6 +646,62 @@ resource "google_cloudbuild_trigger" "tf_cloudbuild_trigger" {
   }
 }
 
+resource "google_cloudbuild_trigger" "tf_cloudbuild_step_graph" {
+  name     = "tf-cloudbuild-step-graph"
+  location = "us-central1"
+
+  trigger_template {
+    branch_name = "main"
+    repo_name   = "tf-repo"
+  }
+
+  substitutions = {
+    _GREETING = "together"
+  }
+
+  build {
+    timeout = "600s"
+
+    step {
+      id         = "prep"
+      name       = "mirror.gcr.io/library/alpine:3.20"
+      entrypoint = "sh"
+      args       = ["-c", "mkfifo /workspace/pipe && echo kept > /cache/v"]
+      volumes {
+        name = "cache"
+        path = "/cache"
+      }
+    }
+    step {
+      id       = "writer"
+      name     = "mirror.gcr.io/library/alpine:3.20"
+      wait_for = ["prep"]
+      timeout  = "60s"
+      args     = ["sh", "-c", "echo $_GREETING > /workspace/pipe"]
+    }
+    step {
+      name             = "mirror.gcr.io/library/alpine:3.20"
+      allow_exit_codes = [3]
+      args             = ["sh", "-c", "exit 3"]
+    }
+    step {
+      name          = "mirror.gcr.io/library/alpine:3.20"
+      allow_failure = true
+      script        = "#!/bin/sh\ngrep -qx kept /cache/v\n"
+      volumes {
+        name = "cache"
+        path = "/cache"
+      }
+    }
+
+    options {
+      dynamic_substitutions = true
+      substitution_option   = "ALLOW_LOOSE"
+      env                   = ["STAGE=terraform"]
+    }
+  }
+}
+
 resource "google_api_gateway_api" "tf_apigw_api" {
   provider = google-beta
 
@@ -1090,6 +1146,14 @@ output "compute_instance_network_ip" {
   value = google_compute_instance.tf_vm.network_interface[0].network_ip
 }
 
+data "google_compute_zones" "europe_west1" {
+  region = "europe-west1"
+}
+
+output "compute_europe_west1_zones" {
+  value = join(",", sort(data.google_compute_zones.europe_west1.names))
+}
+
 output "compute_image_name" {
   value = data.google_compute_image.debian.name
 }
@@ -1220,6 +1284,10 @@ output "pubsub_subscription_id" {
 
 output "cloudbuild_trigger_id" {
   value = google_cloudbuild_trigger.tf_cloudbuild_trigger.id
+}
+
+output "cloudbuild_step_graph_trigger_id" {
+  value = google_cloudbuild_trigger.tf_cloudbuild_step_graph.trigger_id
 }
 
 output "api_gateway_gateway_id" {

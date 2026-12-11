@@ -73,15 +73,15 @@ type S3AccessGrantsCredential struct {
 var s3AccessGrantsCredentials sim.Store[S3AccessGrantsCredential]
 
 func s3AccessGrantsInstanceARN(account string) string {
-	return fmt.Sprintf("arn:aws:s3:%s:%s:access-grants/default", awsRegion(), account)
+	return awsARNOf("s3", awsRegion(), account, "access-grants/default")
 }
 
 func s3AccessGrantsLocationARN(account, id string) string {
-	return fmt.Sprintf("arn:aws:s3:%s:%s:access-grants/default/location/%s", awsRegion(), account, id)
+	return awsARNOf("s3", awsRegion(), account, fmt.Sprintf("access-grants/default/location/%s", id))
 }
 
 func s3AccessGrantARN(account, id string) string {
-	return fmt.Sprintf("arn:aws:s3:%s:%s:access-grants/default/grant/%s", awsRegion(), account, id)
+	return awsARNOf("s3", awsRegion(), account, fmt.Sprintf("access-grants/default/grant/%s", id))
 }
 
 // s3AccessGrantsDefaultLocationID is the identifier of the location covering
@@ -179,7 +179,7 @@ func handleS3CreateAccessGrantsInstance(w http.ResponseWriter, r *http.Request) 
 // creates for an instance when one is associated. It is derived from the
 // instance it belongs to, which is the only account-scoped identifier it has.
 func s3AccessGrantsApplicationARN(account string) string {
-	return fmt.Sprintf("arn:aws:sso::%s:application/ssoins-s3ag/apl-%s", account, account)
+	return awsARNOf("sso", "", account, fmt.Sprintf("application/ssoins-s3ag/apl-%s", account))
 }
 
 func s3WriteAccessGrantsInstance(w http.ResponseWriter, element string, instance S3AccessGrantsInstance) {
@@ -816,7 +816,7 @@ func handleS3GetDataAccess(w http.ResponseWriter, r *http.Request) {
 	}
 	expiration := time.Now().UTC().Add(time.Duration(duration) * time.Second)
 	akid, secret, token := stsMintTempCred(expiration)
-	assumedArn := fmt.Sprintf("arn:aws:sts::%s:assumed-role/%s/s3-access-grants", account, role.RoleName)
+	assumedArn := awsARNOf("sts", "", account, fmt.Sprintf("assumed-role/%s/s3-access-grants", role.RoleName))
 	iamTempCreds.Put(akid, IAMTempCred{
 		AccessKeyID: akid, SecretAccessKey: secret, SessionToken: token,
 		RoleName: role.RoleName, PrincipalArn: assumedArn,

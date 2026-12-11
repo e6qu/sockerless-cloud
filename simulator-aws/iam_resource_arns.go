@@ -31,7 +31,7 @@ func iamDerivedResourceARNs(r *http.Request, service, op, region, account string
 		return nil
 	}
 	arn := func(svc, resource string) string {
-		return "arn:aws:" + svc + ":" + region + ":" + account + ":" + resource
+		return awsARNOf(svc, region, account, resource)
 	}
 	// Every service here names a tagging target by its own ARN, which also picks the
 	// type out of a tagging action's long resource-type list (TagResource accepts
@@ -149,7 +149,7 @@ func iamIAMResourceARNs(r *http.Request, op string, types []string) []string {
 		if path != "" {
 			path += "/"
 		}
-		return "arn:aws:iam::" + account + ":" + resourceType + "/" + path + name
+		return awsARNOf("iam", "", account, resourceType+"/"+path+name)
 	}
 	// The operations that act on a policy, an OIDC provider or a SAML provider
 	// name it by ARN outright — and so do the access-advisor reads, which take
@@ -220,14 +220,14 @@ func iamIAMResourceARNs(r *http.Request, op string, types []string) []string {
 	// The role is what the deletion authorizes against, and the id states it.
 	if iamHasType(types, "role") {
 		if name := iamServiceLinkedRoleFromTask(r.FormValue("DeletionTaskId")); name != "" {
-			return []string{"arn:aws:iam::" + account + ":role/" + name}
+			return []string{awsARNOf("iam", "", account, "role/"+name)}
 		}
 	}
 	// A delegation request is named by its own identifier, which every
 	// operation over one carries.
 	if iamHasType(types, "delegation-request") {
 		if id := r.FormValue("DelegationRequestId"); id != "" {
-			return []string{"arn:aws:iam::" + account + ":delegation-request/" + id}
+			return []string{awsARNOf("iam", "", account, "delegation-request/"+id)}
 		}
 	}
 	// A role template belongs to AWS rather than to the account, which is why
@@ -239,14 +239,14 @@ func iamIAMResourceARNs(r *http.Request, op string, types []string) []string {
 		name := r.FormValue("RoleTemplateName")
 		major := r.FormValue("RoleTemplateMajorVersion")
 		if principal != "" && name != "" && major != "" {
-			return []string{"arn:aws:iam::aws:role-template/" + principal + "/" + name + ":" + major}
+			return []string{awsARNOf("iam", "", "aws", "role-template/"+principal+"/"+name+":"+major)}
 		}
 	}
 	// An organizations access report is named by the entity it covers, which
 	// the request carries as the path of that entity in the organization.
 	if iamHasType(types, "access-report") {
 		if entity := r.FormValue("EntityPath"); entity != "" {
-			return []string{"arn:aws:iam::" + account + ":access-report/" + entity}
+			return []string{awsARNOf("iam", "", account, "access-report/"+entity)}
 		}
 	}
 	// An OpenID Connect provider is named by the issuer it is created for: the
@@ -256,7 +256,7 @@ func iamIAMResourceARNs(r *http.Request, op string, types []string) []string {
 	if iamHasType(types, "oidc-provider") {
 		if raw := r.FormValue("Url"); raw != "" {
 			if name := iamOIDCProviderName(raw); name != "" {
-				return []string{"arn:aws:iam::" + account + ":oidc-provider/" + name}
+				return []string{awsARNOf("iam", "", account, "oidc-provider/"+name)}
 			}
 		}
 	}
@@ -601,13 +601,13 @@ func iamSNSResourceARNs(r *http.Request, types []string, region, account string)
 	// A subscription is addressed by its own ARN, which is the topic's with the
 	// subscription id appended — and the reference declares the topic as what
 	// these authorize against, so the topic is what the gate asks for.
-	if a := first("SubscriptionArn"); strings.HasPrefix(a, "arn:") {
-		if i := strings.LastIndex(a, ":"); i > len("arn:aws:sns:") {
-			return []string{a[:i]}
+	if a := first("SubscriptionArn"); a != "" {
+		if subscription, ok := parseAWSARN(a); ok && subscription.Service == "sns" && strings.Contains(subscription.Resource, ":") {
+			return []string{a[:strings.LastIndex(a, ":")]}
 		}
 	}
 	if name := first("Name"); name != "" {
-		return []string{"arn:aws:sns:" + region + ":" + account + ":" + name}
+		return []string{awsARNOf("sns", region, account, name)}
 	}
 	return nil
 }
@@ -657,7 +657,7 @@ func iamSQSResourceARNs(r *http.Request, types []string, region, account string)
 	if name == "" {
 		return nil
 	}
-	return []string{"arn:aws:sqs:" + region + ":" + account + ":" + name}
+	return []string{awsARNOf("sqs", region, account, name)}
 }
 
 // iamSecretsManagerResourceARNs derives the secret ARNs an AWS Secrets Manager
@@ -676,7 +676,7 @@ func iamSecretsManagerResourceARNs(r *http.Request, types []string, region, acco
 			if strings.HasPrefix(value, "arn:") {
 				return []string{value}
 			}
-			return []string{"arn:aws:secretsmanager:" + region + ":" + account + ":secret:" + value}
+			return []string{awsARNOf("secretsmanager", region, account, "secret:"+value)}
 		}
 	}
 	return nil
@@ -737,7 +737,7 @@ func iamKinesisResourceARNs(r *http.Request, types []string, region, account str
 	if iamHasType(types, "stream") {
 		for _, name := range fields["streamname"] {
 			if name != "" && !strings.HasPrefix(name, "arn:") {
-				add("arn:aws:kinesis:" + region + ":" + account + ":stream/" + name)
+				add(awsARNOf("kinesis", region, account, "stream/"+name))
 			}
 		}
 	}
@@ -783,7 +783,7 @@ func iamStatesResourceARNs(r *http.Request, op string, types []string, region, a
 		var created []string
 		for _, name := range fields["name"] {
 			if name != "" && !strings.HasPrefix(name, "arn:") {
-				created = append(created, "arn:aws:states:"+region+":"+account+":"+segment+name)
+				created = append(created, awsARNOf("states", region, account, segment+name))
 			}
 		}
 		if len(created) > 0 {
@@ -830,12 +830,12 @@ func iamSTSResourceARNs(r *http.Request, types []string, account string) []strin
 		// The same bare-twelve-digits shape AWS Organizations spells an account
 		// as; anything else is rejected by the service before authorization.
 		if target := first("TargetPrincipal"); iamOrganizationsAccountID.MatchString(target) {
-			return []string{"arn:aws:iam::" + target + ":root"}
+			return []string{awsARNOf("iam", "", target, "root")}
 		}
 	}
 	if iamHasType(types, "federated-user") {
 		if name := first("Name"); name != "" {
-			return []string{"arn:aws:sts::" + account + ":federated-user/" + name}
+			return []string{awsARNOf("sts", "", account, "federated-user/"+name)}
 		}
 	}
 	return nil
@@ -898,7 +898,7 @@ func iamELBv2ResourceARNs(r *http.Request, types []string, region, account strin
 		for _, field := range []string{"loadbalancername", "loadbalancernames"} {
 			for _, name := range params[field] {
 				if name != "" && !strings.HasPrefix(name, "arn:") {
-					add("arn:aws:elasticloadbalancing:" + region + ":" + account + ":loadbalancer/" + name)
+					add(awsARNOf("elasticloadbalancing", region, account, "loadbalancer/"+name))
 				}
 			}
 		}
@@ -956,8 +956,7 @@ func iamCloudWatchResourceARNs(r *http.Request, types []string, region, account 
 			for _, rule := range iamCloudWatchMuteRulesByAlarm.LookupAll(
 				cwAlarmMuteRules, alarm, iamCloudWatchMuteRuleAlarmKeys) {
 				if rule.Name != "" {
-					out = append(out, "arn:aws:cloudwatch:"+region+":"+account+
-						":alarm-mute-rule:"+rule.Name)
+					out = append(out, awsARNOf("cloudwatch", region, account, "alarm-mute-rule:"+rule.Name))
 				}
 			}
 		}
@@ -1106,7 +1105,7 @@ func iamCloudTrailResourceARNs(r *http.Request, types []string, region, account 
 					continue
 				}
 				seen[id] = struct{}{}
-				out = append(out, "arn:aws:cloudtrail:"+region+":"+account+":eventdatastore/"+id)
+				out = append(out, awsARNOf("cloudtrail", region, account, "eventdatastore/"+id))
 			}
 			if len(out) > 0 {
 				sort.Strings(out)
@@ -1169,7 +1168,7 @@ func iamDynamoDBResourceARNs(r *http.Request, types []string, region, account st
 		if tables := iamJSONObjectKeys(r, "RequestItems"); len(tables) > 0 {
 			out := make([]string, 0, len(tables))
 			for _, table := range tables {
-				out = append(out, "arn:aws:dynamodb:"+region+":"+account+":table/"+table)
+				out = append(out, awsARNOf("dynamodb", region, account, "table/"+table))
 			}
 			sort.Strings(out)
 			return out
@@ -1237,7 +1236,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 		var out []string
 		for _, assoc := range lookup("AssociationId") {
 			if rtb, ok := iamEC2RouteTablesByAssociation.Lookup(ec2RouteTables, assoc, iamEC2RouteTableAssociationKeys); ok {
-				out = append(out, "arn:aws:ec2:"+region+":"+account+":route-table/"+rtb.RouteTableId)
+				out = append(out, awsARNOf("ec2", region, account, "route-table/"+rtb.RouteTableId))
 			}
 		}
 		if len(out) > 0 {
@@ -1260,12 +1259,10 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 				continue
 			}
 			if notification.VpcEndpointId != "" && iamHasType(types, "vpc-endpoint") {
-				out = append(out, "arn:aws:ec2:"+region+":"+account+
-					":vpc-endpoint/"+notification.VpcEndpointId)
+				out = append(out, awsARNOf("ec2", region, account, "vpc-endpoint/"+notification.VpcEndpointId))
 			}
 			if notification.ServiceId != "" && iamHasType(types, "vpc-endpoint-service") {
-				out = append(out, "arn:aws:ec2:"+region+":"+account+
-					":vpc-endpoint-service/"+notification.ServiceId)
+				out = append(out, awsARNOf("ec2", region, account, "vpc-endpoint-service/"+notification.ServiceId))
 			}
 		}
 		if len(out) > 0 {
@@ -1279,7 +1276,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 		// filter members derive too.
 		var out []string
 		for _, instance := range iamEC2NestedMembers(r, "InstanceCreditSpecification", "InstanceId") {
-			out = append(out, "arn:aws:ec2:"+region+":"+account+":instance/"+instance)
+			out = append(out, awsARNOf("ec2", region, account, "instance/"+instance))
 		}
 		if len(out) > 0 {
 			sort.Strings(out)
@@ -1294,7 +1291,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 		for _, address := range lookup("Address") {
 			if held, ok := iamEC2ElasticIPsByAddress.Lookup(
 				ec2ElasticIPs, address, iamEC2ElasticIPAddressKeys); ok && held.AllocationId != "" {
-				out = append(out, "arn:aws:ec2:"+region+":"+account+":elastic-ip/"+held.AllocationId)
+				out = append(out, awsARNOf("ec2", region, account, "elastic-ip/"+held.AllocationId))
 			}
 		}
 		if len(out) > 0 {
@@ -1305,7 +1302,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 		var out []string
 		for _, assoc := range lookup("AssociationId") {
 			if address, ok := iamEC2ElasticIPsByAssociation.Lookup(ec2ElasticIPs, assoc, iamEC2ElasticIPAssociationKeys); ok {
-				out = append(out, "arn:aws:ec2:"+region+":"+account+":elastic-ip/"+address.AllocationId)
+				out = append(out, awsARNOf("ec2", region, account, "elastic-ip/"+address.AllocationId))
 			}
 		}
 		if len(out) > 0 {
@@ -1322,7 +1319,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 				break
 			}
 			if held, ok := ec2IamInstanceProfileAssocs.Get(assoc); ok && held.InstanceId != "" {
-				out = append(out, "arn:aws:ec2:"+region+":"+account+":instance/"+held.InstanceId)
+				out = append(out, awsARNOf("ec2", region, account, "instance/"+held.InstanceId))
 			}
 		}
 		if len(out) > 0 {
@@ -1343,7 +1340,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 			if !known || !iamHasType(types, resourceType) {
 				continue
 			}
-			out = append(out, "arn:aws:ec2:"+region+":"+account+":"+resourceType+"/"+held.VpcId)
+			out = append(out, awsARNOf("ec2", region, account, resourceType+"/"+held.VpcId))
 		}
 		if len(out) > 0 {
 			sort.Strings(out)
@@ -1353,7 +1350,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 		var out []string
 		for _, assoc := range lookup("AssociationId") {
 			if subnetID, ok := ec2SubnetOfIpv6Association(assoc); ok && iamHasType(types, "subnet") {
-				out = append(out, "arn:aws:ec2:"+region+":"+account+":subnet/"+subnetID)
+				out = append(out, awsARNOf("ec2", region, account, "subnet/"+subnetID))
 			}
 		}
 		if len(out) > 0 {
@@ -1369,8 +1366,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 				break
 			}
 			if perm, ok := ec2EniPermissions.Get(id); ok && perm.NetworkInterfaceId != "" {
-				out = append(out, "arn:aws:ec2:"+region+":"+account+
-					":network-interface/"+perm.NetworkInterfaceId)
+				out = append(out, awsARNOf("ec2", region, account, "network-interface/"+perm.NetworkInterfaceId))
 			}
 		}
 		if len(out) > 0 {
@@ -1381,7 +1377,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 		var out []string
 		for _, attachment := range lookup("AttachmentId") {
 			if eni, ok := iamEC2InterfacesByAttachment.Lookup(ec2NetworkInterfaces, attachment, iamEC2InterfaceAttachmentKeys); ok {
-				out = append(out, "arn:aws:ec2:"+region+":"+account+":network-interface/"+eni.NetworkInterfaceId)
+				out = append(out, awsARNOf("ec2", region, account, "network-interface/"+eni.NetworkInterfaceId))
 			}
 		}
 		if len(out) > 0 {
@@ -1401,7 +1397,7 @@ func iamEC2ResourceARNs(r *http.Request, op string, types []string, region, acco
 			if !known || !iamHasType(types, resourceType) {
 				continue
 			}
-			out = append(out, "arn:aws:ec2:"+region+":"+account+":"+resourceType+"/"+id)
+			out = append(out, awsARNOf("ec2", region, account, resourceType+"/"+id))
 		}
 		if len(out) > 0 {
 			sort.Strings(out)
@@ -2093,7 +2089,7 @@ func iamRDSResourceARNs(r *http.Request, op string, types []string, region, acco
 					ends = append(ends, id)
 					continue
 				}
-				ends = append(ends, "arn:aws:rds:"+region+":"+account+":"+segment+":"+id)
+				ends = append(ends, awsARNOf("rds", region, account, segment+":"+id))
 			}
 		}
 		if len(ends) > 0 {
@@ -2125,8 +2121,7 @@ func iamRDSResourceARNs(r *http.Request, op string, types []string, region, acco
 			// the wildcard, so a grant written for one engine's versions still
 			// does not reach another's.
 			if engine != "" && version != "" {
-				stateful = append(stateful, "arn:aws:rds:"+region+":"+account+
-					":cev:"+engine+"/"+version+"/*")
+				stateful = append(stateful, awsARNOf("rds", region, account, "cev:"+engine+"/"+version+"/*"))
 			}
 		case "target-group":
 			group := iamFirstValue(lookup, "TargetGroupName")
@@ -2223,7 +2218,7 @@ func iamSSMResourceARNs(r *http.Request, types []string, region, account string)
 			if strings.HasPrefix(id, "arn:") {
 				return []string{id}
 			}
-			return []string{"arn:aws:ssm:" + region + ":" + account + ":patchbaseline/" + id}
+			return []string{awsARNOf("ssm", region, account, "patchbaseline/"+id)}
 		}
 	}
 	// Cancelling a maintenance window's execution names the execution, and the
@@ -2232,8 +2227,7 @@ func iamSSMResourceARNs(r *http.Request, types []string, region, account string)
 		var out []string
 		for _, execution := range fields["windowexecutionid"] {
 			if window, ok := ssmWindowExecutions.Get(execution); ok && window.WindowId != "" {
-				out = append(out, "arn:aws:ssm:"+region+":"+account+
-					":maintenancewindow/"+window.WindowId)
+				out = append(out, awsARNOf("ssm", region, account, "maintenancewindow/"+window.WindowId))
 			}
 		}
 		if len(out) > 0 {
@@ -2291,7 +2285,7 @@ func iamSSMTaggedResourceARNs(fields map[string][]string, region, account string
 		// slash; a caller may send it either way.
 		id = strings.TrimPrefix(id, "/")
 	}
-	return []string{"arn:aws:ssm:" + region + ":" + account + ":" + resource + "/" + id}
+	return []string{awsARNOf("ssm", region, account, resource+"/"+id)}
 }
 
 // iamSSMFieldAliases maps an ARN format's identifier variable to the request
@@ -2344,7 +2338,7 @@ func iamEventBridgeEntryBuses(r *http.Request, region, account string) []string 
 		}
 		arn := name
 		if !strings.HasPrefix(name, "arn:") {
-			arn = "arn:aws:events:" + region + ":" + account + ":event-bus/" + name
+			arn = awsARNOf("events", region, account, "event-bus/"+name)
 		}
 		if seen[arn] {
 			continue
@@ -2382,7 +2376,7 @@ func iamElastiCacheResourceARNs(r *http.Request, op string, types []string, regi
 				if id == "" {
 					continue
 				}
-				ends = append(ends, "arn:aws:elasticache:"+region+":"+account+":"+segment+":"+id)
+				ends = append(ends, awsARNOf("elasticache", region, account, segment+":"+id))
 			}
 		}
 		if len(ends) > 0 {
@@ -2396,7 +2390,7 @@ func iamElastiCacheResourceARNs(r *http.Request, op string, types []string, regi
 	if op == "CreateGlobalReplicationGroup" {
 		arns := iamCreateWildcardARNs("elasticache", op, types, region, account)
 		for _, id := range lookup("PrimaryReplicationGroupId") {
-			arns = append(arns, "arn:aws:elasticache:"+region+":"+account+":replicationgroup:"+id)
+			arns = append(arns, awsARNOf("elasticache", region, account, "replicationgroup:"+id))
 		}
 		return arns
 	}
@@ -2615,6 +2609,20 @@ func iamKMSResourceARNs(r *http.Request, types []string, region, account string)
 	fields := iamJSONRequestFields(r)
 	return iamTableDrivenARNs("kms", types, region, account, iamKMSFieldAliases, func(field string) []string {
 		values := fields[strings.ToLower(field)]
+		if strings.EqualFold(field, "KeyId") {
+			// AWS KMS authorizes a request against the key it resolves the
+			// KeyId to, whether the request names the key or an alias of it.
+			resolved := make([]string, 0, len(values))
+			for _, v := range values {
+				if keyId, ok := resolveKMSKey(v); ok {
+					if key, found := kmsKeys.Get(keyId); found && key.Arn != "" {
+						v = key.Arn
+					}
+				}
+				resolved = append(resolved, v)
+			}
+			return resolved
+		}
 		if !strings.EqualFold(field, "AliasName") {
 			return values
 		}
@@ -2949,7 +2957,7 @@ func iamWAFv2ResourceARNs(r *http.Request, op string, types []string) []string {
 // anyway would authorize against a ruleset the request never touched.
 func iamGlueDataQualityRulesetARNs(fields map[string][]string, region, account string) []string {
 	arn := func(name string) string {
-		return "arn:aws:glue:" + region + ":" + account + ":dataQualityRuleset/" + name
+		return awsARNOf("glue", region, account, "dataQualityRuleset/"+name)
 	}
 	var out []string
 	seen := map[string]struct{}{}
@@ -3028,9 +3036,9 @@ func iamSSMInstanceARNs(fields map[string][]string, region, account string) []st
 		for _, id := range fields[member] {
 			switch {
 			case strings.HasPrefix(id, "i-"):
-				add("arn:aws:ec2:" + region + ":" + account + ":instance/" + id)
+				add(awsARNOf("ec2", region, account, "instance/"+id))
 			case strings.HasPrefix(id, "mi-"):
-				add("arn:aws:ssm:" + region + ":" + account + ":managed-instance/" + id)
+				add(awsARNOf("ssm", region, account, "managed-instance/"+id))
 			}
 		}
 	}
@@ -3082,7 +3090,7 @@ func iamELBv2CreatedResourceARNs(params map[string][]string, region, account str
 		return nil
 	}
 	arn := func(resource string) []string {
-		return []string{"arn:aws:elasticloadbalancing:" + region + ":" + account + ":" + resource}
+		return []string{awsARNOf("elasticloadbalancing", region, account, resource)}
 	}
 	switch first("action") {
 	case "CreateTargetGroup":

@@ -3,7 +3,6 @@ package main
 import (
 	"net/http"
 	"sort"
-	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 )
@@ -23,7 +22,7 @@ type CWInsightRule struct {
 var cwInsightRules sim.Store[CWInsightRule]
 
 func cwInsightRuleArn(name string) string {
-	return "arn:aws:cloudwatch:" + awsRegion() + ":" + awsAccountID() + ":insight-rule/" + name
+	return awsRegionalARN("cloudwatch", "insight-rule/"+name)
 }
 
 func cwInsightRuleByArn(arn string) (CWInsightRule, bool) {
@@ -42,20 +41,21 @@ func cwListInsightRules() []CWInsightRule {
 }
 
 func cwSetInsightRulesState(names []string, state string) {
-	now := time.Now().UnixMilli()
 	for _, n := range names {
-		cwInsightRules.Update(n, func(ir *CWInsightRule) { ir.setState(state, now) })
+		cwInsightRules.Update(n, func(ir *CWInsightRule) { ir.setState(state) })
 	}
 }
 
 // setState opens an ENABLED window or closes the open one.
-func (ir *CWInsightRule) setState(state string, nowMillis int64) {
-	open := len(ir.EnabledWindows) > 0 && ir.EnabledWindows[len(ir.EnabledWindows)-1].To == 0
+func (ir *CWInsightRule) setState(state string) {
+	last := len(ir.EnabledWindows) - 1
+	open := last >= 0 && ir.EnabledWindows[last].To == 0 && ir.EnabledWindows[last].ToSeq == 0
 	switch {
 	case state == "ENABLED" && !open:
-		ir.EnabledWindows = append(ir.EnabledWindows, CWInsightWindow{From: nowMillis})
+		ir.EnabledWindows = append(ir.EnabledWindows, CWInsightWindow{FromSeq: cwNextIngestSeq()})
 	case state != "ENABLED" && open:
-		ir.EnabledWindows[len(ir.EnabledWindows)-1].To = nowMillis
+		from, _ := ir.EnabledWindows[last].span()
+		ir.EnabledWindows[last] = CWInsightWindow{FromSeq: from, ToSeq: cwNextIngestSeq()}
 	}
 	ir.State = state
 }
@@ -114,7 +114,7 @@ func cwPutInsightRule(name, state, definition string, applyOnTransformed bool, t
 		ApplyOnTransformedLogs: applyOnTransformed,
 		EnabledWindows:         existing.EnabledWindows,
 	}
-	ir.setState(state, time.Now().UnixMilli())
+	ir.setState(state)
 	if len(tags) > 0 {
 		ir.Tags = map[string]string{}
 		for _, t := range tags {

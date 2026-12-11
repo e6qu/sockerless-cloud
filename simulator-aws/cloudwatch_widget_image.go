@@ -419,6 +419,8 @@ func cwRenderMetricWidget(raw string, now time.Time) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The graph reads its data through GetMetricData, which rounds the start.
+	start = cwRoundQueryStart(start, cwRoundingPeriod(queries), now)
 	results, err := cwEvaluateMetricQueries(cwMathOptions{now: now}, queries, start.Unix(), end.Unix())
 	if err != nil {
 		return nil, cwWidgetErrorf("%s", err.Error())

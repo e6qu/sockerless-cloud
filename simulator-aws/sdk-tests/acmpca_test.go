@@ -5,9 +5,14 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/csv"
+	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/acm"
@@ -173,10 +178,17 @@ func TestPrivateCA_CompleteLifecycleAndACMIntegration(t *testing.T) {
 
 	_, err = client.RevokeCertificate(ctx, &acmpca.RevokeCertificateInput{
 		CertificateAuthorityArn: aws.String(arn),
-		CertificateSerial:       aws.String(parsedLeaf.SerialNumber.String()),
+		CertificateSerial:       aws.String(parsedLeaf.SerialNumber.Text(16)),
 		RevocationReason:        pcatypes.RevocationReasonKeyCompromise,
 	})
 	require.NoError(t, err)
+	_, err = client.RevokeCertificate(ctx, &acmpca.RevokeCertificateInput{
+		CertificateAuthorityArn: aws.String(arn),
+		CertificateSerial:       aws.String(parsedLeaf.SerialNumber.Text(16)),
+		RevocationReason:        pcatypes.RevocationReasonKeyCompromise,
+	})
+	var processed *pcatypes.RequestAlreadyProcessedException
+	require.ErrorAs(t, err, &processed, "a certificate is revoked once")
 
 	bucket := uniquename.New("sdk-private-ca-audit")
 	s3c := s3Client()
@@ -189,6 +201,13 @@ func TestPrivateCA_CompleteLifecycleAndACMIntegration(t *testing.T) {
 		}
 		_, _ = s3c.DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: aws.String(bucket)})
 	})
+	_, err = client.CreateCertificateAuthorityAuditReport(ctx, &acmpca.CreateCertificateAuthorityAuditReportInput{
+		CertificateAuthorityArn:   aws.String(arn),
+		S3BucketName:              aws.String(bucket),
+		AuditReportResponseFormat: pcatypes.AuditReportResponseFormatJson,
+	})
+	require.Error(t, err, "AWS Private CA cannot write the report without the bucket's permission")
+	privateCAAllowBucketWrites(t, bucket, arn)
 	report, err := client.CreateCertificateAuthorityAuditReport(ctx, &acmpca.CreateCertificateAuthorityAuditReportInput{
 		CertificateAuthorityArn:   aws.String(arn),
 		S3BucketName:              aws.String(bucket),
@@ -205,7 +224,28 @@ func TestPrivateCA_CompleteLifecycleAndACMIntegration(t *testing.T) {
 	defer object.Body.Close()
 	reportBody, err := io.ReadAll(object.Body)
 	require.NoError(t, err)
-	assert.Contains(t, string(reportBody), aws.ToString(leaf.CertificateArn))
+	var rows []map[string]string
+	require.NoError(t, json.Unmarshal(reportBody, &rows))
+	var leafRow map[string]string
+	for _, row := range rows {
+		if row["certificateArn"] == aws.ToString(leaf.CertificateArn) {
+			leafRow = row
+		}
+	}
+	require.NotNil(t, leafRow, "the report lists the issued certificate")
+	serialBytes := make([]string, 0)
+	for _, b := range parsedLeaf.SerialNumber.Bytes() {
+		serialBytes = append(serialBytes, fmt.Sprintf("%02x", b))
+	}
+	assert.Equal(t, strings.Join(serialBytes, ":"), leafRow["serial"])
+	assert.Equal(t, strings.Split(arn, ":")[4], leafRow["awsAccountId"])
+	assert.Equal(t, "KEY_COMPROMISE", leafRow["revocationReason"])
+	assert.Equal(t, "arn:aws:acm-pca:::template/EndEntityCertificate/V1", leafRow["templateArn"])
+	assert.Equal(t, "CN=service.private.example.com", leafRow["subject"])
+	assert.NotContains(t, leafRow, "requestedByServicePrincipal", "the account itself issued the certificate")
+	revokedAt, err := time.Parse("2006-01-02T15:04:05-0700", leafRow["revokedAt"])
+	require.NoError(t, err)
+	assert.WithinDuration(t, time.Now(), revokedAt, time.Minute)
 
 	acmc := acmClient()
 	privateCertificate, err := acmc.RequestCertificate(ctx, &acm.RequestCertificateInput{
@@ -234,6 +274,28 @@ func TestPrivateCA_CompleteLifecycleAndACMIntegration(t *testing.T) {
 		CertificateArn: privateCertificate.CertificateArn, RevocationReason: acmtypes.RevocationReasonKeyCompromise,
 	})
 	require.NoError(t, err)
+
+	csvReport, err := client.CreateCertificateAuthorityAuditReport(ctx, &acmpca.CreateCertificateAuthorityAuditReportInput{
+		CertificateAuthorityArn:   aws.String(arn),
+		S3BucketName:              aws.String(bucket),
+		AuditReportResponseFormat: pcatypes.AuditReportResponseFormatCsv,
+	})
+	require.NoError(t, err)
+	csvObject, err := s3c.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(bucket), Key: csvReport.S3Key})
+	require.NoError(t, err)
+	records, err := csv.NewReader(csvObject.Body).ReadAll()
+	require.NoError(t, csvObject.Body.Close())
+	require.NoError(t, err)
+	require.NotEmpty(t, records)
+	assert.Equal(t, []string{"awsAccountId", "requestedByServicePrincipal", "certificateArn", "serial", "subject",
+		"notBefore", "notAfter", "issuedAt", "revokedAt", "revocationReason", "templateArn"}, records[0])
+	requesters := map[string]string{}
+	for _, record := range records[1:] {
+		requesters[record[4]] = record[1]
+	}
+	assert.Equal(t, "acm.amazonaws.com", requesters["CN=managed.private.example.com"],
+		"AWS Certificate Manager issued the managed certificate on the account's behalf")
+	assert.Equal(t, "", requesters["CN=service.private.example.com"])
 
 	_, err = client.UpdateCertificateAuthority(ctx, &acmpca.UpdateCertificateAuthorityInput{
 		CertificateAuthorityArn: aws.String(arn), Status: pcatypes.CertificateAuthorityStatusDisabled,

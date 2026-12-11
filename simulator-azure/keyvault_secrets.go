@@ -35,6 +35,10 @@ type kvSecretVersion struct {
 	Attributes  KeyVaultAttrs     `json:"attributes"`
 	Tags        map[string]string `json:"tags,omitempty"`
 	ContentType string            `json:"contentType,omitempty"`
+	// Managed marks the version of a certificate's addressable secret, whose
+	// KeyID names the certificate's key version.
+	Managed bool   `json:"managed,omitempty"`
+	KeyID   string `json:"kid,omitempty"`
 }
 
 // kvSecretStored is the persistence record for a Key Vault secret —
@@ -86,6 +90,9 @@ func (s kvSecretStored) isDeleted() bool { return s.DeletedAt > 0 }
 
 func keyVaultSecretKey(vault, name string) string { return vault + "/" + name }
 
+// kvMaxSecretBytes is the 25 KB a secret value holds.
+const kvMaxSecretBytes = 25 * 1024
+
 // kvSecretBundle is the canonical SecretBundle wire shape KV emits
 // on a single-secret read. Distinct from kvSecretVersion (which is
 // the persistence row): adds the full URL `id` and omits the
@@ -96,15 +103,19 @@ type kvSecretBundle struct {
 	Attributes  KeyVaultAttrs     `json:"attributes"`
 	Tags        map[string]string `json:"tags,omitempty"`
 	ContentType string            `json:"contentType,omitempty"`
+	KeyID       string            `json:"kid,omitempty"`
+	Managed     bool              `json:"managed,omitempty"`
 }
 
 func secretBundle(r *http.Request, vault, name string, v kvSecretVersion) kvSecretBundle {
 	return kvSecretBundle{
 		ID:          buildKVURL(r, vault, "secrets", name, v.Version),
 		Value:       v.Value,
-		Attributes:  v.Attributes,
+		Attributes:  v.Attributes.inVault(vault),
 		Tags:        v.Tags,
 		ContentType: v.ContentType,
+		KeyID:       v.KeyID,
+		Managed:     v.Managed,
 	}
 }
 
@@ -115,6 +126,7 @@ type kvSecretItem struct {
 	Attributes  KeyVaultAttrs     `json:"attributes"`
 	Tags        map[string]string `json:"tags,omitempty"`
 	ContentType string            `json:"contentType,omitempty"`
+	Managed     bool              `json:"managed,omitempty"`
 }
 
 // kvSecretListResult is the paged wrapper SDKs deserialise.
@@ -136,49 +148,58 @@ type kvDeletedSecretBundle struct {
 
 func handleKVSetSecret(w http.ResponseWriter, r *http.Request, vault, name string) {
 	var body struct {
-		Value       string              `json:"value"`
-		Tags        map[string]string   `json:"tags,omitempty"`
-		ContentType string              `json:"contentType,omitempty"`
-		Attributes  *kvSecretAttrsPatch `json:"attributes,omitempty"`
+		Value       string            `json:"value"`
+		Tags        map[string]string `json:"tags,omitempty"`
+		ContentType string            `json:"contentType,omitempty"`
+		Attributes  *kvAttrsPatch     `json:"attributes,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
 		AzureError(w, "InvalidRequest",
 			"Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	key := keyVaultSecretKey(vault, name)
-	rec, exists := keyVaultData.Get(key)
-	if exists && rec.isDeleted() {
-		AzureErrorf(w, "Conflict", http.StatusConflict,
-			"Secret %q is currently in a deleted state and must be purged or recovered before re-creating.", name)
+	if len(body.Value) > kvMaxSecretBytes {
+		AzureErrorf(w, "BadParameter", http.StatusBadRequest,
+			"The secret value is %d bytes; a secret holds at most %d.", len(body.Value), kvMaxSecretBytes)
 		return
 	}
 	now := time.Now().Unix()
-	version := sim.NewUUID()
 	attrs := KeyVaultAttrs{Enabled: true, Created: now, Updated: now}
-	if body.Attributes != nil {
-		if body.Attributes.Enabled != nil {
-			attrs.Enabled = *body.Attributes.Enabled
-		}
-		if body.Attributes.NotBefore != nil {
-			attrs.NotBefore = *body.Attributes.NotBefore
-		}
-		if body.Attributes.Expires != nil {
-			attrs.Expires = *body.Attributes.Expires
-		}
-	}
+	body.Attributes.apply(&attrs)
 	newVersion := kvSecretVersion{
-		Version:     version,
+		Version:     sim.NewUUID(),
 		Value:       body.Value,
 		Attributes:  attrs,
 		Tags:        body.Tags,
 		ContentType: body.ContentType,
 	}
-	if !exists {
-		rec = kvSecretStored{Vault: vault, Name: name}
+	if kvCertNameHeldByDeletedCertificate(vault, name) {
+		AzureErrorf(w, "Conflict", http.StatusConflict,
+			"The name %q belongs to a certificate in a deleted state.", name)
+		return
 	}
-	rec.Versions = append(rec.Versions, newVersion)
-	keyVaultData.Put(key, rec)
+	deleted, managed := false, false
+	keyVaultData.Upsert(keyVaultSecretKey(vault, name), func(rec *kvSecretStored) {
+		if rec.isDeleted() {
+			deleted = true
+			return
+		}
+		if kvSecretRecordManaged(*rec) {
+			managed = true
+			return
+		}
+		rec.Vault, rec.Name = vault, name
+		rec.Versions = append(rec.Versions, newVersion)
+	})
+	if deleted {
+		AzureErrorf(w, "Conflict", http.StatusConflict,
+			"Secret %q is currently in a deleted state and must be purged or recovered before re-creating.", name)
+		return
+	}
+	if managed {
+		kvManagedRefusal(w, "Secret", "set")
+		return
+	}
 	sim.WriteJSON(w, http.StatusOK, secretBundle(r, vault, name, newVersion))
 }
 
@@ -189,16 +210,24 @@ func handleKVGetSecret(w http.ResponseWriter, r *http.Request, vault, name strin
 			"A secret with (name/id) %q was not found in this key vault.", name)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, secretBundle(r, vault, name, rec.latest()))
+	kvWriteSecretRead(w, r, vault, name, rec.latest())
+}
+
+// kvWriteSecretRead answers a read of a secret version, which Key Vault
+// refuses while the version is disabled whatever its nbf and exp.
+func kvWriteSecretRead(w http.ResponseWriter, r *http.Request, vault, name string, v kvSecretVersion) {
+	if !v.Attributes.Enabled {
+		kvForbidden(w, "SecretDisabled", "Operation get is not allowed on a disabled secret.")
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, secretBundle(r, vault, name, v))
 }
 
 // handleKVGetSecretVersion reads a specific version. Path:
 // `/secrets/{name}/{version}`.
 func handleKVGetSecretVersion(w http.ResponseWriter, r *http.Request, vault, name, version string) {
-	rec, ok := keyVaultData.Get(keyVaultSecretKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
-			"A secret with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveSecret(w, vault, name)
+	if !ok {
 		return
 	}
 	v, found := rec.findVersion(version)
@@ -207,68 +236,65 @@ func handleKVGetSecretVersion(w http.ResponseWriter, r *http.Request, vault, nam
 			"Version %q of secret %q was not found.", version, name)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, secretBundle(r, vault, name, v))
-}
-
-// kvSecretAttrsPatch is the PATCH-update shape for SecretAttributes: every
-// field is a pointer so an omitted attribute leaves the stored value unchanged.
-// Real Key Vault UpdateSecret is a partial update — sending only `exp` must not
-// reset `enabled`/`nbf` (a non-pointer decode would zero-fill and disable it).
-type kvSecretAttrsPatch struct {
-	Enabled   *bool  `json:"enabled"`
-	NotBefore *int64 `json:"nbf"`
-	Expires   *int64 `json:"exp"`
+	kvWriteSecretRead(w, r, vault, name, v)
 }
 
 // handleKVPatchSecret updates a specific version's attributes /
 // tags / contentType. Value is immutable per version; PATCH on the
 // secret never changes value. Path: `/secrets/{name}/{version}`.
 func handleKVPatchSecret(w http.ResponseWriter, r *http.Request, vault, name, version string) {
-	rec, ok := keyVaultData.Get(keyVaultSecretKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
-			"A secret with (name/id) %q was not found in this key vault.", name)
-		return
-	}
 	var body struct {
-		Tags        map[string]string   `json:"tags,omitempty"`
-		ContentType *string             `json:"contentType,omitempty"`
-		Attributes  *kvSecretAttrsPatch `json:"attributes,omitempty"`
+		Tags        map[string]string `json:"tags,omitempty"`
+		ContentType *string           `json:"contentType,omitempty"`
+		Attributes  *kvAttrsPatch     `json:"attributes,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
 		AzureError(w, "InvalidRequest",
 			"Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	for i, v := range rec.Versions {
-		if v.Version != version {
-			continue
-		}
-		if body.Tags != nil {
-			v.Tags = body.Tags
-		}
-		if body.ContentType != nil {
-			v.ContentType = *body.ContentType
-		}
-		if body.Attributes != nil {
-			if body.Attributes.Enabled != nil {
-				v.Attributes.Enabled = *body.Attributes.Enabled
-			}
-			if body.Attributes.NotBefore != nil {
-				v.Attributes.NotBefore = *body.Attributes.NotBefore
-			}
-			if body.Attributes.Expires != nil {
-				v.Attributes.Expires = *body.Attributes.Expires
-			}
-			v.Attributes.Updated = time.Now().Unix()
-		}
-		rec.Versions[i] = v
-		keyVaultData.Put(keyVaultSecretKey(vault, name), rec)
-		sim.WriteJSON(w, http.StatusOK, secretBundle(r, vault, name, v))
+	var (
+		patched      kvSecretVersion
+		secretFound  bool
+		versionFound bool
+	)
+	if rec, ok := keyVaultData.Get(keyVaultSecretKey(vault, name)); ok && !rec.isDeleted() && kvSecretRecordManaged(rec) {
+		kvManagedRefusal(w, "Secret", "update")
 		return
 	}
-	AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
-		"Version %q of secret %q was not found.", version, name)
+	keyVaultData.Update(keyVaultSecretKey(vault, name), func(rec *kvSecretStored) {
+		if rec.isDeleted() {
+			return
+		}
+		secretFound = true
+		for i := range rec.Versions {
+			v := &rec.Versions[i]
+			if v.Version != version {
+				continue
+			}
+			versionFound = true
+			if body.Tags != nil {
+				v.Tags = body.Tags
+			}
+			if body.ContentType != nil {
+				v.ContentType = *body.ContentType
+			}
+			body.Attributes.apply(&v.Attributes)
+			v.Attributes.Updated = time.Now().Unix()
+			patched = *v
+			return
+		}
+	})
+	switch {
+	case !secretFound:
+		AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
+			"A secret with (name/id) %q was not found in this key vault.", name)
+	case !versionFound:
+		AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
+			"Version %q of secret %q was not found.", version, name)
+	default:
+		sim.WriteJSON(w, http.StatusOK, secretBundle(r, vault, name, patched))
+	}
 }
 
 func handleKVDeleteSecret(w http.ResponseWriter, r *http.Request, vault, name string) {
@@ -279,14 +305,16 @@ func handleKVDeleteSecret(w http.ResponseWriter, r *http.Request, vault, name st
 			"A secret with (name/id) %q was not found in this key vault.", name)
 		return
 	}
+	if kvSecretRecordManaged(rec) {
+		kvManagedRefusal(w, "Secret", "delete")
+		return
+	}
 	now := time.Now().Unix()
 	rec.DeletedAt = now
-	// Real KV defaults to 90-day soft-delete retention; sim uses the
-	// same so tests asserting against `scheduledPurgeDate` see a
-	// plausible interval.
-	rec.ScheduledPurgeAt = now + 90*24*60*60
+	rec.ScheduledPurgeAt = kvScheduledPurgeAt(vault, now)
 	rec.RecoveryID = buildKVURL(r, vault, "deletedsecrets", name, "")
 	keyVaultData.Put(key, rec)
+	kvSchedulePurge(kvPurgeSecret, key, rec.ScheduledPurgeAt)
 	emitDeletedSecretBundle(w, r, vault, name, rec)
 }
 
@@ -318,9 +346,10 @@ func handleKVListSecrets(w http.ResponseWriter, r *http.Request, vault string) {
 		latest := s.latest()
 		page = append(page, kvSecretItem{
 			ID:          buildKVURL(r, s.Vault, "secrets", s.Name, ""),
-			Attributes:  latest.Attributes,
+			Attributes:  latest.Attributes.inVault(s.Vault),
 			Tags:        latest.Tags,
 			ContentType: latest.ContentType,
+			Managed:     latest.Managed,
 		})
 	}
 	out := kvSecretListResult{Value: page}
@@ -334,10 +363,8 @@ func handleKVListSecrets(w http.ResponseWriter, r *http.Request, vault string) {
 // SecretListResult of every version of a named secret.
 // Path: `/secrets/{name}/versions`.
 func handleKVListSecretVersions(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultData.Get(keyVaultSecretKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
-			"A secret with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveSecret(w, vault, name)
+	if !ok {
 		return
 	}
 	type ordered struct {
@@ -356,9 +383,10 @@ func handleKVListSecretVersions(w http.ResponseWriter, r *http.Request, vault, n
 	for _, o := range got {
 		page = append(page, kvSecretItem{
 			ID:          buildKVURL(r, vault, "secrets", name, o.version.Version),
-			Attributes:  o.version.Attributes,
+			Attributes:  o.version.Attributes.inVault(vault),
 			Tags:        o.version.Tags,
 			ContentType: o.version.ContentType,
+			Managed:     o.version.Managed,
 		})
 	}
 	out := kvSecretListResult{Value: page}
@@ -402,7 +430,7 @@ func handleKVListDeletedSecrets(w http.ResponseWriter, r *http.Request, vault st
 		page = append(page, deletedItem{
 			kvSecretItem: kvSecretItem{
 				ID:          buildKVURL(r, s.Vault, "secrets", s.Name, ""),
-				Attributes:  latest.Attributes,
+				Attributes:  latest.Attributes.inVault(s.Vault),
 				Tags:        latest.Tags,
 				ContentType: latest.ContentType,
 			},
@@ -422,10 +450,8 @@ func handleKVListDeletedSecrets(w http.ResponseWriter, r *http.Request, vault st
 }
 
 func handleKVBackupSecret(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultData.Get(keyVaultSecretKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "SecretNotFound", http.StatusNotFound,
-			"A secret with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveSecret(w, vault, name)
+	if !ok {
 		return
 	}
 	blob, err := json.Marshal(rec)
@@ -482,6 +508,7 @@ func handleKVRecoverDeletedSecret(w http.ResponseWriter, r *http.Request, vault,
 	rec.ScheduledPurgeAt = 0
 	rec.RecoveryID = ""
 	keyVaultData.Put(key, rec)
+	kvCancelPurge(kvPurgeSecret, key)
 	sim.WriteJSON(w, http.StatusOK, secretBundle(r, vault, name, rec.latest()))
 }
 
@@ -495,6 +522,10 @@ func handleKVPurgeDeletedSecret(w http.ResponseWriter, r *http.Request, vault, n
 			"Deleted secret %q was not found.", name)
 		return
 	}
+	if kvPurgeRefused(w, vault) {
+		return
+	}
 	keyVaultData.Delete(key)
+	kvCancelPurge(kvPurgeSecret, key)
 	w.WriteHeader(http.StatusNoContent)
 }

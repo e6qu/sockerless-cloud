@@ -108,11 +108,23 @@ func registerStorageAccountCRUD(srv *sim.Server, armBase string, storageAccounts
 				Encryption:               req.Properties.Encryption,
 				NetworkAcls:              req.Properties.NetworkAcls,
 				CreationTime:             time.Now().UTC().Format(time.RFC3339),
+
+				ImmutableStorageWithVersioning: req.Properties.ImmutableStorageWithVersioning,
 			},
+		}
+		existing, exists := storageAccounts.Get(resourceID)
+		if !exists {
+			storageForgetDeletedAccount(name)
+		}
+		if exists {
+			acct.Properties.CreationTime = existing.Properties.CreationTime
+			acct.Properties.ImmutableStorageWithVersioning = storageAccountKeepsVersionLevelWorm(
+				existing.Properties.ImmutableStorageWithVersioning, req.Properties.ImmutableStorageWithVersioning)
 		}
 		applyStorageAccountEndpoints(r, &acct)
 
 		storageAccounts.Put(resourceID, acct)
+		storageAccountEnableVersionLevelWorm(acct)
 
 		// go-azure-sdk expects 200 for create (it treats this as a sync LRO)
 		sim.WriteJSON(w, http.StatusOK, acct)
@@ -188,6 +200,10 @@ func registerStorageAccountCRUD(srv *sim.Server, armBase string, storageAccounts
 				if _, ok := req.Properties["networkAcls"]; ok {
 					p.NetworkAcls = patch.NetworkAcls
 				}
+				if _, ok := req.Properties["immutableStorageWithVersioning"]; ok {
+					p.ImmutableStorageWithVersioning = storageAccountKeepsVersionLevelWorm(
+						p.ImmutableStorageWithVersioning, patch.ImmutableStorageWithVersioning)
+				}
 			}
 			acct.Properties.ProvisioningState = "Succeeded"
 			applyStorageAccountEndpoints(r, acct)
@@ -227,15 +243,10 @@ func registerStorageAccountCRUD(srv *sim.Server, armBase string, storageAccounts
 
 		resourceID := armResourceID(sub, rg, "Microsoft.Storage", "storageAccounts", name)
 
-		if storageAccounts.Delete(resourceID) {
+		if acct, ok := storageAccounts.Get(resourceID); ok && storageAccounts.Delete(resourceID) {
 			storageDropAccountKeyGens(resourceID)
-			tablePrefix := resourceID + "/tableServices/default/tables/"
-			for _, t := range storageTables.List() {
-				if strings.HasPrefix(t.ID, tablePrefix) {
-					storageTables.Delete(t.ID)
-					deleteTableDataPlaneProjection(name, t.Name)
-				}
-			}
+			storageRecordDeletedAccount(acct, time.Now())
+			deletePrivateEndpointsOf(r.Context(), resourceID)
 			w.WriteHeader(http.StatusOK)
 		} else {
 			w.WriteHeader(http.StatusNoContent)
@@ -290,6 +301,8 @@ type StorageAccountProperties struct {
 	NetworkAcls              json.RawMessage          `json:"networkAcls,omitempty"`
 	PrimaryEndpoints         *StoragePrimaryEndpoints `json:"primaryEndpoints,omitempty"`
 	CreationTime             string                   `json:"creationTime,omitempty"`
+
+	ImmutableStorageWithVersioning *ImmutableStorageAccount `json:"immutableStorageWithVersioning,omitempty"`
 }
 
 type StoragePrimaryEndpoints struct {

@@ -3,6 +3,7 @@ package aws_sdk_test
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,13 +16,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// createVMImportRole makes the service role required-permissions describes,
+// whose trust policy admits vmie.amazonaws.com with the external ID vmimport.
 func createVMImportRole(t *testing.T, name, bucket string) {
+	t.Helper()
+	createVMImportRoleTrusting(t, name, bucket, "vmimport")
+}
+
+func createVMImportRoleTrusting(t *testing.T, name, bucket, externalID string) {
 	t.Helper()
 	iamc := iamClient()
 	_, err := iamc.CreateRole(ctx, &iam.CreateRoleInput{
 		RoleName: aws.String(name),
 		AssumeRolePolicyDocument: aws.String(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow",` +
-			`"Principal":{"Service":"vmie.amazonaws.com"},"Action":"sts:AssumeRole"}]}`),
+			`"Principal":{"Service":"vmie.amazonaws.com"},"Action":"sts:AssumeRole",` +
+			`"Condition":{"StringEquals":{"sts:Externalid":"` + externalID + `"}}}]}`),
 	})
 	require.NoError(t, err)
 	_, err = iamc.PutRolePolicy(ctx, &iam.PutRolePolicyInput{
@@ -134,4 +143,50 @@ func TestEC2_ImportSnapshotRejectsAnImageNotInItsFormat(t *testing.T) {
 	require.Len(t, tasks.ImportSnapshotTasks, 1)
 	assert.Equal(t, "ClientError: Disk validation failed [Unsupported VMDK File Format]",
 		aws.ToString(tasks.ImportSnapshotTasks[0].SnapshotTaskDetail.StatusMessage))
+}
+
+// TestEC2_ImportSnapshotReadsAsTheServiceRole reads the disk image through
+// GetObject as the service role: a role that trusts VM Import/Export under
+// another external ID is refused, and a bucket policy that denies the role
+// fails the task.
+func TestEC2_ImportSnapshotReadsAsTheServiceRole(t *testing.T) {
+	t.Parallel()
+	c := ec2Client()
+	s3c := s3Client()
+	suffix := fmt.Sprint(time.Now().UnixNano())
+	bucket := "import-denied-" + suffix
+	role := "vmimport-denied-" + suffix
+	_, err := s3c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)})
+	require.NoError(t, err)
+	createVMImportRole(t, role, bucket)
+	createVMImportRoleTrusting(t, "vmimport-other-"+suffix, bucket, "another-id")
+	_, err = s3c.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(bucket), Key: aws.String("disk.raw"), Body: bytes.NewReader(bytes.Repeat([]byte{1}, 4096)),
+	})
+	require.NoError(t, err)
+	container := &ec2types.SnapshotDiskContainer{Format: aws.String("RAW"),
+		UserBucket: &ec2types.UserBucket{S3Bucket: aws.String(bucket), S3Key: aws.String("disk.raw")}}
+
+	_, err = c.ImportSnapshot(ctx, &ec2.ImportSnapshotInput{DiskContainer: container, RoleName: aws.String("vmimport-other-" + suffix)})
+	requireAWSErrorCode(t, err, "InvalidParameter")
+
+	_, err = s3c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{Bucket: aws.String(bucket), Policy: aws.String(
+		`{"Version":"2012-10-17","Statement":[{"Effect":"Deny","Principal":{"AWS":"arn:aws:iam::123456789012:role/` + role + `"},` +
+			`"Action":"s3:GetObject","Resource":"arn:aws:s3:::` + bucket + `/*"}]}`)})
+	require.NoError(t, err)
+	started, err := c.ImportSnapshot(ctx, &ec2.ImportSnapshotInput{DiskContainer: container, RoleName: aws.String(role)})
+	require.NoError(t, err)
+	taskID := aws.ToString(started.ImportTaskId)
+	_, err = ec2.NewSnapshotImportedWaiter(c, func(o *ec2.SnapshotImportedWaiterOptions) {
+		o.MinDelay = waiterMinDelay
+		o.MaxDelay = waiterMaxDelay
+	}).WaitForOutput(ctx, &ec2.DescribeImportSnapshotTasksInput{ImportTaskIds: []string{taskID}}, time.Minute)
+	require.ErrorContains(t, err, "waiter state transitioned to Failure")
+	tasks, err := c.DescribeImportSnapshotTasks(ctx, &ec2.DescribeImportSnapshotTasksInput{ImportTaskIds: []string{taskID}})
+	require.NoError(t, err)
+	require.Len(t, tasks.ImportSnapshotTasks, 1)
+	message := aws.ToString(tasks.ImportSnapshotTasks[0].SnapshotTaskDetail.StatusMessage)
+	assert.True(t, strings.HasPrefix(message, "ClientError: Unable to read the disk image s3://"+bucket+"/disk.raw: AccessDenied: "), message)
+	assert.Contains(t, message, "assumed-role/"+role+"/")
+	assert.Contains(t, message, "explicit deny in a resource-based policy")
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 type bigtableInstance struct {
@@ -314,10 +315,8 @@ func handleBigtableCreateInstance(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleBigtableListInstances(w http.ResponseWriter, r *http.Request) {
-	prefix := fmt.Sprintf("projects/%s/instances/", sim.PathParam(r, "project"))
-	out := bigtableInstances.Filter(func(inst bigtableInstance) bool { return strings.HasPrefix(inst.Name, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"instances": out})
+	bigtableWriteUnder(w, bigtableInstances, fmt.Sprintf("projects/%s/instances/", sim.PathParam(r, "project")),
+		"instances", func(inst bigtableInstance) string { return inst.Name })
 }
 
 func handleBigtableInstanceAction(w http.ResponseWriter, r *http.Request) {
@@ -353,9 +352,9 @@ func handleBigtablePartialUpdateInstance(w http.ResponseWriter, r *http.Request)
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-		switch strings.TrimSpace(field) {
-		case "displayName", "display_name":
+	for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+		switch field {
+		case "displayName":
 			inst.DisplayName = req.DisplayName
 		case "labels":
 			inst.Labels = req.Labels
@@ -450,10 +449,8 @@ func handleBigtableCreateCluster(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleBigtableListClusters(w http.ResponseWriter, r *http.Request) {
-	prefix := bigtableInstanceName(sim.PathParam(r, "project"), sim.PathParam(r, "instance")) + "/clusters/"
-	out := bigtableClusters.Filter(func(cluster bigtableCluster) bool { return strings.HasPrefix(cluster.Name, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"clusters": out})
+	bigtableWriteUnder(w, bigtableClusters, bigtableInstanceName(sim.PathParam(r, "project"), sim.PathParam(r, "instance"))+"/clusters/",
+		"clusters", func(cluster bigtableCluster) string { return cluster.Name })
 }
 
 func handleBigtableGetCluster(w http.ResponseWriter, r *http.Request) {
@@ -503,11 +500,11 @@ func handleBigtablePartialUpdateCluster(w http.ResponseWriter, r *http.Request) 
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-		switch strings.TrimSpace(field) {
-		case "serveNodes", "serve_nodes":
+	for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+		switch field {
+		case "serveNodes":
 			cluster.ServeNodes = req.ServeNodes
-		case "defaultStorageType", "default_storage_type":
+		case "defaultStorageType":
 			cluster.DefaultStorageType = req.DefaultStorageType
 		}
 	}
@@ -810,10 +807,8 @@ func handleBigtableCreateTable(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleBigtableListTables(w http.ResponseWriter, r *http.Request) {
-	prefix := bigtableInstanceName(sim.PathParam(r, "project"), sim.PathParam(r, "instance")) + "/tables/"
-	out := bigtableTables.Filter(func(table bigtableTable) bool { return strings.HasPrefix(table.Name, prefix) })
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"tables": out})
+	bigtableWriteUnder(w, bigtableTables, bigtableInstanceName(sim.PathParam(r, "project"), sim.PathParam(r, "instance"))+"/tables/",
+		"tables", func(table bigtableTable) string { return table.Name })
 }
 
 // handleBigtableTableCollectionAction serves "tables:restore".
@@ -986,9 +981,9 @@ func handleBigtablePatchTable(w http.ResponseWriter, r *http.Request) {
 		GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request body: %v", err)
 		return
 	}
-	for _, field := range strings.Split(r.URL.Query().Get("updateMask"), ",") {
-		switch strings.TrimSpace(field) {
-		case "deletionProtection", "deletion_protection":
+	for _, field := range fieldmask.Parse(r.URL.Query().Get("updateMask")) {
+		switch field {
+		case "deletionProtection":
 			table.DeletionProtection = req.DeletionProtection
 		}
 	}
@@ -1283,6 +1278,14 @@ func bigtableReadResourceBody(w http.ResponseWriter, r *http.Request) bigtableRe
 	return body
 }
 
+// bigtableWriteUnder answers the resources whose names start with prefix, in
+// name order, under member.
+func bigtableWriteUnder[T any](w http.ResponseWriter, store sim.Store[T], prefix, member string, name func(T) string) {
+	out := store.Filter(func(v T) bool { return strings.HasPrefix(name(v), prefix) })
+	sort.Slice(out, func(i, j int) bool { return name(out[i]) < name(out[j]) })
+	sim.WriteJSON(w, http.StatusOK, map[string]any{member: out})
+}
+
 func bigtableFilterResources(store sim.Store[bigtableResource], prefix string) []bigtableResource {
 	out := store.Filter(func(res bigtableResource) bool {
 		name, _ := res["name"].(string)
@@ -1309,17 +1312,9 @@ func bigtableApplyUpdateMask(body, patch bigtableResource, mask string) {
 		}
 		return
 	}
-	for _, field := range strings.Split(mask, ",") {
-		field = strings.TrimSpace(field)
-		if field == "" {
-			continue
-		}
-		// The store holds each top-level field whole, so a nested path (a.b) masks
-		// its root field.
-		root := field
-		if i := strings.IndexByte(field, '.'); i >= 0 {
-			root = field[:i]
-		}
+	// The store holds each top-level field whole, so a nested path (a.b) masks
+	// its root field.
+	for _, root := range fieldmask.Parse(mask).Fields() {
 		if v, ok := patch[root]; ok {
 			body[root] = v
 		}

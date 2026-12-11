@@ -377,19 +377,7 @@ func handleIAMTagUser(w http.ResponseWriter, r *http.Request) {
 		iamErrorXML(w, "NoSuchEntity", fmt.Sprintf("The user with name %s cannot be found.", name), http.StatusNotFound)
 		return
 	}
-	for _, t := range iamParseTags(r) {
-		replaced := false
-		for i := range user.Tags {
-			if user.Tags[i].Key == t.Key {
-				user.Tags[i].Value = t.Value
-				replaced = true
-				break
-			}
-		}
-		if !replaced {
-			user.Tags = append(user.Tags, t)
-		}
-	}
+	user.Tags = awsMergeTags(user.Tags, iamParseTags(r))
 	iamUsersIn(acct).Put(name, user)
 	iamEmptyResultXML(w, "TagUser")
 }

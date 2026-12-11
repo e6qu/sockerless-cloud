@@ -47,3 +47,19 @@ func TestIAMServiceAccountUndeleteCLI(t *testing.T) {
 	out = gcloudCLIFails(t, gcloudCLI("iam", "service-accounts", "undelete", "100000000000000000001", "--format=json"))
 	assert.Contains(t, out, "PERMISSION_DENIED", "an unknown unique ID answers PERMISSION_DENIED through the - wildcard")
 }
+
+// TestIAMServiceAccountWildcardCLI describes missing accounts with gcloud,
+// which names them through the - wildcard: an email outside the
+// service-account domains answers PERMISSION_DENIED, and one in the project's
+// domain NOT_FOUND.
+func TestIAMServiceAccountWildcardCLI(t *testing.T) {
+	t.Parallel()
+	out := gcloudCLIFails(t, gcloudCLI("iam", "service-accounts", "describe", "fake@example.com", "--format=json"))
+	assert.Contains(t, out, "PERMISSION_DENIED")
+	out = gcloudCLIFails(t, gcloudCLI("iam", "service-accounts", "keys", "delete", "fake-key",
+		"--iam-account=fake@example.com", "--quiet"))
+	assert.Contains(t, out, "PERMISSION_DENIED")
+	out = gcloudCLIFails(t, gcloudCLI("iam", "service-accounts", "describe",
+		"cli-missing-sa@"+project+".iam.gserviceaccount.com", "--format=json"))
+	assert.Contains(t, out, "NOT_FOUND")
+}

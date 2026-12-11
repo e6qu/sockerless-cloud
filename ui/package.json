@@ -6,8 +6,8 @@
     "packages/*"
   ],
   "devDependencies": {
-    "jscpd": "5.4.2",
-    "turbo": "^2.11.10",
+    "jscpd": "5.4.3",
+    "turbo": "^2.11.14",
     "typescript": "^7.0.2"
   }
 }

@@ -243,9 +243,17 @@ func azureLookupGalleryImageVersion(id string) (GalleryImageVersion, bool) {
 	return azureLookupFold(azureGalleryImageVersions, id, func(v GalleryImageVersion) string { return v.ID })
 }
 
-func azureHasChildren[T any](store sim.Store[T], parentID string, idOf func(T) string) bool {
-	prefix := strings.ToLower(parentID) + "/"
-	return len(store.Filter(func(item T) bool { return strings.HasPrefix(strings.ToLower(idOf(item)), prefix) })) > 0
+// azureGalleryDeleteEmpty deletes a gallery or image definition, which GalleryRP
+// refuses to do while nested resources remain under it.
+func azureGalleryDeleteEmpty[C any](w http.ResponseWriter, r *http.Request, id, location string, drop func(string) bool, children sim.Store[C], childID func(C) string) {
+	prefix := strings.ToLower(id) + "/"
+	if len(children.Filter(func(c C) bool { return strings.HasPrefix(strings.ToLower(childID(c)), prefix) })) > 0 {
+		AzureError(w, "CannotDeleteResource", "Can not delete resource before nested resources are deleted.", http.StatusConflict)
+		return
+	}
+	drop(id)
+	azureGalleryLROHeaders(w, r, location, issueAzureAsyncOperation(nil), true)
+	w.WriteHeader(http.StatusAccepted)
 }
 
 func azureGalleryParentMissing(w http.ResponseWriter, name string) {
@@ -757,13 +765,7 @@ func registerComputeGalleries(srv *sim.Server) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if azureHasChildren(azureGalleryImages, gallery.ID, func(i GalleryImage) string { return i.ID }) {
-			AzureError(w, "CannotDeleteResource", "Can not delete resource before nested resources are deleted.", http.StatusConflict)
-			return
-		}
-		azureGalleries.Delete(gallery.ID)
-		azureGalleryLROHeaders(w, r, gallery.Location, issueAzureAsyncOperation(nil), true)
-		w.WriteHeader(http.StatusAccepted)
+		azureGalleryDeleteEmpty(w, r, gallery.ID, gallery.Location, azureGalleries.Delete, azureGalleryImages, func(i GalleryImage) string { return i.ID })
 	})
 
 	srv.HandleFunc("GET "+armBase+"/galleries", func(w http.ResponseWriter, r *http.Request) {
@@ -906,13 +908,7 @@ func registerComputeGalleries(srv *sim.Server) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if azureHasChildren(azureGalleryImageVersions, image.ID, func(v GalleryImageVersion) string { return v.ID }) {
-			AzureError(w, "CannotDeleteResource", "Can not delete resource before nested resources are deleted.", http.StatusConflict)
-			return
-		}
-		azureGalleryImages.Delete(image.ID)
-		azureGalleryLROHeaders(w, r, image.Location, issueAzureAsyncOperation(nil), true)
-		w.WriteHeader(http.StatusAccepted)
+		azureGalleryDeleteEmpty(w, r, image.ID, image.Location, azureGalleryImages.Delete, azureGalleryImageVersions, func(v GalleryImageVersion) string { return v.ID })
 	})
 
 	srv.HandleFunc("GET "+armBase+"/galleries/{galleryName}/images", func(w http.ResponseWriter, r *http.Request) {

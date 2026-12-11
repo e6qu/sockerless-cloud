@@ -443,22 +443,14 @@ func handleEventGridGetPartnerTopic(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleEventGridActivatePartnerTopic(w http.ResponseWriter, r *http.Request) {
-	id := eventGridPartnerTopicID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "partnerTopicName"))
-	topic, ok := eventGridPartnerTopics.Get(id)
-	if !ok {
-		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "partner topic %q not found", id)
-		return
-	}
-	if topic.Properties == nil {
-		topic.Properties = map[string]any{}
-	}
-	topic.Properties["activationState"] = "Activated"
-	topic.Properties["provisioningState"] = "Succeeded"
-	eventGridPartnerTopics.Put(id, topic)
-	sim.WriteJSON(w, http.StatusOK, topic)
+	eventGridSetPartnerTopicActivation(w, r, "Activated")
 }
 
 func handleEventGridDeactivatePartnerTopic(w http.ResponseWriter, r *http.Request) {
+	eventGridSetPartnerTopicActivation(w, r, "Deactivated")
+}
+
+func eventGridSetPartnerTopicActivation(w http.ResponseWriter, r *http.Request, state string) {
 	id := eventGridPartnerTopicID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "partnerTopicName"))
 	topic, ok := eventGridPartnerTopics.Get(id)
 	if !ok {
@@ -468,7 +460,7 @@ func handleEventGridDeactivatePartnerTopic(w http.ResponseWriter, r *http.Reques
 	if topic.Properties == nil {
 		topic.Properties = map[string]any{}
 	}
-	topic.Properties["activationState"] = "Deactivated"
+	topic.Properties["activationState"] = state
 	topic.Properties["provisioningState"] = "Succeeded"
 	eventGridPartnerTopics.Put(id, topic)
 	sim.WriteJSON(w, http.StatusOK, topic)

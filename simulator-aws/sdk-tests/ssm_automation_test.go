@@ -410,7 +410,8 @@ mainSteps:
 
 // TestSSM_MaintenanceWindowAutomationTask runs an AUTOMATION task at the
 // window's at() time: the task's role starts the runbook, whose step writes a
-// parameter, and the invocation records the execution and its outcome.
+// parameter with the window and execution IDs the task's pseudo parameters
+// name, and the invocation records the execution and its outcome.
 func TestSSM_MaintenanceWindowAutomationTask(t *testing.T) {
 	t.Parallel()
 	c := ssmClient()
@@ -419,6 +420,8 @@ func TestSSM_MaintenanceWindowAutomationTask(t *testing.T) {
 parameters:
   ParamName:
     type: String
+  ParamValue:
+    type: String
 mainSteps:
 - name: put
   action: aws:executeAwsApi
@@ -426,7 +429,7 @@ mainSteps:
     Service: ssm
     Api: PutParameter
     Name: '{{ ParamName }}'
-    Value: from-window
+    Value: '{{ ParamValue }}'
     Type: String
 `)
 	param := "/sdk/automation/" + doc
@@ -454,7 +457,10 @@ mainSteps:
 		Priority:       aws.Int32(1),
 		TaskInvocationParameters: &ssmtypes.MaintenanceWindowTaskInvocationParameters{
 			Automation: &ssmtypes.MaintenanceWindowAutomationParameters{
-				Parameters: map[string][]string{"ParamName": {param}},
+				Parameters: map[string][]string{
+					"ParamName":  {param},
+					"ParamValue": {"{{WINDOW_ID}} {{WINDOW_EXECUTION_ID}} {{TASK_EXECUTION_ID}} {{INVOCATION_ID}}"},
+				},
 			},
 		},
 	})
@@ -470,8 +476,12 @@ mainSteps:
 	})
 	require.NoError(t, err)
 	require.Len(t, invocations.WindowExecutionTaskInvocationIdentities, 1)
-	executionID := aws.ToString(invocations.WindowExecutionTaskInvocationIdentities[0].ExecutionId)
+	invocation := invocations.WindowExecutionTaskInvocationIdentities[0]
+	executionID := aws.ToString(invocation.ExecutionId)
 	require.NotEmpty(t, executionID)
+	want := strings.Join([]string{windowID, aws.ToString(window.WindowExecutionId),
+		aws.ToString(tasks.WindowExecutionTaskIdentities[0].TaskExecutionId), aws.ToString(invocation.InvocationId)}, " ")
+	assert.Contains(t, aws.ToString(invocation.Parameters), want, "the invocation records the parameters it sent")
 
 	execution, err := c.GetAutomationExecution(ctx, &ssm.GetAutomationExecutionInput{AutomationExecutionId: aws.String(executionID)})
 	require.NoError(t, err)
@@ -479,5 +489,5 @@ mainSteps:
 	assert.Contains(t, aws.ToString(execution.AutomationExecution.ExecutedBy), ":assumed-role/")
 	got, err := c.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(param)})
 	require.NoError(t, err)
-	assert.Equal(t, "from-window", aws.ToString(got.Parameter.Value))
+	assert.Equal(t, want, aws.ToString(got.Parameter.Value))
 }

@@ -96,3 +96,15 @@ func (s *Server) Call(r *http.Request) *CallResponse {
 	}
 	return response
 }
+
+// Stream serves r in-process like Call, but hands the handler w, so the
+// caller reads each part of the answer as the handler flushes it: a response
+// that streams for as long as the call lasts, such as an event stream, is
+// never read whole. Ending r's context ends the call.
+func (s *Server) Stream(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(context.WithValue(r.Context(), inProcessKey{}, true))
+	if r.RemoteAddr == "" {
+		r.RemoteAddr = "in-process"
+	}
+	s.ServeHTTP(w, r)
+}

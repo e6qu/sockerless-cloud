@@ -27,8 +27,9 @@ import (
 // the configured host is the AD FS authority
 // (`--endpoint-active-directory https://<host>/adfs`) Azure Stack Hub uses.
 //
-// Only the registered endpoint URLs and the trusted CA (REQUESTS_CA_BUNDLE)
-// separate this run from one against Azure.
+// Only the registered endpoint URLs and the trusted CA separate this run from
+// one against Azure: REQUESTS_CA_BUNDLE for the CLI's HTTP requests and
+// WEBSOCKET_CLIENT_CA_BUNDLE for the websockets `az container exec` opens.
 
 const azLoginTenantID = "11111111-1111-1111-1111-111111111111"
 
@@ -47,6 +48,7 @@ func (e azLoginEnv) command(args ...string) *exec.Cmd {
 		"AZURE_CORE_NO_COLOR=1",
 		"AZURE_CORE_COLLECT_TELEMETRY=0",
 		"REQUESTS_CA_BUNDLE="+e.caBundle,
+		"WEBSOCKET_CLIENT_CA_BUNDLE="+e.caBundle,
 	)
 	return cmd
 }

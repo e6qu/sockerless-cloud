@@ -163,206 +163,51 @@ func registerCloudFrontExtras(srv *sim.Server) {
 	mux.HandleFunc("DELETE /"+cfAPIVersion+"/distributions/{DistributionId}/monitoring-subscription", cloudTrailRecordedREST("DeleteMonitoringSubscription", "cloudfront.amazonaws.com", distResource, handleCFDeleteMonitoringSubscription))
 }
 
-func handleCFCreateOAI(w http.ResponseWriter, r *http.Request) {
-	var cfg CFOriginAccessIdentityConfig
-	if !cfDecodeXML(w, r, "CloudFrontOriginAccessIdentityConfig", &cfg) {
-		return
-	}
-	if cfg.CallerReference == "" {
-		cfWriteError(w, http.StatusBadRequest, "InvalidArgument", "CallerReference is required")
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("E")
-	etag := cfETag()
-	identity := CFOriginAccessIdentity{
-		Xmlns:                                cfNamespace,
-		Id:                                   id,
-		S3CanonicalUserId:                    cfCanonicalUserID(),
-		CloudFrontOriginAccessIdentityConfig: cfg,
-	}
-	cfOAIs.Put(id, cfStoredOAI{Identity: identity, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/origin-access-identity/cloudfront/"+id)
-	cfWriteXML(w, http.StatusCreated, identity)
-}
+var handleCFCreateOAI = cfOAIResource.create
 
-func handleCFGetOAI(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfOAIs.Get(id)
+var handleCFGetOAI = cfOAIResource.get
+
+var handleCFGetOAIConfig = cfOAIResource.getConfig
+
+var handleCFUpdateOAI = cfOAIResource.update
+
+var handleCFDeleteOAI = cfOAIResource.delete
+
+func handleCFListOAIs(w http.ResponseWriter, r *http.Request) {
+	page, ok := cfReadPage(w, r)
 	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchCloudFrontOriginAccessIdentity", "The specified origin access identity does not exist.")
 		return
 	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.Identity)
-}
-
-func handleCFGetOAIConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfOAIs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchCloudFrontOriginAccessIdentity", "The specified origin access identity does not exist.")
-		return
-	}
-	cfg := stored.Identity.CloudFrontOriginAccessIdentityConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
-
-func handleCFUpdateOAI(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfOAIs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchCloudFrontOriginAccessIdentity", "The specified origin access identity does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFOriginAccessIdentityConfig
-	if !cfDecodeXML(w, r, "CloudFrontOriginAccessIdentityConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.Identity.CloudFrontOriginAccessIdentityConfig = cfg
-	stored.ETag = newETag
-	cfOAIs.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.Identity)
-}
-
-func handleCFDeleteOAI(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfOAIs.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchCloudFrontOriginAccessIdentity", "The specified origin access identity does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfOAIs.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleCFListOAIs(w http.ResponseWriter, _ *http.Request) {
-	items := []CFOriginAccessIdentitySummary{}
-	for _, stored := range cfOAIs.List() {
-		items = append(items, CFOriginAccessIdentitySummary{
+	items, next := cfPaged(cfOAIs.List(), func(s cfStoredOAI) string { return s.Identity.Id }, page, func(stored cfStoredOAI) CFOriginAccessIdentitySummary {
+		return CFOriginAccessIdentitySummary{
 			Id:                stored.Identity.Id,
 			S3CanonicalUserId: stored.Identity.S3CanonicalUserId,
 			Comment:           stored.Identity.CloudFrontOriginAccessIdentityConfig.Comment,
-		})
-	}
-	list := CFOriginAccessIdentityList{
-		Xmlns:       cfNamespace,
-		Marker:      "",
-		MaxItems:    100,
-		IsTruncated: false,
-		Quantity:    len(items),
-		Items:       items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
+		}
+	})
+	cfWriteXML(w, http.StatusOK, CFOriginAccessIdentityList{
+		Xmlns: cfNamespace, Marker: page.Marker, NextMarker: next, MaxItems: page.MaxItems,
+		IsTruncated: next != "", Quantity: len(items), Items: items,
+	})
 }
 
-func handleCFCreateCDP(w http.ResponseWriter, r *http.Request) {
-	var cfg CFContinuousDeploymentPolicyConfig
-	if !cfDecodeXML(w, r, "ContinuousDeploymentPolicyConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	id := cfRandomID("CDP")
-	etag := cfETag()
-	policy := CFContinuousDeploymentPolicy{
-		Xmlns:                            cfNamespace,
-		Id:                               id,
-		LastModifiedTime:                 cfNowISO(),
-		ContinuousDeploymentPolicyConfig: cfg,
-	}
-	cfContinuousDeploymentPolicy.Put(id, cfStoredCDP{Policy: policy, ETag: etag})
-	w.Header().Set("ETag", etag)
-	w.Header().Set("Location", "https://cloudfront.amazonaws.com/"+cfAPIVersion+"/continuous-deployment-policy/"+id)
-	cfWriteXML(w, http.StatusCreated, policy)
-}
+var handleCFCreateCDP = cfCDPResource.create
 
-func handleCFGetCDP(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfContinuousDeploymentPolicy.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchContinuousDeploymentPolicy", "The specified continuous deployment policy does not exist.")
-		return
-	}
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, stored.Policy)
-}
+var handleCFGetCDP = cfCDPResource.get
 
-func handleCFGetCDPConfig(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfContinuousDeploymentPolicy.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchContinuousDeploymentPolicy", "The specified continuous deployment policy does not exist.")
-		return
-	}
-	cfg := stored.Policy.ContinuousDeploymentPolicyConfig
-	cfg.Xmlns = cfNamespace
-	w.Header().Set("ETag", stored.ETag)
-	cfWriteXML(w, http.StatusOK, cfg)
-}
+var handleCFGetCDPConfig = cfCDPResource.getConfig
 
-func handleCFUpdateCDP(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfContinuousDeploymentPolicy.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchContinuousDeploymentPolicy", "The specified continuous deployment policy does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	var cfg CFContinuousDeploymentPolicyConfig
-	if !cfDecodeXML(w, r, "ContinuousDeploymentPolicyConfig", &cfg) {
-		return
-	}
-	cfg.Xmlns = ""
-	newETag := cfETag()
-	stored.Policy.ContinuousDeploymentPolicyConfig = cfg
-	stored.Policy.LastModifiedTime = cfNowISO()
-	stored.ETag = newETag
-	cfContinuousDeploymentPolicy.Put(id, stored)
-	w.Header().Set("ETag", newETag)
-	cfWriteXML(w, http.StatusOK, stored.Policy)
-}
+var handleCFUpdateCDP = cfCDPResource.update
 
-func handleCFDeleteCDP(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("Id")
-	stored, ok := cfContinuousDeploymentPolicy.Get(id)
-	if !ok {
-		cfWriteError(w, http.StatusNotFound, "NoSuchContinuousDeploymentPolicy", "The specified continuous deployment policy does not exist.")
-		return
-	}
-	if !cfIfMatches(w, r, stored.ETag) {
-		return
-	}
-	cfContinuousDeploymentPolicy.Delete(id)
-	w.WriteHeader(http.StatusNoContent)
-}
+var handleCFDeleteCDP = cfCDPResource.delete
 
-func handleCFListCDPs(w http.ResponseWriter, _ *http.Request) {
-	items := []CFContinuousDeploymentPolicySummary{}
-	for _, stored := range cfContinuousDeploymentPolicy.List() {
-		items = append(items, CFContinuousDeploymentPolicySummary{ContinuousDeploymentPolicy: stored.Policy})
-	}
-	list := CFContinuousDeploymentPolicyList{
-		Xmlns:    cfNamespace,
-		MaxItems: 100,
-		Quantity: len(items),
-		Items:    items,
-	}
-	cfWriteXML(w, http.StatusOK, list)
-}
+var handleCFListCDPs = cfListHandler(&cfContinuousDeploymentPolicy, nil, func(s cfStoredCDP) string { return s.Policy.Id },
+	func(stored cfStoredCDP) CFContinuousDeploymentPolicySummary {
+		return CFContinuousDeploymentPolicySummary{ContinuousDeploymentPolicy: stored.Policy}
+	},
+	func(p cfListPage[CFContinuousDeploymentPolicySummary]) any {
+		return CFContinuousDeploymentPolicyList{Xmlns: cfNamespace, NextMarker: p.Next, MaxItems: p.MaxItems, Quantity: len(p.Items), Items: p.Items}
+	})
 
 func handleCFCreateMonitoringSubscription(w http.ResponseWriter, r *http.Request) {
 	distID := r.PathValue("DistributionId")

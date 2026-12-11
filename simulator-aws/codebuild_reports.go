@@ -240,7 +240,7 @@ func cbIngestReport(workspace string, spec cbReportSpec, reportArn string) (CBRe
 		if spec.BaseDirectory != "" {
 			root = filepath.Join(workspace, filepath.FromSlash(spec.BaseDirectory))
 		}
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		data, _, err := cbReadWorkspaceFile(workspace, filepath.Join(root, filepath.FromSlash(rel)))
 		if err != nil {
 			return CBReportResults{}, "", err
 		}

@@ -100,7 +100,7 @@ func cwTrainAnomalyDetectors(ctx context.Context, now time.Time) {
 // metric math query answers at its own period.
 func cwAnomalyTrainingSeries(ctx context.Context, d CWAnomalyDetector, period int32, from, to int64) (cwMetricSeries, bool) {
 	if d.kind() != cwAnomalyMetricMath {
-		return cwStatSeries(CWMetricRef{Namespace: d.Namespace, MetricName: d.MetricName, Dimensions: d.Dimensions}, period, d.Stat, from, to), true
+		return cwStatSeries(CWMetricRef{Namespace: d.Namespace, MetricName: d.MetricName, Dimensions: d.Dimensions}, period, d.Stat, from, to, time.Now()), true
 	}
 	returned := cwMathDetectorReturned(d)
 	results, err := cwEvaluateMetricQueries(cwMathOptions{ctx: ctx}, d.MathQueries, from, to)
@@ -124,7 +124,9 @@ func cwTrainAnomalyDetector(ctx context.Context, key string, now time.Time) {
 	if !ok {
 		return
 	}
-	from := now.Add(-cwAnomalyTrainingWindow).Unix()
+	// Start on the hour so the model's periods fall on clock boundaries,
+	// as GetMetricData's periods run from the query's start.
+	from := now.Add(-cwAnomalyTrainingWindow).Truncate(time.Hour).Unix()
 	to := now.Unix() + 1
 	points := 0
 	var newest int64
@@ -420,6 +422,9 @@ func cwValidateAlarmMetrics(metrics []CWMetricDataQuery, thresholdMetricId, op, 
 		if (q.MetricStat == nil) == (q.Expression == "") {
 			return "ValidationError", fmt.Sprintf("Exactly one of MetricStat and Expression must be set for query %s.", q.Id), false
 		}
+		if q.MetricStat != nil && !cwIsStatistic(q.MetricStat.Stat) {
+			return "InvalidParameterValue", fmt.Sprintf("The value %s for parameter MetricStat.Stat of query %s is not a statistic.", q.MetricStat.Stat, q.Id), false
+		}
 		if q.Id == thresholdMetricId {
 			node, err := cwParseMetricExpression(q.Expression)
 			if err != nil || node.kind != "call" || node.name != "ANOMALY_DETECTION_BAND" {
@@ -474,84 +479,133 @@ func cwEnsureAlarmAnomalyDetectors(a CWAlarm) {
 	}
 }
 
-// cwEvaluateMetricsAlarmStateAt evaluates an alarm on a Metrics array: the
+// cwMetricsAlarmOutcomeAt evaluates an alarm on a Metrics array: the
 // watched series over the latest EvaluationPeriods periods, against the
 // static Threshold or, with a ThresholdMetricId, the anomaly band.
-func cwEvaluateMetricsAlarmStateAt(a CWAlarm, at time.Time) (state, reason string) {
+func cwMetricsAlarmOutcomeAt(a CWAlarm, at time.Time) cwAlarmOutcome {
 	var watched CWMetricDataQuery
 	for _, q := range a.Metrics {
 		if q.Id != a.ThresholdMetricId && q.returns() {
 			watched = q
 		}
 	}
-	period := cwQueryPeriod(watched, a.Metrics)
-	evalPeriods := max(a.EvaluationPeriods, 1)
-	now := at.UTC().Unix()
-	start := (now/int64(period))*int64(period) - int64(evalPeriods)*int64(period)
+	period := int64(cwQueryPeriod(watched, a.Metrics))
+	n := int(max(a.EvaluationPeriods, 1))
+	starts, ends := cwAlarmWindow(a, at, period, cwEvaluationRange(n))
+	start, end := starts[len(starts)-1], ends[0]
+	whole, err := cwReadAlarmMetrics(a, watched.Id, at, start, end, 0)
+	if err != nil {
+		return cwAlarmOutcome{state: "INSUFFICIENT_DATA", reason: "Unable to evaluate the alarm's metric math: " + err.Error(), warmUpOver: true}
+	}
+	readings := make(map[int64]cwAlarmReading, len(starts))
+	for i, s := range starts {
+		if ends[i]-s == period && cwPeriodOf(s, start, period) == s {
+			readings[s] = whole.at(s)
+			continue
+		}
+		// A daylight saving change makes a wall clock day or week an hour
+		// shorter or longer than the series' periods and moves every later
+		// one an hour off their grid, so read such a slot on its own.
+		own, err := cwReadAlarmMetrics(a, watched.Id, at, s, ends[i], int32(ends[i]-s))
+		if err != nil {
+			return cwAlarmOutcome{state: "INSUFFICIENT_DATA", reason: "Unable to evaluate the alarm's metric math: " + err.Error(), warmUpOver: true}
+		}
+		readings[s] = own.at(s)
+	}
+	slots := cwAlarmSlots(starts, func(slot int64) (bool, bool) {
+		r := readings[slot]
+		if !r.ok {
+			return false, false
+		}
+		if a.ThresholdMetricId == "" {
+			return cwAlarmBreaches(r.value, a.Threshold, a.ComparisonOperator), true
+		}
+		if !r.banded {
+			return false, false
+		}
+		return cwBandBreaches(r.value, r.lower, r.upper, a.ComparisonOperator), true
+	})
+	earliest, any := int64(0), false
+	for t := range whole.series.Points {
+		if !any || t < earliest {
+			earliest, any = t, true
+		}
+	}
+	if cwWarmingUp(a, at, any && slots[0].present && earliest <= starts[n-1]) {
+		return cwWarmUpOutcome()
+	}
+	what := fmt.Sprintf("the threshold (%g)", a.Threshold)
+	if a.ThresholdMetricId != "" {
+		what = "the band"
+	}
+	state, reason := cwAlarmDecision(a, slots, what)
+	return cwAlarmOutcome{state: state, reason: reason, warmUpOver: true}
+}
+
+// cwAlarmSeries holds the series a metric math alarm watches and, for an
+// anomaly detection alarm, the band's edges.
+type cwAlarmSeries struct {
+	series       cwMetricSeries
+	upper, lower *cwMetricSeries
+}
+
+// cwAlarmReading is one period of an alarm's series: its value, and the band
+// around it when the alarm watches a band.
+type cwAlarmReading struct {
+	value, upper, lower float64
+	ok, banded          bool
+}
+
+func (s cwAlarmSeries) at(t int64) cwAlarmReading {
+	v, ok := s.series.Points[t]
+	if !ok {
+		return cwAlarmReading{}
+	}
+	r := cwAlarmReading{value: v, ok: true}
+	if s.upper != nil && s.lower != nil {
+		hi, okHi := s.upper.Points[t]
+		lo, okLo := s.lower.Points[t]
+		r.upper, r.lower, r.banded = hi, lo, okHi && okLo
+	}
+	return r
+}
+
+// cwReadAlarmMetrics evaluates an alarm's queries over [start, end); a
+// nonzero period replaces every query's own.
+func cwReadAlarmMetrics(a CWAlarm, watchedID string, at time.Time, start, end int64, period int32) (cwAlarmSeries, error) {
 	queries := make([]CWMetricDataQuery, 0, len(a.Metrics))
 	yes := true
 	for _, q := range a.Metrics {
 		q.ReturnData = &yes
+		if period > 0 {
+			if q.MetricStat != nil {
+				stat := *q.MetricStat
+				stat.Period = period
+				q.MetricStat = &stat
+			} else if q.Period > 0 {
+				q.Period = period
+			}
+		}
 		queries = append(queries, q)
 	}
-	results, err := cwEvaluateMetricQueries(cwMathOptions{alarm: true, now: at}, queries, start, now+1)
+	results, err := cwEvaluateMetricQueries(cwMathOptions{alarm: true, now: at}, queries, start, end)
 	if err != nil {
-		return "INSUFFICIENT_DATA", "Unable to evaluate the alarm's metric math: " + err.Error()
+		return cwAlarmSeries{}, err
 	}
-	var series cwMetricSeries
-	var upper, lower *cwMetricSeries
+	var out cwAlarmSeries
 	for i := range results {
 		switch results[i].Id {
-		case watched.Id:
-			series = results[i].Series
+		case watchedID:
+			out.series = results[i].Series
 		case a.ThresholdMetricId:
 			if results[i].Series.Edge == "upper" {
-				upper = &results[i].Series
+				out.upper = &results[i].Series
 			} else {
-				lower = &results[i].Series
+				out.lower = &results[i].Series
 			}
 		}
 	}
-	times := series.times(true)
-	evaluated, breaching := 0, 0
-	for _, t := range times {
-		if evaluated >= int(evalPeriods) {
-			break
-		}
-		v := series.Points[t]
-		if a.ThresholdMetricId != "" {
-			hi, okHi := upper.Points[t]
-			lo, okLo := lower.Points[t]
-			if !okHi || !okLo {
-				continue
-			}
-			evaluated++
-			if cwBandBreaches(v, lo, hi, a.ComparisonOperator) {
-				breaching++
-			}
-			continue
-		}
-		evaluated++
-		if cwAlarmBreaches(v, a.Threshold, a.ComparisonOperator) {
-			breaching++
-		}
-	}
-	if evaluated == 0 {
-		switch a.TreatMissingData {
-		case "notBreaching":
-			return "OK", "Threshold not crossed: missing data treated as not breaching"
-		case "breaching":
-			return "ALARM", "Threshold crossed: missing data treated as breaching"
-		}
-		return "INSUFFICIENT_DATA", "Insufficient Data: no datapoints were received"
-	}
-	if evaluated >= int(evalPeriods) && breaching == evaluated {
-		if a.ThresholdMetricId != "" {
-			return "ALARM", fmt.Sprintf("Thresholds Crossed: %d datapoints were %s the band", breaching, a.ComparisonOperator)
-		}
-		return "ALARM", fmt.Sprintf("Threshold Crossed: %d datapoints were %s the threshold (%g)", breaching, a.ComparisonOperator, a.Threshold)
-	}
-	return "OK", "Threshold not crossed"
+	return out, nil
 }
 
 // The watched series' period: its MetricStat's, its own Period, or that of

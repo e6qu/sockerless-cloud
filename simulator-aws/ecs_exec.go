@@ -11,18 +11,17 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/placement"
 	"github.com/gorilla/websocket"
-	"github.com/moby/moby/api/pkg/stdcopy"
-	dockerclient "github.com/moby/moby/client"
 )
 
 var ecsExecSessions sync.Map // map[sessionID]ecsExecSession
 
 type ecsExecSession struct {
-	taskID            string
-	command           string
-	dockerContainerID string
-	tokenValue        string
+	taskID     string
+	command    string
+	handle     placement.Handle
+	tokenValue string
 }
 
 // Each chunk must be an SSM output_stream_data AgentMessage frame; clients
@@ -104,10 +103,12 @@ func resolveECSSecretValue(valueFrom string) (string, bool) {
 	if i := strings.Index(valueFrom, ":parameter"); i >= 0 {
 		name = valueFrom[i+len(":parameter"):]
 	}
-	if p, ok := ssmParams.Get(ensureLeadingSlash(name)); ok {
-		return p.Value, true
+	p, ok := ssmParams.Get(ensureLeadingSlash(name))
+	if !ok {
+		return "", false
 	}
-	return "", false
+	read, code, _ := ssmReadValue(p, true)
+	return read.Value, code == ""
 }
 
 func handleECSExecuteCommand(srv *sim.Server) http.HandlerFunc {
@@ -185,15 +186,13 @@ func handleECSExecuteCommand(srv *sim.Server) http.HandlerFunc {
 		sessionID := sim.NewUUID()
 
 		// A task reports RUNNING only once its container handles are stored.
-		var dockerContainerID string
+		var target placement.Handle
 		if v, ok := ecsProcessHandles.Load(taskID); ok {
 			if procs, ok := v.(*ecsTaskProcesses); ok {
-				if handle := procs.handleFor(container.Name); handle != nil {
-					dockerContainerID = handle.ID()
-				}
+				target = procs.handleFor(container.Name)
 			}
 		}
-		if dockerContainerID == "" {
+		if target == nil {
 			AWSError(w, "TargetNotConnectedException",
 				"The execute command cannot run because the task target is not connected.",
 				http.StatusBadRequest)
@@ -202,10 +201,10 @@ func handleECSExecuteCommand(srv *sim.Server) http.HandlerFunc {
 
 		tokenValue := "token-" + sessionID[:8]
 		ecsExecSessions.Store(sessionID, ecsExecSession{
-			taskID:            taskID,
-			command:           req.Command,
-			dockerContainerID: dockerContainerID,
-			tokenValue:        tokenValue,
+			taskID:     taskID,
+			command:    req.Command,
+			handle:     target,
+			tokenValue: tokenValue,
 		})
 
 		host := r.Host
@@ -275,93 +274,69 @@ func handleECSExecWebSocket(sessionID string) http.HandlerFunc {
 			return
 		}
 
-		if sess.dockerContainerID != "" {
-			cli := sim.DockerClient()
-			if cli != nil {
-				// Always run the received string as one shell script: Amazon ECS exec()s
-				// argv[0], so clients wrap commands in `sh -c '…'` themselves, and wrapping
-				// again is harmless.
-				execCmd := []string{"sh", "-c", sess.command}
-				execCfg := dockerclient.ExecCreateOptions{
-					Cmd:          execCmd,
-					AttachStdin:  true,
-					AttachStdout: true,
-					AttachStderr: true,
-				}
-				execResp, err := cli.ExecCreate(r.Context(), sess.dockerContainerID, execCfg)
-				if err != nil {
-					_ = conn.WriteMessage(websocket.CloseMessage,
-						websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
-					return
-				}
-				attach, err := cli.ExecAttach(r.Context(), execResp.ID, dockerclient.ExecAttachOptions{})
-				if err != nil {
-					_ = conn.WriteMessage(websocket.CloseMessage,
-						websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
-					return
-				}
-				defer attach.Close()
+		// Always run the received string as one shell script: Amazon ECS exec()s
+		// argv[0], so clients wrap commands in `sh -c '…'` themselves, and wrapping
+		// again is harmless.
+		session, err := sess.handle.Session(r.Context(), placement.SessionSpec{Command: []string{"sh", "-c", sess.command}})
+		if err != nil {
+			_ = conn.WriteMessage(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
+			return
+		}
+		defer session.Close() //nolint:errcheck
 
-				// Forward only frame payloads to stdin and close stdin on the FIN flag, as
-				// ssm-agent does, so `cat`, `tar` and `gzip` see EOF.
-				bg.Go(func() {
-					defer attach.CloseWrite() //nolint:errcheck
-					for {
-						_, msg, rerr := conn.ReadMessage()
-						if rerr != nil {
-							return
-						}
-						payload, mt, fin, perr := decodeSSMInputFrame(msg)
-						if perr != nil {
-							// ssm-agent ignores unrecognized frames.
-							continue
-						}
-						if mt != ssmMTInputStreamData {
-							continue
-						}
-						if len(payload) > 0 {
-							if _, werr := attach.Conn.Write(payload); werr != nil {
-								return
-							}
-						}
-						if fin {
-							return
-						}
+		// Forward only frame payloads to stdin and close stdin on the FIN flag, as
+		// ssm-agent does, so `cat`, `tar` and `gzip` see EOF.
+		bg.Go(func() {
+			defer session.CloseStdin() //nolint:errcheck
+			for {
+				_, msg, rerr := conn.ReadMessage()
+				if rerr != nil {
+					return
+				}
+				payload, mt, fin, perr := decodeSSMInputFrame(msg)
+				if perr != nil {
+					// ssm-agent ignores unrecognized frames.
+					continue
+				}
+				if mt != ssmMTInputStreamData {
+					continue
+				}
+				if len(payload) > 0 {
+					if _, werr := session.Write(payload); werr != nil {
+						return
 					}
-				})
-
-				// Clients see output only as output_stream_data frames.
-				writeMu := &sync.Mutex{}
-				stdoutWriter := &ssmStreamWriter{conn: conn, payloadType: ssmPayloadStdout, mu: writeMu}
-				stderrWriter := &ssmStreamWriter{conn: conn, payloadType: ssmPayloadStderr, mu: writeMu}
-				_, _ = stdcopy.StdCopy(stdoutWriter, stderrWriter, attach.Reader)
-
-				// Session Manager sends the exit code in a PayloadType=12 frame before closing
-				// the channel.
-				exitCode := 0
-				if inspect, err := cli.ExecInspect(r.Context(), execResp.ID, dockerclient.ExecInspectOptions{}); err == nil {
-					exitCode = inspect.ExitCode
 				}
-				writeMu.Lock()
-				_ = conn.WriteMessage(websocket.BinaryMessage,
-					buildSSMOutputFrame(ssmPayloadExitCode, []byte(strconv.Itoa(exitCode))))
-				_ = conn.WriteMessage(websocket.BinaryMessage, buildSSMChannelClosed())
-				writeMu.Unlock()
-
-				_ = conn.WriteControl(
-					websocket.CloseMessage,
-					websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
-					time.Now().Add(5*time.Second),
-				)
-				return
+				if fin {
+					return
+				}
 			}
+		})
+
+		// Clients see output only as output_stream_data frames.
+		writeMu := &sync.Mutex{}
+		stdoutWriter := &ssmStreamWriter{conn: conn, payloadType: ssmPayloadStdout, mu: writeMu}
+		stderrWriter := &ssmStreamWriter{conn: conn, payloadType: ssmPayloadStderr, mu: writeMu}
+		exitCode, err := session.Stream(stdoutWriter, stderrWriter)
+		if err != nil {
+			_ = conn.WriteMessage(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
+			return
 		}
 
-		// Never run the command on the simulator host: the task's container is the
-		// host.
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr,
-				"ECS ExecuteCommand requires a running Docker container for the task"))
+		// Session Manager sends the exit code in a PayloadType=12 frame before closing
+		// the channel.
+		writeMu.Lock()
+		_ = conn.WriteMessage(websocket.BinaryMessage,
+			buildSSMOutputFrame(ssmPayloadExitCode, []byte(strconv.Itoa(exitCode))))
+		_ = conn.WriteMessage(websocket.BinaryMessage, buildSSMChannelClosed())
+		writeMu.Unlock()
+
+		_ = conn.WriteControl(
+			websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
+			time.Now().Add(5*time.Second),
+		)
 	}
 }
 

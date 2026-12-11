@@ -292,6 +292,11 @@ var iamRequestTagShapes = map[string]iamRequestTagShape{
 	// binds `tagKeys`.
 	"batch": {jsonMap: []string{"tags"}, keyURL: "tagKeys"},
 
+	// Recycle Bin (restJson1). rbin.smithy.json.gz carries a `Tags` list of
+	// `Key`/`Value` on CreateRule and TagResource; UntagResource binds
+	// `tagKeys`.
+	"rbin": {jsonList: []iamJSONTagList{iamKeyValueTagList("Tags")}, keyURL: "tagKeys"},
+
 	// EventBridge Scheduler (restJson1). scheduler.smithy.json.gz carries a
 	// `Tags` list of `Key`/`Value` on CreateScheduleGroup and TagResource;
 	// UntagResource binds `TagKeys`.

@@ -462,7 +462,7 @@ func (ev *cwMetricEvaluator) search(n *cwMathNode, q CWMetricDataQuery) (cwMathV
 	period := ev.periodOf(q)
 	series := make([]cwMetricSeries, 0, len(found))
 	for _, m := range found {
-		s := cwStatSeries(CWMetricRef{Namespace: m.namespace, MetricName: m.name, Dimensions: m.dimensions}, period, stat, ev.start, ev.end)
+		s := ev.statSeries(CWMetricRef{Namespace: m.namespace, MetricName: m.name, Dimensions: m.dimensions}, period, stat)
 		s.Label = cwDimensionedLabel(m.name, m.dimensions)
 		series = append(series, s)
 	}
@@ -478,15 +478,11 @@ func cwDimensionedLabel(name string, dims []CWDimension) string {
 	return strings.Join(append(parts, name), " ")
 }
 
-// cwIsStatistic accepts the statistics the Statistics concept lists:
-// SampleCount, Average, Sum, Minimum, Maximum and a percentile pNN.NN.
+// cwIsStatistic accepts the statistics the statistics-definitions page
+// lists.
 func cwIsStatistic(stat string) bool {
-	switch stat {
-	case "SampleCount", "Average", "Sum", "Minimum", "Maximum":
-		return true
-	}
-	p, ok := cwParsePercentile(stat)
-	return ok && p >= 0 && p <= 100
+	_, ok := cwParseStatistic(stat)
+	return ok
 }
 
 // cwSearchUsed reports whether an expression calls SEARCH.

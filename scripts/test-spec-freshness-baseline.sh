@@ -19,8 +19,9 @@ superseded_pin='701936ed82997e9cbd0dd2bab29f9d2b1b3b5ff5'
 # changed to something that is still not upstream tip.
 other_pin='0000000000000000000000000000000000000000'
 
-mkdir -p "$fixture/scripts" "$fixture/specs/cloud-api/aws"
+mkdir -p "$fixture/scripts/lib" "$fixture/specs/cloud-api/aws"
 cp "$root/scripts/check-spec-freshness.sh" "$fixture/scripts/"
+cp "$root/scripts/lib/learn-commit.sh" "$fixture/scripts/lib/"
 
 write_sources() {
 	{

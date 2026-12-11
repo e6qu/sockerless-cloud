@@ -115,16 +115,7 @@ func handleGlueDeleteTableVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	key := glueTableVersionKey(req.DatabaseName, req.TableName, req.VersionId)
-	if _, ok := glueTableVersions.Get(key); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Table version not found: "+req.VersionId)
-		return
-	}
-	glueTableVersions.Delete(key)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteKey(w, glueTableVersions, glueTableVersionKey(req.DatabaseName, req.TableName, req.VersionId), "Table version not found: "+req.VersionId, "")
 }
 
 func handleGlueBatchDeleteTableVersion(w http.ResponseWriter, r *http.Request) {

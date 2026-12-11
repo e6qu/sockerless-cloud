@@ -109,8 +109,10 @@ steps:
 	assert.Equal(t, "task-run", ptrVal(run.Properties.OutputImages[0].Repository))
 	assert.Equal(t, tag, ptrVal(run.Properties.OutputImages[0].Tag))
 
-	_, err = acrDataPlaneClient(t, loginServer).GetManifest(ctx, "task-run", tag, nil)
+	properties, err := acrDataPlaneClient(t, loginServer).GetTagProperties(ctx, "task-run", tag, nil)
 	require.NoError(t, err, "the image the push step pushed is in the registry")
+	assert.Equal(t, ptrVal(properties.Tag.Digest), ptrVal(run.Properties.OutputImages[0].Digest),
+		"the run reports the digest the registry stored")
 	assert.Error(t, exec.Command("docker", "image", "inspect", loginServer+"/task-run:"+tag).Run(),
 		"the run leaves its build output in the registry, not on the build host")
 }

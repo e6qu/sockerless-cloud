@@ -16,7 +16,6 @@ var testSandbox = SandboxProfile{
 	CapDrop:          []string{"ALL"},
 	CapAdd:           []string{"NET_BIND_SERVICE"},
 	NoNewPrivileges:  true,
-	TmpfsSize:        "size=512m",
 	DenyDockerSocket: true,
 	DenyHostNetwork:  true,
 }
@@ -53,9 +52,6 @@ func TestSandboxApplies(t *testing.T) {
 	}
 	if !slices.Contains(hc.SecurityOpt, "no-new-privileges") {
 		t.Errorf("SecurityOpt = %v, want no-new-privileges", hc.SecurityOpt)
-	}
-	if got := hc.Tmpfs["/tmp"]; got != "size=512m" {
-		t.Errorf("Tmpfs[/tmp] = %q, want size=512m", got)
 	}
 }
 

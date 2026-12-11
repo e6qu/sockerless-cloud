@@ -23,7 +23,6 @@ var ec2ENIIPv6States sim.Store[ec2ENIIPv6State]
 var (
 	ec2ReplaceRootVolumeTasks sim.Store[EC2ReplaceRootVolumeTask]
 	ec2MacModificationTasks   sim.Store[EC2MacModificationTask]
-	ec2RecycledVolumes        sim.Store[EC2Volume]
 )
 
 type EC2ReplaceRootVolumeTask struct {
@@ -57,7 +56,6 @@ type EC2MacSipSetting struct {
 func registerEC2VolumesMisc(r *AWSQueryRouter, srv *sim.Server) {
 	ec2ReplaceRootVolumeTasks = sim.MakeStore[EC2ReplaceRootVolumeTask](srv.DB(), "ec2_replace_root_volume_tasks")
 	ec2MacModificationTasks = sim.MakeStore[EC2MacModificationTask](srv.DB(), "ec2_mac_modification_tasks")
-	ec2RecycledVolumes = sim.MakeStore[EC2Volume](srv.DB(), "ec2_recycled_volumes")
 	ec2ENIIPv6States = sim.MakeStore[ec2ENIIPv6State](srv.DB(), "ec2_eni_ipv6_states")
 	ec2DefaultCredit = sim.MakeStore[string](srv.DB(), "ec2_default_credit_specifications")
 	ec2ImportSnapshotTasks = sim.MakeStore[EC2ImportSnapshotTask](srv.DB(), "ec2_import_snapshot_tasks")
@@ -69,9 +67,6 @@ func registerEC2VolumesMisc(r *AWSQueryRouter, srv *sim.Server) {
 		"EnableVolumeIO":       handleEnableVolumeIO,
 		"ImportVolume":         handleImportVolume,
 
-		"RestoreVolumeFromRecycleBin": handleRestoreVolumeFromRecycleBin,
-		"ListVolumesInRecycleBin":     handleListVolumesInRecycleBin,
-		"ListSnapshotsInRecycleBin":   handleListSnapshotsInRecycleBin,
 		"DescribeLockedSnapshots":     handleDescribeLockedSnapshots,
 		"DescribeImportSnapshotTasks": handleDescribeImportSnapshotTasks,
 
@@ -347,66 +342,6 @@ func handleImportVolume(w http.ResponseWriter, r *http.Request) {
 		`<state>active</state></conversionTask></ImportVolumeResponse>`,
 		ec2Xmlns(), sim.NewUUID(), taskID, time.Now().UTC().Add(24*time.Hour).Format(time.RFC3339),
 		az, bytes, xmlEscape(desc), bytes, vol.VolumeId, size)
-}
-
-func handleRestoreVolumeFromRecycleBin(w http.ResponseWriter, r *http.Request) {
-	volID := r.FormValue("VolumeId")
-	if volID == "" {
-		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter VolumeId", http.StatusBadRequest)
-		return
-	}
-	if vol, ok := ec2RecycledVolumes.Get(volID); ok {
-		vol.State = "available"
-		ec2RecycledVolumes.Delete(volID)
-		ec2Volumes.Put(volID, vol)
-		w.Header().Set("Content-Type", "text/xml")
-		fmt.Fprintf(w, `<RestoreVolumeFromRecycleBinResponse %s><requestId>%s</requestId><return>true</return></RestoreVolumeFromRecycleBinResponse>`,
-			ec2Xmlns(), sim.NewUUID())
-		return
-	}
-	ec2ErrorXML(w, "InvalidVolume.NotFound", fmt.Sprintf("The volume %q is not in the Recycle Bin", volID), http.StatusBadRequest)
-}
-
-func handleListVolumesInRecycleBin(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "VolumeId")
-	var vols []EC2Volume
-	for _, vol := range ec2RecycledVolumes.List() {
-		if len(ids) > 0 && !ec2StrInValues(vol.VolumeId, ids) {
-			continue
-		}
-		vols = append(vols, vol)
-	}
-	sort.Slice(vols, func(i, j int) bool { return vols[i].VolumeId < vols[j].VolumeId })
-	w.Header().Set("Content-Type", "text/xml")
-	var b strings.Builder
-	fmt.Fprintf(&b, `<ListVolumesInRecycleBinResponse %s><requestId>%s</requestId><volumeSet>`, ec2Xmlns(), sim.NewUUID())
-	for _, vol := range vols {
-		fmt.Fprintf(&b, `<item><volumeId>%s</volumeId><volumeType>%s</volumeType><size>%d</size><availabilityZone>%s</availabilityZone><recycleBinEnterTime>%s</recycleBinEnterTime></item>`,
-			vol.VolumeId, vol.VolumeType, vol.Size, vol.AvailabilityZone, vol.CreateTime)
-	}
-	b.WriteString(`</volumeSet></ListVolumesInRecycleBinResponse>`)
-	_, _ = w.Write([]byte(b.String()))
-}
-
-func handleListSnapshotsInRecycleBin(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "SnapshotId")
-	var snaps []EC2Snapshot
-	for _, snap := range ec2RecycledSnapshots.List() {
-		if len(ids) > 0 && !ec2StrInValues(snap.SnapshotId, ids) {
-			continue
-		}
-		snaps = append(snaps, snap)
-	}
-	sort.Slice(snaps, func(i, j int) bool { return snaps[i].SnapshotId < snaps[j].SnapshotId })
-	w.Header().Set("Content-Type", "text/xml")
-	var b strings.Builder
-	fmt.Fprintf(&b, `<ListSnapshotsInRecycleBinResponse %s><requestId>%s</requestId><snapshotSet>`, ec2Xmlns(), sim.NewUUID())
-	for _, snap := range snaps {
-		fmt.Fprintf(&b, `<item><snapshotId>%s</snapshotId><recycleBinEnterTime>%s</recycleBinEnterTime><description>%s</description><volumeId>%s</volumeId></item>`,
-			snap.SnapshotId, snap.StartTime, xmlEscape(snap.Description), snap.VolumeId)
-	}
-	b.WriteString(`</snapshotSet></ListSnapshotsInRecycleBinResponse>`)
-	_, _ = w.Write([]byte(b.String()))
 }
 
 func handleDescribeLockedSnapshots(w http.ResponseWriter, r *http.Request) {
@@ -1266,24 +1201,6 @@ func handleUnassignPrivateIpAddresses(w http.ResponseWriter, r *http.Request) {
 	// Unit output: an empty success response.
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<UnassignPrivateIpAddressesResponse %s><requestId>%s</requestId><return>true</return></UnassignPrivateIpAddressesResponse>`,
-		ec2Xmlns(), sim.NewUUID())
-}
-
-func handleDescribeIpv6Pools(w http.ResponseWriter, r *http.Request) {
-	// The simulator provisions no BYOIP IPv6 pool.
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeIpv6PoolsResponse %s><requestId>%s</requestId><ipv6PoolSet/></DescribeIpv6PoolsResponse>`,
-		ec2Xmlns(), sim.NewUUID())
-}
-
-func handleGetAssociatedIpv6PoolCidrs(w http.ResponseWriter, r *http.Request) {
-	poolID := r.FormValue("PoolId")
-	if poolID == "" {
-		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter PoolId", http.StatusBadRequest)
-		return
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<GetAssociatedIpv6PoolCidrsResponse %s><requestId>%s</requestId><ipv6CidrAssociationSet/></GetAssociatedIpv6PoolCidrsResponse>`,
 		ec2Xmlns(), sim.NewUUID())
 }
 

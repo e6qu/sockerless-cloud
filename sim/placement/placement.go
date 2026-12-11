@@ -8,12 +8,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/netrules"
+	"github.com/e6qu/sockerless-cloud/sim/nodeagent"
 	"github.com/e6qu/sockerless-cloud/sim/sidecar"
 )
 
@@ -75,6 +77,9 @@ type Handle interface {
 	// workload itself exited, as a cloud that stops an instance reads the
 	// exit of its process.
 	Stop()
+	// Kill sends the workload SIGKILL at once, without its grace; Wait then
+	// reports the exit the signal caused.
+	Kill()
 	// Exec runs a command inside the workload and returns its output and exit
 	// code.
 	Exec(ctx context.Context, command []string) (ExecResult, error)
@@ -91,7 +96,73 @@ type Handle interface {
 	// SetGateway replaces where the workload's default route goes, in the
 	// terms of Workload.Gateway, or returns ErrNoRouteControl.
 	SetGateway(ctx context.Context, gateway string) error
+	// Processes lists the running workload's processes with their threads,
+	// as the kernel that runs them accounts for them.
+	Processes(ctx context.Context) ([]Process, error)
+	// Stats reads the running workload's CPU, memory and network counters
+	// twice, a second apart, as the engine's statistics do.
+	Stats(ctx context.Context) (Stats, error)
+	// Session starts an interactive command inside the running workload.
+	Session(ctx context.Context, spec SessionSpec) (Session, error)
+	// ReadProcess reads the memory image of one of the processes Processes
+	// listed, as a platform helper with permission to trace it does. It
+	// returns ErrProcessGone when the PID no longer names that command line,
+	// and ErrProcessUnreadable when the backend cannot reach the process's
+	// /proc entry to tell.
+	ReadProcess(ctx context.Context, proc Process, image ProcessImage) ([]byte, error)
 }
+
+// ProcessImage is what ReadProcess reads.
+type ProcessImage string
+
+const (
+	// ProcessMappings is the process's mapping table, as /proc/<pid>/maps
+	// spells it.
+	ProcessMappings ProcessImage = "maps"
+	// ProcessCore is an ELF core of the process, without a register set:
+	// reading one stops the process, and a dump of a running process must not.
+	ProcessCore ProcessImage = "core"
+)
+
+// ReadProcess's refusals.
+var (
+	ErrProcessGone       = errors.New("the process is no longer running")
+	ErrProcessUnreadable = errors.New("the process's /proc entry is not readable")
+)
+
+// SessionSpec is an interactive command: with TTY it runs on a terminal of
+// Rows by Cols, else on pipes.
+type SessionSpec struct {
+	Command    []string
+	TTY        bool
+	Rows, Cols uint16
+}
+
+// Session is an interactive command running inside a workload. Writes go to
+// the command's standard input.
+type Session interface {
+	Write(p []byte) (int, error)
+	// CloseStdin ends the command's standard input.
+	CloseStdin() error
+	// Resize changes a terminal session's window.
+	Resize(rows, cols uint16) error
+	// Stream copies the command's output until the command ends and returns
+	// its exit code; a terminal session writes all of it to stdout.
+	Stream(stdout, stderr io.Writer) (int, error)
+	// Close ends the session; a command still running is killed with it.
+	Close() error
+}
+
+// A workload's processes and counters, in the node agent's terms, which the
+// container backend fills from the engine's.
+type (
+	Process      = nodeagent.Process
+	Thread       = nodeagent.Thread
+	Stats        = nodeagent.Stats
+	CPUStats     = nodeagent.CPUStats
+	MemoryStats  = nodeagent.MemoryStats
+	NetworkStats = nodeagent.NetworkStats
+)
 
 // A handle whose backend cannot filter what the workload receives returns
 // ErrNoIngressFilter.

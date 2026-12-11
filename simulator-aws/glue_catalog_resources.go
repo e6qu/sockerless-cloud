@@ -3,10 +3,8 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
-	"github.com/google/uuid"
 )
 
 func handleGlueCreateConnection(w http.ResponseWriter, r *http.Request) {
@@ -69,29 +67,7 @@ func handleGlueGetConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleGlueGetConnections(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		NextToken  string `json:"NextToken"`
-		MaxResults *int   `json:"MaxResults"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	all := glueConnections.List()
-	maxR := 0
-	if req.MaxResults != nil {
-		maxR = *req.MaxResults
-	}
-	page, nextTok, pageOK := awsKeyPage(w, glueBadToken, all, func(it GlueConnection) string { return it.Name }, req.NextToken, maxR, 25)
-	if !pageOK {
-		return
-	}
-	resp := map[string]any{"ConnectionList": page}
-	if nextTok != "" {
-		resp["NextToken"] = nextTok
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueListItems(w, r, glueConnections, func(it GlueConnection) string { return it.Name }, "ConnectionList", 25)
 }
 
 func handleGlueUpdateConnection(w http.ResponseWriter, r *http.Request) {
@@ -196,28 +172,7 @@ func handleGlueGetSecurityConfiguration(w http.ResponseWriter, r *http.Request) 
 }
 
 func handleGlueGetSecurityConfigurations(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		NextToken  string `json:"NextToken"`
-		MaxResults *int   `json:"MaxResults"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-	all := glueSecConfigs.List()
-	maxR := 0
-	if req.MaxResults != nil {
-		maxR = *req.MaxResults
-	}
-	page, nextTok, pageOK := awsKeyPage(w, glueBadToken, all, func(it GlueSecurityConfiguration) string { return it.Name }, req.NextToken, maxR, 100)
-	if !pageOK {
-		return
-	}
-	resp := map[string]any{"SecurityConfigurations": page}
-	if nextTok != "" {
-		resp["NextToken"] = nextTok
-	}
-	glueWriteJSON(w, http.StatusOK, resp)
+	glueListItems(w, r, glueSecConfigs, func(it GlueSecurityConfiguration) string { return it.Name }, "SecurityConfigurations", 100)
 }
 
 func handleGlueDeleteSecurityConfiguration(w http.ResponseWriter, r *http.Request) {
@@ -228,14 +183,7 @@ func handleGlueDeleteSecurityConfiguration(w http.ResponseWriter, r *http.Reques
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	if _, ok := glueSecConfigs.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Security configuration not found: "+req.Name)
-		return
-	}
-	glueSecConfigs.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueSecConfigs, req.Name, "Security configuration", "")
 }
 
 func handleGlueCreateWorkflow(w http.ResponseWriter, r *http.Request) {
@@ -277,7 +225,8 @@ func handleGlueCreateWorkflow(w http.ResponseWriter, r *http.Request) {
 
 func handleGlueGetWorkflow(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name string `json:"Name"`
+		Name         string `json:"Name"`
+		IncludeGraph bool   `json:"IncludeGraph"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
@@ -288,7 +237,29 @@ func handleGlueGetWorkflow(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Workflow not found: "+req.Name)
 		return
 	}
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Workflow": wf})
+	glueWriteJSON(w, http.StatusOK, map[string]any{"Workflow": glueWorkflowWire(wf, req.IncludeGraph)})
+}
+
+// glueWorkflowWire drops the persistence-only Tags, which the Workflow
+// structure lacks, and adds the latest run and, when asked, the graph.
+func glueWorkflowWire(wf GlueWorkflow, includeGraph bool) map[string]any {
+	out := map[string]any{"Name": wf.Name, "CreatedOn": wf.CreatedOn, "LastModifiedOn": wf.LastModifiedOn}
+	if wf.Description != "" {
+		out["Description"] = wf.Description
+	}
+	if wf.DefaultRunProperties != nil {
+		out["DefaultRunProperties"] = wf.DefaultRunProperties
+	}
+	if wf.MaxConcurrentRuns != nil {
+		out["MaxConcurrentRuns"] = *wf.MaxConcurrentRuns
+	}
+	if last, ok := glueLatestWorkflowRun(wf.Name); ok {
+		out["LastRun"] = glueWorkflowRunWire(last, includeGraph)
+	}
+	if includeGraph {
+		out["Graph"] = glueWorkflowGraph(wf.Name, nil)
+	}
+	return out
 }
 
 func handleGlueListWorkflows(w http.ResponseWriter, r *http.Request) {
@@ -303,51 +274,14 @@ func handleGlueDeleteWorkflow(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	if _, ok := glueWorkflows.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Workflow not found: "+req.Name)
-		return
-	}
-	glueWorkflows.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Name": req.Name})
-}
-
-func handleGlueStartWorkflowRun(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name          string            `json:"Name"`
-		RunProperties map[string]string `json:"RunProperties"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		glueWriteError(w, "InvalidInputException", "invalid JSON")
-		return
-	}
-
-	glueMu.Lock()
-	defer glueMu.Unlock()
-
-	if _, ok := glueWorkflows.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Workflow not found: "+req.Name)
-		return
-	}
-	runID := "wr_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	now := glueEpochNow()
-	// Settle the run synchronously: the simulator runs no workflow graph.
-	glueWfRuns.Put(req.Name+"\x00"+runID, GlueWorkflowRun{
-		Name:                  req.Name,
-		WorkflowRunId:         runID,
-		WorkflowRunProperties: req.RunProperties,
-		StartedOn:             now,
-		CompletedOn:           now,
-		Status:                "COMPLETED",
-	})
-	glueWriteJSON(w, http.StatusOK, map[string]any{"RunId": runID})
+	glueDeleteEntity(w, glueWorkflows, req.Name, "Workflow", "Name")
 }
 
 func handleGlueGetWorkflowRun(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name  string `json:"Name"`
-		RunId string `json:"RunId"`
+		Name         string `json:"Name"`
+		RunId        string `json:"RunId"`
+		IncludeGraph bool   `json:"IncludeGraph"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
@@ -358,7 +292,7 @@ func handleGlueGetWorkflowRun(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "EntityNotFoundException", "Workflow run not found: "+req.RunId)
 		return
 	}
-	glueWriteJSON(w, http.StatusOK, map[string]any{"Run": run})
+	glueWriteJSON(w, http.StatusOK, map[string]any{"Run": glueWorkflowRunWire(run, req.IncludeGraph)})
 }
 
 func glueClassifierName(c GlueClassifier) string {
@@ -554,14 +488,7 @@ func handleGlueDeleteClassifier(w http.ResponseWriter, r *http.Request) {
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	if _, ok := glueClassifiers.Get(req.Name); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Classifier not found: "+req.Name)
-		return
-	}
-	glueClassifiers.Delete(req.Name)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteEntity(w, glueClassifiers, req.Name, "Classifier", "")
 }
 
 func glueUDFKey(db, fn string) string { return db + "\x00" + fn }
@@ -674,13 +601,5 @@ func handleGlueDeleteUserDefinedFunction(w http.ResponseWriter, r *http.Request)
 		glueWriteError(w, "InvalidInputException", "invalid JSON")
 		return
 	}
-	glueMu.Lock()
-	defer glueMu.Unlock()
-	key := glueUDFKey(req.DatabaseName, req.FunctionName)
-	if _, ok := glueUDFs.Get(key); !ok {
-		glueWriteError(w, "EntityNotFoundException", "Function not found: "+req.FunctionName)
-		return
-	}
-	glueUDFs.Delete(key)
-	glueWriteJSON(w, http.StatusOK, map[string]any{})
+	glueDeleteKey(w, glueUDFs, glueUDFKey(req.DatabaseName, req.FunctionName), "Function not found: "+req.FunctionName, "")
 }

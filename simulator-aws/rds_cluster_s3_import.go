@@ -1,8 +1,8 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"os"
@@ -174,7 +174,7 @@ func rdsS3IngestionReadable(bucket, prefix, role string) error {
 	if _, ok := s3Buckets_.Get(bucket); !ok {
 		return fmt.Errorf("bucket %s does not exist", bucket)
 	}
-	actions := map[string]string{"s3:ListBucket": "arn:aws:s3:::" + bucket}
+	actions := map[string]string{"s3:ListBucket": awsARNOf("s3", "", "", bucket)}
 	if err := iamValidateServiceRole(role, "rds.amazonaws.com", actions); err != nil {
 		return err
 	}
@@ -183,7 +183,7 @@ func rdsS3IngestionReadable(bucket, prefix, role string) error {
 		return fmt.Errorf("bucket %s holds no object under prefix %q", bucket, prefix)
 	}
 	for _, key := range keys {
-		if err := iamValidateServiceRole(role, "rds.amazonaws.com", map[string]string{"s3:GetObject": "arn:aws:s3:::" + bucket + "/" + key}); err != nil {
+		if err := iamValidateServiceRole(role, "rds.amazonaws.com", map[string]string{"s3:GetObject": awsARNOf("s3", "", "", bucket+"/"+key)}); err != nil {
 			return err
 		}
 	}
@@ -275,34 +275,28 @@ func rdsImportXtraBackup(target rdsImportTarget, bucket, prefix, role string) er
 }
 
 // rdsStageS3Backup copies every object under prefix into dir at its path below
-// the prefix, readable to every user, reading each as the ingestion role
-// again so a role narrowed since the request takes effect.
+// the prefix, readable to every user, listing and reading them through
+// ListObjectsV2 and GetObject as the ingestion role, so the role's policies,
+// the bucket policy and, for an SSE-KMS object, the key's policy decide.
 func rdsStageS3Backup(dir, bucket, prefix, role string) error {
-	for _, key := range rdsS3BackupKeys(bucket, prefix) {
-		if err := iamValidateServiceRole(role, "rds.amazonaws.com", map[string]string{"s3:GetObject": "arn:aws:s3:::" + bucket + "/" + key}); err != nil {
-			return err
-		}
+	actor := awsActor{Service: "rds.amazonaws.com", Role: role}
+	keys, err := awsListObjectKeys(context.Background(), actor, bucket, prefix)
+	if err != nil {
+		return fmt.Errorf("list s3://%s/%s: %w", bucket, prefix, err)
+	}
+	for _, key := range keys {
 		name := filepath.Clean("/" + strings.TrimPrefix(key, prefix))
 		if name == "/" || strings.HasSuffix(key, "/") {
 			continue
 		}
-		obj, ok := s3Objects.Get(s3ObjectKey(bucket, key))
-		if !ok {
-			return fmt.Errorf("object s3://%s/%s no longer exists", bucket, key)
-		}
-		if err := rdsStageS3Object(filepath.Join(dir, name), obj); err != nil {
+		if err := rdsStageS3Object(filepath.Join(dir, name), actor, bucket, key); err != nil {
 			return fmt.Errorf("read s3://%s/%s: %w", bucket, key, err)
 		}
 	}
 	return nil
 }
 
-func rdsStageS3Object(path string, obj S3Object) error {
-	_, reader, err := s3OpenObject(obj)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = reader.Close() }()
+func rdsStageS3Object(path string, actor awsActor, bucket, key string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -310,7 +304,7 @@ func rdsStageS3Object(path string, obj S3Object) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(file, reader); err != nil {
+	if _, err := awsGetObjectTo(context.Background(), actor, bucket, key, file); err != nil {
 		_ = file.Close()
 		return err
 	}

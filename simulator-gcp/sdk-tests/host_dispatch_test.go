@@ -41,7 +41,7 @@ func TestNoOsExecOfWorkloads(t *testing.T) {
 			why:  "probes the docker CLI's buildx driver; runs no workload",
 		},
 		{
-			file: filepath.Join("simulator-gcp", "cloudbuild.go"),
+			file: filepath.Join("simulator-gcp", "cloudbuild_run.go"),
 			call: `exec.LookPath("docker")`,
 			why:  "reports whether the docker CLI Cloud Build steps need is installed",
 		},
@@ -64,8 +64,13 @@ func TestNoOsExecOfWorkloads(t *testing.T) {
 		},
 		{
 			file: filepath.Join("sim", "nodeagent", "cmd", "guestinit", "main.go"),
-			call: `cmd := &exec.Cmd{Path: path, Args: append(append([]string{command[0]}, command[1:]...), args...), Env: env}`,
+			call: `cmd := &exec.Cmd{Path: path, Args: append(append([]string{command[0]}, command[1:]...), args...), Env: env, Dir: dir}`,
 			why:  "the guest's init, which runs inside a microVM and starts the workload, its members and exec requests there, each resolved in its own root; never on the simulator's host",
+		},
+		{
+			file: filepath.Join("sim", "nodeagent", "cmd", "guestinit", "session.go"),
+			call: "func runSession(table *exitTable, cmd *exec.Cmd, req sessionRequest, in io.Reader, out *frameWriter) error",
+			why:  "the guest's init running an interactive command its process's command builder made, on a terminal or pipes inside the microVM",
 		},
 		{
 			file: filepath.Join("sim", "nodeagent", "cmd", "nodeagent", "firecracker.go"),

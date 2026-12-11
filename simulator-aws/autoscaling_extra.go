@@ -170,7 +170,7 @@ func handleASXAttachInstances(w http.ResponseWriter, r *http.Request) {
 	ids := autoscalingParamList(r, "InstanceIds.member")
 	for _, id := range ids {
 		if indexOfString(asg.InstanceIds, id) < 0 {
-			ec2Instances.Update(id, func(inst *EC2Instance) { inst.Tags = mergeEC2Tags(inst.Tags, asInstanceTags(asg)) })
+			ec2Instances.Update(id, func(inst *EC2Instance) { inst.Tags = awsMergeTags(inst.Tags, asInstanceTags(asg)) })
 			asg.InstanceIds = append(asg.InstanceIds, id)
 			if asg.DesiredCapacity < len(asg.InstanceIds) {
 				asg.DesiredCapacity = len(asg.InstanceIds)

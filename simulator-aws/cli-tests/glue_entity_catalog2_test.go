@@ -30,6 +30,17 @@ func TestGlueCustomEntityTypeCLI(t *testing.T) {
 	assert.Equal(t, `\d{3}-\d{2}-\d{4}`, get.RegexString)
 	assert.ElementsMatch(t, []string{"ssn", "social"}, get.ContextWords)
 
+	var batch struct {
+		CustomEntityTypes []struct {
+			Name string `json:"Name"`
+		} `json:"CustomEntityTypes"`
+		CustomEntityTypesNotFound []string `json:"CustomEntityTypesNotFound"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("glue", "batch-get-custom-entity-types", "--names", name, "glue-cli-cet-absent")), &batch)
+	require.Len(t, batch.CustomEntityTypes, 1)
+	assert.Equal(t, name, batch.CustomEntityTypes[0].Name)
+	assert.Equal(t, []string{"glue-cli-cet-absent"}, batch.CustomEntityTypesNotFound)
+
 	out = runCLI(t, awsCLI("glue", "list-custom-entity-types"))
 	var list struct {
 		CustomEntityTypes []struct {

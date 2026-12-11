@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/bg"
 )
 
 // The organization id is stable per process (SOCKERLESS_AWS_ORG_ID overrides
@@ -28,7 +29,7 @@ func awsOrgID() string {
 }
 
 func awsOrgArn() string {
-	return "arn:aws:organizations::" + awsAccountID() + ":organization/" + awsOrgID()
+	return awsGlobalARN("organizations", "organization/"+awsOrgID())
 }
 
 // The AWS managed FullAWSAccess SCP exists in every organization, attached to the root by default.
@@ -53,6 +54,9 @@ type OrgAccount struct {
 	JoinedMethod    string `json:"JoinedMethod"`
 	JoinedTimestamp int64  `json:"JoinedTimestamp"`
 	ParentId        string `json:"-"`
+	// CloseRequestedTimestamp is when CloseAccount asked for the closure a
+	// PENDING_CLOSURE account is going through.
+	CloseRequestedTimestamp int64 `json:"CloseRequestedTimestamp,omitempty"`
 }
 
 type OrgRoot struct {
@@ -161,9 +165,16 @@ func registerOrganizations(r *AWSRouter, srv *sim.Server) {
 	orgServiceAccess = sim.MakeStore[OrgServiceAccess](srv.DB(), "org_service_access")
 	orgResourcePolicies = sim.MakeStore[OrgResourcePolicy](srv.DB(), "org_resource_policies")
 	orgTags = sim.MakeStore[OrgTags](srv.DB(), "org_tags")
+	iamSLRUsage["organizations.amazonaws.com"] = orgServiceLinkedRoleUsage
 
 	orgEnsureDefault()
 	orgAttachFullAWSAccessToUncovered()
+	for _, a := range orgAccounts.List() {
+		if a.Status == "PENDING_CLOSURE" {
+			id := a.Id
+			bg.Go(func() { orgCompleteClosure(id) })
+		}
+	}
 
 	r.Register("AWSOrganizationsV20161128.CreateOrganization", handleOrgCreateOrganization)
 	r.Register("AWSOrganizationsV20161128.DeleteOrganization", handleOrgDeleteOrganization)
@@ -231,13 +242,13 @@ func registerOrganizations(r *AWSRouter, srv *sim.Server) {
 func orgRootID() string { return "r-sim0" }
 func orgEpoch() int64   { return time.Now().Unix() }
 func orgAccountArn(id string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":account/" + awsOrgID() + "/" + id
+	return awsGlobalARN("organizations", "account/"+awsOrgID()+"/"+id)
 }
 func orgOUArn(id string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":ou/" + awsOrgID() + "/" + id
+	return awsGlobalARN("organizations", "ou/"+awsOrgID()+"/"+id)
 }
 func orgRootArn(id string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":root/" + awsOrgID() + "/" + id
+	return awsGlobalARN("organizations", "root/"+awsOrgID()+"/"+id)
 }
 
 // orgPolicyArn builds a policy's ARN. The model's PolicyArn pattern is an
@@ -248,9 +259,9 @@ func orgRootArn(id string) string {
 // uppercase letter in the identifier, which is what "p-FullAWSAccess" needs.
 func orgPolicyArn(id, typ string, awsManaged bool) string {
 	if awsManaged {
-		return "arn:aws:organizations::aws:policy/" + orgPolicyTypeSlug(typ) + "/" + id
+		return awsARNOf("organizations", "", "aws", "policy/"+orgPolicyTypeSlug(typ)+"/"+id)
 	}
-	return "arn:aws:organizations::" + awsAccountID() + ":policy/" + awsOrgID() + "/" + orgPolicyTypeSlug(typ) + "/" + id
+	return awsGlobalARN("organizations", "policy/"+awsOrgID()+"/"+orgPolicyTypeSlug(typ)+"/"+id)
 }
 func orgPolicyTypeSlug(typ string) string {
 	return strings.ToLower(typ)
@@ -260,13 +271,18 @@ func orgPolicyTypeSlug(typ string) string {
 // names what the handshake is for, which the model spells as a variable
 // ([a-z_]{1,32}) and never as a constant: an invitation and an
 // enable-all-features handshake are the same resource type reached by
-// different actions, and the ARN is where they differ.
+// different actions, and the ARN is where they differ. An action longer than
+// the model's 32 characters, ADD_ORGANIZATIONS_SERVICE_LINKED_ROLE, keeps its
+// first 32.
 func orgHandshakeArn(id, action string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":handshake/" + awsOrgID() +
-		"/" + strings.ToLower(action) + "/" + id
+	segment := strings.ToLower(action)
+	if len(segment) > 32 {
+		segment = segment[:32]
+	}
+	return awsGlobalARN("organizations", "handshake/"+awsOrgID()+"/"+segment+"/"+id)
 }
 func orgResourcePolicyArn(id string) string {
-	return "arn:aws:organizations::" + awsAccountID() + ":resourcepolicy/" + awsOrgID() + "/" + id
+	return awsGlobalARN("organizations", "resourcepolicy/"+awsOrgID()+"/"+id)
 }
 
 func orgRandHex(n int) string {
@@ -339,6 +355,10 @@ func orgEnsureDefault() {
 	})
 	orgAttachFullAWSAccess(orgRootID())
 	orgAttachFullAWSAccess(acct)
+	// cloudtrail-organization-trail-prepare: Organizations creates the
+	// management account's AWSServiceRoleForOrganizations with the
+	// organization.
+	orgEnsureServiceLinkedRole(acct)
 }
 
 // orgPolicyContentValid reports whether content is a document of the policy
@@ -570,6 +590,7 @@ func orgCreateMemberAccount(w http.ResponseWriter, r *http.Request) (OrgCreateAc
 	})
 	orgAttachFullAWSAccess(acctID)
 	orgCreateAccountAccessRole(acctID, req.RoleName)
+	orgEnsureServiceLinkedRole(acctID)
 	status := OrgCreateAccountStatus{
 		Id:                 "car-" + orgRandHex(16),
 		AccountName:        req.AccountName,
@@ -580,6 +601,13 @@ func orgCreateMemberAccount(w http.ResponseWriter, r *http.Request) (OrgCreateAc
 	}
 	orgCreateStatuses.Put(status.Id, status)
 	sqApplyTemplate(acctID)
+	at := orgServiceEventTime(time.Unix(now, 0))
+	cloudTrailRecordServiceEvent("organizations.amazonaws.com", "CreateAccountResult", map[string]any{
+		"createAccountStatus": map[string]any{
+			"id": status.Id, "state": status.State, "accountName": "****", "accountId": acctID,
+			"requestedTimestamp": at, "completedTimestamp": at,
+		},
+	})
 	return status, true
 }
 
@@ -813,9 +841,42 @@ func handleOrgCloseAccount(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "AccountAlreadyClosedException", "You attempted to close an account that is already closed.", http.StatusBadRequest)
 		return
 	}
-	a.Status = "SUSPENDED"
+	a.Status = "PENDING_CLOSURE"
+	a.CloseRequestedTimestamp = time.Now().Unix()
 	orgAccounts.Put(a.Id, a)
+	bg.Go(func() { orgCompleteClosure(a.Id) })
 	sim.WriteJSON(w, http.StatusOK, map[string]any{})
+}
+
+// orgCompleteClosure ends a closure CloseAccount started in the background:
+// the account moves from PENDING_CLOSURE to SUSPENDED and Organizations
+// publishes CloseAccountResult (organizations-cloudtrail.md.gz).
+func orgCompleteClosure(id string) {
+	var requested int64
+	closed := false
+	orgAccounts.Update(id, func(a *OrgAccount) {
+		if a.Status == "PENDING_CLOSURE" {
+			a.Status = "SUSPENDED"
+			requested = a.CloseRequestedTimestamp
+			a.CloseRequestedTimestamp = 0
+			closed = true
+		}
+	})
+	if !closed {
+		return
+	}
+	cloudTrailRecordServiceEvent("organizations.amazonaws.com", "CloseAccountResult", map[string]any{
+		"closeAccountStatus": map[string]any{
+			"accountId":          id,
+			"state":              "SUCCEEDED",
+			"requestedTimestamp": orgServiceEventTime(time.Unix(requested, 0)),
+			"completedTimestamp": orgServiceEventTime(time.Now()),
+		},
+	})
+}
+
+func orgServiceEventTime(t time.Time) string {
+	return t.UTC().Format(cloudTrailTimeLayout)
 }
 
 func orgParentExists(id string) bool {
@@ -921,16 +982,22 @@ func handleOrgUpdateOU(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "InvalidInputException", "Invalid request body", http.StatusBadRequest)
 		return
 	}
-	ou, ok := orgOUs.Get(req.OrganizationalUnitId)
+	orgRename(w, orgOUs, req.OrganizationalUnitId, req.Name, "OrganizationalUnitNotFoundException",
+		"We can't find an OU with the OrganizationalUnitId that you specified.", func(ou *OrgOU) *string { return &ou.Name }, "OrganizationalUnit", orgOUToMap)
+}
+
+// orgRename renames the resource id names when the request gives a name, and answers it under field.
+func orgRename[T any](w http.ResponseWriter, store sim.Store[T], id, name, missingCode, missingMsg string, nameOf func(*T) *string, field string, toMap func(T) map[string]any) {
+	it, ok := store.Get(id)
 	if !ok {
-		AWSError(w, "OrganizationalUnitNotFoundException", "We can't find an OU with the OrganizationalUnitId that you specified.", http.StatusBadRequest)
+		AWSError(w, missingCode, missingMsg, http.StatusBadRequest)
 		return
 	}
-	if req.Name != "" {
-		ou.Name = req.Name
+	if name != "" {
+		*nameOf(&it) = name
 	}
-	orgOUs.Put(ou.Id, ou)
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"OrganizationalUnit": orgOUToMap(ou)})
+	store.Put(id, it)
+	sim.WriteJSON(w, http.StatusOK, map[string]any{field: toMap(it)})
 }
 
 func handleOrgListOUsForParent(w http.ResponseWriter, r *http.Request) {

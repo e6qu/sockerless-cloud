@@ -66,9 +66,11 @@ func lambdaFunctionURLForHost(host string) (string, LambdaFunctionUrlConfig, boo
 	return lambdaFunctionNameFromARN(config.FunctionArn), config, true
 }
 
+// lambdaFunctionNameFromARN returns the function an ARN names, without its
+// version or alias qualifier, or "" for any other value.
 func lambdaFunctionNameFromARN(arn string) string {
-	name := arn[strings.Index(arn, ":function:")+len(":function:"):]
-	name, _, _ = strings.Cut(name, ":")
+	id, _ := awsARNResourceID(arn, "function")
+	name, _, _ := strings.Cut(id, ":")
 	return name
 }
 

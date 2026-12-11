@@ -26,7 +26,7 @@ func ebTargetActor(ruleArn string, target EBTarget, withRole bool) awsActor {
 	return actor
 }
 
-func ebCallResult(status int, body []byte, err error, xmlErrors bool) delivery.Outcome {
+func ebCallResult(status int, header http.Header, body []byte, err error, xmlErrors bool) delivery.Outcome {
 	if err != nil {
 		if callErr, ok := err.(*awsCallError); ok {
 			return delivery.Permanent(ebTargetError{callErr.Code, callErr.Message}).WithStatus(callErr.Status)
@@ -36,7 +36,7 @@ func ebCallResult(status int, body []byte, err error, xmlErrors bool) delivery.O
 	if status < 400 {
 		return delivery.Delivered()
 	}
-	code, message := awsJSONError(body)
+	code, message := awsJSONError(header, body)
 	if xmlErrors {
 		code, message = awsXMLError(body)
 	}
@@ -71,21 +71,21 @@ func ebSendToQueue(ctx context.Context, ruleArn string, target EBTarget, record 
 	if strings.HasSuffix(queue, ".fifo") {
 		input["MessageDeduplicationId"] = record.ID
 	}
-	status, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, false), "sqs", "AmazonSQS.SendMessage", "application/x-amz-json-1.0", input)
-	return ebCallResult(status, response, err, false)
+	status, header, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, false), "sqs", "AmazonSQS.SendMessage", "application/x-amz-json-1.0", input)
+	return ebCallResult(status, header, response, err, false)
 }
 
 func ebInvokeFunction(ctx context.Context, ruleArn string, target EBTarget, body string) delivery.Outcome {
 	header := http.Header{"X-Amz-Invocation-Type": {"Event"}, "Content-Type": {"application/json"}}
-	status, response, err := awsCall(ctx, ebTargetActor(ruleArn, target, false), "lambda", http.MethodPost,
+	status, header, response, err := awsCall(ctx, ebTargetActor(ruleArn, target, false), "lambda", http.MethodPost,
 		"/2015-03-31/functions/"+url.PathEscape(target.Arn)+"/invocations", header, []byte(body))
-	return ebCallResult(status, response, err, false)
+	return ebCallResult(status, header, response, err, false)
 }
 
 func ebPublishToTopic(ctx context.Context, ruleArn string, target EBTarget, body string) delivery.Outcome {
 	form := url.Values{"TopicArn": {target.Arn}, "Message": {body}}
-	status, response, err := awsCallQuery(ctx, ebTargetActor(ruleArn, target, false), "sns", "Publish", "2010-03-31", form)
-	return ebCallResult(status, response, err, true)
+	status, header, response, err := awsCallQuery(ctx, ebTargetActor(ruleArn, target, false), "sns", "Publish", "2010-03-31", form)
+	return ebCallResult(status, header, response, err, true)
 }
 
 func ebStartExecution(ctx context.Context, ruleArn string, target EBTarget, record EBEventRecord, body string) delivery.Outcome {
@@ -93,12 +93,12 @@ func ebStartExecution(ctx context.Context, ruleArn string, target EBTarget, reco
 		return *refused
 	}
 	input := map[string]any{"stateMachineArn": target.Arn, "name": record.ID, "input": body}
-	status, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "states", "AWSStepFunctions.StartExecution", "application/x-amz-json-1.0", input)
-	if code, _ := awsJSONError(response); status >= 400 && code == "ExecutionAlreadyExists" {
+	status, header, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "states", "AWSStepFunctions.StartExecution", "application/x-amz-json-1.0", input)
+	if code, _ := awsJSONError(header, response); status >= 400 && code == "ExecutionAlreadyExists" {
 		// A retried delivery starts the execution named for the event once.
 		return delivery.Delivered()
 	}
-	return ebCallResult(status, response, err, false)
+	return ebCallResult(status, header, response, err, false)
 }
 
 // In a stream named for the rule, created on first delivery.
@@ -106,15 +106,15 @@ func ebWriteToLogGroup(ctx context.Context, ruleArn string, target EBTarget, bod
 	group := strings.TrimSuffix(strings.SplitN(target.Arn, ":log-group:", 2)[1], ":*")
 	stream := "eventbridge/" + cloudTrailShortName(ruleArn)
 	actor := ebTargetActor(ruleArn, target, false)
-	status, response, err := awsCallJSON(ctx, actor, "logs", "Logs_20140328.CreateLogStream", "application/x-amz-json-1.1",
+	status, header, response, err := awsCallJSON(ctx, actor, "logs", "Logs_20140328.CreateLogStream", "application/x-amz-json-1.1",
 		map[string]any{"logGroupName": group, "logStreamName": stream})
-	if code, _ := awsJSONError(response); err != nil || (status >= 400 && code != "ResourceAlreadyExistsException") {
-		return ebCallResult(status, response, err, false)
+	if code, _ := awsJSONError(header, response); err != nil || (status >= 400 && code != "ResourceAlreadyExistsException") {
+		return ebCallResult(status, header, response, err, false)
 	}
-	status, response, err = awsCallJSON(ctx, actor, "logs", "Logs_20140328.PutLogEvents", "application/x-amz-json-1.1",
+	status, header, response, err = awsCallJSON(ctx, actor, "logs", "Logs_20140328.PutLogEvents", "application/x-amz-json-1.1",
 		map[string]any{"logGroupName": group, "logStreamName": stream,
 			"logEvents": []map[string]any{{"timestamp": time.Now().UnixMilli(), "message": body}}})
-	return ebCallResult(status, response, err, false)
+	return ebCallResult(status, header, response, err, false)
 }
 
 func ebPutStreamRecord(ctx context.Context, ruleArn string, target EBTarget, record EBEventRecord, body string) delivery.Outcome {
@@ -138,8 +138,8 @@ func ebPutStreamRecord(ctx context.Context, ruleArn string, target EBTarget, rec
 		}
 	}
 	input := map[string]any{"StreamARN": target.Arn, "PartitionKey": partitionKey, "Data": base64.StdEncoding.EncodeToString([]byte(body))}
-	status, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "kinesis", "Kinesis_20131202.PutRecord", "application/x-amz-json-1.1", input)
-	return ebCallResult(status, response, err, false)
+	status, header, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "kinesis", "Kinesis_20131202.PutRecord", "application/x-amz-json-1.1", input)
+	return ebCallResult(status, header, response, err, false)
 }
 
 func ebRunTask(ctx context.Context, ruleArn string, target EBTarget, body string) delivery.Outcome {
@@ -150,9 +150,9 @@ func ebRunTask(ctx context.Context, ruleArn string, target EBTarget, body string
 	if refused != nil {
 		return *refused
 	}
-	status, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "ecs",
+	status, header, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "ecs",
 		"AmazonEC2ContainerServiceV20141113.RunTask", "application/x-amz-json-1.1", request)
-	if outcome := ebCallResult(status, response, err, false); !outcome.OK() {
+	if outcome := ebCallResult(status, header, response, err, false); !outcome.OK() {
 		return outcome
 	}
 	return ecsRunTaskFailuresOutcome(response)
@@ -182,9 +182,9 @@ func ebSubmitJob(ctx context.Context, ruleArn string, target EBTarget) delivery.
 	if err != nil {
 		return delivery.Permanent(err)
 	}
-	status, response, err := awsCall(ctx, ebTargetActor(ruleArn, target, true), "batch", http.MethodPost, "/v1/submitjob",
+	status, header, response, err := awsCall(ctx, ebTargetActor(ruleArn, target, true), "batch", http.MethodPost, "/v1/submitjob",
 		http.Header{"Content-Type": {"application/json"}}, raw)
-	return ebCallResult(status, response, err, false)
+	return ebCallResult(status, header, response, err, false)
 }
 
 // A target's own input is the StartBuild request, as an Amazon ECS target's is
@@ -202,8 +202,8 @@ func ebStartBuild(ctx context.Context, ruleArn string, target EBTarget, body str
 		request = map[string]any{}
 	}
 	request["projectName"] = target.Arn[strings.LastIndex(target.Arn, "/")+1:]
-	status, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "codebuild", "CodeBuild_20161006.StartBuild", "application/x-amz-json-1.1", request)
-	return ebCallResult(status, response, err, false)
+	status, header, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "codebuild", "CodeBuild_20161006.StartBuild", "application/x-amz-json-1.1", request)
+	return ebCallResult(status, header, response, err, false)
 }
 
 // One record per event.
@@ -215,8 +215,8 @@ func ebPutFirehoseRecord(ctx context.Context, ruleArn string, target EBTarget, b
 		"DeliveryStreamName": target.Arn[strings.LastIndex(target.Arn, "/")+1:],
 		"Record":             map[string]any{"Data": base64.StdEncoding.EncodeToString([]byte(body))},
 	}
-	status, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "firehose", "Firehose_20150804.PutRecord", "application/x-amz-json-1.1", input)
-	return ebCallResult(status, response, err, false)
+	status, header, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "firehose", "Firehose_20150804.PutRecord", "application/x-amz-json-1.1", input)
+	return ebCallResult(status, header, response, err, false)
 }
 
 // Nothing from the event reaches Run Command; a target's own input is the
@@ -242,8 +242,8 @@ func ebSendCommand(ctx context.Context, ruleArn string, target EBTarget, body st
 		}
 		request["Parameters"] = parameters
 	}
-	status, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "ssm", "AmazonSSM.SendCommand", "application/x-amz-json-1.1", request)
-	return ebCallResult(status, response, err, false)
+	status, header, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "ssm", "AmazonSSM.SendCommand", "application/x-amz-json-1.1", request)
+	return ebCallResult(status, header, response, err, false)
 }
 
 // The receiving bus's rules match the event as it arrived.
@@ -261,9 +261,9 @@ func ebPutOnBus(ctx context.Context, ruleArn string, target EBTarget, record EBE
 	if record.Time > 0 {
 		entry["Time"] = record.Time
 	}
-	status, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "events", "AWSEvents.PutEvents", "application/x-amz-json-1.1",
+	status, header, response, err := awsCallJSON(ctx, ebTargetActor(ruleArn, target, true), "events", "AWSEvents.PutEvents", "application/x-amz-json-1.1",
 		map[string]any{"Entries": []any{entry}})
-	if outcome := ebCallResult(status, response, err, false); !outcome.OK() {
+	if outcome := ebCallResult(status, header, response, err, false); !outcome.OK() {
 		return outcome
 	}
 	var entryErr *awsCallError
@@ -271,6 +271,24 @@ func ebPutOnBus(ctx context.Context, ruleArn string, target EBTarget, record EBE
 		return delivery.Permanent(ebTargetError{entryErr.Code, entryErr.Message})
 	} else if err != nil {
 		return delivery.Permanent(err)
+	}
+	return delivery.Delivered()
+}
+
+// ebNotifyGlueWorkflow hands the event to an AWS Glue workflow as the target's
+// role, which must allow glue:notifyEvent on the workflow. AWS Glue publishes
+// no API for the call, so EventBridge reaches the workflow's EVENT triggers
+// directly.
+func ebNotifyGlueWorkflow(ruleArn string, target EBTarget, record EBEventRecord) delivery.Outcome {
+	if refused := ebRequireRole(target); refused != nil {
+		return *refused
+	}
+	if err := iamValidateServiceRole(target.RoleArn, "events.amazonaws.com", map[string]string{"glue:notifyEvent": target.Arn}); err != nil {
+		return delivery.Permanent(ebTargetError{"AccessDeniedException", err.Error()})
+	}
+	_, workflow := glueResourceFromARN(target.Arn)
+	if code, message := glueNotifyEvent(workflow, record.ID); code != "" {
+		return delivery.Permanent(ebTargetError{code, message})
 	}
 	return delivery.Delivered()
 }

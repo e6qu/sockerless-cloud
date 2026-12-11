@@ -7,14 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/lro"
 	"github.com/e6qu/sockerless-cloud/sim/netrules"
 )
 
@@ -45,6 +48,24 @@ func (g *gcpInt64) UnmarshalJSON(b []byte) error {
 	}
 	*g = gcpInt64(string(b))
 	return nil
+}
+
+// computePublishedID is the id of a published catalogue entry, which every
+// read of the entry answers alike.
+func computePublishedID(path string) string {
+	h := fnv.New64a()
+	h.Write([]byte(path))
+	return fmt.Sprintf("%d", h.Sum64()>>1)
+}
+
+// computeCatalogMissing writes the 404 Compute Engine answers a get of an
+// entry its published catalogue does not hold; on true the handler returns.
+func computeCatalogMissing(w http.ResponseWriter, names []string, name, path string) bool {
+	if slices.Contains(names, name) {
+		return false
+	}
+	GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "The resource '%s' was not found", path)
+	return true
 }
 
 func computeNumericID() string {
@@ -128,16 +149,19 @@ type ComputeOperationRecord struct {
 // operation issued before a restart still resolves.
 var computeOpRegistry sim.Store[ComputeOperationRecord]
 
+func computeOps() *lro.Tracker[ComputeOperationRecord] {
+	return lro.New(computeOpRegistry, func(rec ComputeOperationRecord) bool { return rec.Status != "DONE" }, gcpOperationDone)
+}
+
 func recordComputeOp(rec ComputeOperationRecord) {
-	computeOpRegistry.Put(rec.Name, rec)
+	computeOps().Record(rec.Name, rec)
 }
 
 // computeOpFinish moves a running operation to DONE, with the error members
 // Compute Engine reports when err is non-nil: INTERNAL_ERROR, the type Compute
 // Engine gives an operation whose work did not complete.
 func computeOpFinish(name string, err error) {
-	defer gcpOperationDone.Announce(name)
-	computeOpRegistry.Update(name, func(rec *ComputeOperationRecord) {
+	computeOps().Finish(name, func(rec *ComputeOperationRecord) {
 		rec.Status = "DONE"
 		rec.Progress = 100
 		rec.EndTime = time.Now().UTC().Format(time.RFC3339)
@@ -216,30 +240,15 @@ const computeOperationWaitBudget = 2 * time.Minute
 // or the client goes away, then answers the operation's state.
 func computeWaitOperation(w http.ResponseWriter, r *http.Request, name string) {
 	sim.DeclareWait(r.Context(), computeOperationWaitBudget)
-	// Subscribe before reading, so a finish between the read and the wait still
-	// wakes it.
-	done := gcpOperationDone.Changed(name)
-	rec, ok := computeOpRegistry.Get(name)
-	if !ok {
-		gcpOperationDone.Announce(name)
-		GCPErrorf(w, http.StatusNotFound, "notFound", "operation %q not found", name)
+	ctx, cancel := context.WithTimeout(r.Context(), computeOperationWaitBudget)
+	defer cancel()
+	rec, ok := computeOps().Await(ctx, name)
+	if r.Context().Err() != nil {
 		return
 	}
-	if rec.Status == "DONE" {
-		gcpOperationDone.Announce(name)
-	} else {
-		budget := time.NewTimer(computeOperationWaitBudget)
-		defer budget.Stop()
-		select {
-		case <-r.Context().Done():
-			return
-		case <-done:
-		case <-budget.C:
-		}
-		if rec, ok = computeOpRegistry.Get(name); !ok {
-			GCPErrorf(w, http.StatusNotFound, "notFound", "operation %q not found", name)
-			return
-		}
+	if !ok {
+		GCPErrorf(w, http.StatusNotFound, "notFound", "operation %q not found", name)
+		return
 	}
 	sim.WriteJSON(w, http.StatusOK, computeOpJSON(rec))
 }
@@ -894,6 +903,7 @@ func registerCompute(srv *sim.Server) {
 	routers := sim.MakeStore[ComputeRouter](srv.DB(), "compute_routers")
 	gcpAddresses = addresses
 	gcpRouters = routers
+	gcpNATAutoAddresses = sim.MakeStore[gcpNATAutoAddressSet](srv.DB(), "compute_nat_auto_addresses")
 
 	registerComputeNetworks(srv, networks, subnetworks)
 	registerComputeInstanceTemplates(srv, instanceTemplates)
@@ -1245,49 +1255,21 @@ func ensureGCPAutoModeSubnetwork(ctx context.Context, networks sim.Store[Compute
 	return subnetLink, nil
 }
 
-// gcpZoneCPUPlatform is the one CPU platform every zone of the simulator
-// offers.
-const gcpZoneCPUPlatform = "Intel Skylake"
-
 // gcpInstanceCPUPlatform is the platform an instance runs on: the minimum it
-// names, or the zone's own.
+// names, or the newest platform of its machine series its zone carries.
 func gcpInstanceCPUPlatform(inst ComputeInstance) string {
 	if inst.MinCpuPlatform != "" && inst.MinCpuPlatform != "Automatic" {
 		return inst.MinCpuPlatform
 	}
-	return gcpZoneCPUPlatform
-}
-
-// registerComputeZones serves the zones list and get; gcloud probes a zone's
-// existence before disk CRUD.
-func registerComputeZones(srv *sim.Server) {
-	zoneJSON := func(project, zone string) map[string]any {
-		return map[string]any{
-			"kind":                  "compute#zone",
-			"id":                    computeNumericID(),
-			"name":                  zone,
-			"description":           zone,
-			"status":                "UP",
-			"selfLink":              fmt.Sprintf("projects/%s/zones/%s", project, zone),
-			"region":                fmt.Sprintf("projects/%s/regions/%s", project, regionFromZone(zone)),
-			"availableCpuPlatforms": []string{gcpZoneCPUPlatform},
-		}
+	zone := inst.Zone[strings.LastIndex(inst.Zone, "/")+1:]
+	mt, ok := gcpLookupMachineType(inst.MachineType)
+	if !ok {
+		return ""
 	}
-	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}", func(w http.ResponseWriter, r *http.Request) {
-		sim.WriteJSON(w, http.StatusOK, zoneJSON(sim.PathParam(r, "project"), sim.PathParam(r, "zone")))
-	})
-	srv.HandleFunc("GET /compute/v1/projects/{project}/zones", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		zones := []string{"us-central1-a", "us-central1-b", "us-east1-a", "europe-west1-b", "europe-west1-c"}
-		items := make([]map[string]any, 0, len(zones))
-		for _, z := range zones {
-			items = append(items, zoneJSON(project, z))
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{
-			"kind":  "compute#zoneList",
-			"items": items,
-		})
-	})
+	if platforms := gcpMachineTypeCPUPlatforms(mt, zone); len(platforms) > 0 {
+		return platforms[0]
+	}
+	return ""
 }
 
 func regionFromZone(zone string) string {
@@ -1302,7 +1284,7 @@ func registerComputeCatalog(srv *sim.Server) {
 		project := sim.PathParam(r, "project")
 		zone := sim.PathParam(r, "zone")
 		name := sim.PathParam(r, "machineType")
-		mt, ok := gcpLookupMachineType(name)
+		mt, ok := gcpZoneMachineType(name, zone)
 		if !ok {
 			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "The resource 'projects/%s/zones/%s/machineTypes/%s' was not found", project, zone, name)
 			return
@@ -1314,26 +1296,15 @@ func registerComputeCatalog(srv *sim.Server) {
 		zone := sim.PathParam(r, "zone")
 		items := []map[string]any{}
 		for _, name := range gcpMachineTypeNames() {
-			mt, _ := gcpLookupMachineType(name)
-			items = append(items, gcpMachineTypeJSON(project, zone, mt))
+			if mt, ok := gcpZoneMachineType(name, zone); ok {
+				items = append(items, gcpMachineTypeJSON(project, zone, mt))
+			}
 		}
 		listed, ok := gcpApplyComputeListParams(w, r, items)
 		if !ok {
 			return
 		}
 		sim.WriteJSON(w, http.StatusOK, map[string]any{"kind": "compute#machineTypeList", "items": listed})
-	})
-	srv.HandleFunc("GET /compute/v1/projects/{project}/zones/{zone}/diskTypes/{diskType}", func(w http.ResponseWriter, r *http.Request) {
-		project := sim.PathParam(r, "project")
-		zone := sim.PathParam(r, "zone")
-		name := sim.PathParam(r, "diskType")
-		sim.WriteJSON(w, http.StatusOK, map[string]any{
-			"kind":     "compute#diskType",
-			"id":       computeNumericID(),
-			"name":     name,
-			"zone":     fmt.Sprintf("projects/%s/zones/%s", project, zone),
-			"selfLink": fmt.Sprintf("projects/%s/zones/%s/diskTypes/%s", project, zone, name),
-		})
 	})
 	// imageViews read the global images "with a regional context", adding no state
 	// of their own, so the image collection serves them.

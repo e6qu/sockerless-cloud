@@ -30,6 +30,10 @@ func NewClient(base, token string) *Client {
 // The client wraps ErrNotFound when the agent knows no guest of the id.
 var ErrNotFound = errors.New("the agent knows no such guest")
 
+// The client wraps ErrProcessGone when a ProcessRead's PID no longer names
+// the process it listed.
+var ErrProcessGone = errors.New("the process is no longer running")
+
 func (c *Client) do(ctx context.Context, method, path string, body io.Reader, contentType string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
@@ -53,8 +57,11 @@ func (c *Client) do(ctx context.Context, method, path string, body io.Reader, co
 		if fault.Error == "" {
 			fault.Error = strings.TrimSpace(string(data))
 		}
-		if resp.StatusCode == http.StatusNotFound {
+		switch resp.StatusCode {
+		case http.StatusNotFound:
 			return nil, fmt.Errorf("node agent %s %s: %w: %s", method, path, ErrNotFound, fault.Error)
+		case http.StatusGone:
+			return nil, fmt.Errorf("node agent %s %s: %w: %s", method, path, ErrProcessGone, fault.Error)
 		}
 		return nil, fmt.Errorf("node agent %s %s: HTTP %d: %s", method, path, resp.StatusCode, fault.Error)
 	}
@@ -180,6 +187,12 @@ func (c *Client) StopMember(ctx context.Context, id, name string) error {
 	return c.doJSON(ctx, http.MethodPost, "/v1/guests/"+id+"/members/"+name+"/stop", nil, nil)
 }
 
+// KillMember ends a member with SIGKILL, without its grace, and waits for it
+// to exit.
+func (c *Client) KillMember(ctx context.Context, id, name string) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/guests/"+id+"/members/"+name+"/kill", nil, nil)
+}
+
 // LogOptions select what Logs reads.
 type LogOptions struct {
 	// Follow keeps reading new lines until the boot in progress has ended,
@@ -251,10 +264,46 @@ func (c *Client) ExecIn(ctx context.Context, id, process string, command []strin
 	return out, err
 }
 
+// Processes lists the process tree of the process named: InitProcess or
+// empty for the first process, else a member.
+func (c *Client) Processes(ctx context.Context, id, process string) ([]Process, error) {
+	var out []Process
+	err := c.doJSON(ctx, http.MethodGet, "/v1/guests/"+id+"/processes?process="+url.QueryEscape(process), nil, &out)
+	return out, err
+}
+
+// ReadProcess reads a process's mapping table or core.
+func (c *Client) ReadProcess(ctx context.Context, id string, read ProcessRead) ([]byte, error) {
+	data, err := json.Marshal(read)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.do(ctx, http.MethodPost, "/v1/guests/"+id+"/process-image", bytes.NewReader(data), "application/json")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	return io.ReadAll(resp.Body)
+}
+
+// Stats reads the counters of the process tree named, as Processes names
+// it, twice, a second apart.
+func (c *Client) Stats(ctx context.Context, id, process string) (Stats, error) {
+	var out Stats
+	err := c.doJSON(ctx, http.MethodGet, "/v1/guests/"+id+"/stats?process="+url.QueryEscape(process), nil, &out)
+	return out, err
+}
+
 // Stop ends the guest's first process within its grace; the machine powers
 // off once its members have ended too.
 func (c *Client) Stop(ctx context.Context, id string) error {
 	return c.doJSON(ctx, http.MethodPost, "/v1/guests/"+id+"/stop", nil, nil)
+}
+
+// Kill ends the guest's first process with SIGKILL, without its grace, and
+// waits for it to exit.
+func (c *Client) Kill(ctx context.Context, id string) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/guests/"+id+"/kill", nil, nil)
 }
 
 // LeaveNetwork has the agent dissolve the bridge it built for the network

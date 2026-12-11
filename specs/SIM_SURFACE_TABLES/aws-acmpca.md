@@ -17,29 +17,29 @@ The extractor reads the route out of a single string literal, so a registration 
 
 | Op (verb + path) | sim handler | sdk-test | tf-test | paged-shape verified | notes |
 |---|---|---|---|---|---|
-| `Action ACMPrivateCA.CreateCertificateAuthority` | ✓ `simulator-aws/acmpca.go:120::handlePrivateCACreate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.CreateCertificateAuthorityAuditReport` | ✓ `simulator-aws/acmpca.go:121::handlePrivateCACreateAudit` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.CreatePermission` | ✓ `simulator-aws/acmpca.go:122::handlePrivateCACreatePermission` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.DeleteCertificateAuthority` | ✓ `simulator-aws/acmpca.go:123::handlePrivateCADelete` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.DeletePermission` | ✓ `simulator-aws/acmpca.go:124::handlePrivateCADeletePermission` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.DeletePolicy` | ✓ `simulator-aws/acmpca.go:125::handlePrivateCADeletePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.DescribeCertificateAuthority` | ✓ `simulator-aws/acmpca.go:126::handlePrivateCADescribe` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.DescribeCertificateAuthorityAuditReport` | ✓ `simulator-aws/acmpca.go:127::handlePrivateCADescribeAudit` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.GetCertificate` | ✓ `simulator-aws/acmpca.go:128::handlePrivateCAGetCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.GetCertificateAuthorityCertificate` | ✓ `simulator-aws/acmpca.go:129::handlePrivateCAGetAuthorityCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.GetCertificateAuthorityCsr` | ✓ `simulator-aws/acmpca.go:130::handlePrivateCAGetCSR` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.GetPolicy` | ✓ `simulator-aws/acmpca.go:131::handlePrivateCAGetPolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.ImportCertificateAuthorityCertificate` | ✓ `simulator-aws/acmpca.go:132::handlePrivateCAImport` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.IssueCertificate` | ✓ `simulator-aws/acmpca.go:133::handlePrivateCAIssue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.ListCertificateAuthorities` | ✓ `simulator-aws/acmpca.go:134::handlePrivateCAList` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.ListPermissions` | ✓ `simulator-aws/acmpca.go:135::handlePrivateCAListPermissions` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.ListTags` | ✓ `simulator-aws/acmpca.go:136::handlePrivateCAListTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.PutPolicy` | ✓ `simulator-aws/acmpca.go:137::handlePrivateCAPutPolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.RestoreCertificateAuthority` | ✓ `simulator-aws/acmpca.go:138::handlePrivateCARestore` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.RevokeCertificate` | ✓ `simulator-aws/acmpca.go:139::handlePrivateCARevoke` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.TagCertificateAuthority` | ✓ `simulator-aws/acmpca.go:140::handlePrivateCATag` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.UntagCertificateAuthority` | ✓ `simulator-aws/acmpca.go:141::handlePrivateCAUntag` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action ACMPrivateCA.UpdateCertificateAuthority` | ✓ `simulator-aws/acmpca.go:142::handlePrivateCAUpdate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.CreateCertificateAuthority` | ✓ `simulator-aws/acmpca.go:126::handlePrivateCACreate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.CreateCertificateAuthorityAuditReport` | ✓ `simulator-aws/acmpca.go:127::handlePrivateCACreateAudit` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.CreatePermission` | ✓ `simulator-aws/acmpca.go:128::handlePrivateCACreatePermission` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.DeleteCertificateAuthority` | ✓ `simulator-aws/acmpca.go:129::handlePrivateCADelete` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.DeletePermission` | ✓ `simulator-aws/acmpca.go:130::handlePrivateCADeletePermission` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.DeletePolicy` | ✓ `simulator-aws/acmpca.go:131::handlePrivateCADeletePolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.DescribeCertificateAuthority` | ✓ `simulator-aws/acmpca.go:132::handlePrivateCADescribe` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.DescribeCertificateAuthorityAuditReport` | ✓ `simulator-aws/acmpca.go:133::handlePrivateCADescribeAudit` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.GetCertificate` | ✓ `simulator-aws/acmpca.go:134::handlePrivateCAGetCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.GetCertificateAuthorityCertificate` | ✓ `simulator-aws/acmpca.go:135::handlePrivateCAGetAuthorityCertificate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.GetCertificateAuthorityCsr` | ✓ `simulator-aws/acmpca.go:136::handlePrivateCAGetCSR` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.GetPolicy` | ✓ `simulator-aws/acmpca.go:137::handlePrivateCAGetPolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.ImportCertificateAuthorityCertificate` | ✓ `simulator-aws/acmpca.go:138::handlePrivateCAImport` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.IssueCertificate` | ✓ `simulator-aws/acmpca.go:139::handlePrivateCAIssue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.ListCertificateAuthorities` | ✓ `simulator-aws/acmpca.go:140::handlePrivateCAList` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.ListPermissions` | ✓ `simulator-aws/acmpca.go:141::handlePrivateCAListPermissions` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.ListTags` | ✓ `simulator-aws/acmpca.go:142::handlePrivateCAListTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.PutPolicy` | ✓ `simulator-aws/acmpca.go:143::handlePrivateCAPutPolicy` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.RestoreCertificateAuthority` | ✓ `simulator-aws/acmpca.go:144::handlePrivateCARestore` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.RevokeCertificate` | ✓ `simulator-aws/acmpca.go:145::handlePrivateCARevoke` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.TagCertificateAuthority` | ✓ `simulator-aws/acmpca.go:146::handlePrivateCATag` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.UntagCertificateAuthority` | ✓ `simulator-aws/acmpca.go:147::handlePrivateCAUntag` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action ACMPrivateCA.UpdateCertificateAuthority` | ✓ `simulator-aws/acmpca.go:148::handlePrivateCAUpdate` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

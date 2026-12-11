@@ -45,8 +45,8 @@ type EC2TransitGatewayRouteTable struct {
 	Tags                         []EC2Tag
 	Routes                       []EC2TransitGatewayRoute
 	// Keyed by attachment id.
-	Associations []EC2TGWRouteTableAssociation
-	Propagations []EC2TGWRouteTablePropagation
+	Associations []EC2TGWRouteTableAttachment
+	Propagations []EC2TGWRouteTableAttachment
 	// Keyed by prefix-list id.
 	PrefixListRefs []EC2TGWPrefixListReference
 }
@@ -61,14 +61,8 @@ type EC2TransitGatewayRoute struct {
 	ResourceType         string
 }
 
-type EC2TGWRouteTableAssociation struct {
-	TransitGatewayAttachmentId string
-	ResourceId                 string
-	ResourceType               string
-	State                      string
-}
-
-type EC2TGWRouteTablePropagation struct {
+// EC2TGWRouteTableAttachment records an attachment's association with, or propagation to, a route table.
+type EC2TGWRouteTableAttachment struct {
 	TransitGatewayAttachmentId string
 	ResourceId                 string
 	ResourceType               string
@@ -211,11 +205,11 @@ func registerEC2TransitGateway(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func tgwArn(id string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:transit-gateway/%s", awsRegion(), ec2Owner(), id)
+	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("transit-gateway/%s", id))
 }
 
 func tgwMcastArn(id string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:transit-gateway-multicast-domain/%s", awsRegion(), ec2Owner(), id)
+	return awsARNOf("ec2", awsRegion(), ec2Owner(), fmt.Sprintf("transit-gateway-multicast-domain/%s", id))
 }
 
 func tgwOptOrDefault(v, def string) string {
@@ -223,12 +217,6 @@ func tgwOptOrDefault(v, def string) string {
 		return def
 	}
 	return v
-}
-
-func tgwResponse(w http.ResponseWriter, action, body string) {
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, "<%sResponse %s><requestId>%s</requestId>%s</%sResponse>",
-		action, ec2Xmlns(), sim.NewUUID(), body, action)
 }
 
 func tgwBodyXML(tgw EC2TransitGateway) string {
@@ -426,7 +414,7 @@ func handleCreateTransitGateway(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ec2TransitGateways.Put(id, tgw)
-	tgwResponse(w, "CreateTransitGateway", "<transitGateway>"+tgwBodyXML(tgw)+"</transitGateway>")
+	ec2WriteResponse(w, "CreateTransitGateway", "<transitGateway>"+tgwBodyXML(tgw)+"</transitGateway>")
 }
 
 func handleDescribeTransitGateways(w http.ResponseWriter, r *http.Request) {
@@ -440,7 +428,7 @@ func handleDescribeTransitGateways(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, "<item>%s</item>", tgwBodyXML(tgw))
 	}
 	b.WriteString("</transitGatewaySet>")
-	tgwResponse(w, "DescribeTransitGateways", b.String())
+	ec2WriteResponse(w, "DescribeTransitGateways", b.String())
 }
 
 func handleModifyTransitGateway(w http.ResponseWriter, r *http.Request) {
@@ -463,7 +451,7 @@ func handleModifyTransitGateway(w http.ResponseWriter, r *http.Request) {
 		tgw.AutoAcceptSharedAttachments = v
 	}
 	ec2TransitGateways.Put(id, tgw)
-	tgwResponse(w, "ModifyTransitGateway", "<transitGateway>"+tgwBodyXML(tgw)+"</transitGateway>")
+	ec2WriteResponse(w, "ModifyTransitGateway", "<transitGateway>"+tgwBodyXML(tgw)+"</transitGateway>")
 }
 
 func handleDeleteTransitGateway(w http.ResponseWriter, r *http.Request) {
@@ -481,7 +469,7 @@ func handleDeleteTransitGateway(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ec2TransitGateways.Delete(id)
-	tgwResponse(w, "DeleteTransitGateway", "<transitGateway>"+tgwBodyXML(tgw)+"</transitGateway>")
+	ec2WriteResponse(w, "DeleteTransitGateway", "<transitGateway>"+tgwBodyXML(tgw)+"</transitGateway>")
 }
 
 func handleCreateTransitGatewayRouteTable(w http.ResponseWriter, r *http.Request) {
@@ -499,7 +487,7 @@ func handleCreateTransitGatewayRouteTable(w http.ResponseWriter, r *http.Request
 		Tags:                       parseTags(r),
 	}
 	ec2TransitGatewayRouteTables.Put(id, rt)
-	tgwResponse(w, "CreateTransitGatewayRouteTable",
+	ec2WriteResponse(w, "CreateTransitGatewayRouteTable",
 		"<transitGatewayRouteTable>"+tgwRouteTableBodyXML(rt)+"</transitGatewayRouteTable>")
 }
 
@@ -518,7 +506,7 @@ func handleDescribeTransitGatewayRouteTables(w http.ResponseWriter, r *http.Requ
 		fmt.Fprintf(&b, "<item>%s</item>", tgwRouteTableBodyXML(rt))
 	}
 	b.WriteString("</transitGatewayRouteTables>")
-	tgwResponse(w, "DescribeTransitGatewayRouteTables", b.String())
+	ec2WriteResponse(w, "DescribeTransitGatewayRouteTables", b.String())
 }
 
 func handleDeleteTransitGatewayRouteTable(w http.ResponseWriter, r *http.Request) {
@@ -530,7 +518,7 @@ func handleDeleteTransitGatewayRouteTable(w http.ResponseWriter, r *http.Request
 	}
 	rt.State = "deleted"
 	ec2TransitGatewayRouteTables.Delete(id)
-	tgwResponse(w, "DeleteTransitGatewayRouteTable",
+	ec2WriteResponse(w, "DeleteTransitGatewayRouteTable",
 		"<transitGatewayRouteTable>"+tgwRouteTableBodyXML(rt)+"</transitGatewayRouteTable>")
 }
 
@@ -568,7 +556,7 @@ func handleCreateTransitGatewayVpcAttachment(w http.ResponseWriter, r *http.Requ
 		tgwAddPropagation(tgw.PropagationDefaultRouteTableId, id, att.VpcId, "vpc")
 	}
 	ec2TGWVpcAttachments.Put(id, att)
-	tgwResponse(w, "CreateTransitGatewayVpcAttachment",
+	ec2WriteResponse(w, "CreateTransitGatewayVpcAttachment",
 		"<transitGatewayVpcAttachment>"+tgwVpcAttachmentBodyXML(att)+"</transitGatewayVpcAttachment>")
 }
 
@@ -590,7 +578,7 @@ func handleDescribeTransitGatewayVpcAttachments(w http.ResponseWriter, r *http.R
 		fmt.Fprintf(&b, "<item>%s</item>", tgwVpcAttachmentBodyXML(a))
 	}
 	b.WriteString("</transitGatewayVpcAttachments>")
-	tgwResponse(w, "DescribeTransitGatewayVpcAttachments", b.String())
+	ec2WriteResponse(w, "DescribeTransitGatewayVpcAttachments", b.String())
 }
 
 func handleModifyTransitGatewayVpcAttachment(w http.ResponseWriter, r *http.Request) {
@@ -622,7 +610,7 @@ func handleModifyTransitGatewayVpcAttachment(w http.ResponseWriter, r *http.Requ
 		a.ApplianceModeSupport = v
 	}
 	ec2TGWVpcAttachments.Put(id, a)
-	tgwResponse(w, "ModifyTransitGatewayVpcAttachment",
+	ec2WriteResponse(w, "ModifyTransitGatewayVpcAttachment",
 		"<transitGatewayVpcAttachment>"+tgwVpcAttachmentBodyXML(a)+"</transitGatewayVpcAttachment>")
 }
 
@@ -636,7 +624,7 @@ func handleDeleteTransitGatewayVpcAttachment(w http.ResponseWriter, r *http.Requ
 	a.State = "deleted"
 	tgwRemoveAttachmentRefs(id)
 	ec2TGWVpcAttachments.Delete(id)
-	tgwResponse(w, "DeleteTransitGatewayVpcAttachment",
+	ec2WriteResponse(w, "DeleteTransitGatewayVpcAttachment",
 		"<transitGatewayVpcAttachment>"+tgwVpcAttachmentBodyXML(a)+"</transitGatewayVpcAttachment>")
 }
 
@@ -649,7 +637,7 @@ func handleAcceptTransitGatewayVpcAttachment(w http.ResponseWriter, r *http.Requ
 	}
 	a.State = "available"
 	ec2TGWVpcAttachments.Put(id, a)
-	tgwResponse(w, "AcceptTransitGatewayVpcAttachment",
+	ec2WriteResponse(w, "AcceptTransitGatewayVpcAttachment",
 		"<transitGatewayVpcAttachment>"+tgwVpcAttachmentBodyXML(a)+"</transitGatewayVpcAttachment>")
 }
 
@@ -663,7 +651,7 @@ func handleRejectTransitGatewayVpcAttachment(w http.ResponseWriter, r *http.Requ
 	a.State = "rejected"
 	tgwRemoveAttachmentRefs(id)
 	ec2TGWVpcAttachments.Put(id, a)
-	tgwResponse(w, "RejectTransitGatewayVpcAttachment",
+	ec2WriteResponse(w, "RejectTransitGatewayVpcAttachment",
 		"<transitGatewayVpcAttachment>"+tgwVpcAttachmentBodyXML(a)+"</transitGatewayVpcAttachment>")
 }
 
@@ -703,7 +691,7 @@ func handleDescribeTransitGatewayAttachments(w http.ResponseWriter, r *http.Requ
 			"connect", c.TransportTransitGatewayAttachmentId, c.State, "", "", c.CreationTime, c.Tags))
 	}
 	b.WriteString("</transitGatewayAttachments>")
-	tgwResponse(w, "DescribeTransitGatewayAttachments", b.String())
+	ec2WriteResponse(w, "DescribeTransitGatewayAttachments", b.String())
 }
 
 func tgwAddAssociation(rtID, attachID, resourceID, resourceType string) {
@@ -714,7 +702,7 @@ func tgwAddAssociation(rtID, attachID, resourceID, resourceType string) {
 				return
 			}
 		}
-		rt.Associations = append(rt.Associations, EC2TGWRouteTableAssociation{
+		rt.Associations = append(rt.Associations, EC2TGWRouteTableAttachment{
 			TransitGatewayAttachmentId: attachID,
 			ResourceId:                 resourceID,
 			ResourceType:               resourceType,
@@ -731,7 +719,7 @@ func tgwAddPropagation(rtID, attachID, resourceID, resourceType string) {
 				return
 			}
 		}
-		rt.Propagations = append(rt.Propagations, EC2TGWRouteTablePropagation{
+		rt.Propagations = append(rt.Propagations, EC2TGWRouteTableAttachment{
 			TransitGatewayAttachmentId: attachID,
 			ResourceId:                 resourceID,
 			ResourceType:               resourceType,
@@ -744,14 +732,14 @@ func tgwAddPropagation(rtID, attachID, resourceID, resourceType string) {
 func tgwRemoveAttachmentRefs(attachID string) {
 	for _, rt := range ec2TransitGatewayRouteTables.List() {
 		ec2TransitGatewayRouteTables.Update(rt.TransitGatewayRouteTableId, func(rt *EC2TransitGatewayRouteTable) {
-			var as []EC2TGWRouteTableAssociation
+			var as []EC2TGWRouteTableAttachment
 			for _, a := range rt.Associations {
 				if a.TransitGatewayAttachmentId != attachID {
 					as = append(as, a)
 				}
 			}
 			rt.Associations = as
-			var ps []EC2TGWRouteTablePropagation
+			var ps []EC2TGWRouteTableAttachment
 			for _, p := range rt.Propagations {
 				if p.TransitGatewayAttachmentId != attachID {
 					ps = append(ps, p)
@@ -793,7 +781,7 @@ func handleAssociateTransitGatewayRouteTable(w http.ResponseWriter, r *http.Requ
 		`<transitGatewayAttachmentId>%s</transitGatewayAttachmentId><resourceId>%s</resourceId>`+
 		`<resourceType>%s</resourceType><state>associated</state></association>`,
 		rtID, attachID, resID, resType)
-	tgwResponse(w, "AssociateTransitGatewayRouteTable", body)
+	ec2WriteResponse(w, "AssociateTransitGatewayRouteTable", body)
 }
 
 func handleDisassociateTransitGatewayRouteTable(w http.ResponseWriter, r *http.Request) {
@@ -801,7 +789,7 @@ func handleDisassociateTransitGatewayRouteTable(w http.ResponseWriter, r *http.R
 	attachID := r.FormValue("TransitGatewayAttachmentId")
 	resID, resType := tgwAttachmentResource(attachID)
 	ec2TransitGatewayRouteTables.Update(rtID, func(rt *EC2TransitGatewayRouteTable) {
-		var as []EC2TGWRouteTableAssociation
+		var as []EC2TGWRouteTableAttachment
 		for _, a := range rt.Associations {
 			if a.TransitGatewayAttachmentId != attachID {
 				as = append(as, a)
@@ -818,10 +806,15 @@ func handleDisassociateTransitGatewayRouteTable(w http.ResponseWriter, r *http.R
 		`<transitGatewayAttachmentId>%s</transitGatewayAttachmentId><resourceId>%s</resourceId>`+
 		`<resourceType>%s</resourceType><state>disassociated</state></association>`,
 		rtID, attachID, resID, resType)
-	tgwResponse(w, "DisassociateTransitGatewayRouteTable", body)
+	ec2WriteResponse(w, "DisassociateTransitGatewayRouteTable", body)
 }
 
 func handleGetTransitGatewayRouteTableAssociations(w http.ResponseWriter, r *http.Request) {
+	tgwWriteRouteTableAttachments(w, r, func(rt EC2TransitGatewayRouteTable) []EC2TGWRouteTableAttachment { return rt.Associations },
+		"associations", "GetTransitGatewayRouteTableAssociations")
+}
+
+func tgwWriteRouteTableAttachments(w http.ResponseWriter, r *http.Request, attachments func(EC2TransitGatewayRouteTable) []EC2TGWRouteTableAttachment, set, action string) {
 	rtID := r.FormValue("TransitGatewayRouteTableId")
 	rt, ok := ec2TransitGatewayRouteTables.Get(rtID)
 	if !ok {
@@ -829,14 +822,14 @@ func handleGetTransitGatewayRouteTableAssociations(w http.ResponseWriter, r *htt
 		return
 	}
 	var b strings.Builder
-	b.WriteString("<associations>")
-	for _, a := range rt.Associations {
+	b.WriteString("<" + set + ">")
+	for _, a := range attachments(rt) {
 		fmt.Fprintf(&b, `<item><transitGatewayAttachmentId>%s</transitGatewayAttachmentId>`+
 			`<resourceId>%s</resourceId><resourceType>%s</resourceType><state>%s</state></item>`,
 			a.TransitGatewayAttachmentId, a.ResourceId, tgwOptOrDefault(a.ResourceType, "vpc"), a.State)
 	}
-	b.WriteString("</associations>")
-	tgwResponse(w, "GetTransitGatewayRouteTableAssociations", b.String())
+	b.WriteString("</" + set + ">")
+	ec2WriteResponse(w, action, b.String())
 }
 
 func handleEnableTransitGatewayRouteTablePropagation(w http.ResponseWriter, r *http.Request) {
@@ -852,7 +845,7 @@ func handleEnableTransitGatewayRouteTablePropagation(w http.ResponseWriter, r *h
 		`<resourceId>%s</resourceId><resourceType>%s</resourceType>`+
 		`<transitGatewayRouteTableId>%s</transitGatewayRouteTableId><state>enabled</state></propagation>`,
 		attachID, resID, resType, rtID)
-	tgwResponse(w, "EnableTransitGatewayRouteTablePropagation", body)
+	ec2WriteResponse(w, "EnableTransitGatewayRouteTablePropagation", body)
 }
 
 func handleDisableTransitGatewayRouteTablePropagation(w http.ResponseWriter, r *http.Request) {
@@ -860,7 +853,7 @@ func handleDisableTransitGatewayRouteTablePropagation(w http.ResponseWriter, r *
 	attachID := r.FormValue("TransitGatewayAttachmentId")
 	resID, resType := tgwAttachmentResource(attachID)
 	ec2TransitGatewayRouteTables.Update(rtID, func(rt *EC2TransitGatewayRouteTable) {
-		var ps []EC2TGWRouteTablePropagation
+		var ps []EC2TGWRouteTableAttachment
 		for _, p := range rt.Propagations {
 			if p.TransitGatewayAttachmentId != attachID {
 				ps = append(ps, p)
@@ -872,25 +865,12 @@ func handleDisableTransitGatewayRouteTablePropagation(w http.ResponseWriter, r *
 		`<resourceId>%s</resourceId><resourceType>%s</resourceType>`+
 		`<transitGatewayRouteTableId>%s</transitGatewayRouteTableId><state>disabled</state></propagation>`,
 		attachID, resID, resType, rtID)
-	tgwResponse(w, "DisableTransitGatewayRouteTablePropagation", body)
+	ec2WriteResponse(w, "DisableTransitGatewayRouteTablePropagation", body)
 }
 
 func handleGetTransitGatewayRouteTablePropagations(w http.ResponseWriter, r *http.Request) {
-	rtID := r.FormValue("TransitGatewayRouteTableId")
-	rt, ok := ec2TransitGatewayRouteTables.Get(rtID)
-	if !ok {
-		ec2ErrorXML(w, "InvalidRouteTableID.NotFound", "transit gateway route table not found: "+rtID, http.StatusBadRequest)
-		return
-	}
-	var b strings.Builder
-	b.WriteString("<transitGatewayRouteTablePropagations>")
-	for _, p := range rt.Propagations {
-		fmt.Fprintf(&b, `<item><transitGatewayAttachmentId>%s</transitGatewayAttachmentId>`+
-			`<resourceId>%s</resourceId><resourceType>%s</resourceType><state>%s</state></item>`,
-			p.TransitGatewayAttachmentId, p.ResourceId, tgwOptOrDefault(p.ResourceType, "vpc"), p.State)
-	}
-	b.WriteString("</transitGatewayRouteTablePropagations>")
-	tgwResponse(w, "GetTransitGatewayRouteTablePropagations", b.String())
+	tgwWriteRouteTableAttachments(w, r, func(rt EC2TransitGatewayRouteTable) []EC2TGWRouteTableAttachment { return rt.Propagations },
+		"transitGatewayRouteTablePropagations", "GetTransitGatewayRouteTablePropagations")
 }
 
 func handleGetTransitGatewayAttachmentPropagations(w http.ResponseWriter, r *http.Request) {
@@ -906,7 +886,7 @@ func handleGetTransitGatewayAttachmentPropagations(w http.ResponseWriter, r *htt
 		}
 	}
 	b.WriteString("</transitGatewayAttachmentPropagations>")
-	tgwResponse(w, "GetTransitGatewayAttachmentPropagations", b.String())
+	ec2WriteResponse(w, "GetTransitGatewayAttachmentPropagations", b.String())
 }
 
 func handleCreateTransitGatewayRoute(w http.ResponseWriter, r *http.Request) {
@@ -933,7 +913,7 @@ func handleCreateTransitGatewayRoute(w http.ResponseWriter, r *http.Request) {
 	ec2TransitGatewayRouteTables.Update(rtID, func(rt *EC2TransitGatewayRouteTable) {
 		rt.Routes = append(rt.Routes, route)
 	})
-	tgwResponse(w, "CreateTransitGatewayRoute", "<route>"+tgwRouteItemInnerXML(route)+"</route>")
+	ec2WriteResponse(w, "CreateTransitGatewayRoute", "<route>"+tgwRouteItemInnerXML(route)+"</route>")
 }
 
 func handleDeleteTransitGatewayRoute(w http.ResponseWriter, r *http.Request) {
@@ -958,7 +938,7 @@ func handleDeleteTransitGatewayRoute(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidRoute.NotFound", "route not found: "+cidr, http.StatusBadRequest)
 		return
 	}
-	tgwResponse(w, "DeleteTransitGatewayRoute", "<route>"+tgwRouteItemInnerXML(deleted)+"</route>")
+	ec2WriteResponse(w, "DeleteTransitGatewayRoute", "<route>"+tgwRouteItemInnerXML(deleted)+"</route>")
 }
 
 func handleReplaceTransitGatewayRoute(w http.ResponseWriter, r *http.Request) {
@@ -993,7 +973,7 @@ func handleReplaceTransitGatewayRoute(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidRoute.NotFound", "route not found: "+cidr, http.StatusBadRequest)
 		return
 	}
-	tgwResponse(w, "ReplaceTransitGatewayRoute", "<route>"+tgwRouteItemInnerXML(replaced)+"</route>")
+	ec2WriteResponse(w, "ReplaceTransitGatewayRoute", "<route>"+tgwRouteItemInnerXML(replaced)+"</route>")
 }
 
 func handleSearchTransitGatewayRoutes(w http.ResponseWriter, r *http.Request) {
@@ -1017,7 +997,7 @@ func handleSearchTransitGatewayRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString("</routeSet>")
 	b.WriteString("<additionalRoutesAvailable>false</additionalRoutesAvailable>")
-	tgwResponse(w, "SearchTransitGatewayRoutes", b.String())
+	ec2WriteResponse(w, "SearchTransitGatewayRoutes", b.String())
 }
 
 // The <route> body without <item>, for the route mutations.
@@ -1032,7 +1012,7 @@ func handleExportTransitGatewayRoutes(w http.ResponseWriter, r *http.Request) {
 	bucket := r.FormValue("S3Bucket")
 	rtID := r.FormValue("TransitGatewayRouteTableId")
 	loc := fmt.Sprintf("s3://%s/vpc-transit-gateway/%s_%d.json", bucket, rtID, time.Now().Unix())
-	tgwResponse(w, "ExportTransitGatewayRoutes", fmt.Sprintf("<s3Location>%s</s3Location>", loc))
+	ec2WriteResponse(w, "ExportTransitGatewayRoutes", fmt.Sprintf("<s3Location>%s</s3Location>", loc))
 }
 
 func handleCreateTransitGatewayPrefixListReference(w http.ResponseWriter, r *http.Request) {
@@ -1055,7 +1035,7 @@ func handleCreateTransitGatewayPrefixListReference(w http.ResponseWriter, r *htt
 	ec2TransitGatewayRouteTables.Update(rtID, func(rt *EC2TransitGatewayRouteTable) {
 		rt.PrefixListRefs = append(rt.PrefixListRefs, ref)
 	})
-	tgwResponse(w, "CreateTransitGatewayPrefixListReference",
+	ec2WriteResponse(w, "CreateTransitGatewayPrefixListReference",
 		"<transitGatewayPrefixListReference>"+tgwPrefixListRefBodyXML(ref, rtID)+"</transitGatewayPrefixListReference>")
 }
 
@@ -1072,7 +1052,7 @@ func handleGetTransitGatewayPrefixListReferences(w http.ResponseWriter, r *http.
 		fmt.Fprintf(&b, "<item>%s</item>", tgwPrefixListRefBodyXML(ref, rtID))
 	}
 	b.WriteString("</transitGatewayPrefixListReferenceSet>")
-	tgwResponse(w, "GetTransitGatewayPrefixListReferences", b.String())
+	ec2WriteResponse(w, "GetTransitGatewayPrefixListReferences", b.String())
 }
 
 func handleModifyTransitGatewayPrefixListReference(w http.ResponseWriter, r *http.Request) {
@@ -1101,7 +1081,7 @@ func handleModifyTransitGatewayPrefixListReference(w http.ResponseWriter, r *htt
 		ec2ErrorXML(w, "InvalidPrefixListReference.NotFound", "prefix list reference not found: "+pfxID, http.StatusBadRequest)
 		return
 	}
-	tgwResponse(w, "ModifyTransitGatewayPrefixListReference",
+	ec2WriteResponse(w, "ModifyTransitGatewayPrefixListReference",
 		"<transitGatewayPrefixListReference>"+tgwPrefixListRefBodyXML(modified, rtID)+"</transitGatewayPrefixListReference>")
 }
 
@@ -1127,7 +1107,7 @@ func handleDeleteTransitGatewayPrefixListReference(w http.ResponseWriter, r *htt
 		ec2ErrorXML(w, "InvalidPrefixListReference.NotFound", "prefix list reference not found: "+pfxID, http.StatusBadRequest)
 		return
 	}
-	tgwResponse(w, "DeleteTransitGatewayPrefixListReference",
+	ec2WriteResponse(w, "DeleteTransitGatewayPrefixListReference",
 		"<transitGatewayPrefixListReference>"+tgwPrefixListRefBodyXML(deleted, rtID)+"</transitGatewayPrefixListReference>")
 }
 
@@ -1161,7 +1141,7 @@ func handleCreateTransitGatewayPeeringAttachment(w http.ResponseWriter, r *http.
 		Tags:                       parseTags(r),
 	}
 	ec2TGWPeeringAttachments.Put(id, p)
-	tgwResponse(w, "CreateTransitGatewayPeeringAttachment",
+	ec2WriteResponse(w, "CreateTransitGatewayPeeringAttachment",
 		"<transitGatewayPeeringAttachment>"+tgwPeeringBodyXML(p)+"</transitGatewayPeeringAttachment>")
 }
 
@@ -1176,7 +1156,7 @@ func handleDescribeTransitGatewayPeeringAttachments(w http.ResponseWriter, r *ht
 		fmt.Fprintf(&b, "<item>%s</item>", tgwPeeringBodyXML(p))
 	}
 	b.WriteString("</transitGatewayPeeringAttachments>")
-	tgwResponse(w, "DescribeTransitGatewayPeeringAttachments", b.String())
+	ec2WriteResponse(w, "DescribeTransitGatewayPeeringAttachments", b.String())
 }
 
 func handleAcceptTransitGatewayPeeringAttachment(w http.ResponseWriter, r *http.Request) {
@@ -1189,7 +1169,7 @@ func handleAcceptTransitGatewayPeeringAttachment(w http.ResponseWriter, r *http.
 	p.State = "available"
 	p.StatusCode = "available"
 	ec2TGWPeeringAttachments.Put(id, p)
-	tgwResponse(w, "AcceptTransitGatewayPeeringAttachment",
+	ec2WriteResponse(w, "AcceptTransitGatewayPeeringAttachment",
 		"<transitGatewayPeeringAttachment>"+tgwPeeringBodyXML(p)+"</transitGatewayPeeringAttachment>")
 }
 
@@ -1203,7 +1183,7 @@ func handleRejectTransitGatewayPeeringAttachment(w http.ResponseWriter, r *http.
 	p.State = "rejected"
 	p.StatusCode = "rejected"
 	ec2TGWPeeringAttachments.Put(id, p)
-	tgwResponse(w, "RejectTransitGatewayPeeringAttachment",
+	ec2WriteResponse(w, "RejectTransitGatewayPeeringAttachment",
 		"<transitGatewayPeeringAttachment>"+tgwPeeringBodyXML(p)+"</transitGatewayPeeringAttachment>")
 }
 
@@ -1216,7 +1196,7 @@ func handleDeleteTransitGatewayPeeringAttachment(w http.ResponseWriter, r *http.
 	}
 	p.State = "deleting"
 	ec2TGWPeeringAttachments.Delete(id)
-	tgwResponse(w, "DeleteTransitGatewayPeeringAttachment",
+	ec2WriteResponse(w, "DeleteTransitGatewayPeeringAttachment",
 		"<transitGatewayPeeringAttachment>"+tgwPeeringBodyXML(p)+"</transitGatewayPeeringAttachment>")
 }
 
@@ -1240,7 +1220,7 @@ func handleCreateTransitGatewayMulticastDomain(w http.ResponseWriter, r *http.Re
 		Tags:                             parseTags(r),
 	}
 	ec2TGWMulticastDomains.Put(id, m)
-	tgwResponse(w, "CreateTransitGatewayMulticastDomain",
+	ec2WriteResponse(w, "CreateTransitGatewayMulticastDomain",
 		"<transitGatewayMulticastDomain>"+tgwMulticastBodyXML(m)+"</transitGatewayMulticastDomain>")
 }
 
@@ -1255,7 +1235,7 @@ func handleDescribeTransitGatewayMulticastDomains(w http.ResponseWriter, r *http
 		fmt.Fprintf(&b, "<item>%s</item>", tgwMulticastBodyXML(m))
 	}
 	b.WriteString("</transitGatewayMulticastDomains>")
-	tgwResponse(w, "DescribeTransitGatewayMulticastDomains", b.String())
+	ec2WriteResponse(w, "DescribeTransitGatewayMulticastDomains", b.String())
 }
 
 func handleDeleteTransitGatewayMulticastDomain(w http.ResponseWriter, r *http.Request) {
@@ -1267,7 +1247,7 @@ func handleDeleteTransitGatewayMulticastDomain(w http.ResponseWriter, r *http.Re
 	}
 	m.State = "deleted"
 	ec2TGWMulticastDomains.Delete(id)
-	tgwResponse(w, "DeleteTransitGatewayMulticastDomain",
+	ec2WriteResponse(w, "DeleteTransitGatewayMulticastDomain",
 		"<transitGatewayMulticastDomain>"+tgwMulticastBodyXML(m)+"</transitGatewayMulticastDomain>")
 }
 
@@ -1289,7 +1269,7 @@ func handleCreateTransitGatewayConnect(w http.ResponseWriter, r *http.Request) {
 		Tags:                                parseTags(r),
 	}
 	ec2TGWConnects.Put(id, c)
-	tgwResponse(w, "CreateTransitGatewayConnect",
+	ec2WriteResponse(w, "CreateTransitGatewayConnect",
 		"<transitGatewayConnect>"+tgwConnectBodyXML(c)+"</transitGatewayConnect>")
 }
 
@@ -1304,7 +1284,7 @@ func handleDescribeTransitGatewayConnects(w http.ResponseWriter, r *http.Request
 		fmt.Fprintf(&b, "<item>%s</item>", tgwConnectBodyXML(c))
 	}
 	b.WriteString("</transitGatewayConnectSet>")
-	tgwResponse(w, "DescribeTransitGatewayConnects", b.String())
+	ec2WriteResponse(w, "DescribeTransitGatewayConnects", b.String())
 }
 
 func handleDeleteTransitGatewayConnect(w http.ResponseWriter, r *http.Request) {
@@ -1317,6 +1297,6 @@ func handleDeleteTransitGatewayConnect(w http.ResponseWriter, r *http.Request) {
 	c.State = "deleted"
 	tgwRemoveAttachmentRefs(id)
 	ec2TGWConnects.Delete(id)
-	tgwResponse(w, "DeleteTransitGatewayConnect",
+	ec2WriteResponse(w, "DeleteTransitGatewayConnect",
 		"<transitGatewayConnect>"+tgwConnectBodyXML(c)+"</transitGatewayConnect>")
 }

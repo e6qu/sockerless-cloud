@@ -29,14 +29,14 @@ func kmsMultiRegionConfig(key KMSKey) map[string]any {
 	replicas := make([]map[string]any, 0, len(key.Replicas))
 	for _, region := range key.Replicas {
 		replicas = append(replicas, map[string]any{
-			"Arn":    "arn:aws:kms:" + region + ":" + awsAccountID() + ":key/" + key.KeyId,
+			"Arn":    awsARNOf("kms", region, awsAccountID(), "key/"+key.KeyId),
 			"Region": region,
 		})
 	}
 	return map[string]any{
 		"MultiRegionKeyType": mrkType,
 		"PrimaryKey": map[string]any{
-			"Arn":    "arn:aws:kms:" + primaryRegion + ":" + awsAccountID() + ":key/" + key.KeyId,
+			"Arn":    awsARNOf("kms", primaryRegion, awsAccountID(), "key/"+key.KeyId),
 			"Region": primaryRegion,
 		},
 		"ReplicaKeys": replicas,
@@ -138,6 +138,9 @@ func handleKMSReplicateKey(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
+		return
+	}
 	key, _ := kmsKeys.Get(keyId)
 	if !key.MultiRegion {
 		AWSErrorf(w, "UnsupportedOperationException", http.StatusBadRequest,
@@ -165,7 +168,7 @@ func handleKMSReplicateKey(w http.ResponseWriter, r *http.Request) {
 	key, _ = kmsKeys.Get(keyId)
 	// The replica metadata mirrors the primary but with the replica region's
 	// ARN and a MultiRegionConfiguration whose type is REPLICA.
-	replicaArn := "arn:aws:kms:" + req.ReplicaRegion + ":" + awsAccountID() + ":key/" + key.KeyId
+	replicaArn := awsARNOf("kms", req.ReplicaRegion, awsAccountID(), "key/"+key.KeyId)
 	description := req.Description
 	if description == "" {
 		description = key.Description
@@ -186,7 +189,7 @@ func handleKMSReplicateKey(w http.ResponseWriter, r *http.Request) {
 		"MultiRegionConfiguration": map[string]any{
 			"MultiRegionKeyType": "REPLICA",
 			"PrimaryKey": map[string]any{
-				"Arn":    "arn:aws:kms:" + key.PrimaryRegion + ":" + awsAccountID() + ":key/" + key.KeyId,
+				"Arn":    awsARNOf("kms", key.PrimaryRegion, awsAccountID(), "key/"+key.KeyId),
 				"Region": key.PrimaryRegion,
 			},
 			"ReplicaKeys": []map[string]any{
@@ -218,6 +221,9 @@ func handleKMSUpdatePrimaryRegion(w http.ResponseWriter, r *http.Request) {
 	}
 	keyId, ok := kmsResolveOr404(w, r, req.KeyId)
 	if !ok {
+		return
+	}
+	if key, _ := kmsKeys.Get(keyId); kmsRefusePendingDeletion(w, keyId, key) {
 		return
 	}
 	key, _ := kmsKeys.Get(keyId)

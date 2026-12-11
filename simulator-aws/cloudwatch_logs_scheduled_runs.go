@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -233,7 +235,7 @@ func cwDeliverScheduledS3(uri, roleArn, queryID string, rows [][]map[string]any)
 		prefix += "/"
 	}
 	key := prefix + queryID + ".json"
-	if err := iamValidateServiceRole(roleArn, "logs.amazonaws.com", map[string]string{"s3:PutObject": "arn:aws:s3:::" + bucket + "/" + key}); err != nil {
+	if err := iamValidateServiceRole(roleArn, "logs.amazonaws.com", map[string]string{"s3:PutObject": awsARNOf("s3", "", "", bucket+"/"+key)}); err != nil {
 		run.Status, run.ErrorMessage = "CLIENT_ERROR", err.Error()
 		return run
 	}
@@ -246,11 +248,17 @@ func cwDeliverScheduledS3(uri, roleArn, queryID string, rows [][]map[string]any)
 		run.Status, run.ErrorMessage = "FAILED", err.Error()
 		return run
 	}
-	objectKey := s3ObjectKey(bucket, key)
-	release := s3ObjectWriters.Lock(objectKey)
-	defer release()
-	if _, err := s3StoreObjectData(S3Object{Key: objectKey, ContentType: "application/json", LastModified: time.Now().UTC()}, body); err != nil {
+	// The rows go through PutObject as the destination's role, so the bucket's
+	// policy, default encryption and notifications apply.
+	status, _, response, err := awsCall(context.Background(), awsActor{Service: "logs.amazonaws.com", Role: roleArn}, "s3",
+		http.MethodPut, "/"+bucket+"/"+(&url.URL{Path: key}).EscapedPath(), http.Header{"Content-Type": {"application/json"}}, body)
+	if err != nil {
 		run.Status, run.ErrorMessage = "FAILED", err.Error()
+		return run
+	}
+	if status >= http.StatusBadRequest {
+		code, message := awsXMLError(response)
+		run.Status, run.ErrorMessage = "CLIENT_ERROR", code+": "+message
 		return run
 	}
 	run.Status, run.ProcessedIdentifier = "COMPLETE", "s3://"+bucket+"/"+key

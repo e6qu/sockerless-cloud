@@ -123,6 +123,7 @@ func TestS3_Bucket_Policy_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 	bucket := "policy-bucket"
 	s3CreateBucket(t, c, bucket)
+	s3AllowPublicAccess(t, c, bucket)
 
 	policy := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"s3:GetObject","Resource":"arn:aws:s3:::policy-bucket/*"}]}`
 	_, err := c.PutBucketPolicy(ctx, &s3.PutBucketPolicyInput{
@@ -235,18 +236,25 @@ func TestS3_Bucket_Replication_RoundTrip(t *testing.T) {
 	destBucket := "replication-dest-bucket"
 	s3CreateBucket(t, c, bucket)
 	s3CreateBucket(t, c, destBucket)
+	_, err := c.PutBucketVersioning(ctx, &s3.PutBucketVersioningInput{
+		Bucket:                  aws.String(bucket),
+		VersioningConfiguration: &types.VersioningConfiguration{Status: types.BucketVersioningStatusEnabled},
+	})
+	require.NoError(t, err)
 
-	_, err := c.PutBucketReplication(ctx, &s3.PutBucketReplicationInput{
+	_, err = c.PutBucketReplication(ctx, &s3.PutBucketReplicationInput{
 		Bucket: aws.String(bucket),
 		ReplicationConfiguration: &types.ReplicationConfiguration{
 			Role: aws.String("arn:aws:iam::000000000001:role/s3-replication"),
 			Rules: []types.ReplicationRule{
 				{
-					ID:     aws.String("replicate-logs"),
-					Status: types.ReplicationRuleStatusEnabled,
+					ID:       aws.String("replicate-logs"),
+					Priority: aws.Int32(1),
+					Status:   types.ReplicationRuleStatusEnabled,
 					Filter: &types.ReplicationRuleFilter{
 						Prefix: aws.String("logs/"),
 					},
+					DeleteMarkerReplication: &types.DeleteMarkerReplication{Status: types.DeleteMarkerReplicationStatusDisabled},
 					Destination: &types.Destination{
 						Bucket: aws.String("arn:aws:s3:::" + destBucket),
 					},
@@ -270,7 +278,7 @@ func TestS3_Bucket_LoggingAclRequestPaymentAccelerate_RoundTrip(t *testing.T) {
 	c := s3Client()
 	ctx := context.Background()
 	bucket := "misc-config-bucket"
-	s3CreateBucket(t, c, bucket)
+	s3CreateACLBucket(t, c, bucket)
 
 	_, err := c.PutBucketLogging(ctx, &s3.PutBucketLoggingInput{
 		Bucket: aws.String(bucket),

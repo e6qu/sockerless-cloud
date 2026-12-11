@@ -2,13 +2,9 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.72.0"
+      version = "6.75.0"
     }
   }
-}
-
-variable "endpoint" {
-  type = string
 }
 
 variable "role_arn" {
@@ -35,12 +31,6 @@ provider "aws" {
   secret_key                  = "test"
   skip_credentials_validation = true
   skip_requesting_account_id  = true
-
-  endpoints {
-    s3  = var.endpoint
-    sqs = var.endpoint
-    sts = var.endpoint
-  }
 
   # The provider works as a session of the capped role.
   assume_role {

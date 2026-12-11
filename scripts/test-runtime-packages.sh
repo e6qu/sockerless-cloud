@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-image=mirror.gcr.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+image=mirror.gcr.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 name="runtime-packages-$$"
 work=$(mktemp -d)
 cleanup() {
@@ -28,7 +28,11 @@ timeout --kill-after=5 240 docker run --pull never --rm --name "$name" --memory 
         echo "Invalid package manifest was accepted: $1" >&2
         exit 1
       fi
-      grep -F "$2" /tmp/rejection.log >/dev/null
+      grep -F "$2" /tmp/rejection.log >/dev/null || {
+        echo "The $1 control refused the manifest without saying '$2':" >&2
+        cat /tmp/rejection.log >&2
+        exit 1
+      }
     }
     head -n 1 "$original" | awk -v now="$(date +%s)" "{\$2=now; print}" > "$target"
     reject quarantine "inside the 24-hour quarantine"

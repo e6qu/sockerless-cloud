@@ -243,24 +243,22 @@ func piSampleInstance(instance RDSInstance, engine dbengine.Engine, now time.Tim
 }
 
 // piEngineQuery runs a query that answers one value in instance's engine.
-func piEngineQuery(instance RDSInstance, engine dbengine.Engine, query string) (string, error) {
-	labels := rdsEngineLabels(instance.DBInstanceIdentifier)
-	name := "DB instance " + instance.DBInstanceIdentifier
-	if engine.Family == dbengine.Postgres {
-		out, err := rdsContainerOutput(labels, name, []string{engine.Client, "-v", "ON_ERROR_STOP=1", "-At",
-			"-U", instance.MasterUsername, "-d", rdsDatabaseName(instance), "-c", query})
-		return strings.TrimSpace(out), err
+func piEngineQuery(instance RDSInstance, query string) (string, error) {
+	engine, err := rdsRunningEngine(instance.DBInstanceIdentifier)
+	if err != nil {
+		return "", err
 	}
-	secret := instance.BackendMasterUserSecret
-	if len(secret) == 0 {
-		secret = instance.MasterUserSecret
+	command := []string{engine.Engine.Client, "-v", "ON_ERROR_STOP=1", "-At",
+		"-U", instance.MasterUsername, "-d", rdsDatabaseName(instance), "-c", query}
+	if engine.Engine.Family != dbengine.Postgres {
+		password, err := rdsMasterPassword(instance)
+		if err != nil {
+			return "", err
+		}
+		command = []string{engine.Engine.Client, "--user=root", "--password=" + password,
+			"--batch", "--skip-column-names", "--raw", "--execute=" + query}
 	}
-	_, password, ok := kmsDecryptBytes(secret)
-	if !ok {
-		return "", fmt.Errorf("decrypt the master-user credential")
-	}
-	out, err := rdsContainerOutput(labels, name, []string{engine.Client, "--user=root", "--password=" + string(password),
-		"--batch", "--skip-column-names", "--raw", "--execute=" + query})
+	out, err := engine.Output(command)
 	return strings.TrimSpace(out), err
 }
 
@@ -273,7 +271,7 @@ const piPostgresSessionsQuery = `SELECT coalesce(json_agg(json_build_object(
  FROM pg_stat_activity a WHERE a.state = 'active' AND a.pid <> pg_backend_pid()`
 
 func piPostgresSessions(instance RDSInstance, engine dbengine.Engine) ([]piSession, error) {
-	out, err := piEngineQuery(instance, engine, piPostgresSessionsQuery)
+	out, err := piEngineQuery(instance, piPostgresSessionsQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +345,7 @@ func piPerformanceSchemaOn(instance RDSInstance, engine dbengine.Engine) (bool, 
 }
 
 func piCheckPerformanceSchema(instance RDSInstance, engine dbengine.Engine) (bool, error) {
-	out, err := piEngineQuery(instance, engine, "SELECT @@performance_schema")
+	out, err := piEngineQuery(instance, "SELECT @@performance_schema")
 	if err != nil {
 		return false, err
 	}
@@ -356,7 +354,7 @@ func piCheckPerformanceSchema(instance RDSInstance, engine dbengine.Engine) (boo
 	}
 	// Performance Insights manages the Performance Schema it samples: the
 	// consumers of the current statements and waits.
-	_, err = piEngineQuery(instance, engine, "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' "+
+	_, err = piEngineQuery(instance, "UPDATE performance_schema.setup_consumers SET ENABLED = 'YES' "+
 		"WHERE NAME IN ('events_statements_current', 'events_waits_current') AND ENABLED = 'NO'")
 	return err == nil, err
 }
@@ -372,7 +370,7 @@ const piPerformanceSchemaQuery = `SELECT JSON_ARRAYAGG(JSON_OBJECT(
  AND t.PROCESSLIST_ID <> CONNECTION_ID()`
 
 func piPerformanceSchemaSessions(instance RDSInstance, engine dbengine.Engine) ([]piSession, error) {
-	out, err := piEngineQuery(instance, engine, piPerformanceSchemaQuery)
+	out, err := piEngineQuery(instance, piPerformanceSchemaQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -412,7 +410,7 @@ func piPerformanceSchemaSessions(instance RDSInstance, engine dbengine.Engine) (
 // piProcesslistSessions reads the process list, whose STATE stands in for
 // the wait event, and which carries no per-SQL detail.
 func piProcesslistSessions(instance RDSInstance, engine dbengine.Engine) ([]piSession, error) {
-	out, err := piEngineQuery(instance, engine, `SELECT JSON_ARRAYAGG(JSON_OBJECT('db', COALESCE(DB, ''), 'user', COALESCE(USER, ''),
+	out, err := piEngineQuery(instance, `SELECT JSON_ARRAYAGG(JSON_OBJECT('db', COALESCE(DB, ''), 'user', COALESCE(USER, ''),
  'host', COALESCE(HOST, ''), 'state', COALESCE(STATE, ''))) FROM information_schema.PROCESSLIST
  WHERE COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID') AND ID <> CONNECTION_ID()`)
 	if err != nil {

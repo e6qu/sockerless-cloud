@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"cloud.google.com/go/cloudbuild/apiv1/v2/cloudbuildpb"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -71,6 +72,16 @@ func TestCloudBuild_DockerStepsPullAndPushAsTheBuildServiceAccount(t *testing.T)
 	// The pushed image is in the registry, which still refuses the anonymous
 	// read of it.
 	tag := built[strings.LastIndex(built, ":")+1:]
-	resp, body = arRawDo(t, http.MethodGet, fmt.Sprintf("%s/v2/%s/sockerless-overlay/cloudrun/manifests/%s", baseURL, project, tag), "", nil, "")
+	manifestURL := fmt.Sprintf("%s/v2/%s/sockerless-overlay/cloudrun/manifests/%s", baseURL, project, tag)
+	resp, body = arRawDo(t, http.MethodGet, manifestURL, "", nil, "")
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, body)
+
+	// The build's results name the pushed image with the digest the registry
+	// stored, and list a digest slot for each step.
+	resp, body = arRawDo(t, http.MethodHead, manifestURL, simBearerHeader(t), nil, "")
+	require.Equal(t, http.StatusOK, resp.StatusCode, body)
+	require.Len(t, result.GetResults().GetImages(), 1)
+	assert.Equal(t, built, result.GetResults().GetImages()[0].GetName())
+	assert.Equal(t, resp.Header.Get("Docker-Content-Digest"), result.GetResults().GetImages()[0].GetDigest())
+	assert.Len(t, result.GetResults().GetBuildStepImages(), 2)
 }

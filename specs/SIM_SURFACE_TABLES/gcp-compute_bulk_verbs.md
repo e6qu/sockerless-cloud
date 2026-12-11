@@ -19,8 +19,8 @@ The extractor reads the route out of a single string literal, so a registration 
 |---|---|---|---|---|---|
 | `POST /compute/v1/projects/{project}/zones/{zone}/instances/bulkInsert` | ✓ `simulator-gcp/compute_bulk_verbs.go:151::cScopeZone` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 | `POST /compute/v1/projects/{project}/regions/{region}/instances/bulkInsert` | ✓ `simulator-gcp/compute_bulk_verbs.go:153::cScopeRegion` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
-| `POST /compute/v1/projects/{project}/zones/{zone}/disks/bulkInsert` | ✓ `simulator-gcp/compute_bulk_verbs.go:185::cScopeZone` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
-| `POST /compute/v1/projects/{project}/regions/{region}/disks/bulkInsert` | ✓ `simulator-gcp/compute_bulk_verbs.go:187::cScopeRegion` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
+| `POST /compute/v1/projects/{project}/zones/{zone}/disks/bulkInsert` | ○ `simulator-gcp/compute_bulk_verbs.go:185::cScopeZone` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
+| `POST /compute/v1/projects/{project}/regions/{region}/disks/bulkInsert` | ○ `simulator-gcp/compute_bulk_verbs.go:187::cScopeRegion` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 | `POST /compute/v1/projects/{project}/zones/{zone}/disks/bulkSetLabels` | ✓ `simulator-gcp/compute_bulk_verbs.go:192::func` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 | `PATCH /compute/v1/projects/{project}/zones/{zone}/disks/{name}` | ✓ `simulator-gcp/compute_bulk_verbs.go:237::func` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -13,9 +12,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/moby/moby/api/pkg/stdcopy"
-	dockerclient "github.com/moby/moby/client"
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
@@ -137,109 +133,62 @@ func rdsEngineLabels(instanceID string) map[string]string {
 	return map[string]string{"sockerless-rds-instance": instanceID}
 }
 
-// rdsRunningContainer is the running engine container labels names, which
-// name describes in errors.
-func rdsRunningContainer(labels map[string]string, name string) (string, error) {
-	containers, err := sim.FindExistingContainers(labels)
-	if err != nil {
-		return "", err
+// rdsRunningEngine is the running engine of DB instance instanceID.
+func rdsRunningEngine(instanceID string) (*dbengine.Instance, error) {
+	plane, ok := rdsLoadDataPlane(instanceID)
+	if !ok || !plane.engine.Running() {
+		return nil, fmt.Errorf("the engine of DB instance %s is not running", instanceID)
 	}
-	for _, container := range containers {
-		if container.Running {
-			return container.ID, nil
-		}
-	}
-	return "", fmt.Errorf("the engine of %s is not running", name)
+	return plane.engine, nil
 }
 
 // rdsJoinReplicationNetwork attaches an instance's running engine to network,
 // answering there as aliases.
 func rdsJoinReplicationNetwork(instanceID, network string, aliases []string) error {
-	return rdsJoinNetwork(rdsEngineLabels(instanceID), "DB instance "+instanceID, network, aliases)
-}
-
-// rdsJoinNetwork attaches the running engine labels names to network,
-// answering there as aliases.
-func rdsJoinNetwork(labels map[string]string, name, network string, aliases []string) error {
-	if _, err := sim.EnsureDockerNetwork(network); err != nil {
-		return err
-	}
-	containerID, err := rdsRunningContainer(labels, name)
+	engine, err := rdsRunningEngine(instanceID)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	inspected, err := sim.DockerClient().ContainerInspect(ctx, containerID, dockerclient.ContainerInspectOptions{})
-	if err != nil {
-		return fmt.Errorf("inspect the engine of %s: %w", name, err)
-	}
-	if settings := inspected.Container.NetworkSettings; settings != nil {
-		if _, joined := settings.Networks[network]; joined {
-			return nil
-		}
-	}
-	return sim.ConnectContainerToNetwork(containerID, network, aliases)
+	return engine.JoinNetwork(network, aliases)
 }
 
 // rdsEngineOutput runs command in the instance's running engine and returns
 // what it wrote to standard output.
 func rdsEngineOutput(instanceID string, command []string) (string, error) {
-	return rdsContainerOutput(rdsEngineLabels(instanceID), "DB instance "+instanceID, command)
-}
-
-// rdsContainerOutput runs command in the running engine labels names and
-// returns what it wrote to standard output.
-func rdsContainerOutput(labels map[string]string, name string, command []string) (string, error) {
-	containerID, err := rdsRunningContainer(labels, name)
+	engine, err := rdsRunningEngine(instanceID)
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	release, err := sim.HoldThawed(ctx, containerID)
-	if err != nil {
-		return "", err
-	}
-	defer release()
-	docker := sim.DockerClient()
-	created, err := docker.ExecCreate(ctx, containerID, dockerclient.ExecCreateOptions{Cmd: command, AttachStdout: true, AttachStderr: true})
-	if err != nil {
-		return "", fmt.Errorf("create engine command: %w", err)
-	}
-	attached, err := docker.ExecAttach(ctx, created.ID, dockerclient.ExecAttachOptions{})
-	if err != nil {
-		return "", fmt.Errorf("attach engine command: %w", err)
-	}
-	var stdout, stderr bytes.Buffer
-	_, copyErr := stdcopy.StdCopy(&stdout, &stderr, attached.Reader)
-	attached.Close()
-	if copyErr != nil {
-		return "", fmt.Errorf("read engine command output: %w", copyErr)
-	}
-	inspected, err := docker.ExecInspect(ctx, created.ID, dockerclient.ExecInspectOptions{})
-	if err != nil {
-		return "", fmt.Errorf("inspect engine command: %w", err)
-	}
-	if inspected.ExitCode != 0 {
-		return "", fmt.Errorf("engine command exited %d: %s", inspected.ExitCode, strings.TrimSpace(stderr.String()+stdout.String()))
-	}
-	return stdout.String(), nil
+	return engine.Output(command)
 }
 
 // rdsInstanceSQL runs statements in the instance's engine as its
 // administrator: PostgreSQL's master user, or MySQL's and MariaDB's root.
-func rdsInstanceSQL(instance RDSInstance, engine dbengine.Engine, statements string) (string, error) {
-	return rdsEngineSQL(rdsEngineLabels(instance.DBInstanceIdentifier), "DB instance "+instance.DBInstanceIdentifier, instance, engine, statements)
+func rdsInstanceSQL(instance RDSInstance, statements string) (string, error) {
+	engine, err := rdsRunningEngine(instance.DBInstanceIdentifier)
+	if err != nil {
+		return "", err
+	}
+	return rdsEngineSQL(engine, instance, statements)
 }
 
-// rdsEngineSQL runs statements as rdsInstanceSQL does in the running engine
-// labels names, which holds instance's data.
-func rdsEngineSQL(labels map[string]string, name string, instance RDSInstance, engine dbengine.Engine, statements string) (string, error) {
-	if engine.Family == dbengine.Postgres {
-		return rdsContainerOutput(labels, name, []string{engine.Client, "-v", "ON_ERROR_STOP=1", "-At", "-F", "|",
+// rdsEngineSQL runs statements as rdsInstanceSQL does in engine, which holds
+// instance's data.
+func rdsEngineSQL(engine *dbengine.Instance, instance RDSInstance, statements string) (string, error) {
+	if engine.Engine.Family == dbengine.Postgres {
+		return engine.Output([]string{engine.Engine.Client, "-v", "ON_ERROR_STOP=1", "-At", "-F", "|",
 			"-U", instance.MasterUsername, "-d", rdsDatabaseName(instance), "-c", statements})
 	}
+	password, err := rdsMasterPassword(instance)
+	if err != nil {
+		return "", err
+	}
+	return engine.Output([]string{engine.Engine.Client, "--user=root", "--password=" + password,
+		"--batch", "--vertical", "--execute=" + statements})
+}
+
+// rdsMasterPassword is the master user's password the engine holds.
+func rdsMasterPassword(instance RDSInstance) (string, error) {
 	secret := instance.BackendMasterUserSecret
 	if len(secret) == 0 {
 		secret = instance.MasterUserSecret
@@ -248,8 +197,7 @@ func rdsEngineSQL(labels map[string]string, name string, instance RDSInstance, e
 	if !ok {
 		return "", fmt.Errorf("decrypt the master-user credential")
 	}
-	return rdsContainerOutput(labels, name, []string{engine.Client, "--user=root", "--password=" + string(password),
-		"--batch", "--vertical", "--execute=" + statements})
+	return string(password), nil
 }
 
 // rdsPrepareReplicationSource readies a source's running engine to serve a
@@ -280,7 +228,7 @@ func rdsPrepareReplicationSource(source RDSInstance, slot string, engine dbengin
 			createRole := "DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = " + dbengine.QuoteLiteral(rdsReplicationUser) +
 				") THEN CREATE ROLE " + role + "; END IF; END $$; ALTER ROLE " + role + " WITH LOGIN REPLICATION PASSWORD " +
 				dbengine.QuoteLiteral(password)
-			if _, err := rdsInstanceSQL(source, engine, createRole); err != nil {
+			if _, err := rdsInstanceSQL(source, createRole); err != nil {
 				return fmt.Errorf("create the replication user: %w", err)
 			}
 			admit := `grep -qx "host replication ` + rdsReplicationUser + ` all scram-sha-256" "$PGDATA/pg_hba.conf" || ` +
@@ -288,12 +236,12 @@ func rdsPrepareReplicationSource(source RDSInstance, slot string, engine dbengin
 			if _, err := rdsEngineOutput(source.DBInstanceIdentifier, []string{"sh", "-c", admit}); err != nil {
 				return fmt.Errorf("admit replication connections: %w", err)
 			}
-			if _, err := rdsInstanceSQL(source, engine, "SELECT pg_reload_conf()"); err != nil {
+			if _, err := rdsInstanceSQL(source, "SELECT pg_reload_conf()"); err != nil {
 				return fmt.Errorf("reload the source's configuration: %w", err)
 			}
 		}
 		quoted := dbengine.QuoteLiteral(slot)
-		if _, err := rdsInstanceSQL(source, engine, "SELECT pg_create_physical_replication_slot("+quoted+", true) "+
+		if _, err := rdsInstanceSQL(source, "SELECT pg_create_physical_replication_slot("+quoted+", true) "+
 			"WHERE NOT EXISTS (SELECT FROM pg_replication_slots WHERE slot_name = "+quoted+")"); err != nil {
 			return fmt.Errorf("create the replication slot: %w", err)
 		}
@@ -306,7 +254,7 @@ func rdsPrepareReplicationSource(source RDSInstance, slot string, engine dbengin
 	identified := " IDENTIFIED BY " + dbengine.QuoteMySQLLiteral(password)
 	statements := "CREATE USER IF NOT EXISTS " + user + identified + "; ALTER USER " + user + identified +
 		"; GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO " + user
-	if _, err := rdsInstanceSQL(source, engine, statements); err != nil {
+	if _, err := rdsInstanceSQL(source, statements); err != nil {
 		return fmt.Errorf("create the replication user: %w", err)
 	}
 	return nil
@@ -410,7 +358,7 @@ func rdsConfigureReplication(plane *rdsDataPlane) error {
 		return err
 	}
 	statements := rdsReplicateSourceStatements(plane.engine.Engine, password, instance.ReplicaSourceLogFile, instance.ReplicaSourceLogPos)
-	if _, err := rdsInstanceSQL(instance, plane.engine.Engine, statements); err != nil {
+	if _, err := rdsInstanceSQL(instance, statements); err != nil {
 		return fmt.Errorf("start replicating the source: %w", err)
 	}
 	instance.ReplicaSourceLogFile, instance.ReplicaSourceLogPos = "", 0
@@ -574,7 +522,7 @@ func rdsVerticalFields(output string) map[string]string {
 // rdsInstanceQuery runs statements in the instance's engine as its
 // administrator.
 func rdsInstanceQuery(instance RDSInstance, engine dbengine.Engine) func(string) (string, error) {
-	return func(statements string) (string, error) { return rdsInstanceSQL(instance, engine, statements) }
+	return func(statements string) (string, error) { return rdsInstanceSQL(instance, statements) }
 }
 
 // rdsMonitorReplica starts publishing the replica's metrics each minute, the
@@ -778,7 +726,7 @@ func rdsEndReplication(replica RDSInstance, engine dbengine.Engine) error {
 	default:
 		statement = "STOP REPLICA; RESET REPLICA ALL; SET GLOBAL read_only = OFF"
 	}
-	_, err := rdsInstanceSQL(replica, engine, statement)
+	_, err := rdsInstanceSQL(replica, statement)
 	return err
 }
 
@@ -797,7 +745,7 @@ func rdsDropReplicationSlotNamed(source RDSInstance, engine dbengine.Engine, slo
 		return
 	}
 	quoted := dbengine.QuoteLiteral(slot)
-	if _, err := rdsInstanceSQL(source, engine, "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = "+quoted); err != nil {
+	if _, err := rdsInstanceSQL(source, "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = "+quoted); err != nil {
 		log.Printf("Amazon RDS %s: drop the replication slot %s: %v", source.DBInstanceIdentifier, slot, err)
 	}
 }

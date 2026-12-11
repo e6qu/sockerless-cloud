@@ -26,6 +26,7 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/to"
 	"github.com/Azure/azure-sdk-for-go/sdk/data/azcosmos"
 	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/eventgrid/armeventgrid"
+	"github.com/Azure/azure-sdk-for-go/sdk/resourcemanager/network/armnetwork/v8"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -356,9 +357,14 @@ func TestAzureServiceStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 	require.NotNil(t, rotated.Key1)
 	require.NotEqual(t, *originalKeys.Key1, *rotated.Key1, "regenerateKey must rotate key1")
 
+	heldAddress := restartStaticPublicIP(t, endpoint, rgName, "persist-pip")
+
 	require.NoError(t, shutdownAzureSimulator(cmd),
 		"simulator must exit cleanly before its SQLite database is reopened")
 	cmd = startPersistentAzureSimulator(t, stateDir, port)
+
+	assert.NotEqual(t, heldAddress, restartStaticPublicIP(t, endpoint, rgName, "persist-pip-after"),
+		"a public IP address created after the restart took one a stored address holds")
 
 	// (f) The pre-restart bearer is still authorized.
 	resp = restartRawReq(t, "GET", endpoint,
@@ -461,4 +467,22 @@ func TestAzureServiceStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 		"listKeys must return the rotated key1 after the restart, not silently revert to the pre-rotation key")
 	assert.Equal(t, *rotated.Key2, *persistedKeys.Key2)
 	assert.NotEqual(t, *originalKeys.Key1, *persistedKeys.Key1)
+}
+
+func restartStaticPublicIP(t *testing.T, endpoint, rg, name string) string {
+	t.Helper()
+	client, err := armnetwork.NewPublicIPAddressesClient(subscriptionID, &restartCredential{endpoint: endpoint}, restartClientOpts(endpoint))
+	require.NoError(t, err)
+	poller, err := client.BeginCreateOrUpdate(ctx, rg, name, armnetwork.PublicIPAddress{
+		Location: to.Ptr("eastus"),
+		SKU:      &armnetwork.PublicIPAddressSKU{Name: to.Ptr(armnetwork.PublicIPAddressSKUNameStandard)},
+		Properties: &armnetwork.PublicIPAddressPropertiesFormat{
+			PublicIPAllocationMethod: to.Ptr(armnetwork.IPAllocationMethodStatic),
+		},
+	}, nil)
+	require.NoError(t, err)
+	pip, err := poller.PollUntilDone(ctx, nil)
+	require.NoError(t, err)
+	require.NotNil(t, pip.Properties.IPAddress)
+	return *pip.Properties.IPAddress
 }

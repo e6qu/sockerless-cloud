@@ -11,6 +11,8 @@ import (
 	"math/big"
 	"sync"
 	"time"
+
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 // The attested document is a PKCS#7 SignedData (imds-instance-metadata-service,
@@ -86,12 +88,12 @@ func azureAttestationCertificate(signer crypto.Signer, location string) ([]byte,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, signer.Public(), signer)
+	cert, err := simca.SelfSign(template, signer)
 	if err != nil {
 		return nil, err
 	}
-	azureAttestationCerts[location] = der
-	return der, nil
+	azureAttestationCerts[location] = cert.DER
+	return cert.DER, nil
 }
 
 // azurePKCS7Sign wraps document in the SignedData the attested document's

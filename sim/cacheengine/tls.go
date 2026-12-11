@@ -14,6 +14,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 const leafValidity = 365 * 24 * time.Hour
@@ -36,28 +38,21 @@ func NewAuthority(subject pkix.Name, validity time.Duration) (Authority, error) 
 	if err != nil {
 		return Authority{}, err
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 63))
+	serial, err := simca.Serial(63)
 	if err != nil {
 		return Authority{}, err
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	template := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               subject,
-		NotBefore:             now,
-		NotAfter:              now.Add(validity),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	template := simca.AuthorityTemplate(subject, now, now.Add(validity))
+	template.SerialNumber = serial
+	ca, err := simca.SelfSign(template, key)
 	if err != nil {
 		return Authority{}, err
 	}
 	return Authority{
-		CertPEM:   string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		CertPEM:   ca.PEM(),
 		KeyPEM:    string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
-		DER:       der,
+		DER:       ca.DER,
 		Serial:    serial,
 		NotBefore: template.NotBefore,
 		NotAfter:  template.NotAfter,
@@ -108,7 +103,7 @@ func (i *leafIssuer) certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 	if err != nil {
 		return nil, err
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 63))
+	serial, err := simca.Serial(63)
 	if err != nil {
 		return nil, err
 	}
@@ -130,11 +125,11 @@ func (i *leafIssuer) certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 		template.Subject.CommonName = hello.ServerName
 		template.DNSNames = append(template.DNSNames, hello.ServerName)
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, i.ca, &key.PublicKey, i.key)
+	issued, err := simca.Sign(template, key.Public(), i.ca, i.key)
 	if err != nil {
 		return nil, err
 	}
-	leaf := &tls.Certificate{Certificate: [][]byte{der, i.ca.Raw}, PrivateKey: key}
+	leaf := &tls.Certificate{Certificate: [][]byte{issued.DER, i.ca.Raw}, PrivateKey: key, Leaf: issued.Cert}
 	i.leaves[name] = leaf
 	return leaf, nil
 }

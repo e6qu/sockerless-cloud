@@ -78,8 +78,15 @@ func cwGetMetricData(ctx context.Context, in cwGetMetricDataInput) (cwMetricData
 	if limit == 0 {
 		limit = cwDefaultMaxDatapoints
 	}
+	for _, q := range in.Queries {
+		if q.MetricStat != nil && !cwIsStatistic(q.MetricStat.Stat) {
+			return cwMetricDataPage{}, &cwMetricDataFailure{"InvalidParameterValue",
+				fmt.Sprintf("The value %s for parameter MetricStat.Stat of query %s is not a statistic.", q.MetricStat.Stat, q.Id)}
+		}
+	}
 	now := time.Now()
-	results, err := cwEvaluateMetricQueries(cwMathOptions{ctx: ctx, now: now}, in.Queries, in.Start.Unix(), in.End.Unix())
+	start := cwRoundQueryStart(in.Start, cwRoundingPeriod(in.Queries), now)
+	results, err := cwEvaluateMetricQueries(cwMathOptions{ctx: ctx, now: now, retention: true}, in.Queries, start.Unix(), in.End.Unix())
 	if err != nil {
 		return cwMetricDataPage{}, &cwMetricDataFailure{"ValidationError", err.Error()}
 	}

@@ -138,11 +138,12 @@ func TestAPIGateway_RestApiLifecycle(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = c.PutIntegration(ctx, &apigateway.PutIntegrationInput{
-		RestApiId:  aws.String(apiId),
-		ResourceId: aws.String(childId),
-		HttpMethod: aws.String("GET"),
-		Type:       "HTTP_PROXY",
-		Uri:        aws.String("https://example.com"),
+		RestApiId:             aws.String(apiId),
+		ResourceId:            aws.String(childId),
+		HttpMethod:            aws.String("GET"),
+		Type:                  "HTTP_PROXY",
+		IntegrationHttpMethod: aws.String("GET"),
+		Uri:                   aws.String("https://example.com"),
 	})
 	require.NoError(t, err)
 
@@ -242,10 +243,9 @@ func TestAPIGateway_ApiKeysAndUsagePlans(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sdk-key", aws.ToString(got.Name))
 
-	listKeys, err := c.GetApiKeys(ctx, &apigateway.GetApiKeysInput{})
-	require.NoError(t, err)
 	var foundKey bool
-	for _, k := range listKeys.Items {
+	for _, k := range apigwAll(t, apigateway.NewGetApiKeysPaginator(c, &apigateway.GetApiKeysInput{}),
+		func(o *apigateway.GetApiKeysOutput) []apigwtypes.ApiKey { return o.Items }) {
 		if aws.ToString(k.Id) == keyId {
 			foundKey = true
 		}
@@ -278,10 +278,9 @@ func TestAPIGateway_ApiKeysAndUsagePlans(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "sdk-plan", aws.ToString(gotPlan.Name))
 
-	listPlans, err := c.GetUsagePlans(ctx, &apigateway.GetUsagePlansInput{})
-	require.NoError(t, err)
 	var foundPlan bool
-	for _, p := range listPlans.Items {
+	for _, p := range apigwAll(t, apigateway.NewGetUsagePlansPaginator(c, &apigateway.GetUsagePlansInput{}),
+		func(o *apigateway.GetUsagePlansOutput) []apigwtypes.UsagePlan { return o.Items }) {
 		if aws.ToString(p.Id) == planId {
 			foundPlan = true
 		}
@@ -350,7 +349,11 @@ func TestAPIGateway_ModelsValidatorsAuthorizers(t *testing.T) {
 
 	models, err := c.GetModels(ctx, &apigateway.GetModelsInput{RestApiId: aws.String(apiId)})
 	require.NoError(t, err)
-	require.Len(t, models.Items, 1)
+	var modelNames []string
+	for _, m := range models.Items {
+		modelNames = append(modelNames, aws.ToString(m.Name))
+	}
+	assert.ElementsMatch(t, []string{"Empty", "Error", "SdkModel"}, modelNames, "a new REST API carries the default Empty and Error models")
 
 	rv, err := c.CreateRequestValidator(ctx, &apigateway.CreateRequestValidatorInput{
 		RestApiId:           aws.String(apiId),

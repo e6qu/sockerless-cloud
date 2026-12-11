@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -228,9 +227,9 @@ func asLifecycleNotificationTarget(target string, message map[string]string) {
 		panic(err)
 	}
 	switch {
-	case strings.HasPrefix(target, "arn:aws:sqs:"):
+	case awsIsARNOf(target, "sqs"):
 		sqsEnqueueByARN(target, string(body))
-	case strings.HasPrefix(target, "arn:aws:sns:"):
+	case awsIsARNOf(target, "sns"):
 		subject := "Auto Scaling:  test notification for group " + message["AutoScalingGroupName"]
 		if message["EC2InstanceId"] != "" {
 			subject = "Auto Scaling:  Lifecycle action 'LAUNCHING' for instance " + message["EC2InstanceId"] + " in progress."
@@ -271,9 +270,9 @@ func asValidateLifecycleHookTarget(asg AutoScalingGroup, hook ASLifecycleHook) s
 	action := "sqs:SendMessage"
 	exists := false
 	switch {
-	case strings.HasPrefix(hook.NotificationTargetARN, "arn:aws:sqs:"):
+	case awsIsARNOf(hook.NotificationTargetARN, "sqs"):
 		_, exists = sqsQueueByARN(hook.NotificationTargetARN)
-	case strings.HasPrefix(hook.NotificationTargetARN, "arn:aws:sns:"):
+	case awsIsARNOf(hook.NotificationTargetARN, "sns"):
 		action = "sns:Publish"
 		_, exists = snsTopics.Get(snsTopicNameFromARN(hook.NotificationTargetARN))
 	}

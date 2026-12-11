@@ -164,16 +164,7 @@ func azureEventGridEndpointURL(r *http.Request, topic string) string {
 // Registry does (`myregistry.azurecr.io`). It derives from the request unless
 // an external gateway coordinate is configured.
 func azureACRLoginServer(r *http.Request, name string) string {
-	if cfg, err := azureAdvertisedEndpointConfigFromEnv(); err != nil {
-		panic(err)
-	} else if tmpl := strings.TrimSpace(cfg.ACR); tmpl != "" {
-		applied := azureApplyEndpointTemplate(tmpl, azureEndpointTemplateVars(r, name, nil))
-		if u, err := url.Parse(applied); err == nil && u.Host != "" {
-			return u.Host
-		}
-		return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(applied, "https://"), "http://"), "/")
-	}
-	return azureEndpointHost(r, name, "azurecr")
+	return azureAdvertisedHost(r, func(cfg azureAdvertisedEndpointConfig) string { return cfg.ACR }, name, "azurecr")
 }
 
 // azureAppServiceScmHost returns the Repository hostNameSslStates host, where
@@ -181,16 +172,26 @@ func azureACRLoginServer(r *http.Request, name string) string {
 // derives from the request unless an external gateway coordinate is
 // configured.
 func azureAppServiceScmHost(r *http.Request, label string) string {
-	if cfg, err := azureAdvertisedEndpointConfigFromEnv(); err != nil {
+	return azureAdvertisedHost(r, func(cfg azureAdvertisedEndpointConfig) string { return cfg.AppServiceScm }, label, "scm")
+}
+
+// azureAdvertisedHost answers the bare host the configured gateway template
+// yields for name, or the host derived from the request under suffix when no
+// template is configured.
+func azureAdvertisedHost(r *http.Request, template func(azureAdvertisedEndpointConfig) string, name, suffix string) string {
+	cfg, err := azureAdvertisedEndpointConfigFromEnv()
+	if err != nil {
 		panic(err)
-	} else if tmpl := strings.TrimSpace(cfg.AppServiceScm); tmpl != "" {
-		applied := azureApplyEndpointTemplate(tmpl, azureEndpointTemplateVars(r, label, nil))
-		if u, err := url.Parse(applied); err == nil && u.Host != "" {
-			return u.Host
-		}
-		return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(applied, "https://"), "http://"), "/")
 	}
-	return azureEndpointHost(r, label, "scm")
+	tmpl := strings.TrimSpace(template(cfg))
+	if tmpl == "" {
+		return azureEndpointHost(r, name, suffix)
+	}
+	applied := azureApplyEndpointTemplate(tmpl, azureEndpointTemplateVars(r, name, nil))
+	if u, err := url.Parse(applied); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(applied, "https://"), "http://"), "/")
 }
 
 func azureServiceBusConnectionEndpoint(r *http.Request, namespace string) string {

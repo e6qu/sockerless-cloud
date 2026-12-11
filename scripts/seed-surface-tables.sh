@@ -94,6 +94,8 @@ table_for_file() {
     aws:lambda*) echo "aws-lambda" ;;
     aws:rds*) echo "aws-rds" ;;
     aws:sns*) echo "aws-sns" ;;
+    aws:organizations*) echo "aws-organizations" ;;
+    aws:sqs*) echo "aws-sqs" ;;
     aws:ssm*) echo "aws-ssm_parameters" ;;
     azure:apim*) echo "azure-apim" ;;
     azure:blob|azure:files|azure:storage_dataplane) echo "azure-storage" ;;
@@ -107,7 +109,7 @@ table_for_file() {
     azure:logicapps*) echo "azure-logicapps" ;;
     azure:postgres*) echo "azure-postgresql-flexible-server" ;;
     azure:resourcesarm) echo "azure-resources" ;;
-    azure:storagearm|azure:storagearm_*|azure:storage_migrations) echo "azure-storage" ;;
+    azure:storagearm|azure:storagearm_*|azure:storage_migrations|azure:storage_deleted_accounts) echo "azure-storage" ;;
     azure:keyvault_vaults) echo "azure-keyvault" ;;
     azure:network_vnets|azure:network_nsgs|azure:network_nat_route_tables) echo "azure-network" ;;
     azure:web*) echo "azure-functions" ;;
@@ -144,7 +146,7 @@ for cloud in aws azure gcp; do
     if [[ "$base" =~ ^(main|dashboard|metadata|streaming|awschunked|aws_identity|auth|authorization|managedidentity|oauth2|operations|quota|serviceusage|ui_embed|ui_noembed|lambda_runtime|ssm_proto|logfilter|cloudwatch_metrics|kql|arm_lro|role_credentials)$ ]]; then
       continue
     fi
-    has_handle="$(grep -Ec 'HandleFunc\(|\.Register\("|\.RegisterVersioned\(' "$go_file" || true)"
+    has_handle="$(grep -Ec 'HandleFunc\(|\.Register\(|\.RegisterVersioned\(' "$go_file" || true)"
     [[ "$has_handle" == "0" ]] && continue
     table_name="$(table_for_file "$cloud" "$base")"
     is_preserved "$table_name" && continue

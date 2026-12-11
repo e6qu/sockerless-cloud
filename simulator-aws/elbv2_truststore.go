@@ -102,7 +102,7 @@ func handleELBv2CreateTrustStore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := sim.RandomHex(16)
-	arn := fmt.Sprintf("arn:aws:elasticloadbalancing:%s:%s:truststore/%s/%s", awsRegion(), awsAccountID(), name, id)
+	arn := awsRegionalARN("elasticloadbalancing", fmt.Sprintf("truststore/%s/%s", name, id))
 	ts := ELBv2TrustStore{
 		Arn:                                 arn,
 		Name:                                name,
@@ -386,7 +386,7 @@ func handleELBv2GetResourcePolicy(w http.ResponseWriter, r *http.Request) {
 		elbv2ErrorXML(w, "ResourceNotFound", fmt.Sprintf("Resource '%s' not found", arn), http.StatusNotFound, sim.RequestID(r.Context()))
 		return
 	}
-	policy := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"arn:aws:iam::%s:root"},"Action":"elasticloadbalancing:DescribeTrustStoreAssociations","Resource":"%s"}]}`, awsAccountID(), arn)
+	policy := fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"AWS":"%s"},"Action":"elasticloadbalancing:DescribeTrustStoreAssociations","Resource":"%s"}]}`, iamRootArn(awsAccountID()), arn)
 	elbv2XMLResponse(w, "GetResourcePolicy", fmt.Sprintf("<Policy>%s</Policy>", xmlEscape(policy)), sim.RequestID(r.Context()))
 }
 

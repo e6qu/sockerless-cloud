@@ -204,10 +204,11 @@ func ecsAdoptRunningTask(task ECSTask, definition ECSTaskDefinition, existing []
 		}
 	}
 	processes := newECSTaskProcesses(definition, mainName)
-	sink, err := ecsTaskCloudWatchSink(definition, taskID)
+	sinks, err := ecsTaskCloudWatchSink(definition, taskID)
 	if err != nil {
 		return fmt.Errorf("adopt Amazon ECS task %s: %w", task.TaskArn, err)
 	}
+	sink := sinks.resuming()
 	backend, err := awsPlacement.For(ecsPlacementService(task.LaunchType))
 	if err != nil {
 		return fmt.Errorf("adopt Amazon ECS task %s: %w", task.TaskArn, err)

@@ -40,7 +40,7 @@ func TestKMS_EnableDisableKey(t *testing.T) {
 }
 
 // TestKMS_CancelKeyDeletion expects cancellation to return the key to Disabled
-// and report its KeyId.
+// and report its key ARN.
 func TestKMS_CancelKeyDeletion(t *testing.T) {
 	t.Parallel()
 	c := kmsClient()
@@ -57,7 +57,8 @@ func TestKMS_CancelKeyDeletion(t *testing.T) {
 
 	cancel, err := c.CancelKeyDeletion(ctx, &kms.CancelKeyDeletionInput{KeyId: aws.String(keyId)})
 	require.NoError(t, err)
-	assert.Equal(t, keyId, aws.ToString(cancel.KeyId))
+	assert.Equal(t, aws.ToString(out.KeyMetadata.Arn), aws.ToString(cancel.KeyId),
+		"CancelKeyDeletion answers the key ARN, as kms.smithy.json.gz documents")
 
 	desc, err := c.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: aws.String(keyId)})
 	require.NoError(t, err)

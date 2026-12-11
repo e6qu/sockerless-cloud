@@ -81,7 +81,7 @@ func registerRDSCapacityReservations(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func rdsCapacityReservationARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:db-capacity-reservation:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("rds", fmt.Sprintf("db-capacity-reservation:%s", id))
 }
 
 // rdsFindCapacityReservation resolves a reservation by its identifier, its

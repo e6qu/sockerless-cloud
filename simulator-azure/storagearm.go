@@ -1,10 +1,12 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -97,7 +99,7 @@ func registerStorageAccounts(srv *sim.Server) {
 	encryptionScopes := sim.MakeStore[storageARMChild](srv.DB(), "storage_encryption_scopes")
 	localUsers := sim.MakeStore[storageARMChild](srv.DB(), "storage_local_users")
 	immutabilityPolicies := sim.MakeStore[storageARMChild](srv.DB(), "storage_immutability_policies")
-	storageQueues := sim.MakeStore[storageARMChild](srv.DB(), "storage_queues")
+	azImmutabilityPolicies = immutabilityPolicies
 	serviceProperties := sim.MakeStore[map[string]any](srv.DB(), "storage_service_properties")
 	// The blob/file/queue/table service resources an administrator writes here
 	// configure the matching data planes; the Files data plane reads the share
@@ -112,8 +114,7 @@ func registerStorageAccounts(srv *sim.Server) {
 	// action verb to lowercase, so the handler registers the lowercase spelling.
 	srv.HandleFunc("POST /subscriptions/{subscriptionId}/providers/Microsoft.Storage/checknameavailability", handleStorageCheckNameAvailability)
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.Storage/locations/{location}/usages", handleStorageUsagesByLocation)
-	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.Storage/deletedAccounts", handleStorageDeletedAccountsList)
-	srv.HandleFunc("GET /subscriptions/{subscriptionId}/providers/Microsoft.Storage/locations/{location}/deletedAccounts/{deletedAccountName}", handleStorageDeletedAccountGet)
+	registerStorageDeletedAccounts(srv)
 	srv.HandleFunc("GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts", handleStorageAccountsListByRG)
 
 	registerStorageMigrations(srv, acct)
@@ -124,14 +125,11 @@ func registerStorageAccounts(srv *sim.Server) {
 	srv.HandleFunc("POST "+acct+"/failover", handleStorageFailover)
 	srv.HandleFunc("POST "+acct+"/revokeUserDelegationKeys", handleStorageRevokeUserDelegationKeys)
 
-	srv.HandleFunc("PUT "+acct+"/managementPolicies/{managementPolicyName}",
-		storageChildPut(managementPolicies, "managementPolicies", "Microsoft.Storage/storageAccounts/managementPolicies", "managementPolicyName", func(p map[string]any) {
-			p["lastModifiedTime"] = storageNow()
-		}))
+	registerStorageLifecycle(srv, managementPolicies)
+	srv.HandleFunc("PUT "+acct+"/managementPolicies/{managementPolicyName}", handleStorageManagementPolicyPut)
 	srv.HandleFunc("GET "+acct+"/managementPolicies/{managementPolicyName}",
 		storageChildGet(managementPolicies, "managementPolicies", "managementPolicyName"))
-	srv.HandleFunc("DELETE "+acct+"/managementPolicies/{managementPolicyName}",
-		storageChildDelete(managementPolicies, "managementPolicies", "managementPolicyName"))
+	srv.HandleFunc("DELETE "+acct+"/managementPolicies/{managementPolicyName}", handleStorageManagementPolicyDelete)
 
 	srv.HandleFunc("PUT "+acct+"/inventoryPolicies/{blobInventoryPolicyName}",
 		storageChildPut(inventoryPolicies, "inventoryPolicies", "Microsoft.Storage/storageAccounts/inventoryPolicies", "blobInventoryPolicyName", func(p map[string]any) {
@@ -237,11 +235,11 @@ func registerStorageAccounts(srv *sim.Server) {
 	srv.HandleFunc("GET "+acct+"/queueServices", storageServiceListHandler("queueServices", "Microsoft.Storage/storageAccounts/queueServices", serviceProperties))
 	srv.HandleFunc("PUT "+acct+"/queueServices/default", storageServiceSetHandler("queueServices", "Microsoft.Storage/storageAccounts/queueServices", serviceProperties))
 	const queues = acct + "/queueServices/default/queues"
-	srv.HandleFunc("PUT "+queues+"/{queueName}", storageQueuePut(storageQueues))
-	srv.HandleFunc("PATCH "+queues+"/{queueName}", storageQueuePut(storageQueues))
-	srv.HandleFunc("GET "+queues+"/{queueName}", storageQueueGet(storageQueues))
-	srv.HandleFunc("DELETE "+queues+"/{queueName}", storageQueueDelete(storageQueues))
-	srv.HandleFunc("GET "+queues, storageQueueList(storageQueues))
+	srv.HandleFunc("PUT "+queues+"/{queueName}", storageQueuePut)
+	srv.HandleFunc("PATCH "+queues+"/{queueName}", storageQueuePut)
+	srv.HandleFunc("GET "+queues+"/{queueName}", storageQueueGet)
+	srv.HandleFunc("DELETE "+queues+"/{queueName}", storageQueueDelete)
+	srv.HandleFunc("GET "+queues, storageQueueList)
 
 	srv.HandleFunc("GET "+acct+"/tableServices", storageServiceListHandler("tableServices", "Microsoft.Storage/storageAccounts/tableServices", serviceProperties))
 	srv.HandleFunc("PUT "+acct+"/tableServices/default", storageServiceSetHandler("tableServices", "Microsoft.Storage/storageAccounts/tableServices", serviceProperties))
@@ -258,7 +256,7 @@ func registerStorageAccounts(srv *sim.Server) {
 			moveStorageAccountARM(oldID, newID,
 				managementPolicies, inventoryPolicies, privateEndpointConns,
 				objectReplicationPolicies, encryptionScopes, localUsers,
-				immutabilityPolicies, storageQueues)
+				immutabilityPolicies)
 		},
 	})
 }
@@ -503,15 +501,6 @@ func handleStorageUsagesByLocation(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func handleStorageDeletedAccountsList(w http.ResponseWriter, r *http.Request) {
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": []any{}})
-}
-
-func handleStorageDeletedAccountGet(w http.ResponseWriter, r *http.Request) {
-	name := sim.PathParam(r, "deletedAccountName")
-	AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "The deleted account %q was not found.", name)
-}
-
 func handleStorageAccountsListByRG(w http.ResponseWriter, r *http.Request) {
 	sub := sim.PathParam(r, "subscriptionId")
 	rg := sim.PathParam(r, "resourceGroupName")
@@ -586,9 +575,14 @@ func handleStorageFailover(w http.ResponseWriter, r *http.Request) {
 // 202 with both poll URLs pointing at the shared operation-status handler so the
 // SDK's azure-async-operation and Location-based pollers both resolve.
 func writeStorageAsyncAccepted(w http.ResponseWriter, r *http.Request, location string) {
+	writeStorageAsyncOperation(w, r, location, issueAzureAsyncOperation(nil))
+}
+
+// writeStorageAsyncOperation answers 202 with the status and result links of
+// operation opID.
+func writeStorageAsyncOperation(w http.ResponseWriter, r *http.Request, location, opID string) {
 	sub := sim.PathParam(r, "subscriptionId")
 	apiVersion := r.URL.Query().Get("api-version")
-	opID := issueAzureAsyncOperation(nil)
 	statusURL := azureAsyncOperationHeader(r, sub, "Microsoft.Storage", location, "operationStatuses", opID, apiVersion)
 	resultURL := azureAsyncOperationHeader(r, sub, "Microsoft.Storage", location, "operationResults", opID, apiVersion)
 	writeAzureAsyncCreateHeaders(w, opID, statusURL, resultURL)
@@ -737,7 +731,9 @@ func handleStorageContainerUpdate(w http.ResponseWriter, r *http.Request) {
 		stored.Properties.LastModifiedTime = storageNow()
 	})
 	updated, _ := azBlobContainers.Get(c.ID)
-	sim.WriteJSON(w, http.StatusOK, updated)
+	account := sim.PathParam(r, "accountName")
+	mirrorARMContainerUpdateToBlobPlane(account, c.Name, req.Properties.PublicAccess, req.Properties.Metadata)
+	sim.WriteJSON(w, http.StatusOK, armContainerLeaseNow(account, updated, time.Now()))
 }
 
 func handleStorageContainerSetLegalHold(w http.ResponseWriter, r *http.Request) {
@@ -778,45 +774,126 @@ func handleStorageContainerClearLegalHold(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// handleStorageContainerLease is BlobContainers_Lease: the Blob data plane's
+// Lease Container through the resource provider, on the same lease.
 func handleStorageContainerLease(w http.ResponseWriter, r *http.Request) {
 	c, ok := requireBlobContainer(w, r)
 	if !ok {
 		return
 	}
-	var req struct {
+	var body struct {
 		Action          string `json:"action"`
-		ProposedLeaseID string `json:"proposedLeaseId"`
 		LeaseID         string `json:"leaseId"`
+		BreakPeriod     *int32 `json:"breakPeriod"`
+		LeaseDuration   *int32 `json:"leaseDuration"`
+		ProposedLeaseID string `json:"proposedLeaseId"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
+	if err := sim.ReadJSON(r, &body); err != nil {
 		AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	resp := map[string]any{}
-	switch req.Action {
-	case "Break":
-		resp["leaseTimeSeconds"] = "0"
-	default:
-		leaseID := req.ProposedLeaseID
-		if leaseID == "" {
-			leaseID = req.LeaseID
-		}
-		if leaseID == "" {
-			leaseID = sim.NewUUID()
-		}
-		resp["leaseId"] = leaseID
+	req := blobLeaseActionRequest{
+		action:     strings.ToLower(body.Action),
+		leaseID:    body.LeaseID,
+		proposedID: body.ProposedLeaseID,
 	}
-	_ = c
+	switch req.action {
+	case "acquire", "renew", "change", "release", "break":
+	default:
+		AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The lease action %q is not valid.", body.Action)
+		return
+	}
+	if d := body.LeaseDuration; d != nil {
+		if *d != -1 && (*d < 15 || *d > 60) {
+			AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The leaseDuration %d is not -1 or 15 to 60 seconds.", *d)
+			return
+		}
+		req.duration, req.hasDuration, req.durationRaw = *d, true, strconv.Itoa(int(*d))
+	}
+	if p := body.BreakPeriod; p != nil {
+		if *p < 0 || *p > 60 {
+			AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The breakPeriod %d is not 0 to 60 seconds.", *p)
+			return
+		}
+		req.breakPeriod, req.hasBreakPer, req.breakPeriodRw = *p, true, strconv.Itoa(int(*p))
+	}
+	account := sim.PathParam(r, "accountName")
+	key := blobContainerKey(account, c.Name)
+	data, ok := blobContainersData.Get(key)
+	if !ok {
+		AzureErrorf(w, "ContainerNotFound", http.StatusNotFound, "The specified container %q was not found.", c.Name)
+		return
+	}
+	refuse := func(code, message string, status int) { AzureError(w, code, message, status) }
+	next, _, headers, ok := applyBlobLeaseAction(refuse, req, data.Lease, "container")
+	if !ok {
+		return
+	}
+	data.Lease = next
+	blobContainersData.Put(key, data)
+	resp := map[string]any{}
+	if id := headers["x-ms-lease-id"]; id != "" {
+		resp["leaseId"] = id
+	}
+	if seconds, ok := headers["x-ms-lease-time"]; ok {
+		resp["leaseTimeSeconds"] = seconds
+	}
 	sim.WriteJSON(w, http.StatusOK, resp)
 }
 
+// handleStorageContainerObjectLevelWorm migrates a container from its
+// container-level WORM policy to version-level immutability support, which
+// storage-blob-immutable-configure-version-scope.md.gz describes: the
+// container-level policy becomes the container's default version-level
+// policy, and the migration fails when the container has none.
 func handleStorageContainerObjectLevelWorm(w http.ResponseWriter, r *http.Request) {
 	c, ok := requireBlobContainer(w, r)
 	if !ok {
 		return
 	}
-	_ = c
-	writeStorageAsyncAccepted(w, r, "eastus")
+	account := sim.PathParam(r, "accountName")
+	location := "eastus"
+	if acct, found := azureStorageAccountByName(account); found {
+		location = acct.Location
+	}
+	opID := issueAzureAsyncOperationOutcome(func() *AsyncOperationError {
+		return migrateContainerToVersionLevelWorm(account, c)
+	})
+	writeStorageAsyncOperation(w, r, location, opID)
+}
+
+func migrateContainerToVersionLevelWorm(account string, c BlobContainer) *AsyncOperationError {
+	if c.Properties.ImmutableStorageWithVersioning != nil && c.Properties.ImmutableStorageWithVersioning.Enabled {
+		return nil
+	}
+	worm := blobContainerWormOf(account, c.Name)
+	if !worm.hasPolicy {
+		return &AsyncOperationError{
+			Code: "ContainerOperationFailure",
+			Message: fmt.Sprintf("The container %s must have an immutability policy set as a default policy "+
+				"before initiating container migration to support object level immutability with versioning.", c.Name),
+		}
+	}
+	mode := "Unlocked"
+	if worm.locked {
+		mode = "Locked"
+	}
+	for _, b := range blobsInContainer(account, c.Name) {
+		if b.Deleted || b.ImmutabilityPolicyExpiry != "" {
+			continue
+		}
+		b.ImmutabilityPolicyExpiry = blobRetentionUntil(b, worm.days).UTC().Format(http.TimeFormat)
+		b.ImmutabilityPolicyMode = mode
+		putBlobObject(b)
+	}
+	azBlobContainers.Update(c.ID, func(stored *BlobContainer) {
+		stored.Properties.ImmutableStorageWithVersioning = &ImmutableStorageWithVersioning{
+			Enabled:        true,
+			TimeStamp:      time.Now().UTC().Format(time.RFC3339),
+			MigrationState: "Completed",
+		}
+	})
+	return nil
 }
 
 // immutability policies (one per container; Azure names it "default")
@@ -999,44 +1076,115 @@ func handleStorageFileShareUpdate(w http.ResponseWriter, r *http.Request) {
 		stored.Properties.LastModifiedTime = storageNow()
 	})
 	updated, _ := azFileShares.Get(share.ID)
-	sim.WriteJSON(w, http.StatusOK, updated)
-}
-
-func handleStorageFileShareRestore(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireFileShare(w, r); !ok {
-		// Restore can target a soft-deleted share; treat the named share as the
-		// restore subject and succeed when the live share exists.
+	if err := upsertFileShareDataPlaneProjection(sim.PathParam(r, "accountName"), updated.Name, updated.Properties.ShareQuota, updated.Properties.Metadata); err != nil {
+		AzureError(w, "InternalError", err.Error(), http.StatusInternalServerError)
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	sim.WriteJSON(w, http.StatusOK, armFileShareLeaseNow(sim.PathParam(r, "accountName"), updated, ""))
 }
 
-func handleStorageFileShareLease(w http.ResponseWriter, r *http.Request) {
-	if _, ok := requireFileShare(w, r); !ok {
+// writeARMFilesRefusal answers err through the resource provider.
+func writeARMFilesRefusal(w http.ResponseWriter, err error) {
+	var refusal *filesRefusal
+	if errors.As(err, &refusal) {
+		AzureError(w, refusal.code, refusal.message, refusal.status)
+		return
+	}
+	AzureError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+}
+
+// handleStorageFileShareRestore is FileShares_Restore: Restore Share through the
+// resource provider, putting the deleted share the body names back under the
+// path's share name.
+func handleStorageFileShareRestore(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := requireStorageAccount(w, r); !ok {
 		return
 	}
 	var req struct {
-		Action          string `json:"action"`
-		ProposedLeaseID string `json:"proposedLeaseId"`
-		LeaseID         string `json:"leaseId"`
+		DeletedShareName    string `json:"deletedShareName"`
+		DeletedShareVersion string `json:"deletedShareVersion"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	resp := map[string]any{}
-	if req.Action == "Break" {
-		resp["leaseTimeSeconds"] = "0"
-	} else {
-		leaseID := req.ProposedLeaseID
-		if leaseID == "" {
-			leaseID = req.LeaseID
-		}
-		if leaseID == "" {
-			leaseID = sim.NewUUID()
-		}
-		resp["leaseId"] = leaseID
+	if req.DeletedShareName == "" || req.DeletedShareVersion == "" {
+		AzureError(w, "InvalidRequestContent", "The request body must name deletedShareName and deletedShareVersion.", http.StatusBadRequest)
+		return
 	}
+	account := sim.PathParam(r, "accountName")
+	if _, err := filesRestoreShare(account, sim.PathParam(r, "shareName"), req.DeletedShareName, req.DeletedShareVersion); err != nil {
+		writeARMFilesRefusal(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// handleStorageFileShareLease is FileShares_Lease: Lease Share through the
+// resource provider, on the share or on the snapshot x-ms-snapshot names.
+func handleStorageFileShareLease(w http.ResponseWriter, r *http.Request) {
+	share, ok := requireFileShare(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Action          string `json:"action"`
+		LeaseID         string `json:"leaseId"`
+		BreakPeriod     *int32 `json:"breakPeriod"`
+		LeaseDuration   *int32 `json:"leaseDuration"`
+		ProposedLeaseID string `json:"proposedLeaseId"`
+	}
+	if err := sim.ReadJSON(r, &body); err != nil {
+		AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	req := filesLeaseRequest{
+		action:     strings.ToLower(body.Action),
+		leaseID:    body.LeaseID,
+		proposedID: body.ProposedLeaseID,
+	}
+	switch req.action {
+	case "acquire", "renew", "change", "release", "break":
+	default:
+		AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The lease action %q is not valid.", body.Action)
+		return
+	}
+	if d := body.LeaseDuration; d != nil {
+		if *d != -1 && (*d < 15 || *d > 60) {
+			AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The leaseDuration %d is not -1 or 15 to 60 seconds.", *d)
+			return
+		}
+		req.duration, req.hasDuration = int(*d), true
+	}
+	if p := body.BreakPeriod; p != nil {
+		if *p < 0 || *p > 60 {
+			AzureErrorf(w, "InvalidRequestContent", http.StatusBadRequest, "The breakPeriod %d is not 0 to 60 seconds.", *p)
+			return
+		}
+		req.breakPeriod, req.hasBreakPeriod = int(*p), true
+	}
+	account := sim.PathParam(r, "accountName")
+	leasePath := ""
+	if snapshot := r.Header.Get("x-ms-snapshot"); snapshot != "" {
+		if _, ok := fileShareSnapshots.Get(fileShareSnapshotKey(account, share.Name, snapshot)); !ok {
+			AzureErrorf(w, "ShareNotFound", http.StatusNotFound, "The specified share snapshot %q does not exist.", snapshot)
+			return
+		}
+		leasePath = filesSnapshotLeasePath(snapshot)
+	}
+	id, seconds, _, err := applyFilesLeaseAction(account, share.Name, leasePath, "share", req)
+	if err != nil {
+		writeARMFilesRefusal(w, err)
+		return
+	}
+	resp := map[string]any{}
+	if id != "" {
+		resp["leaseId"] = id
+	}
+	if req.action == "break" {
+		resp["leaseTimeSeconds"] = strconv.Itoa(seconds)
+	}
+	w.Header().Set("ETag", share.Etag)
 	sim.WriteJSON(w, http.StatusOK, resp)
 }
 
@@ -1044,83 +1192,102 @@ func storageQueueID(acctID, name string) string {
 	return armChildID(acctID, "queueServices", "default", "queues", name)
 }
 
-func storageQueuePut(store sim.Store[storageARMChild]) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		acctID, _, ok := requireStorageAccount(w, r)
-		if !ok {
-			return
-		}
-		name := sim.PathParam(r, "queueName")
-		var req struct {
-			Properties struct {
-				Metadata map[string]string `json:"metadata"`
-			} `json:"properties"`
-		}
-		if r.Body != nil {
-			if err := sim.ReadJSON(r, &req); err != nil && err != io.EOF {
-				AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
-				return
-			}
-		}
-		props := map[string]any{}
-		if req.Properties.Metadata != nil {
-			props["metadata"] = req.Properties.Metadata
-		}
-		id := storageQueueID(acctID, name)
-		q := storageARMChild{
-			ID:         id,
-			Name:       name,
-			Type:       "Microsoft.Storage/storageAccounts/queueServices/queues",
-			Properties: props,
-		}
-		store.Put(id, q)
-		sim.WriteJSON(w, http.StatusOK, q)
-	}
+// The queueServices/default/queues resource and the Queue service's queue are
+// one queue: Azure Resource Manager writes and reads the queue the data plane
+// serves.
+type storageARMQueue struct {
+	ID         string               `json:"id"`
+	Name       string               `json:"name"`
+	Type       string               `json:"type"`
+	Properties storageARMQueueProps `json:"properties"`
 }
 
-func storageQueueGet(store sim.Store[storageARMChild]) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		acctID, _, ok := requireStorageAccount(w, r)
-		if !ok {
+type storageARMQueueProps struct {
+	Metadata                map[string]string `json:"metadata,omitempty"`
+	ApproximateMessageCount *int              `json:"approximateMessageCount,omitempty"`
+}
+
+func storageARMQueueOf(acctID string, q QueueData, withCount bool) storageARMQueue {
+	out := storageARMQueue{
+		ID:         storageQueueID(acctID, q.Name),
+		Name:       q.Name,
+		Type:       "Microsoft.Storage/storageAccounts/queueServices/queues",
+		Properties: storageARMQueueProps{Metadata: q.Metadata},
+	}
+	if withCount {
+		count := queueApproximateCount(q)
+		out.Properties.ApproximateMessageCount = &count
+	}
+	return out
+}
+
+func storageQueuePut(w http.ResponseWriter, r *http.Request) {
+	acctID, account, ok := requireStorageAccount(w, r)
+	if !ok {
+		return
+	}
+	name := sim.PathParam(r, "queueName")
+	var req struct {
+		Properties struct {
+			Metadata map[string]string `json:"metadata"`
+		} `json:"properties"`
+	}
+	if r.Body != nil {
+		if err := sim.ReadJSON(r, &req); err != nil && err != io.EOF {
+			AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		name := sim.PathParam(r, "queueName")
-		q, found := store.Get(storageQueueID(acctID, name))
-		if !found {
+	}
+	key := queueKey(account, name)
+	if _, exists := queueData.Get(key); !exists {
+		if r.Method == http.MethodPatch {
 			AzureErrorf(w, "QueueNotFound", http.StatusNotFound, "The specified queue %q was not found.", name)
 			return
 		}
-		sim.WriteJSON(w, http.StatusOK, q)
+		queueData.Put(key, QueueData{Account: account, Name: name, Created: time.Now().UTC().Format(time.RFC1123)})
 	}
+	queueData.Update(key, func(q *QueueData) { q.Metadata = req.Properties.Metadata })
+	q, _ := queueData.Get(key)
+	sim.WriteJSON(w, http.StatusOK, storageARMQueueOf(acctID, q, false))
 }
 
-func storageQueueDelete(store sim.Store[storageARMChild]) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		acctID, _, ok := requireStorageAccount(w, r)
-		if !ok {
-			return
-		}
-		name := sim.PathParam(r, "queueName")
-		if store.Delete(storageQueueID(acctID, name)) {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
+func storageQueueGet(w http.ResponseWriter, r *http.Request) {
+	acctID, account, ok := requireStorageAccount(w, r)
+	if !ok {
+		return
+	}
+	name := sim.PathParam(r, "queueName")
+	q, found := queueData.Get(queueKey(account, name))
+	if !found {
 		AzureErrorf(w, "QueueNotFound", http.StatusNotFound, "The specified queue %q was not found.", name)
+		return
 	}
+	sim.WriteJSON(w, http.StatusOK, storageARMQueueOf(acctID, q, true))
 }
 
-func storageQueueList(store sim.Store[storageARMChild]) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		acctID, _, ok := requireStorageAccount(w, r)
-		if !ok {
-			return
-		}
-		prefix := acctID + "/queueServices/default/queues/"
-		items := store.Filter(func(c storageARMChild) bool { return strings.HasPrefix(c.ID, prefix) })
-		sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
-		if items == nil {
-			items = []storageARMChild{}
-		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": items})
+func storageQueueDelete(w http.ResponseWriter, r *http.Request) {
+	_, account, ok := requireStorageAccount(w, r)
+	if !ok {
+		return
 	}
+	name := sim.PathParam(r, "queueName")
+	if queueData.Delete(queueKey(account, name)) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	AzureErrorf(w, "QueueNotFound", http.StatusNotFound, "The specified queue %q was not found.", name)
+}
+
+func storageQueueList(w http.ResponseWriter, r *http.Request) {
+	acctID, account, ok := requireStorageAccount(w, r)
+	if !ok {
+		return
+	}
+	rows := queueData.ListPrefix(queueKey(account, ""))
+	items := make([]storageARMQueue, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, storageARMQueueOf(acctID, row.Item, false))
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
+	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": items})
 }

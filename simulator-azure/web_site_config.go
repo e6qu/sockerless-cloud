@@ -214,16 +214,19 @@ func registerSiteConfigHandlers(srv *sim.Server, armBase string, sites sim.Store
 		name := sim.PathParam(r, "siteName")
 		return armResourceID(sub, rg, "Microsoft.Web", "sites", name)
 	}
-	siteExists := func(resourceID string) bool {
-		_, ok := sites.Get(resourceID)
-		return ok
+	existingSiteID := func(w http.ResponseWriter, r *http.Request) (string, bool) {
+		resourceID := siteResourceID(r)
+		if _, ok := sites.Get(resourceID); !ok {
+			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
+				"Site %q not found.", sim.PathParam(r, "siteName"))
+			return "", false
+		}
+		return resourceID, true
 	}
 
 	srv.HandleFunc("PUT "+armBase+"/sites/{siteName}/config/appsettings", func(w http.ResponseWriter, r *http.Request) {
-		resourceID := siteResourceID(r)
-		if !siteExists(resourceID) {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Site %q not found.", sim.PathParam(r, "siteName"))
+		resourceID, ok := existingSiteID(w, r)
+		if !ok {
 			return
 		}
 		var req AzureSiteAppSettings
@@ -255,10 +258,8 @@ func registerSiteConfigHandlers(srv *sim.Server, armBase string, sites sim.Store
 	// AzurePathNormalizationMiddleware lowercases any client casing before
 	// dispatch.
 	srv.HandleFunc("POST "+armBase+"/sites/{siteName}/config/appsettings/list", func(w http.ResponseWriter, r *http.Request) {
-		resourceID := siteResourceID(r)
-		if !siteExists(resourceID) {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Site %q not found.", sim.PathParam(r, "siteName"))
+		resourceID, ok := existingSiteID(w, r)
+		if !ok {
 			return
 		}
 		cfg, _ := siteConfigStore.Get(resourceID)
@@ -277,10 +278,8 @@ func registerSiteConfigHandlers(srv *sim.Server, armBase string, sites sim.Store
 	// AzurePathNormalizationMiddleware lowercases any client casing before
 	// dispatch.
 	srv.HandleFunc("PUT "+armBase+"/sites/{siteName}/config/connectionstrings", func(w http.ResponseWriter, r *http.Request) {
-		resourceID := siteResourceID(r)
-		if !siteExists(resourceID) {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Site %q not found.", sim.PathParam(r, "siteName"))
+		resourceID, ok := existingSiteID(w, r)
+		if !ok {
 			return
 		}
 		var req AzureSiteConnectionStrings
@@ -308,10 +307,8 @@ func registerSiteConfigHandlers(srv *sim.Server, armBase string, sites sim.Store
 		})
 	})
 	srv.HandleFunc("POST "+armBase+"/sites/{siteName}/config/connectionstrings/list", func(w http.ResponseWriter, r *http.Request) {
-		resourceID := siteResourceID(r)
-		if !siteExists(resourceID) {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Site %q not found.", sim.PathParam(r, "siteName"))
+		resourceID, ok := existingSiteID(w, r)
+		if !ok {
 			return
 		}
 		cfg, _ := siteConfigStore.Get(resourceID)
@@ -330,10 +327,8 @@ func registerSiteConfigHandlers(srv *sim.Server, armBase string, sites sim.Store
 	// terraform-provider-azurerm reads this on every plan refresh, even for a
 	// resource with no `sticky_settings` block.
 	slotConfigNamesGet := func(w http.ResponseWriter, r *http.Request) {
-		resourceID := siteResourceID(r)
-		if !siteExists(resourceID) {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Site %q not found.", sim.PathParam(r, "siteName"))
+		resourceID, ok := existingSiteID(w, r)
+		if !ok {
 			return
 		}
 		cfg, _ := siteConfigStore.Get(resourceID)
@@ -350,10 +345,8 @@ func registerSiteConfigHandlers(srv *sim.Server, armBase string, sites sim.Store
 	}
 	srv.HandleFunc("GET "+armBase+"/sites/{siteName}/config/slotconfignames", slotConfigNamesGet)
 	srv.HandleFunc("PUT "+armBase+"/sites/{siteName}/config/slotconfignames", func(w http.ResponseWriter, r *http.Request) {
-		resourceID := siteResourceID(r)
-		if !siteExists(resourceID) {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"Site %q not found.", sim.PathParam(r, "siteName"))
+		resourceID, ok := existingSiteID(w, r)
+		if !ok {
 			return
 		}
 		var req struct {

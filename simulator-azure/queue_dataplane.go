@@ -80,16 +80,8 @@ func handleQueuesGetServiceProperties(w http.ResponseWriter, r *http.Request, ac
 // configuration, and Get Service Properties reads back exactly what was
 // written.
 func handleQueuesSetServiceProperties(w http.ResponseWriter, r *http.Request, account string) {
-	defer r.Body.Close()
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
-		return
-	}
 	var props queueServiceProperties
-	if err := xml.Unmarshal(body, &props); err != nil {
-		writeStorageError(w, "InvalidXmlDocument",
-			"The XML specified is not syntactically valid.", http.StatusBadRequest)
+	if !readStorageXML(w, r, &props) {
 		return
 	}
 	queueServiceConfigs.Put(account, QueueServiceConfig{

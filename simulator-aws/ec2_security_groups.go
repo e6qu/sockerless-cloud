@@ -149,57 +149,19 @@ func ipPermsXML(element string, perms []EC2IpPermission) string {
 }
 
 func handleDescribeSecurityGroups(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "GroupId")
-	names := ec2ParamList(r, "GroupName")
-	filters := ec2Filters(r)
-
-	var items strings.Builder
-	for _, sg := range ec2SecurityGroups.List() {
-		if len(ids) > 0 && !ec2StrInValues(sg.GroupId, ids) {
-			continue
-		}
-		if len(names) > 0 && !ec2StrInValues(sg.GroupName, names) {
-			continue
-		}
-		if !ec2SecurityGroupMatchesFilters(sg, filters) {
-			continue
-		}
-		items.WriteString(sgItemXML(sg))
-	}
-
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeSecurityGroupsResponse %s>
-  <requestId>%s</requestId>
-  <securityGroupInfo>%s</securityGroupInfo>
-</DescribeSecurityGroupsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2SecurityGroups.List(), []ec2ParamKey[EC2SecurityGroup]{
+		{"GroupId", func(sg EC2SecurityGroup) string { return sg.GroupId }, "InvalidGroup.NotFound", "The security group '%s' does not exist"},
+		{"GroupName", func(sg EC2SecurityGroup) string { return sg.GroupName }, "", ""},
+	}, ec2SecurityGroupMatchesFilters, sgItemXML, "DescribeSecurityGroups", "securityGroupInfo")
 }
 
 func ec2SecurityGroupMatchesFilters(sg EC2SecurityGroup, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "vpc-id":
-			if !ec2StrInValues(sg.VpcId, vals) {
-				return false
-			}
-		case "group-id":
-			if !ec2StrInValues(sg.GroupId, vals) {
-				return false
-			}
-		case "group-name":
-			if !ec2StrInValues(sg.GroupName, vals) {
-				return false
-			}
-		case "description":
-			if !ec2StrInValues(sg.Description, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, sg.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"vpc-id":      sg.VpcId,
+		"group-id":    sg.GroupId,
+		"group-name":  sg.GroupName,
+		"description": sg.Description,
+	}, sg.Tags)
 }
 
 func handleDeleteSecurityGroup(w http.ResponseWriter, r *http.Request) {
@@ -314,8 +276,8 @@ func sgrItemXML(rule EC2SecurityGroupRule) string {
 	if rule.Description != "" {
 		fmt.Fprintf(&b, "<description>%s</description>", rule.Description)
 	}
-	fmt.Fprintf(&b, "<securityGroupRuleArn>arn:aws:ec2:%s:%s:security-group-rule/%s</securityGroupRuleArn>",
-		awsRegion(), rule.GroupOwner, rule.RuleId)
+	fmt.Fprintf(&b, "<securityGroupRuleArn>%s</securityGroupRuleArn>",
+		awsARNOf("ec2", awsRegion(), rule.GroupOwner, "security-group-rule/"+rule.RuleId))
 	// The SDK reads rule tags from <tagSet>, not <tags>.
 	b.WriteString(writeTagSetXML(rule.Tags))
 	b.WriteString("</item>")

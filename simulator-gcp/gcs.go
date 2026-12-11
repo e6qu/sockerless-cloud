@@ -596,6 +596,7 @@ func registerGCS(srv *sim.Server) {
 	registerGCSBatch(srv)
 	gcsOpenBodies(srv)
 	seedGCSGenerations()
+	startGCSHardDeletes(srv)
 }
 
 func setGCSObjectResponseHeaders(h http.Header, obj GCSObject) {

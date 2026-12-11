@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"sort"
 	"strings"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -49,6 +50,34 @@ func armGet[T any](w http.ResponseWriter, c armResources[T], id string) {
 
 func armList[T any](w http.ResponseWriter, c armResources[T], prefix string) {
 	azureWriteList(w, armUnder(c, prefix))
+}
+
+// azureGetNamed reads the resource the request's param names, answering
+// ResourceNotFound when the store lacks it.
+func azureGetNamed[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], id, kind, param string) (T, bool) {
+	item, ok := store.Get(id)
+	if !ok {
+		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "%s %q not found.", kind, sim.PathParam(r, param))
+	}
+	return item, ok
+}
+
+// armWriteFound answers the resource at id, or ResourceNotFound with the
+// message notFound formats from args.
+func armWriteFound[T any](w http.ResponseWriter, store sim.Store[T], id, notFound string, args ...any) {
+	res, ok := store.Get(id)
+	if !ok {
+		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, notFound, args...)
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, res)
+}
+
+// armWriteChildren answers the resources under prefix in resource ID order.
+func armWriteChildren[T any](w http.ResponseWriter, store sim.Store[T], prefix string, id func(T) string) {
+	out := store.Filter(func(c T) bool { return strings.HasPrefix(id(c), prefix) })
+	sort.Slice(out, func(i, j int) bool { return id(out[i]) < id(out[j]) })
+	azureWriteList(w, out)
 }
 
 // armDeletion answers status once the resource is gone; for an absent resource

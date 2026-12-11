@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -103,6 +104,23 @@ func writeStorageOperationNotImplemented(w http.ResponseWriter, r *http.Request,
 	writeStorageError(w, "NotImplemented", fmt.Sprintf(
 		"Azure Storage %s data plane: %s %s (%s) is not implemented by the simulator",
 		plane, r.Method, r.URL.Path, discriminator), http.StatusNotImplemented)
+}
+
+// readStorageXML decodes the request's XML document into v, answering
+// InvalidXmlDocument and reporting false when it does not parse.
+func readStorageXML(w http.ResponseWriter, r *http.Request, v any) bool {
+	defer r.Body.Close()
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeStorageError(w, "InternalError", err.Error(), http.StatusInternalServerError)
+		return false
+	}
+	if err := xml.Unmarshal(body, v); err != nil {
+		writeStorageError(w, "InvalidXmlDocument",
+			"The XML specified is not syntactically valid.", http.StatusBadRequest)
+		return false
+	}
+	return true
 }
 
 func writeStorageXML(w http.ResponseWriter, statusCode int, v any) {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/audit"
 )
 
 func registerAWSJSONCBORRoutes(srv *sim.Server, router *AWSRouter) {
@@ -35,11 +36,15 @@ func signedAWSJSONCBOR(srv *sim.Server, model awsCBORModel, operation string, ha
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		record := &cloudTrailStatusRecorder{ResponseWriter: w}
-		if iamEnforce(record, r) {
-			handler(record, r)
-			cloudTrailRecordAPICall(srv, r, body, record.statusCode(), record.Header(), record.body.Bytes())
+		record := &audit.Recorder{ResponseWriter: w, KeepBody: true}
+		if !iamEnforce(record, r) {
+			cloudTrailRecordAPICall(srv, r, false, body, record.Status(), record.Header(), record.Body())
+			return
 		}
+		r, afterRecord := cloudTrailRecording(r)
+		defer afterRecord()
+		handler(record, r)
+		cloudTrailRecordAPICall(srv, r, true, body, record.Status(), record.Header(), record.Body())
 	})
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Smithy-Protocol") != "rpc-v2-cbor" ||

@@ -10,6 +10,7 @@ import (
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/sfn"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -28,11 +29,14 @@ func TestValidationSweep(t *testing.T) {
 			QueueName: aws.String("vq-idem"), Attributes: map[string]string{"VisibilityTimeout": "30"},
 		})
 		require.NoError(t, err)
-		// The same name with different attributes is QueueNameExists.
+		// The same name with different attributes is QueueNameExists, whose
+		// awsQueryError code the SDK reports.
 		_, err = c.CreateQueue(ctx, &sqs.CreateQueueInput{
 			QueueName: aws.String("vq-idem"), Attributes: map[string]string{"VisibilityTimeout": "60"},
 		})
-		assert.Equal(t, "QueueNameExists", errCode(t, err))
+		var exists *sqstypes.QueueNameExists
+		require.ErrorAs(t, err, &exists)
+		assert.Equal(t, "QueueAlreadyExists", errCode(t, err))
 	})
 
 	t.Run("SQS_SendMessage_sizeLimit", func(t *testing.T) {

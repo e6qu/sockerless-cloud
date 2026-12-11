@@ -1,6 +1,9 @@
 package aws_cli_test
 
 import (
+	"encoding/json"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -90,7 +93,7 @@ func TestDynamoDBCLI_RestoreTableToPointInTime(t *testing.T) {
 	target := "cli-ddb-pitr-restored"
 	t.Cleanup(func() { _ = awsCLI("dynamodb", "delete-table", "--table-name", target).Run() })
 	out := runCLI(t, awsCLI("dynamodb", "restore-table-to-point-in-time",
-		"--source-table-name", table, "--target-table-name", target, "--output", "json"))
+		"--source-table-name", table, "--target-table-name", target, "--use-latest-restorable-time", "--output", "json"))
 	var r struct {
 		TableDescription struct {
 			TableName string `json:"TableName"`
@@ -194,11 +197,15 @@ func TestDynamoDBCLI_ResourcePolicy(t *testing.T) {
 	runCLIExpectError(t, awsCLI("dynamodb", "get-resource-policy", "--resource-arn", arn, "--output", "json"))
 }
 
+// TestDynamoDBCLI_KinesisStreaming replicates the table's item modifications
+// to a Kinesis data stream, where `aws kinesis get-records` reads them
+// (ddb-kds.md.gz).
 func TestDynamoDBCLI_KinesisStreaming(t *testing.T) {
 	t.Parallel()
 	table := "cli-ddb-kinesis"
 	ddbCLICreateTableArn(t, table)
-	streamArn := "arn:aws:kinesis:us-east-1:000000000000:stream/cli-ddb-changes"
+	const stream = "cli-ddb-changes"
+	streamArn := cliKinesisStream(t, stream)
 
 	runCLI(t, awsCLI("dynamodb", "enable-kinesis-streaming-destination",
 		"--table-name", table, "--stream-arn", streamArn, "--output", "json"))
@@ -206,73 +213,133 @@ func TestDynamoDBCLI_KinesisStreaming(t *testing.T) {
 	dkOut := runCLI(t, awsCLI("dynamodb", "describe-kinesis-streaming-destination", "--table-name", table, "--output", "json"))
 	var dk struct {
 		KinesisDataStreamDestinations []struct {
-			StreamArn string `json:"StreamArn"`
+			StreamArn         string `json:"StreamArn"`
+			DestinationStatus string `json:"DestinationStatus"`
 		} `json:"KinesisDataStreamDestinations"`
 	}
 	parseJSON(t, dkOut, &dk)
 	require.Len(t, dk.KinesisDataStreamDestinations, 1)
 	assert.Equal(t, streamArn, dk.KinesisDataStreamDestinations[0].StreamArn)
+	assert.Equal(t, "ACTIVE", dk.KinesisDataStreamDestinations[0].DestinationStatus)
 
 	runCLI(t, awsCLI("dynamodb", "update-kinesis-streaming-destination",
 		"--table-name", table, "--stream-arn", streamArn,
-		"--update-kinesis-streaming-configuration", "ApproximateCreationDateTimePrecision=MILLISECOND",
+		"--update-kinesis-streaming-configuration", "ApproximateCreationDateTimePrecision=MICROSECOND",
 		"--output", "json"))
+	cliPutStreamItem(t, table, "a", "1")
+
+	shard := strings.TrimSpace(runCLI(t, awsCLI("kinesis", "list-shards", "--stream-name", stream,
+		"--query", "Shards[0].ShardId", "--output", "text")))
+	iterator := strings.TrimSpace(runCLI(t, awsCLI("kinesis", "get-shard-iterator", "--stream-name", stream,
+		"--shard-id", shard, "--shard-iterator-type", "TRIM_HORIZON", "--query", "ShardIterator", "--output", "text")))
+	var page struct {
+		Records []struct {
+			Data []byte `json:"Data"`
+		} `json:"Records"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("kinesis", "get-records", "--shard-iterator", iterator, "--output", "json")), &page)
+	require.Len(t, page.Records, 1)
+	var record struct {
+		EventName string `json:"eventName"`
+		TableName string `json:"tableName"`
+		DynamoDB  struct {
+			ApproximateCreationDateTimePrecision string                       `json:"ApproximateCreationDateTimePrecision"`
+			NewImage                             map[string]map[string]string `json:"NewImage"`
+		} `json:"dynamodb"`
+	}
+	require.NoError(t, json.Unmarshal(page.Records[0].Data, &record))
+	assert.Equal(t, "INSERT", record.EventName)
+	assert.Equal(t, table, record.TableName)
+	assert.Equal(t, "MICROSECOND", record.DynamoDB.ApproximateCreationDateTimePrecision)
+	assert.Equal(t, "1", record.DynamoDB.NewImage["v"]["S"])
 
 	runCLI(t, awsCLI("dynamodb", "disable-kinesis-streaming-destination",
 		"--table-name", table, "--stream-arn", streamArn, "--output", "json"))
+	assert.Equal(t, "DISABLED", strings.TrimSpace(runCLI(t, awsCLI("dynamodb", "describe-kinesis-streaming-destination",
+		"--table-name", table, "--query", "KinesisDataStreamDestinations[0].DestinationStatus", "--output", "text"))))
 }
 
+// TestDynamoDBCLI_ExportImport exports a table to Amazon S3, follows the
+// summary manifest to the data file, and imports the export into a new table
+// (ddb-export-output.md.gz, ddb-import-format.md.gz).
 func TestDynamoDBCLI_ExportImport(t *testing.T) {
 	t.Parallel()
-	table := "cli-ddb-export"
+	const table, bucket = "cli-ddb-export", "cli-ddb-export-bucket"
 	arn := ddbCLICreateTableArn(t, table)
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	cliPutStreamItem(t, table, "a", "1")
+	cliPutStreamItem(t, table, "b", "2")
+	runCLI(t, awsCLI("dynamodb", "update-continuous-backups", "--table-name", table,
+		"--point-in-time-recovery-specification", "PointInTimeRecoveryEnabled=true,RecoveryPeriodInDays=7"))
+	assert.Equal(t, "7", strings.TrimSpace(runCLI(t, awsCLI("dynamodb", "describe-continuous-backups", "--table-name", table,
+		"--query", "ContinuousBackupsDescription.PointInTimeRecoveryDescription.RecoveryPeriodInDays", "--output", "text"))))
 
-	exOut := runCLI(t, awsCLI("dynamodb", "export-table-to-point-in-time",
-		"--table-arn", arn, "--s3-bucket", "cli-export-bucket", "--s3-prefix", "exports/", "--output", "json"))
-	var ex struct {
+	exportArn := strings.TrimSpace(runCLI(t, awsCLI("dynamodb", "export-table-to-point-in-time",
+		"--table-arn", arn, "--s3-bucket", bucket, "--s3-prefix", "exports",
+		"--query", "ExportDescription.ExportArn", "--output", "text")))
+	runCLI(t, awsCLI("dynamodb", "wait", "export-completed", "--export-arn", exportArn))
+	var described struct {
 		ExportDescription struct {
-			ExportArn    string `json:"ExportArn"`
-			ExportStatus string `json:"ExportStatus"`
+			ExportStatus   string `json:"ExportStatus"`
+			ExportManifest string `json:"ExportManifest"`
+			ItemCount      int    `json:"ItemCount"`
 		} `json:"ExportDescription"`
 	}
-	parseJSON(t, exOut, &ex)
-	assert.Equal(t, "COMPLETED", ex.ExportDescription.ExportStatus)
-
-	runCLI(t, awsCLI("dynamodb", "describe-export", "--export-arn", ex.ExportDescription.ExportArn, "--output", "json"))
-
-	leOut := runCLI(t, awsCLI("dynamodb", "list-exports", "--table-arn", arn, "--output", "json"))
-	var le struct {
-		ExportSummaries []any `json:"ExportSummaries"`
+	parseJSON(t, runCLI(t, awsCLI("dynamodb", "describe-export", "--export-arn", exportArn, "--output", "json")), &described)
+	assert.Equal(t, "COMPLETED", described.ExportDescription.ExportStatus)
+	assert.Equal(t, 2, described.ExportDescription.ItemCount)
+	var summary struct {
+		ManifestFilesS3Key string `json:"manifestFilesS3Key"`
+		ItemCount          int    `json:"itemCount"`
+		OutputFormat       string `json:"outputFormat"`
 	}
-	parseJSON(t, leOut, &le)
-	require.NotEmpty(t, le.ExportSummaries)
+	parseJSON(t, runCLI(t, awsCLI("s3", "cp", "s3://"+bucket+"/"+described.ExportDescription.ExportManifest, "-")), &summary)
+	assert.Equal(t, 2, summary.ItemCount)
+	assert.Equal(t, "DYNAMODB_JSON", summary.OutputFormat)
+	var files struct {
+		DataFileS3Key string `json:"dataFileS3Key"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("s3", "cp", "s3://"+bucket+"/"+summary.ManifestFilesS3Key, "-")), &files)
+	dataPrefix := files.DataFileS3Key[:strings.LastIndex(files.DataFileS3Key, "/")+1]
 
-	importTable := "cli-ddb-imported"
-	t.Cleanup(func() { _ = awsCLI("dynamodb", "delete-table", "--table-name", importTable).Run() })
-	imOut := runCLI(t, awsCLI("dynamodb", "import-table",
-		"--input-format", "DYNAMODB_JSON",
-		"--s3-bucket-source", "S3Bucket=cli-import-bucket,S3KeyPrefix=imports/",
+	var exports struct {
+		ExportSummaries []struct {
+			ExportArn string `json:"ExportArn"`
+		} `json:"ExportSummaries"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("dynamodb", "list-exports", "--table-arn", arn, "--output", "json")), &exports)
+	require.Len(t, exports.ExportSummaries, 1)
+	assert.Equal(t, exportArn, exports.ExportSummaries[0].ExportArn)
+
+	const imported = "cli-ddb-imported"
+	t.Cleanup(func() { _ = awsCLI("dynamodb", "delete-table", "--table-name", imported).Run() })
+	importArn := strings.TrimSpace(runCLI(t, awsCLI("dynamodb", "import-table",
+		"--input-format", "DYNAMODB_JSON", "--input-compression-type", "GZIP",
+		"--s3-bucket-source", "S3Bucket="+bucket+",S3KeyPrefix="+dataPrefix,
 		"--table-creation-parameters",
-		"TableName="+importTable+",AttributeDefinitions=[{AttributeName=pk,AttributeType=S}],KeySchema=[{AttributeName=pk,KeyType=HASH}],BillingMode=PAY_PER_REQUEST",
-		"--output", "json"))
-	var im struct {
+		"TableName="+imported+",AttributeDefinitions=[{AttributeName=pk,AttributeType=S}],KeySchema=[{AttributeName=pk,KeyType=HASH}],BillingMode=PAY_PER_REQUEST",
+		"--query", "ImportTableDescription.ImportArn", "--output", "text")))
+	runCLI(t, awsCLI("dynamodb", "wait", "import-completed", "--import-arn", importArn))
+	var importDescribed struct {
 		ImportTableDescription struct {
-			ImportArn    string `json:"ImportArn"`
-			ImportStatus string `json:"ImportStatus"`
-			TableArn     string `json:"TableArn"`
+			ImportStatus      string `json:"ImportStatus"`
+			ImportedItemCount int    `json:"ImportedItemCount"`
+			TableArn          string `json:"TableArn"`
 		} `json:"ImportTableDescription"`
 	}
-	parseJSON(t, imOut, &im)
-	assert.Equal(t, "COMPLETED", im.ImportTableDescription.ImportStatus)
-
-	runCLI(t, awsCLI("dynamodb", "describe-import", "--import-arn", im.ImportTableDescription.ImportArn, "--output", "json"))
-
-	liOut := runCLI(t, awsCLI("dynamodb", "list-imports", "--table-arn", im.ImportTableDescription.TableArn, "--output", "json"))
-	var li struct {
-		ImportSummaryList []any `json:"ImportSummaryList"`
+	parseJSON(t, runCLI(t, awsCLI("dynamodb", "describe-import", "--import-arn", importArn, "--output", "json")), &importDescribed)
+	assert.Equal(t, "COMPLETED", importDescribed.ImportTableDescription.ImportStatus)
+	assert.Equal(t, 2, importDescribed.ImportTableDescription.ImportedItemCount)
+	assert.Equal(t, "2", strings.TrimSpace(runCLI(t, awsCLI("dynamodb", "scan", "--table-name", imported,
+		"--select", "COUNT", "--query", "Count", "--output", "text"))))
+	var imports struct {
+		ImportSummaryList []struct {
+			ImportArn string `json:"ImportArn"`
+		} `json:"ImportSummaryList"`
 	}
-	parseJSON(t, liOut, &li)
-	require.NotEmpty(t, li.ImportSummaryList)
+	parseJSON(t, runCLI(t, awsCLI("dynamodb", "list-imports", "--table-arn", importDescribed.ImportTableDescription.TableArn, "--output", "json")), &imports)
+	require.Len(t, imports.ImportSummaryList, 1)
+	assert.Equal(t, importArn, imports.ImportSummaryList[0].ImportArn)
 }
 
 func TestDynamoDBCLI_ContributorInsights(t *testing.T) {
@@ -320,4 +387,27 @@ func TestDynamoDBCLI_DescribeEndpoints(t *testing.T) {
 	require.NotEmpty(t, resp.Endpoints)
 	assert.NotEmpty(t, resp.Endpoints[0].Address)
 	assert.Greater(t, resp.Endpoints[0].CachePeriodInMinutes, int64(0))
+}
+
+// TestDynamoDBCLI_ExportClientToken expects aws dynamodb
+// export-table-to-point-in-time to answer a retry under the same
+// --client-token with the export the first call started, and to refuse the
+// token with another prefix.
+func TestDynamoDBCLI_ExportClientToken(t *testing.T) {
+	t.Parallel()
+	const table, bucket = "cli-ddb-export-token", "cli-ddb-export-token-bucket"
+	arn := ddbCLICreateTableArn(t, table)
+	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", bucket))
+	runCLI(t, awsCLI("dynamodb", "update-continuous-backups", "--table-name", table,
+		"--point-in-time-recovery-specification", "PointInTimeRecoveryEnabled=true"))
+	export := func(prefix string) *exec.Cmd {
+		return awsCLI("dynamodb", "export-table-to-point-in-time", "--table-arn", arn, "--s3-bucket", bucket,
+			"--s3-prefix", prefix, "--client-token", "cli-export-token", "--query", "ExportDescription.ExportArn", "--output", "text")
+	}
+	first := strings.TrimSpace(runCLI(t, export("one")))
+	assert.Equal(t, first, strings.TrimSpace(runCLI(t, export("one"))))
+	out, err := export("two").CombinedOutput()
+	require.Error(t, err, string(out))
+	assert.Contains(t, string(out), "ExportConflictException")
+	runCLI(t, awsCLI("dynamodb", "wait", "export-completed", "--export-arn", first))
 }

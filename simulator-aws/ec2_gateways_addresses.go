@@ -139,27 +139,23 @@ func handleAllocateAddress(w http.ResponseWriter, r *http.Request) {
 	}
 	tags := parseTags(r)
 	id := ec2ID("eipalloc")
-	ip, err := ipam.ReserveAWSPublicIPv4(id, nil)
-	if err != nil {
-		ec2ErrorXML(w, "AddressLimitExceeded", fmt.Sprintf("failed to reserve real public IPv4 lease: %v", err), http.StatusServiceUnavailable)
+	src, refusal := ec2AllocateAddressSource(r, id)
+	if refusal != nil {
+		ec2ErrorXML(w, refusal.code, refusal.message, refusal.status)
 		return
-	}
-
-	pool := r.FormValue("PublicIpv4Pool")
-	if pool == "" {
-		pool = "amazon"
 	}
 	nbg := r.FormValue("NetworkBorderGroup")
 	if nbg == "" {
 		nbg = awsRegion()
 	}
 	eip := EC2ElasticIP{
-		AllocationId:       id,
-		PublicIp:           ip.String(),
-		Domain:             domain,
-		NetworkBorderGroup: nbg,
-		PublicIpv4Pool:     pool,
-		Tags:               tags,
+		AllocationId:         id,
+		PublicIp:             src.ip,
+		Domain:               domain,
+		NetworkBorderGroup:   nbg,
+		PublicIpv4Pool:       src.pool,
+		IpamPoolAllocationId: src.ipamPoolAllocationID,
+		Tags:                 tags,
 	}
 	ec2ElasticIPs.Put(id, eip)
 
@@ -168,7 +164,7 @@ func handleAllocateAddress(w http.ResponseWriter, r *http.Request) {
   <requestId>%s</requestId>
   <allocationId>%s</allocationId><publicIp>%s</publicIp><domain>%s</domain>
   <networkBorderGroup>%s</networkBorderGroup><publicIpv4Pool>%s</publicIpv4Pool>
-</AllocateAddressResponse>`, ec2Xmlns(), sim.NewUUID(), id, ip.String(), domain, nbg, pool)
+</AllocateAddressResponse>`, ec2Xmlns(), sim.NewUUID(), id, src.ip, domain, nbg, src.pool)
 }
 
 func handleAssociateAddress(w http.ResponseWriter, r *http.Request) {
@@ -176,8 +172,13 @@ func handleAssociateAddress(w http.ResponseWriter, r *http.Request) {
 	instanceId := r.FormValue("InstanceId")
 	eniId := r.FormValue("NetworkInterfaceId")
 	privateIp := r.FormValue("PrivateIpAddress")
-	if _, ok := ec2ElasticIPs.Get(allocId); !ok {
+	eip, ok := ec2ElasticIPs.Get(allocId)
+	if !ok {
 		ec2ErrorXML(w, "InvalidAllocationID.NotFound", fmt.Sprintf("The allocation ID '%s' does not exist", allocId), http.StatusBadRequest)
+		return
+	}
+	if _, held := ec2NatGatewayHolding(allocId); held || (eip.AssociationId != "" && r.FormValue("AllowReassociation") == "false") {
+		ec2ErrorXML(w, "Resource.AlreadyAssociated", fmt.Sprintf("resource %s is already associated with associate-id %s", allocId, ec2ElasticIPView(eip).AssociationId), http.StatusBadRequest)
 		return
 	}
 	// Without a private IP, use the instance's primary private address. An
@@ -190,6 +191,19 @@ func handleAssociateAddress(w http.ResponseWriter, r *http.Request) {
 		}
 		if privateIp == "" {
 			privateIp = inst.PrivateIpAddress
+		}
+	}
+	// An instance or private address holds one Elastic IP address: the one it
+	// held before is disassociated.
+	for _, other := range ec2ElasticIPs.List() {
+		if other.AllocationId == allocId || other.AssociationId == "" {
+			continue
+		}
+		if (instanceId != "" && other.InstanceId == instanceId && other.PrivateIpAddress == privateIp) ||
+			(eniId != "" && other.NetworkInterfaceId == eniId && other.PrivateIpAddress == privateIp) {
+			ec2ElasticIPs.Update(other.AllocationId, func(e *EC2ElasticIP) {
+				e.AssociationId, e.InstanceId, e.NetworkInterfaceId, e.PrivateIpAddress = "", "", "", ""
+			})
 		}
 	}
 	assocId := ec2ID("eipassoc")
@@ -255,73 +269,46 @@ func eipItemXML(e EC2ElasticIP) string {
 }
 
 func ec2ElasticIPMatchesFilters(e EC2ElasticIP, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "allocation-id":
-			if !ec2StrInValues(e.AllocationId, vals) {
-				return false
-			}
-		case "public-ip":
-			if !ec2StrInValues(e.PublicIp, vals) {
-				return false
-			}
-		case "instance-id":
-			if !ec2StrInValues(e.InstanceId, vals) {
-				return false
-			}
-		case "network-interface-id":
-			if !ec2StrInValues(e.NetworkInterfaceId, vals) {
-				return false
-			}
-		case "association-id":
-			if !ec2StrInValues(e.AssociationId, vals) {
-				return false
-			}
-		case "domain":
-			if !ec2StrInValues(e.Domain, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, e.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"allocation-id":        e.AllocationId,
+		"public-ip":            e.PublicIp,
+		"instance-id":          e.InstanceId,
+		"network-interface-id": e.NetworkInterfaceId,
+		"association-id":       e.AssociationId,
+		"domain":               e.Domain,
+	}, e.Tags)
 }
 
 func handleDescribeAddresses(w http.ResponseWriter, r *http.Request) {
-	allocIDs := ec2ParamList(r, "AllocationId")
-	publicIPs := ec2ParamList(r, "PublicIp")
-	filters := ec2Filters(r)
-
-	var items strings.Builder
-	for _, e := range ec2ElasticIPs.List() {
-		if len(allocIDs) > 0 && !ec2StrInValues(e.AllocationId, allocIDs) {
-			continue
-		}
-		if len(publicIPs) > 0 && !ec2StrInValues(e.PublicIp, publicIPs) {
-			continue
-		}
-		if !ec2ElasticIPMatchesFilters(e, filters) {
-			continue
-		}
-		items.WriteString(eipItemXML(e))
-	}
-
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeAddressesResponse %s>
-  <requestId>%s</requestId>
-  <addressesSet>%s</addressesSet>
-</DescribeAddressesResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeSelected(w, r, ec2ElasticIPViews(), []ec2ParamKey[EC2ElasticIP]{
+		{"AllocationId", func(e EC2ElasticIP) string { return e.AllocationId }, "InvalidAllocationID.NotFound", "The allocation ID '%s' does not exist"},
+		{"PublicIp", func(e EC2ElasticIP) string { return e.PublicIp }, "InvalidAddress.NotFound", "Address '%s' not found."},
+	}, ec2ElasticIPMatchesFilters, eipItemXML, "DescribeAddresses", "addressesSet")
 }
 
 func handleReleaseAddress(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("AllocationId")
-	if eip, ok := ec2ElasticIPs.Get(id); ok {
+	eip, ok := ec2ElasticIPs.Get(id)
+	if !ok {
+		ec2ErrorXML(w, "InvalidAllocationID.NotFound", fmt.Sprintf("The allocation ID '%s' does not exist", id), http.StatusBadRequest)
+		return
+	}
+	if eip = ec2ElasticIPView(eip); eip.AssociationId != "" {
+		ec2ErrorXML(w, "InvalidIPAddress.InUse", fmt.Sprintf("Address %s is in use.", eip.PublicIp), http.StatusBadRequest)
+		return
+	}
+	if a, _ := ec2AddrAttr(id); a.PtrRecord != "" {
+		ec2ErrorXML(w, "InvalidAddress.Locked", fmt.Sprintf("The address %s cannot be released because it is locked to your account.", eip.PublicIp), http.StatusBadRequest)
+		return
+	}
+	if eip.PublicIpv4Pool == "amazon" {
 		ipam.ReleasePublicIPv4(net.ParseIP(eip.PublicIp))
 	}
+	if eip.IpamPoolAllocationId != "" {
+		ec2IpamReleaseAllocation(eip.PublicIpv4Pool, eip.IpamPoolAllocationId)
+	}
 	ec2ElasticIPs.Delete(id)
+	ec2AddressAttributes.Delete(id)
 
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<ReleaseAddressResponse %s>
@@ -330,24 +317,48 @@ func handleReleaseAddress(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDescribeAddressesAttribute(w http.ResponseWriter, r *http.Request) {
-	allocId := r.FormValue("AllocationId.1")
-
-	w.Header().Set("Content-Type", "text/xml")
-	if allocId != "" {
-		fmt.Fprintf(w, `<DescribeAddressesAttributeResponse %s>
-  <requestId>%s</requestId>
-  <addressSet>
-    <item>
-      <allocationId>%s</allocationId>
-    </item>
-  </addressSet>
-</DescribeAddressesAttributeResponse>`, ec2Xmlns(), sim.NewUUID(), allocId)
-	} else {
-		fmt.Fprintf(w, `<DescribeAddressesAttributeResponse %s>
-  <requestId>%s</requestId>
-  <addressSet/>
-</DescribeAddressesAttributeResponse>`, ec2Xmlns(), sim.NewUUID())
+	if attr := r.FormValue("Attribute"); attr != "" && attr != "domain-name" {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Value (%s) for parameter attribute is invalid.", attr), http.StatusBadRequest)
+		return
 	}
+	maxResults := atoiOr(r.FormValue("MaxResults"), 1000)
+	if maxResults < 1 || maxResults > 1000 {
+		ec2ErrorXML(w, "InvalidParameterValue", "Value for parameter maxResults is invalid. Must be between 1 and 1000.", http.StatusBadRequest)
+		return
+	}
+	// The domain-name attribute lists the addresses that carry a reverse DNS
+	// record of their own.
+	ids := ec2ParamList(r, "AllocationId")
+	if len(ids) == 0 {
+		for _, eip := range ec2ElasticIPs.List() {
+			ids = append(ids, eip.AllocationId)
+		}
+	}
+	var attrs []EC2AddressAttribute
+	for _, id := range ids {
+		a, ok := ec2AddrAttr(id)
+		if !ok {
+			ec2ErrorXML(w, "InvalidAllocationID.NotFound", fmt.Sprintf("The allocation ID '%s' does not exist", id), http.StatusBadRequest)
+			return
+		}
+		if a.PtrRecord != "" {
+			attrs = append(attrs, a)
+		}
+	}
+	page, next, ok := awsKeyPage(w, ec2BadToken, attrs, func(a EC2AddressAttribute) string { return a.AllocationId }, r.FormValue("NextToken"), maxResults, 1000)
+	if !ok {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("<addressSet>")
+	for _, a := range page {
+		b.WriteString("<item>" + addressAttributeBodyXML(a, nil) + "</item>")
+	}
+	b.WriteString("</addressSet>")
+	if next != "" {
+		fmt.Fprintf(&b, "<nextToken>%s</nextToken>", next)
+	}
+	ec2WriteResponse(w, "DescribeAddressesAttribute", b.String())
 }
 
 func handleCreateNatGateway(w http.ResponseWriter, r *http.Request) {
@@ -417,11 +428,13 @@ func handleCreateNatGateway(w http.ResponseWriter, r *http.Request) {
 		CreateTime: time.Now().UTC().Format(time.RFC3339),
 	}
 	ec2NatGateways.Put(id, natgw)
+	ec2SyncNatGatewayInterface(natgw)
 	// Start the data plane now when the VPC network is up, otherwise with the
 	// network; a subnet already routed to the gateway's id leaves through it.
 	if network, ok := ec2VPCNetworkUp(vpcId); ok {
 		if err := ec2EnsureNatGatewayEgress(r.Context(), natgw, network); err != nil {
 			ec2NatGateways.Delete(id)
+			ec2DeleteNatGatewayInterfaces(natgw)
 			ec2ErrorXML(w, "InternalError", fmt.Sprintf("failed to start the NAT gateway: %v", err), http.StatusInternalServerError)
 			return
 		}
@@ -546,6 +559,7 @@ func handleDeleteNatGateway(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("NatGatewayId")
 	natgw, _ := ec2NatGateways.Get(id)
 	ec2NatGateways.Delete(id)
+	ec2DeleteNatGatewayInterfaces(natgw)
 	ec2RemoveNatGatewayEgress(id)
 	ec2ReleaseAmazonProvidedNatAddresses(natgw.NatGatewayAddresses)
 	ec2ReapplyRoutes(natgw.VpcId)
@@ -558,29 +572,10 @@ func handleDeleteNatGateway(w http.ResponseWriter, r *http.Request) {
 }
 
 func ec2NatGatewayMatchesFilters(n EC2NatGateway, filters map[string][]string) bool {
-	for name, vals := range filters {
-		switch name {
-		case "nat-gateway-id":
-			if !ec2StrInValues(n.NatGatewayId, vals) {
-				return false
-			}
-		case "vpc-id":
-			if !ec2StrInValues(n.VpcId, vals) {
-				return false
-			}
-		case "subnet-id":
-			if !ec2StrInValues(n.SubnetId, vals) {
-				return false
-			}
-		case "state":
-			if !ec2StrInValues(n.State, vals) {
-				return false
-			}
-		default:
-			if handled, match := ec2TagFilterMatch(name, vals, n.Tags); handled && !match {
-				return false
-			}
-		}
-	}
-	return true
+	return ec2MatchFieldFilters(filters, map[string]string{
+		"nat-gateway-id": n.NatGatewayId,
+		"vpc-id":         n.VpcId,
+		"subnet-id":      n.SubnetId,
+		"state":          n.State,
+	}, n.Tags)
 }

@@ -23,7 +23,7 @@ var (
 )
 
 func lambdaESMPollsSQS(mapping LambdaEventSourceMapping) bool {
-	return mapping.State == "Enabled" && strings.HasPrefix(mapping.EventSourceArn, "arn:aws:sqs:")
+	return mapping.State == "Enabled" && awsIsARNOf(mapping.EventSourceArn, "sqs")
 }
 
 // startLambdaEventSourcePollers runs a poller for each enabled Amazon SQS
@@ -113,11 +113,11 @@ func lambdaPollSQSMapping(ctx context.Context, mapping LambdaEventSourceMapping)
 
 	var received []sqsReceivedMessage
 	for wait := lambdaESMReceiveWait; len(received) < batchSize; wait = 0 {
-		status, body, err := awsCallJSON(ctx, actor, "sqs", "AmazonSQS.ReceiveMessage", "application/x-amz-json-1.0", map[string]any{
+		status, header, body, err := awsCallJSON(ctx, actor, "sqs", "AmazonSQS.ReceiveMessage", "application/x-amz-json-1.0", map[string]any{
 			"QueueUrl": queueURL, "MaxNumberOfMessages": min(batchSize-len(received), 10), "WaitTimeSeconds": wait,
 			"MessageSystemAttributeNames": []string{"All"}, "MessageAttributeNames": []string{"All"},
 		})
-		if outcome := ebCallResult(status, body, err, false); !outcome.OK() {
+		if outcome := ebCallResult(status, header, body, err, false); !outcome.OK() {
 			if ctx.Err() != nil {
 				return true
 			}
@@ -208,9 +208,9 @@ func lambdaESMDelete(ctx context.Context, actor awsActor, mapping LambdaEventSou
 		for i, receipt := range receipts[start:min(start+10, len(receipts))] {
 			entries = append(entries, map[string]string{"Id": strconv.Itoa(i), "ReceiptHandle": receipt})
 		}
-		status, body, err := awsCallJSON(ctx, actor, "sqs", "AmazonSQS.DeleteMessageBatch", "application/x-amz-json-1.0",
+		status, header, body, err := awsCallJSON(ctx, actor, "sqs", "AmazonSQS.DeleteMessageBatch", "application/x-amz-json-1.0",
 			map[string]any{"QueueUrl": queueURL, "Entries": entries})
-		if outcome := ebCallResult(status, body, err, false); !outcome.OK() {
+		if outcome := ebCallResult(status, header, body, err, false); !outcome.OK() {
 			lambdaSetESMProcessingResult(mapping.UUID, "PROBLEM: "+outcome.Err.Error())
 			return false
 		}

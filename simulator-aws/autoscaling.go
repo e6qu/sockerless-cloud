@@ -526,17 +526,7 @@ func handleASCreateOrUpdateTags(w http.ResponseWriter, r *http.Request) {
 			Value:             r.FormValue(fmt.Sprintf("Tags.member.%d.Value", i)),
 			PropagateAtLaunch: r.FormValue(fmt.Sprintf("Tags.member.%d.PropagateAtLaunch", i)) == "true",
 		}
-		found := false
-		for j := range asg.Tags {
-			if asg.Tags[j].Key == key {
-				asg.Tags[j] = tag
-				found = true
-				break
-			}
-		}
-		if !found {
-			asg.Tags = append(asg.Tags, tag)
-		}
+		asg.Tags = awsMergeTags(asg.Tags, []ASGTag{tag})
 		autoScalingGroups.Put(asg.Name, asg)
 	}
 	asEmptyResponse(w, "CreateOrUpdateTags")
@@ -553,13 +543,7 @@ func handleASDeleteTags(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		key := r.FormValue(fmt.Sprintf("Tags.member.%d.Key", i))
-		keep := asg.Tags[:0]
-		for _, tag := range asg.Tags {
-			if tag.Key != key {
-				keep = append(keep, tag)
-			}
-		}
-		asg.Tags = keep
+		asg.Tags = awsRemoveTags(asg.Tags, map[string]bool{key: true})
 		autoScalingGroups.Put(asg.Name, asg)
 	}
 	asEmptyResponse(w, "DeleteTags")
@@ -1007,13 +991,11 @@ func terminateASGInstance(instanceID string) {
 }
 
 func scalingPolicyARN(group, name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:scalingPolicy:%s:autoScalingGroupName/%s:policyName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), group, name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("scalingPolicy:%s:autoScalingGroupName/%s:policyName/%s", sim.NewUUID(), group, name))
 }
 
 func scheduledActionARN(group, name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:scheduledUpdateGroupAction:%s:autoScalingGroupName/%s:scheduledActionName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), group, name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("scheduledUpdateGroupAction:%s:autoScalingGroupName/%s:scheduledActionName/%s", sim.NewUUID(), group, name))
 }
 
 func scalingPolicyXML(p ASScalingPolicy) string {
@@ -1219,7 +1201,7 @@ func asLaunchMembers(asg *AutoScalingGroup, src ASLaunchSource, n int, cause str
 			SubnetId:      subnetID,
 			PrivateIP:     ip,
 			// The group's tag wins over a launch template tag with the same key.
-			Tags:       mergeEC2Tags(spec.instanceTags, asInstanceTags(*asg)),
+			Tags:       awsMergeTags(spec.instanceTags, asInstanceTags(*asg)),
 			LaunchTime: time.Now().UTC().Format(time.RFC3339),
 			KeyName:    spec.keyName,
 			State:      "pending",
@@ -1530,13 +1512,11 @@ func asInstanceLifecycleState(group, instanceID string) string {
 // The ARN carries an assigned identifier before the name, so a policy written
 // against the real ARN shape matches.
 func launchConfigurationARN(name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:launchConfiguration:%s:launchConfigurationName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("launchConfiguration:%s:launchConfigurationName/%s", sim.NewUUID(), name))
 }
 
 func autoScalingGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:autoscaling:%s:%s:autoScalingGroup:%s:autoScalingGroupName/%s",
-		awsRegion(), awsAccountID(), sim.NewUUID(), name)
+	return awsRegionalARN("autoscaling", fmt.Sprintf("autoScalingGroup:%s:autoScalingGroupName/%s", sim.NewUUID(), name))
 }
 
 func autoScalingGroupXML(asg AutoScalingGroup) string {

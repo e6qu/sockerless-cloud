@@ -88,6 +88,10 @@ func TestSecretsManagerCLI_DeleteRestore(t *testing.T) {
 	name := smCLIName("cli-restore")
 	smCLICreate(t, name, "v1")
 
+	out := runCLIExpectError(t, awsCLI("secretsmanager", "delete-secret",
+		"--secret-id", name, "--recovery-window-in-days", "31"))
+	assert.Contains(t, out, "InvalidParameterException", "the recovery window runs 7 to 30 days")
+
 	delOut := runCLI(t, awsCLI("secretsmanager", "delete-secret",
 		"--secret-id", name,
 		"--recovery-window-in-days", "7",
@@ -121,13 +125,27 @@ func TestSecretsManagerCLI_DeleteRestore(t *testing.T) {
 	assert.Equal(t, "v1", get.SecretString)
 }
 
+// TestSecretsManagerCLI_RotateAndCancel expects rotate-secret to run the
+// rotation function's steps, so the function's new value becomes AWSCURRENT
+// under the request's token, and cancel-rotate-secret to turn rotation off.
 func TestSecretsManagerCLI_RotateAndCancel(t *testing.T) {
 	t.Parallel()
 	name := smCLIName("cli-rotate")
 	smCLICreate(t, name, "v1")
 
+	var queue struct {
+		QueueUrl string `json:"QueueUrl"`
+	}
+	queueName := smCLIName("cli-rotated")
+	parseJSON(t, runCLI(t, awsCLI("sqs", "create-queue", "--queue-name", queueName, "--output", "json")), &queue)
+	t.Cleanup(func() { _ = awsCLI("sqs", "delete-queue", "--queue-url", queue.QueueUrl).Run() })
+	function := smCLIRotationFunction(t, queue.QueueUrl)
+
+	token := "55555555-5555-4555-8555-555555555555"
 	rotOut := runCLI(t, awsCLI("secretsmanager", "rotate-secret",
 		"--secret-id", name,
+		"--client-request-token", token,
+		"--rotation-lambda-arn", function,
 		"--rotation-rules", `{"AutomaticallyAfterDays":30}`,
 		"--output", "json"))
 	var rot struct {
@@ -136,16 +154,36 @@ func TestSecretsManagerCLI_RotateAndCancel(t *testing.T) {
 	}
 	parseJSON(t, rotOut, &rot)
 	assert.Equal(t, name, rot.Name)
-	require.NotEmpty(t, rot.VersionId)
+	assert.Equal(t, token, rot.VersionId)
+
+	var received struct {
+		Messages []struct {
+			Body string `json:"Body"`
+		} `json:"Messages"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("sqs", "receive-message", "--queue-url", queue.QueueUrl,
+		"--wait-time-seconds", "20", "--output", "json")), &received)
+	require.Len(t, received.Messages, 1, "finishSecret ran")
+	assert.Equal(t, token, received.Messages[0].Body)
+
+	var current struct {
+		VersionId    string `json:"VersionId"`
+		SecretString string `json:"SecretString"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("secretsmanager", "get-secret-value", "--secret-id", name, "--output", "json")), &current)
+	assert.Equal(t, token, current.VersionId)
+	assert.NotEqual(t, "v1", current.SecretString)
 
 	descOut := runCLI(t, awsCLI("secretsmanager", "describe-secret",
 		"--secret-id", name,
 		"--output", "json"))
 	var desc struct {
-		RotationEnabled bool `json:"RotationEnabled"`
+		RotationEnabled   bool   `json:"RotationEnabled"`
+		RotationLambdaARN string `json:"RotationLambdaARN"`
 	}
 	parseJSON(t, descOut, &desc)
 	assert.True(t, desc.RotationEnabled)
+	assert.Equal(t, function, desc.RotationLambdaARN)
 
 	cancelOut := runCLI(t, awsCLI("secretsmanager", "cancel-rotate-secret",
 		"--secret-id", name,
@@ -155,6 +193,8 @@ func TestSecretsManagerCLI_RotateAndCancel(t *testing.T) {
 	}
 	parseJSON(t, cancelOut, &cancel)
 	assert.Equal(t, name, cancel.Name)
+	parseJSON(t, runCLI(t, awsCLI("secretsmanager", "describe-secret", "--secret-id", name, "--output", "json")), &desc)
+	assert.False(t, desc.RotationEnabled)
 }
 
 func TestSecretsManagerCLI_BatchGetSecretValue(t *testing.T) {
@@ -276,4 +316,41 @@ func TestSecretsManagerCLI_Replication(t *testing.T) {
 	parseJSON(t, stopOut, &stop)
 	assert.Contains(t, stop.ARN, ":secret:"+name+"-")
 	assert.Contains(t, stop.ARN, ":secretsmanager:eu-west-1:")
+}
+
+// TestSecretsManagerCLI_RotationWindow expects rotate-secret to store a rate()
+// schedule and its Duration, and to refuse a rotation more often than every
+// four hours.
+func TestSecretsManagerCLI_RotationWindow(t *testing.T) {
+	t.Parallel()
+	name := smCLIName("cli-rotation-window")
+	smCLICreate(t, name, "v1")
+	var queue struct {
+		QueueUrl string `json:"QueueUrl"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("sqs", "create-queue", "--queue-name", smCLIName("cli-window"), "--output", "json")), &queue)
+	t.Cleanup(func() { _ = awsCLI("sqs", "delete-queue", "--queue-url", queue.QueueUrl).Run() })
+	function := smCLIRotationFunction(t, queue.QueueUrl)
+
+	out, err := awsCLI("secretsmanager", "rotate-secret", "--secret-id", name, "--rotation-lambda-arn", function,
+		"--no-rotate-immediately", "--rotation-rules", `{"ScheduleExpression":"rate(2 hours)"}`).CombinedOutput()
+	require.Error(t, err, string(out))
+	assert.Contains(t, string(out), "InvalidParameterException")
+
+	runCLI(t, awsCLI("secretsmanager", "rotate-secret", "--secret-id", name, "--rotation-lambda-arn", function,
+		"--no-rotate-immediately", "--rotation-rules", `{"ScheduleExpression":"rate(4 hours)","Duration":"3h"}`, "--output", "json"))
+	var desc struct {
+		RotationRules struct {
+			ScheduleExpression string `json:"ScheduleExpression"`
+			Duration           string `json:"Duration"`
+		} `json:"RotationRules"`
+		NextRotationDate string `json:"NextRotationDate"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("secretsmanager", "describe-secret", "--secret-id", name, "--output", "json")), &desc)
+	assert.Equal(t, "rate(4 hours)", desc.RotationRules.ScheduleExpression)
+	assert.Equal(t, "3h", desc.RotationRules.Duration)
+	closes, err := time.Parse(time.RFC3339, desc.NextRotationDate)
+	require.NoError(t, err)
+	closes = closes.UTC()
+	assert.Equal(t, 3, closes.Hour()%4, "a four-hour window from midnight closes three hours after it opens: %v", closes)
 }

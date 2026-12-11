@@ -1,17 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"net/http"
-	"os"
-	"os/exec"
-	"path"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,8 +15,8 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
-	"github.com/e6qu/sockerless-cloud/sim/archive"
-	"github.com/e6qu/sockerless-cloud/sim/workload"
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
+	"github.com/rs/zerolog"
 )
 
 type Build struct {
@@ -46,10 +41,12 @@ type Build struct {
 	AvailableSecrets *AvailableSecrets `json:"availableSecrets,omitempty"`
 	Secrets          []*BuildSecret    `json:"secrets,omitempty"`
 	Substitutions    map[string]string `json:"substitutions,omitempty"`
-	Options          map[string]any    `json:"options,omitempty"`
+	Options          cbBuildOptions    `json:"options,omitempty"`
 	Approval         *BuildApproval    `json:"approval,omitempty"`
 	BuildTriggerID   string            `json:"buildTriggerId,omitempty"`
 	Timeout          string            `json:"timeout,omitempty"`
+	Results          *BuildResults     `json:"results,omitempty"`
+	FailureInfo      *FailureInfo      `json:"failureInfo,omitempty"`
 }
 
 // cloudBuildDefaultTimeout is how long a build runs when it names no timeout:
@@ -90,10 +87,45 @@ type BuildStep struct {
 	Dir        string   `json:"dir,omitempty"`
 	Entrypoint string   `json:"entrypoint,omitempty"`
 	ID         string   `json:"id,omitempty"`
+	WaitFor    []string `json:"waitFor,omitempty"`
+	Script     string   `json:"script,omitempty"`
+	// Timeout is a google.protobuf.Duration in its JSON form, such as "30s".
+	Timeout              string        `json:"timeout,omitempty"`
+	AllowFailure         bool          `json:"allowFailure,omitempty"`
+	AllowExitCodes       []int32       `json:"allowExitCodes,omitempty"`
+	AutomapSubstitutions *bool         `json:"automapSubstitutions,omitempty"`
+	Volumes              []BuildVolume `json:"volumes,omitempty"`
+	ExitCode             int32         `json:"exitCode,omitempty"`
+	PullTiming           *BuildTiming  `json:"pullTiming,omitempty"`
 	// Status and Timing are the only way a client can tell which step a running
 	// build is on: the build's own status stays WORKING throughout.
 	Status string       `json:"status,omitempty"`
 	Timing *BuildTiming `json:"timing,omitempty"`
+}
+
+// BuildVolume is a named engine volume steps share at a path.
+type BuildVolume struct {
+	Name string `json:"name,omitempty"`
+	Path string `json:"path,omitempty"`
+}
+
+// BuildResults is the Results a finished build reports.
+type BuildResults struct {
+	Images          []BuiltImage `json:"images,omitempty"`
+	BuildStepImages []string     `json:"buildStepImages,omitempty"`
+}
+
+// BuiltImage is an image a build pushed from its images list.
+type BuiltImage struct {
+	Name       string       `json:"name,omitempty"`
+	Digest     string       `json:"digest,omitempty"`
+	PushTiming *BuildTiming `json:"pushTiming,omitempty"`
+}
+
+// FailureInfo names what ended a failed build.
+type FailureInfo struct {
+	Type   string `json:"type,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // BuildTiming is the interval a step occupied.
@@ -171,6 +203,13 @@ func cbValidateSecretEnv(b Build) error {
 		}
 	}
 	used := map[string]bool{}
+	for _, name := range cbOptionStrings(b, "secretEnv") {
+		if !defined[name] {
+			return apiRefuse(http.StatusBadRequest, "INVALID_ARGUMENT",
+				"options.secretEnv uses %q, which none of the build's secrets defines", name)
+		}
+		used[name] = true
+	}
 	for i, step := range b.Steps {
 		if step == nil {
 			continue
@@ -282,6 +321,8 @@ type BitbucketServerConfig struct {
 
 var cbBuilds sim.Store[Build]
 
+var cloudBuildLogger zerolog.Logger
+
 // cloudBuildStepLabel names the build a step container runs for.
 const cloudBuildStepLabel = "sockerless-sim-build"
 
@@ -297,6 +338,7 @@ var cbGHEConfigs sim.Store[GitHubEnterpriseConfig]
 var cbBitbucketConfigs sim.Store[BitbucketServerConfig]
 
 func registerCloudBuild(srv *sim.Server) {
+	cloudBuildLogger = srv.Logger()
 	cbBuilds = sim.MakeStore[Build](srv.DB(), "cloudbuild_builds")
 	cbTriggers = sim.MakeStore[BuildTrigger](srv.DB(), "cloudbuild_triggers")
 	cbWorkerPools = sim.MakeStore[WorkerPool](srv.DB(), "cloudbuild_worker_pools")
@@ -316,15 +358,15 @@ func registerCloudBuild(srv *sim.Server) {
 			GCPErrorf(w, http.StatusBadRequest, "INVALID_ARGUMENT", "invalid build body: %v", err)
 			return
 		}
-		if err := cbValidateSecretEnv(build); err != nil {
-			writeAPIError(w, err)
-			return
-		}
 		build.ID = sim.NewUUID()
 		build.ProjectID = project
 		build.Status = "QUEUED"
 		build.CreateTime = time.Now().UTC().Format(time.RFC3339)
 		build.Name = fmt.Sprintf("projects/%s/locations/global/builds/%s", project, build.ID)
+		if err := cbAdmitBuild(build); err != nil {
+			writeAPIError(w, err)
+			return
+		}
 
 		cbBuilds.Put(build.ID, build)
 		cbWriteBuildOperation(w, project, startCloudBuild(build))
@@ -572,7 +614,7 @@ func handlePatchWorkerPool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mask := r.URL.Query().Get("updateMask")
-	has := func(p string) bool { return updateMaskHas(mask, p) }
+	has := func(p string) bool { return fieldmask.Parse(mask).Has(p) }
 	if mask == "" || has("displayName") {
 		prior.DisplayName = update.DisplayName
 	}
@@ -650,22 +692,22 @@ func handlePatchGHEConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mask := r.URL.Query().Get("updateMask")
-	if mask == "" || updateMaskHas(mask, "hostUrl") {
+	if mask == "" || fieldmask.Parse(mask).Has("hostUrl") {
 		prior.HostURL = update.HostURL
 	}
-	if mask == "" || updateMaskHas(mask, "appId") {
+	if mask == "" || fieldmask.Parse(mask).Has("appId") {
 		prior.AppID = update.AppID
 	}
-	if mask == "" || updateMaskHas(mask, "displayName") {
+	if mask == "" || fieldmask.Parse(mask).Has("displayName") {
 		prior.DisplayName = update.DisplayName
 	}
-	if mask == "" || updateMaskHas(mask, "peeredNetwork") {
+	if mask == "" || fieldmask.Parse(mask).Has("peeredNetwork") {
 		prior.PeeredNetwork = update.PeeredNetwork
 	}
-	if mask == "" || updateMaskHas(mask, "secrets") {
+	if mask == "" || fieldmask.Parse(mask).Has("secrets") {
 		prior.Secrets = update.Secrets
 	}
-	if mask == "" || updateMaskHas(mask, "sslCa") {
+	if mask == "" || fieldmask.Parse(mask).Has("sslCa") {
 		prior.SslCa = update.SslCa
 	}
 	cbGHEConfigs.Put(key, prior)
@@ -741,22 +783,22 @@ func handlePatchBitbucketConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mask := r.URL.Query().Get("updateMask")
-	if mask == "" || updateMaskHas(mask, "hostUri") {
+	if mask == "" || fieldmask.Parse(mask).Has("hostUri") {
 		prior.HostURI = update.HostURI
 	}
-	if mask == "" || updateMaskHas(mask, "username") {
+	if mask == "" || fieldmask.Parse(mask).Has("username") {
 		prior.Username = update.Username
 	}
-	if mask == "" || updateMaskHas(mask, "apiKey") {
+	if mask == "" || fieldmask.Parse(mask).Has("apiKey") {
 		prior.APIKey = update.APIKey
 	}
-	if mask == "" || updateMaskHas(mask, "secrets") {
+	if mask == "" || fieldmask.Parse(mask).Has("secrets") {
 		prior.Secrets = update.Secrets
 	}
-	if mask == "" || updateMaskHas(mask, "peeredNetwork") {
+	if mask == "" || fieldmask.Parse(mask).Has("peeredNetwork") {
 		prior.PeeredNetwork = update.PeeredNetwork
 	}
-	if mask == "" || updateMaskHas(mask, "sslCa") {
+	if mask == "" || fieldmask.Parse(mask).Has("sslCa") {
 		prior.SslCa = update.SslCa
 	}
 	cbBitbucketConfigs.Put(key, prior)
@@ -782,18 +824,6 @@ func handleListBitbucketRepos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"bitbucketServerRepositories": []any{}})
-}
-
-// updateMaskHas reports whether a comma-separated FieldMask names a field
-// (or one of its sub-paths).
-func updateMaskHas(mask, field string) bool {
-	for _, f := range strings.Split(mask, ",") {
-		f = strings.TrimSpace(f)
-		if f == field || strings.HasPrefix(f, field+".") {
-			return true
-		}
-	}
-	return false
 }
 
 func buildTriggerLocation(r *http.Request) string {
@@ -1000,6 +1030,7 @@ func executeCancellableBuild(ctx context.Context, b Build) Build {
 	result := executeBuild(stepsCtx, b)
 	if errors.Is(stepsCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 		result.Status = "TIMEOUT"
+		result.FailureInfo = nil
 		result.StatusDetail = fmt.Sprintf("build exceeded its timeout of %s", timeout)
 		result.FinishTime = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -1090,311 +1121,6 @@ func cloudBuildOperationError(b Build) *BuildError {
 		return &BuildError{Code: 4, Message: b.StatusDetail}
 	}
 	return &BuildError{Code: 13, Message: b.StatusDetail}
-}
-
-// executeBuild downloads the build's source from Cloud Storage, extracts it,
-// resolves secretEnv through Secret Manager and runs each step, returning the
-// final record with status and finishTime set.
-func executeBuild(ctx context.Context, b Build) Build {
-	b.StartTime = time.Now().UTC().Format(time.RFC3339)
-	b.Status = "WORKING"
-	// Cloud Build moves a build QUEUED → WORKING before its first step runs,
-	// which tells a client the build is live and cancellable. Never overwrite a
-	// cancel that already landed.
-	cbBuilds.Update(b.ID, func(stored *Build) {
-		if stored.Status == "QUEUED" {
-			stored.Status = "WORKING"
-			stored.StartTime = b.StartTime
-		}
-	})
-
-	fail := func(msg string) Build {
-		b.Status = "FAILURE"
-		b.StatusDetail = msg
-		b.FinishTime = time.Now().UTC().Format(time.RFC3339)
-		return b
-	}
-
-	if b.Source == nil || b.Source.StorageSource == nil {
-		return fail("source.storageSource is required")
-	}
-
-	data, err := GCSObjectBytes(b.Source.StorageSource.Bucket, b.Source.StorageSource.Object)
-	if err != nil {
-		return fail(fmt.Sprintf("fetch source object %s in bucket %s: %v",
-			b.Source.StorageSource.Object, b.Source.StorageSource.Bucket, err))
-	}
-
-	workDir, err := os.MkdirTemp("", "sim-cloudbuild-*")
-	if err != nil {
-		return fail(fmt.Sprintf("tempdir: %v", err))
-	}
-	defer os.RemoveAll(workDir)
-
-	if err := extractCloudBuildSource(data, workDir); err != nil {
-		return fail(fmt.Sprintf("extract source: %v", err))
-	}
-	dockerConfigDir, err := cloudBuildDockerConfig(b, workDir)
-	if err != nil {
-		return fail(fmt.Sprintf("docker configuration: %v", err))
-	}
-	defer os.RemoveAll(dockerConfigDir)
-	dockerEnv := sim.DockerConfigEnv(dockerConfigDir)
-
-	secretValues := map[string]string{}
-	if b.AvailableSecrets != nil {
-		for _, sm := range b.AvailableSecrets.SecretManager {
-			payload, err := resolveSecretManagerReference(sm.VersionName)
-			if err != nil {
-				return fail(fmt.Sprintf("resolve secret %s: %v", sm.VersionName, err))
-			}
-			secretValues[sm.Env] = string(payload)
-		}
-	}
-
-	// Record each step's status and timing on the stored build as it runs: the
-	// build's own status stays WORKING throughout.
-	markStep := func(i int, status string, started, finished bool) {
-		stamp := time.Now().UTC().Format(time.RFC3339)
-		cbBuilds.Update(b.ID, func(stored *Build) {
-			if i >= len(stored.Steps) || stored.Steps[i] == nil {
-				return
-			}
-			stored.Steps[i].Status = status
-			if stored.Steps[i].Timing == nil {
-				stored.Steps[i].Timing = &BuildTiming{}
-			}
-			if started {
-				stored.Steps[i].Timing.StartTime = stamp
-			}
-			if finished {
-				stored.Steps[i].Timing.EndTime = stamp
-			}
-		})
-	}
-	for i, step := range b.Steps {
-		if step == nil {
-			continue
-		}
-		markStep(i, "WORKING", true, false)
-		run := runContainerStep
-		if strings.HasPrefix(step.Name, "gcr.io/cloud-builders/docker") {
-			run = runDockerStep
-		}
-		if err := run(ctx, b, workDir, step, secretValues, dockerEnv); err != nil {
-			markStep(i, "FAILURE", false, true)
-			return fail(fmt.Sprintf("step %d (%s %v): %v", i, step.Name, step.Args, err))
-		}
-		markStep(i, "SUCCESS", false, true)
-	}
-
-	b.Status = "SUCCESS"
-	b.FinishTime = time.Now().UTC().Format(time.RFC3339)
-	return b
-}
-
-// runDockerStep runs one `gcr.io/cloud-builders/docker` step; secretValues maps
-// a secretEnv name to its payload. A `push` step does a real `docker push` to
-// the registry the target names and drops the local copy, so a workload pulls
-// the image from the registry as on Google Cloud.
-func runDockerStep(ctx context.Context, _ Build, workDir string, step *BuildStep, secretValues map[string]string, dockerEnv []string) error {
-	if _, err := exec.LookPath("docker"); err != nil {
-		return fmt.Errorf("docker CLI not available: %w", err)
-	}
-	if len(step.Args) >= 2 && step.Args[0] == "push" {
-		target := step.Args[1]
-		push := workload.DockerCommand(ctx, append(os.Environ(), dockerEnv...), "push", target)
-		if out, err := push.CombinedOutput(); err != nil {
-			return fmt.Errorf("docker push %s failed: %w: %s", target, err, strings.TrimSpace(string(out)))
-		}
-		// Drop the local copy so the run pulls from the registry. The push already
-		// succeeded, so a failure here only logs.
-		if out, err := workload.DockerCommand(ctx, nil, "rmi", "-f", target).CombinedOutput(); err != nil {
-			fmt.Fprintf(os.Stderr, "cloudbuild: could not remove local build output %s after push: %v: %s\n",
-				target, err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	}
-	env := append(os.Environ(), dockerEnv...)
-	args := step.Args
-	if len(args) >= 1 && args[0] == "build" {
-		args = append(workload.DockerBuildInvocation(ctx, env), args[1:]...)
-	}
-	dir, err := cloudBuildStepDir(workDir, step.Dir)
-	if err != nil {
-		return err
-	}
-	cmd := workload.DockerCommand(ctx, nil, args...)
-	cmd.Dir = dir
-	for _, e := range step.Env {
-		env = append(env, e)
-	}
-	for _, secEnvName := range step.SecretEnv {
-		if v, ok := secretValues[secEnvName]; ok {
-			env = append(env, secEnvName+"="+v)
-		}
-	}
-	cmd.Env = env
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-// cloudBuildWorkspace is where Cloud Build mounts the build's source in every
-// step's container; the simulator runs steps on the host in workDir instead.
-const cloudBuildWorkspace = "/workspace"
-
-// cloudBuildWorkerDiskBytes is the disk of a default-pool Cloud Build worker,
-// which bounds how far a source archive can expand.
-const cloudBuildWorkerDiskBytes = 100 << 30
-
-// cloudBuildStepDir resolves a step's dir against the host directory that
-// stands in for /workspace. Cloud Build resolves a relative dir against
-// /workspace; an absolute dir names a path in the step's container, which on
-// the simulator's host exists only inside /workspace.
-func cloudBuildStepDir(workDir, dir string) (string, error) {
-	rel := dir
-	if path.IsAbs(dir) {
-		var ok bool
-		if rel, ok = strings.CutPrefix(path.Clean(dir), cloudBuildWorkspace); !ok || (rel != "" && rel[0] != '/') {
-			return "", fmt.Errorf("step dir %q is outside %s, which is all a step on this host can reach", dir, cloudBuildWorkspace)
-		}
-		rel = strings.TrimPrefix(rel, "/")
-	}
-	if rel == "" {
-		return workDir, nil
-	}
-	if !filepath.IsLocal(filepath.FromSlash(rel)) {
-		return "", fmt.Errorf("step dir %q leaves %s", dir, cloudBuildWorkspace)
-	}
-	return filepath.Join(workDir, filepath.FromSlash(rel)), nil
-}
-
-// extractCloudBuildSource unpacks a Cloud Storage source into workDir. Cloud
-// Build takes "a zipped (.zip) or gzipped archive file (.tar.gz)"; a zip is
-// recognised by its local-file-header signature.
-func extractCloudBuildSource(data []byte, workDir string) error {
-	if bytes.HasPrefix(data, []byte("PK\x03\x04")) {
-		return archive.ExtractZip(data, workDir, cloudBuildWorkerDiskBytes)
-	}
-	return archive.ExtractTar(bytes.NewReader(data), workDir, cloudBuildWorkerDiskBytes)
-}
-
-// runContainerStep runs a build step the way Cloud Build runs every step: as
-// a container of the step's builder image with the build's workspace mounted
-// at /workspace, in the step's dir, under its entrypoint, args and
-// environment. A builder on Artifact Registry or Container Registry is pulled
-// with an access token of the build's service account; the step fails with
-// the container's exit code and the end of its output.
-func runContainerStep(ctx context.Context, b Build, workDir string, step *BuildStep, secretValues map[string]string, _ []string) error {
-	if _, err := cloudBuildStepDir(workDir, step.Dir); err != nil {
-		return err
-	}
-	env := map[string]string{}
-	for _, e := range step.Env {
-		name, value, _ := strings.Cut(e, "=")
-		env[name] = value
-	}
-	for _, name := range step.SecretEnv {
-		if v, ok := secretValues[name]; ok {
-			env[name] = v
-		}
-	}
-	registryAuth := ""
-	if imageOnGoogleRegistry(step.Name) {
-		account, err := cloudBuildServiceAccount(b)
-		if err != nil {
-			return err
-		}
-		now := time.Now()
-		registryAuth = sim.RegistryCredential(arUserAccessToken, signAccessToken(account, now, now.Add(time.Hour)))
-	}
-	var entrypoint []string
-	if step.Entrypoint != "" {
-		entrypoint = []string{step.Entrypoint}
-	}
-	platform, err := workload.LocalImagePlatform(ctx, step.Name, registryAuth)
-	if err != nil {
-		return err
-	}
-	output := &cloudBuildStepOutput{}
-	netw, err := gcpPlatformNetwork(ctx)
-	if err != nil {
-		return err
-	}
-	cfg := sim.ContainerConfig{
-		Image:        step.Name,
-		Architecture: platform,
-		RegistryAuth: registryAuth,
-		Command:      entrypoint,
-		Args:         step.Args,
-		Env:          env,
-		Binds:        []string{workDir + ":" + cloudBuildWorkspace},
-		WorkingDir:   cloudBuildStepContainerDir(step.Dir),
-		Labels:       map[string]string{cloudBuildStepLabel: b.ID},
-		Sandbox:      SandboxCloudBuild,
-	}
-	netw.apply(&cfg)
-	backend, err := gcpPlacement.For(placementCloudBuild)
-	if err != nil {
-		return err
-	}
-	handle, err := backend.Place(ctx, cfg, output)
-	if err != nil {
-		return err
-	}
-	exited := make(chan sim.ProcessResult, 1)
-	go func() { exited <- handle.Wait() }()
-	var result sim.ProcessResult
-	select {
-	case result = <-exited:
-	case <-ctx.Done():
-		handle.Cancel()
-		<-exited
-		return ctx.Err()
-	}
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.ExitCode != 0 {
-		return fmt.Errorf("exit status %d: %s", result.ExitCode, output.tail())
-	}
-	return nil
-}
-
-// cloudBuildStepContainerDir is the directory a step runs in inside its
-// container: dir itself when absolute, otherwise dir under /workspace.
-func cloudBuildStepContainerDir(dir string) string {
-	if path.IsAbs(dir) {
-		return path.Clean(dir)
-	}
-	return path.Join(cloudBuildWorkspace, dir)
-}
-
-// cloudBuildStepOutput keeps the last lines a step's container wrote, which
-// a failed step reports.
-type cloudBuildStepOutput struct {
-	mu    sync.Mutex
-	lines []string
-}
-
-const cloudBuildStepOutputLines = 20
-
-func (o *cloudBuildStepOutput) WriteLog(line sim.LogLine) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	o.lines = append(o.lines, line.Text)
-	if len(o.lines) > cloudBuildStepOutputLines {
-		o.lines = o.lines[len(o.lines)-cloudBuildStepOutputLines:]
-	}
-}
-
-func (o *cloudBuildStepOutput) tail() string {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	return strings.TrimSpace(strings.Join(o.lines, "\n"))
 }
 
 // handleListBuilds lists a project's builds, newest first; the regional

@@ -27,7 +27,7 @@ const (
 
 func azureLROTestStore(t *testing.T) {
 	t.Helper()
-	azureAsyncOps = sim.Announcing(sim.MakeStore[AsyncOperationStatus](nil, "azure_async_ops"), azureAsyncOpChanges)
+	azureAsyncOps = newAzureAsyncOperations(sim.MakeStore[AsyncOperationStatus](nil, "azure_async_ops"))
 	t.Cleanup(bg.Await)
 }
 

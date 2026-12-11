@@ -47,7 +47,6 @@ type gcpNATEgress struct {
 	cidr     netip.Prefix
 	subnet   ComputeSubnetwork
 	logging  *ComputeRouterNATLogConfig
-	natIP    string
 	routerID string
 }
 
@@ -186,26 +185,26 @@ func gcpEnsureSubnetworkNAT(ctx context.Context, subnet ComputeSubnetwork, netwo
 		handle: handle, token: token, network: network,
 		router: covering.router.SelfLink, nat: covering.nat.Name, routerID: covering.router.Id,
 		address: address, cidr: cidr, subnet: subnet, logging: covering.nat.LogConfig,
-		natIP: gcpCloudNATAddress(covering),
 	}
 	gcpNATEgressMu.Unlock()
 	return nil
 }
 
-// gcpCloudNATAddress is the external address a NAT translates to, when its
-// configuration names one.
+// gcpCloudNATAddress is the external address a NAT translates to: the first
+// it allocated, or the first its configuration names.
 func gcpCloudNATAddress(covering gcpSubnetworkNAT) string {
+	if gcpNATAutoAllocates(covering.nat) {
+		if addresses := gcpSyncNATAutoAddresses(covering.router)[covering.nat.Name]; len(addresses) > 0 {
+			return addresses[0]
+		}
+		return ""
+	}
 	if len(covering.nat.NatIps) == 0 || gcpAddresses == nil {
 		return ""
 	}
 	project := gcpProjectFromSelfLink(covering.router.SelfLink)
 	region := gcpLastPathElement(covering.router.Region)
-	ref := covering.nat.NatIps[0]
-	ref = strings.TrimPrefix(ref, "https://www.googleapis.com/compute/v1/")
-	if !strings.Contains(ref, "/") {
-		ref = computeRegionalAddressLink(project, region, ref)
-	}
-	if addr, ok := gcpAddresses.Get(ref); ok {
+	if addr, ok := gcpAddresses.Get(normalizeComputeRegionalAddressRef(project, region, covering.nat.NatIps[0])); ok {
 		return addr.Address
 	}
 	return ""
@@ -245,6 +244,7 @@ func gcpStopNATEgresses() {
 // gcpReapplyNAT follows a router's change on every subnetwork whose network
 // is up, and then points every instance where its subnetwork's NAT says.
 func gcpReapplyNAT() {
+	gcpPruneNATAutoAddresses()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	gcpSubnetworkNetworksUp.Range(func(key, value any) bool {
@@ -271,10 +271,8 @@ func gcpInstanceGateway(inst ComputeInstance) string {
 		return ""
 	}
 	nic := inst.NetworkInterfaces[0]
-	for _, access := range nic.AccessConfigs {
-		if access.Type == "" || strings.EqualFold(access.Type, "ONE_TO_ONE_NAT") {
-			return ""
-		}
+	if gcpInstanceHasExternalAddress(inst) {
+		return ""
 	}
 	gcpNATEgressMu.Lock()
 	defer gcpNATEgressMu.Unlock()
@@ -329,6 +327,7 @@ func gcpTakeNATEgressReport(network string, report egress.Report) {
 		"region":       region,
 		"router_id":    e.routerID,
 	}}
+	natIP := gcpNATEgressAddress(e)
 	var entries []LogEntry
 	for _, ev := range report.Events {
 		if ev.Kind != egress.Established {
@@ -342,8 +341,8 @@ func gcpTakeNATEgressReport(network string, report egress.Report) {
 			"protocol":  gcpProtocolNumber(ev.Protocol),
 			"nat_port":  ev.ViaPort,
 		}
-		if e.natIP != "" {
-			connection["nat_ip"] = e.natIP
+		if natIP != "" {
+			connection["nat_ip"] = natIP
 		}
 		payload := map[string]any{
 			"connection":        connection,
@@ -415,14 +414,37 @@ func gcpInstanceAtAddress(subnetLink, address string) (ComputeInstance, bool) {
 // gcpCloudNATPublicAddress is the external address a Cloud NAT translates to
 // when private is its sidecar's address: what an instance sends through the
 // NAT reaches the simulator from the sidecar, and Google Cloud from the NAT's
-// address. A NAT that allocates its addresses automatically names none here.
+// address.
 func gcpCloudNATPublicAddress(private string) (string, bool) {
 	gcpNATEgressMu.RLock()
-	defer gcpNATEgressMu.RUnlock()
+	var found *gcpNATEgress
 	for _, e := range gcpNATEgresses {
-		if e.address.String() == private && e.natIP != "" {
-			return e.natIP, true
+		if e.address.String() == private {
+			found = e
+			break
 		}
 	}
-	return "", false
+	gcpNATEgressMu.RUnlock()
+	if found == nil {
+		return "", false
+	}
+	natIP := gcpNATEgressAddress(found)
+	return natIP, natIP != ""
+}
+
+// The address the NAT a sidecar runs for translates to, as the router
+// configures that NAT now.
+func gcpNATEgressAddress(e *gcpNATEgress) string {
+	if gcpRouters == nil {
+		return ""
+	}
+	router, ok := gcpRouters.Get(e.router)
+	if !ok {
+		return ""
+	}
+	nat, ok := gcpRouterNATNamed(router, e.nat)
+	if !ok {
+		return ""
+	}
+	return gcpCloudNATAddress(gcpSubnetworkNAT{router: router, nat: nat})
 }

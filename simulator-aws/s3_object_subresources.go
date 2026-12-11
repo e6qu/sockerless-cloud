@@ -35,20 +35,29 @@ func handleS3PutObjectAcl(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusBadRequest)
 		return
 	}
-	if body, ok = s3RequestACL(w, r, body); !ok {
+	if body, ok = s3RequestACL(w, r, body); !ok || s3ACLWriteRefused(w, r, bucket, body) {
 		return
 	}
-	if !s3UpdateVersion(s3ObjectKey(bucket, key), version.Object.VersionID, func(obj *S3Object, _ *map[string]string) { obj.ACL = body }) {
+	changed := false
+	if !s3UpdateVersion(s3ObjectKey(bucket, key), version.Object.VersionID, func(obj *S3Object, _ *map[string]string) {
+		changed = !s3SameACLGrants(obj.ACL, body)
+		obj.ACL = body
+	}) {
 		S3ErrorXML(w, "NoSuchKey", "The specified key does not exist.",
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
+	if changed {
+		s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectAcl:Put", version.Object)
+	}
+	s3ScheduleACLReplication(bucket, key, version.Object)
 	s3SetVersionHeader(w, bucket, version.Object.VersionID)
 	w.WriteHeader(http.StatusOK)
 }
 
 // handleS3GetObjectAcl returns the object ACL, or, with none set, the
-// owner-FULL_CONTROL default S3 gives an object created without one.
+// FULL_CONTROL default S3 gives the bucket owner on an object created without
+// one or on a replica the owner override handed to it.
 func handleS3GetObjectAcl(w http.ResponseWriter, r *http.Request) {
 	version, ok := s3AddressedVersion(w, r)
 	if !ok {
@@ -57,13 +66,17 @@ func handleS3GetObjectAcl(w http.ResponseWriter, r *http.Request) {
 	obj := version.Object
 	s3SetVersionHeader(w, sim.PathParam(r, "bucket"), obj.VersionID)
 	w.Header().Set("Content-Type", "application/xml")
-	if len(obj.ACL) > 0 {
+	if len(obj.ACL) > 0 && !s3BucketOwnerEnforced(sim.PathParam(r, "bucket")) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(obj.ACL)
 		return
 	}
+	owner := awsAccountID()
+	if b, ok := s3Buckets_.Get(sim.PathParam(r, "bucket")); ok {
+		owner = s3BucketOwner(b)
+	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><AccessControlPolicy xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Owner><ID>` + awsAccountID() + `</ID><DisplayName>simulator</DisplayName></Owner><AccessControlList><Grant><Grantee xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CanonicalUser"><ID>` + awsAccountID() + `</ID><DisplayName>simulator</DisplayName></Grantee><Permission>FULL_CONTROL</Permission></Grant></AccessControlList></AccessControlPolicy>`))
+	_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><AccessControlPolicy xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Owner><ID>` + owner + `</ID><DisplayName>simulator</DisplayName></Owner><AccessControlList><Grant><Grantee xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="CanonicalUser"><ID>` + owner + `</ID><DisplayName>simulator</DisplayName></Grantee><Permission>FULL_CONTROL</Permission></Grant></AccessControlList></AccessControlPolicy>`))
 }
 
 func handleS3PutObjectLegalHold(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +111,7 @@ func handleS3PutObjectLegalHold(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
+	s3ScheduleLockReplication(bucket, key, version.Object)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -128,9 +142,12 @@ func handleS3GetObjectLegalHold(w http.ResponseWriter, r *http.Request) {
 	WriteXML(w, http.StatusOK, out)
 }
 
-// handleS3PutObjectRetention sets, extends or removes a version's retention.
-// An active retention only grows stricter, unless it is GOVERNANCE and the
-// request bypasses governance retention.
+// handleS3PutObjectRetention sets, extends or removes a version's retention,
+// fixed or variable. An active retention only grows stricter, unless it is
+// GOVERNANCE and the request bypasses governance retention. Changing the
+// duration of an event hold that is on never moves the retain-until date
+// earlier than it stands, and releasing the hold fixes the date at the
+// release time plus the duration, or the retention's floor when that is later.
 func handleS3PutObjectRetention(w http.ResponseWriter, r *http.Request) {
 	bucket := sim.PathParam(r, "bucket")
 	key := sim.PathParam(r, "key")
@@ -149,52 +166,111 @@ func handleS3PutObjectRetention(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		XMLName         xml.Name `xml:"Retention"`
-		Mode            string   `xml:"Mode"`
-		RetainUntilDate string   `xml:"RetainUntilDate"`
+		XMLName           xml.Name             `xml:"Retention"`
+		Mode              string               `xml:"Mode"`
+		RetainUntilDate   string               `xml:"RetainUntilDate"`
+		EventHold         string               `xml:"EventHold"`
+		EventHoldDuration *s3EventHoldDuration `xml:"EventHoldDuration"`
 	}
 	malformed := func() {
 		S3ErrorXML(w, "MalformedXML",
 			"The XML you provided was not well-formed or did not validate against our published schema",
 			key, sim.RequestID(r.Context()), http.StatusBadRequest)
 	}
-	if err := xml.Unmarshal(body, &req); err != nil || (req.Mode == "") != (req.RetainUntilDate == "") ||
+	invalid := func(message string) {
+		S3ErrorXML(w, "InvalidArgument", message, key, sim.RequestID(r.Context()), http.StatusBadRequest)
+	}
+	if err := xml.Unmarshal(body, &req); err != nil ||
 		(req.Mode != "" && req.Mode != s3LockGovernance && req.Mode != s3LockCompliance) {
 		malformed()
 		return
 	}
-	now := time.Now()
-	var until time.Time
-	if req.Mode != "" {
-		if until, err = time.Parse(time.RFC3339, req.RetainUntilDate); err != nil {
+	switch req.EventHold {
+	case "":
+		if (req.Mode == "") != (req.RetainUntilDate == "") || req.EventHoldDuration != nil {
 			malformed()
 			return
 		}
-		if !until.After(now) {
-			S3ErrorXML(w, "InvalidArgument", "The retain until date must be in the future!",
-				key, sim.RequestID(r.Context()), http.StatusBadRequest)
+	case s3LegalHoldOn:
+		if req.Mode == "" || req.EventHoldDuration == nil {
+			malformed()
+			return
+		}
+		if problem := req.EventHoldDuration.problem(); problem != "" {
+			invalid(problem)
+			return
+		}
+	case s3LegalHoldOff:
+		if req.Mode == "" || req.EventHoldDuration != nil {
+			malformed()
+			return
+		}
+	default:
+		malformed()
+		return
+	}
+	now := time.Now()
+	var requested time.Time
+	if req.RetainUntilDate != "" {
+		if requested, err = time.Parse(time.RFC3339, req.RetainUntilDate); err != nil {
+			malformed()
+			return
+		}
+		if !requested.After(now) {
+			invalid("The retain until date must be in the future!")
 			return
 		}
 	}
-	bypass, refused := s3BypassesGovernance(r), false
+	bypass, refusal, updated := s3BypassesGovernance(r), "", version.Object
 	if !s3UpdateVersion(s3ObjectKey(bucket, key), version.Object.VersionID, func(obj *S3Object, _ *map[string]string) {
-		if !s3RetentionChangeAllowed(*obj, req.Mode, until, bypass, now) {
-			refused = true
+		next := *obj
+		next.RetentionMode, next.RetainUntilDate = req.Mode, ""
+		if !requested.IsZero() {
+			next.RetainUntilDate = requested.UTC().Format(s3LockDateFormat)
+		}
+		current, held := s3LockedUntil(*obj, now)
+		held = held && obj.EventHold == s3LegalHoldOn
+		switch req.EventHold {
+		case "":
+			next.EventHold, next.EventHoldDuration = "", s3EventHoldDuration{}
+		case s3LegalHoldOn:
+			next.EventHold, next.EventHoldDuration = s3LegalHoldOn, *req.EventHoldDuration
+			if held && current.After(requested) && (obj.RetentionMode != s3LockGovernance || !bypass) {
+				next.RetainUntilDate = current.UTC().Format(s3LockDateFormat)
+			}
+		case s3LegalHoldOff:
+			if !held {
+				refusal = "InvalidRequest"
+				return
+			}
+			next.EventHold = s3LegalHoldOff
+			if requested.IsZero() {
+				next.RetainUntilDate = current.UTC().Format(s3LockDateFormat)
+			}
+		}
+		until, _ := s3LockedUntil(next, now)
+		if !s3RetentionChangeAllowed(*obj, next.RetentionMode, until, bypass, now) {
+			refusal = "AccessDenied"
 			return
 		}
-		obj.RetentionMode, obj.RetainUntilDate = req.Mode, ""
-		if req.Mode != "" {
-			obj.RetainUntilDate = until.UTC().Format(s3LockDateFormat)
-		}
+		*obj = next
+		updated = next
 	}) {
 		S3ErrorXML(w, "NoSuchKey", "The specified key does not exist.",
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
-	if refused {
+	switch refusal {
+	case "AccessDenied":
 		s3WriteObjectLocked(w, r, key)
 		return
+	case "InvalidRequest":
+		S3ErrorXML(w, "InvalidRequest", "The object version has no event hold to release.",
+			key, sim.RequestID(r.Context()), http.StatusBadRequest)
+		return
 	}
+	s3NotifyVersion(s3RequesterOf(r), sim.PathParam(r, "bucket"), key, "ObjectRetention:Put", updated)
+	s3ScheduleLockReplication(sim.PathParam(r, "bucket"), key, updated)
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -209,21 +285,28 @@ func handleS3GetObjectRetention(w http.ResponseWriter, r *http.Request) {
 	}
 	obj := version.Object
 	s3SetVersionHeader(w, sim.PathParam(r, "bucket"), obj.VersionID)
-	if obj.RetentionMode == "" {
+	until, ok := s3LockedUntil(obj, time.Now())
+	if !ok {
 		S3ErrorXML(w, "NoSuchObjectLockConfiguration",
 			"The specified object does not have a ObjectLock configuration",
 			key, sim.RequestID(r.Context()), http.StatusNotFound)
 		return
 	}
 	out := struct {
-		XMLName         xml.Name `xml:"Retention"`
-		Xmlns           string   `xml:"xmlns,attr"`
-		Mode            string   `xml:"Mode"`
-		RetainUntilDate string   `xml:"RetainUntilDate"`
+		XMLName           xml.Name             `xml:"Retention"`
+		Xmlns             string               `xml:"xmlns,attr"`
+		Mode              string               `xml:"Mode"`
+		RetainUntilDate   string               `xml:"RetainUntilDate"`
+		EventHold         string               `xml:"EventHold,omitempty"`
+		EventHoldDuration *s3EventHoldDuration `xml:"EventHoldDuration,omitempty"`
 	}{
 		Xmlns:           "http://s3.amazonaws.com/doc/2006-03-01/",
 		Mode:            obj.RetentionMode,
-		RetainUntilDate: obj.RetainUntilDate,
+		RetainUntilDate: until.UTC().Format(s3LockDateFormat),
+		EventHold:       obj.EventHold,
+	}
+	if obj.EventHold != "" {
+		out.EventHoldDuration = &obj.EventHoldDuration
 	}
 	WriteXML(w, http.StatusOK, out)
 }
@@ -237,6 +320,10 @@ func handleS3GetObjectAttributes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	obj := version.Object
+	if refusal := s3OpenCustomerKey(r, obj.SSECustomer, s3SSECustomerPrefix); refusal != nil {
+		refusal.write(w, r, sim.PathParam(r, "key"))
+		return
+	}
 	s3SetVersionHeader(w, sim.PathParam(r, "bucket"), obj.VersionID)
 	// aws-sdk-go-v2 repeats the x-amz-object-attributes header per value while the
 	// CLI comma-joins them; split every value on commas.
@@ -363,6 +450,11 @@ func handleS3RestoreObject(w http.ResponseWriter, r *http.Request) {
 			key, sim.RequestID(r.Context()), http.StatusConflict)
 		return
 	}
+	if status == http.StatusAccepted {
+		obj.RestoreRequested, obj.RestoreExpiryDate = true, expiry
+		s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectRestore:Post", obj)
+		s3NotifyVersion(s3RequesterOf(r), bucket, key, "ObjectRestore:Completed", obj)
+	}
 	w.WriteHeader(status)
 }
 
@@ -392,11 +484,34 @@ func handleS3UploadPartCopy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if s3CopySourceConditions(r.Header, src) != blobstore.Proceed {
+		S3ErrorXML(w, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold",
+			srcKey, sim.RequestID(r.Context()), http.StatusPreconditionFailed)
+		return
+	}
 
-	_, ok = s3MultipartUploads.Get(uploadID)
+	mp, ok := s3MultipartUploads.Get(uploadID)
 	if !ok {
 		S3ErrorXML(w, "NoSuchUpload", "The specified multipart upload does not exist",
 			sim.PathParam(r, "bucket"), sim.RequestID(r.Context()), http.StatusNotFound)
+		return
+	}
+	// The copy reads the source as the caller and writes into the upload as
+	// UploadPart does, so each SSE-KMS data key needs the caller's kms:Decrypt.
+	if refusal := s3OpenCustomerKey(r, src.SSECustomer, s3CopySourceSSECustomerPrefix); refusal != nil {
+		refusal.write(w, r, srcKey)
+		return
+	}
+	if refusal := s3MatchUploadCustomerKey(r, mp.SSE.Customer); refusal != nil {
+		refusal.write(w, r, mp.Key)
+		return
+	}
+	if refusal := s3OpenDataKey(r, s3ObjectSSE(src)); refusal != nil {
+		refusal.write(w, r, srcKey)
+		return
+	}
+	if refusal := s3OpenDataKey(r, mp.SSE); refusal != nil {
+		refusal.write(w, r, mp.Key)
 		return
 	}
 
@@ -441,6 +556,9 @@ func handleS3UploadPartCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if upload, found := s3MultipartUploads.Get(uploadID); found {
+		s3NotifyPart(s3RequesterOf(r), upload, "MultipartUpload:PartCopied", partNum, end-start+1, etag)
+	}
 	// httpPayload member CopyPartResult serializes as <CopyPartResult>.
 	out := struct {
 		XMLName      xml.Name `xml:"CopyPartResult"`
@@ -617,6 +735,14 @@ func handleS3SelectObjectContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if refusal := s3OpenCustomerKey(r, obj.SSECustomer, s3SSECustomerPrefix); refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
+	if refusal := s3OpenDataKey(r, s3ObjectSSE(obj)); refusal != nil {
+		refusal.write(w, r, key)
+		return
+	}
 	// Parse the stored bytes per InputSerialization and reserialize them per OutputSerialization.
 	_, content, err := s3OpenObjectData(obj)
 	if err != nil {

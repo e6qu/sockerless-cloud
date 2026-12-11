@@ -745,3 +745,47 @@ func resourceName(id string) string {
 	}
 	return id
 }
+
+// TestNetworkPrivateEndpoint_StorageAccountDeleteRemovesEndpoint: deleting a
+// storage account removes its linked private endpoints and their network
+// interfaces, as storage-account-recover describes.
+func TestNetworkPrivateEndpoint_StorageAccountDeleteRemovesEndpoint(t *testing.T) {
+	t.Parallel()
+	rg := "plink-sa-rg"
+	requireResourceGroup(t, rg)
+	subnetID := requireSubnet(t, rg, "sa-pe-vnet", "10.118.0.0/16", "pe-subnet", "10.118.1.0/24")
+	accounts := createStorageAccountForARM(t, rg, "plinksadelete")
+	account, err := accounts.GetProperties(ctx, rg, "plinksadelete", nil)
+	require.NoError(t, err)
+
+	peClient, err := armnetwork.NewPrivateEndpointsClient(subscriptionID, &clientCredential{}, clientOpts())
+	require.NoError(t, err)
+	pePoller, err := peClient.BeginCreateOrUpdate(ctx, rg, "sa-pe", armnetwork.PrivateEndpoint{
+		Location: to.Ptr("eastus"),
+		Properties: &armnetwork.PrivateEndpointProperties{
+			Subnet: &armnetwork.Subnet{ID: to.Ptr(subnetID)},
+			PrivateLinkServiceConnections: []*armnetwork.PrivateLinkServiceConnection{{
+				Name: to.Ptr("sa-pe"),
+				Properties: &armnetwork.PrivateLinkServiceConnectionProperties{
+					PrivateLinkServiceID: account.ID,
+					GroupIDs:             []*string{to.Ptr("blob")},
+				},
+			}},
+		},
+	}, nil)
+	require.NoError(t, err)
+	pe, err := pePoller.PollUntilDone(ctx, nil)
+	require.NoError(t, err)
+	require.Len(t, pe.Properties.NetworkInterfaces, 1)
+	nicName := resourceName(*pe.Properties.NetworkInterfaces[0].ID)
+
+	_, err = accounts.Delete(ctx, rg, "plinksadelete", nil)
+	require.NoError(t, err)
+
+	_, err = peClient.Get(ctx, rg, "sa-pe", nil)
+	requireAzureNotFound(t, err, "the private endpoint of a deleted storage account")
+	nicClient, err := armnetwork.NewInterfacesClient(subscriptionID, &clientCredential{}, clientOpts())
+	require.NoError(t, err)
+	_, err = nicClient.Get(ctx, rg, nicName, nil)
+	requireAzureNotFound(t, err, "the private endpoint's network interface")
+}

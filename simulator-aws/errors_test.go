@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/audit"
 )
 
 // Returns the members other than __type that carry the message.
@@ -81,7 +82,7 @@ func TestAWSErrorWritesTheSpellingTheServingServiceModels(t *testing.T) {
 			awsErrorModelMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				// Handlers behind the POST / dispatcher write through its CloudTrail
 				// recorder.
-				AWSError(&cloudTrailStatusRecorder{ResponseWriter: w}, c.code, "details", http.StatusBadRequest)
+				AWSError(&audit.Recorder{ResponseWriter: w, KeepBody: true}, c.code, "details", http.StatusBadRequest)
 			})).ServeHTTP(recorder, request)
 			got := awsErrorMessageKeys(t, recorder.Body.Bytes(), c.code, "details")
 			if strings.Join(got, ",") != strings.Join(c.want, ",") {
@@ -179,9 +180,29 @@ func TestSimulatorErrorsSpellTheMessageAsEachServiceModels(t *testing.T) {
 			if _, both := body[other]; both {
 				t.Fatalf("message also under %q, which the model does not declare: %s", other, recorder.Body.String())
 			}
-			if _, carries := awsErrorCodeMembers[awsModelsBySigningName[c.signingName][0]][c.code]; carries && body["ErrorCode"] != c.code {
+			if _, carries := awsErrorCodeMembers[awsErrorModelForRequest(request)][c.code]; carries && body["ErrorCode"] != c.code {
 				t.Fatalf("ErrorCode = %v, want %s: %s", body["ErrorCode"], c.code, recorder.Body.String())
 			}
 		})
+	}
+}
+
+func TestQueryCompatibleJSONErrorsNameTheShapeAndCarryTheQueryCode(t *testing.T) {
+	w := httptest.NewRecorder()
+	awsErrorModelScope(w, "sqs", func() {
+		AWSError(w, "AWS.SimpleQueueService.NonExistentQueue", "The specified queue does not exist.", http.StatusBadRequest)
+	})
+	if got := w.Header().Get("X-Amzn-Query-Error"); got != "AWS.SimpleQueueService.NonExistentQueue;Sender" {
+		t.Fatalf("X-Amzn-Query-Error %q", got)
+	}
+	var body map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body["__type"] != "QueueDoesNotExist" {
+		t.Fatalf("body %s (%v)", w.Body.String(), err)
+	}
+	if code, _ := awsJSONError(w.Header(), w.Body.Bytes()); code != "AWS.SimpleQueueService.NonExistentQueue" {
+		t.Fatalf("an in-process caller read %q", code)
+	}
+	if code, _ := awsJSONError(nil, w.Body.Bytes()); code != "QueueDoesNotExist" {
+		t.Fatalf("without the header the caller read %q", code)
 	}
 }

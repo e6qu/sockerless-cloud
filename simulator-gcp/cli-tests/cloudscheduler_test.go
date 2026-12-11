@@ -147,3 +147,41 @@ func TestCLI_SchedulerHTTPJobRuns(t *testing.T) {
 		t.Fatal("the HTTP target received no request")
 	}
 }
+
+// TestCLI_SchedulerEnglishLikeSchedule creates a Pub/Sub job on an
+// English-like schedule with gcloud: it reports its next run in the job's
+// time zone, and an update to a schedule that mixes interval types is
+// refused.
+func TestCLI_SchedulerEnglishLikeSchedule(t *testing.T) {
+	t.Parallel()
+	topic, id := uniquename.New("cli-sched-groc-topic"), uniquename.New("cli-sched-groc")
+	runCLI(t, gcloudCLI("pubsub", "topics", "create", topic, "--quiet"))
+	t.Cleanup(func() { _ = gcloudCLI("pubsub", "topics", "delete", topic, "--quiet").Run() })
+	runCLI(t, gcloudCLI("scheduler", "jobs", "create", "pubsub", id, "--location="+location,
+		"--schedule=every monday 09:00", "--time-zone=Australia/Sydney", "--topic="+topic,
+		"--message-body=weekly", "--quiet"))
+	t.Cleanup(func() {
+		_ = gcloudCLI("scheduler", "jobs", "delete", id, "--location="+location, "--quiet").Run()
+	})
+
+	var job struct {
+		Schedule       string    `json:"schedule"`
+		ScheduleTime   time.Time `json:"scheduleTime"`
+		UserUpdateTime time.Time `json:"userUpdateTime"`
+	}
+	parseJSON(t, runCLI(t, gcloudCLI("scheduler", "jobs", "describe", id, "--location="+location, "--format=json")), &job)
+	assert.Equal(t, "every monday 09:00", job.Schedule)
+	sydney, err := time.LoadLocation("Australia/Sydney")
+	require.NoError(t, err)
+	set := job.UserUpdateTime.In(sydney)
+	want := time.Date(set.Year(), set.Month(), set.Day(), 9, 0, 0, 0, sydney)
+	for want.Weekday() != time.Monday || !want.After(job.UserUpdateTime) {
+		want = time.Date(want.Year(), want.Month(), want.Day()+1, 9, 0, 0, 0, sydney)
+	}
+	assert.True(t, job.ScheduleTime.Equal(want), "next run %v, want %v", job.ScheduleTime, want)
+
+	out, err := gcloudCLI("scheduler", "jobs", "update", "pubsub", id, "--location="+location,
+		"--schedule=every 6 hours mon,wed,fri", "--quiet").CombinedOutput()
+	require.Error(t, err, "a schedule that mixes interval types was accepted: %s", out)
+	assert.Contains(t, string(out), "INVALID_ARGUMENT", "%s", out)
+}

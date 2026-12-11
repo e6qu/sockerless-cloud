@@ -49,7 +49,7 @@ func TestCloudBuild_ContainerStepsShareTheWorkspace(t *testing.T) {
 			"entrypoint": "sh",
 			"dir":        "app",
 			"env":        []string{"GREETING=written by a step"},
-			"args":       []string{"-c", `grep -q 'from the source archive' input.txt && echo "$GREETING" > generated.txt`},
+			"args":       []string{"-c", `grep -q 'from the source archive' input.txt && echo "$$GREETING" > generated.txt`},
 		},
 		cbDockerStep([]string{"build", "-t", image, "."}),
 		map[string]any{
@@ -66,8 +66,8 @@ func TestCloudBuild_ContainerStepsShareTheWorkspace(t *testing.T) {
 	}
 }
 
-// A container step that exits non-zero fails its build with the exit status
-// and what the step printed last, and the steps after it never run.
+// A container step that exits non-zero fails its build with the exit status,
+// and the steps after it never run.
 func TestCloudBuild_FailingContainerStepFailsTheBuild(t *testing.T) {
 	t.Parallel()
 	project := "cb-container-steps-project"
@@ -87,13 +87,14 @@ func TestCloudBuild_FailingContainerStepFailsTheBuild(t *testing.T) {
 	started := readStartedBuild(t, httpPOST(t, fmt.Sprintf("%s/v1/projects/%s/builds", baseURL, project), body))
 	_, err := waitBuild(t, started)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "exit status 7")
-	assert.Contains(t, err.Error(), "the step gives up")
+	assert.Contains(t, err.Error(), `build step 0 "`+cbBaseImage+`" failed: step exited with non-zero status: 7`)
 
 	build, err := newCloudBuildClient(t).GetBuild(ctx, &cloudbuildpb.GetBuildRequest{ProjectId: project, Id: started.BuildID})
 	require.NoError(t, err)
 	assert.Equal(t, cloudbuildpb.Build_FAILURE, build.GetStatus())
 	require.Len(t, build.GetSteps(), 2)
+	assert.Equal(t, cloudbuildpb.Build_FailureInfo_USER_BUILD_STEP, build.GetFailureInfo().GetType())
 	assert.Equal(t, cloudbuildpb.Build_FAILURE, build.GetSteps()[0].GetStatus())
+	assert.EqualValues(t, 7, build.GetSteps()[0].GetExitCode())
 	assert.Empty(t, build.GetSteps()[1].GetTiming().GetStartTime(), "the step after the failed one never started")
 }

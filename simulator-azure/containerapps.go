@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/mergepatch"
 	"github.com/gorilla/websocket"
 )
 
@@ -64,8 +65,26 @@ type ScheduleTrigger struct {
 }
 
 type EventTrigger struct {
-	Parallelism            int `json:"parallelism,omitempty"`
-	ReplicaCompletionCount int `json:"replicaCompletionCount,omitempty"`
+	Parallelism            int       `json:"parallelism,omitempty"`
+	ReplicaCompletionCount int       `json:"replicaCompletionCount,omitempty"`
+	Scale                  *JobScale `json:"scale,omitempty"`
+}
+
+type JobScale struct {
+	PollingInterval *int32         `json:"pollingInterval,omitempty"`
+	MinExecutions   *int32         `json:"minExecutions,omitempty"`
+	MaxExecutions   *int32         `json:"maxExecutions,omitempty"`
+	Rules           []JobScaleRule `json:"rules,omitempty"`
+}
+
+// JobScaleRule carries a KEDA scaler's metadata as an untyped object, which
+// clients fill with strings and the SDKs let carry numbers.
+type JobScaleRule struct {
+	Name     string                      `json:"name,omitempty"`
+	Type     string                      `json:"type,omitempty"`
+	Metadata map[string]any              `json:"metadata,omitempty"`
+	Auth     []ContainerAppScaleRuleAuth `json:"auth,omitempty"`
+	Identity string                      `json:"identity,omitempty"`
 }
 
 // JobSecret is a value, or the Key Vault secret KeyVaultURL names, read as the
@@ -298,14 +317,7 @@ func registerContainerApps(srv *sim.Server) {
 
 		resourceID := armResourceID(sub, rg, "Microsoft.App", "jobs", name)
 
-		job, ok := jobs.Get(resourceID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The Resource 'Microsoft.App/jobs/%s' under resource group '%s' was not found.", name, rg)
-			return
-		}
-
-		sim.WriteJSON(w, http.StatusOK, job)
+		armWriteFound(w, jobs, resourceID, "The Resource 'Microsoft.App/jobs/%s' under resource group '%s' was not found.", name, rg)
 	})
 
 	srv.HandleFunc("GET "+basePath+"/jobs", func(w http.ResponseWriter, r *http.Request) {
@@ -359,7 +371,7 @@ func registerContainerApps(srv *sim.Server) {
 			AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		if err := applyARMMergePatch(&job, patch); err != nil {
+		if err := mergepatch.Into(&job, patch); err != nil {
 			AzureError(w, "InvalidRequestContent", "Failed to parse request body: "+err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -394,22 +406,16 @@ func registerContainerApps(srv *sim.Server) {
 	// GET omits secrets; listsecrets returns them. The middleware lowercases the
 	// action before dispatch.
 	srv.HandleFunc("POST "+basePath+"/jobs/{jobName}/listsecrets", func(w http.ResponseWriter, r *http.Request) {
-		sub := sim.PathParam(r, "subscriptionId")
-		rg := sim.PathParam(r, "resourceGroupName")
-		name := sim.PathParam(r, "jobName")
-		resourceID := armResourceID(sub, rg, "Microsoft.App", "jobs", name)
-		job, ok := jobs.Get(resourceID)
+		job, ok := acaResourceOr404(w, r, jobs, "jobs", "jobName")
 		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The Resource 'Microsoft.App/jobs/%s' under resource group '%s' was not found.", name, rg)
 			return
 		}
-		secrets := []JobSecret{}
-		// SecretsCollection.value is required: keep [] rather than null.
-		if job.Properties.Configuration != nil && job.Properties.Configuration.Secrets != nil {
+		var secrets []JobSecret
+		if job.Properties.Configuration != nil {
 			secrets = job.Properties.Configuration.Secrets
 		}
-		sim.WriteJSON(w, http.StatusOK, map[string]any{"value": secrets})
+		// SecretsCollection.value is required: keep [] rather than null.
+		azureWriteList(w, secrets)
 	})
 
 	// Azure answers 202 with the operation headers and an empty body for an
@@ -550,14 +556,7 @@ func registerContainerApps(srv *sim.Server) {
 
 		execID := armResourceID(sub, rg, "Microsoft.App", "jobs", jobName, "executions", execName)
 
-		exec, ok := executions.Get(execID)
-		if !ok {
-			AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
-				"The execution '%s' for job '%s' was not found.", execName, jobName)
-			return
-		}
-
-		sim.WriteJSON(w, http.StatusOK, exec)
+		armWriteFound(w, executions, execID, "The execution '%s' for job '%s' was not found.", execName, jobName)
 	})
 
 	srv.HandleFunc("POST "+basePath+"/jobs/{jobName}/executions/{execName}/stop", func(w http.ResponseWriter, r *http.Request) {
@@ -580,6 +579,7 @@ func registerContainerApps(srv *sim.Server) {
 	})
 
 	startACAJobSchedules(srv, jobs, executions)
+	startACAEventJobs(srv, jobs, executions)
 
 	// The exec WebSocket takes the command in the `command` query parameter and
 	// bridges to a `docker exec` against the execution's container.
@@ -627,4 +627,14 @@ type acaLogSink struct {
 
 func (s *acaLogSink) WriteLog(line sim.LogLine) {
 	acaConsoleLog(s.job.Properties.EnvironmentID, s.job.ID, line, monitorLogRow{"ContainerGroupName_s": s.job.Name})
+}
+
+func acaResourceOr404[T any](w http.ResponseWriter, r *http.Request, store sim.Store[T], typ, nameParam string) (T, bool) {
+	rg, name := sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, nameParam)
+	res, ok := store.Get(armResourceID(sim.PathParam(r, "subscriptionId"), rg, "Microsoft.App", typ, name))
+	if !ok {
+		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound,
+			"The Resource 'Microsoft.App/%s/%s' under resource group '%s' was not found.", typ, name, rg)
+	}
+	return res, ok
 }

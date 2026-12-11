@@ -770,8 +770,13 @@ func TestFilesSDK_ShareSoftDeleteAndRestore(t *testing.T) {
 	_, err = fileClient.Create(ctx, int64(len(payload)), nil)
 	require.NoError(t, err)
 	require.NoError(t, fileClient.UploadBuffer(ctx, payload, nil))
+	snapshot, err := shareClient.CreateSnapshot(ctx, nil)
+	require.NoError(t, err)
+	later := shareClient.NewRootDirectoryClient().NewFileClient("later.txt")
+	_, err = later.Create(ctx, 0, nil)
+	require.NoError(t, err)
 
-	_, err = shareClient.Delete(ctx, nil)
+	_, err = shareClient.Delete(ctx, &fileshare.DeleteOptions{DeleteSnapshots: to.Ptr(fileshare.DeleteSnapshotsOptionTypeInclude)})
 	require.NoError(t, err)
 	_, err = shareClient.GetProperties(ctx, nil)
 	require.Error(t, err, "a soft-deleted share is not readable until it is restored")
@@ -787,6 +792,10 @@ func TestFilesSDK_ShareSoftDeleteAndRestore(t *testing.T) {
 		for _, s := range page.Shares {
 			if s.Name != nil && *s.Name == share && s.Deleted != nil && *s.Deleted && s.Version != nil {
 				version = *s.Version
+				require.NotNil(t, s.Properties.DeletedTime)
+				require.NotNil(t, s.Properties.RemainingRetentionDays)
+				assert.Equal(t, int32(7), *s.Properties.RemainingRetentionDays,
+					"the retention period runs from the deletion")
 			}
 		}
 	}
@@ -801,6 +810,18 @@ func TestFilesSDK_ShareSoftDeleteAndRestore(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(len(payload)), n)
 	assert.Equal(t, payload, buf, "Restore Share must bring the share's contents back")
+	_, err = later.GetProperties(ctx, nil)
+	require.NoError(t, err, "Restore Share brings back the files written after the snapshot")
+
+	// The share's snapshots come back with it (storage-files-soft-delete.md.gz).
+	snapShare, err := shareClient.WithSnapshot(*snapshot.Snapshot)
+	require.NoError(t, err)
+	frozen := make([]byte, len(payload))
+	_, err = snapShare.NewRootDirectoryClient().NewFileClient(fileName).DownloadBuffer(ctx, frozen, nil)
+	require.NoError(t, err)
+	assert.Equal(t, payload, frozen, "Restore Share must bring the share's snapshots back")
+	_, err = snapShare.NewRootDirectoryClient().NewFileClient("later.txt").GetProperties(ctx, nil)
+	require.Error(t, err, "the restored snapshot holds what it froze")
 }
 
 // storageRawBodyAuthorized sends one storage data-plane request with a body to

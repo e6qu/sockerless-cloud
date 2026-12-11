@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
@@ -97,7 +96,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_ProcessMode(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -205,7 +204,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_RecreatedAlarmResetsState(t *testing.T) 
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -239,7 +238,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_RecreatedAlarmResetsState(t *testing.T) 
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -356,7 +355,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_ResilientToOneBadAlarm(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("GoodMetric"), Value: aws.Float64(100), Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("GoodMetric"), Value: aws.Float64(100), Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -403,7 +402,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_AfterDanglingAlarms(t *testing.T) {
 	_, err := cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String("Dangling/Metrics"),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(95), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(95), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -476,7 +475,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_AfterDanglingAlarms(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -571,7 +570,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_AfterDeleteAndRecreate(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -607,7 +606,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_AfterDeleteAndRecreate(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilizationAfterRecreate"), Value: aws.Float64(200), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilizationAfterRecreate"), Value: aws.Float64(200), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -684,7 +683,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_NoSubscription(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)
@@ -772,7 +771,7 @@ func TestCloudWatch_AlarmSNSActionToSQS_PolicyDenied(t *testing.T) {
 	_, err = cw.PutMetricData(ctx, &cloudwatch.PutMetricDataInput{
 		Namespace: aws.String(ns),
 		MetricData: []cwtypes.MetricDatum{
-			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(time.Now().UTC())},
+			{MetricName: aws.String("CPUUtilization"), Value: aws.Float64(100), Unit: cwtypes.StandardUnitPercent, Timestamp: aws.Time(completedMinute())},
 		},
 	})
 	require.NoError(t, err)

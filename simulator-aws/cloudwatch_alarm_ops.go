@@ -331,30 +331,52 @@ func handleCWJSONPutCompositeAlarm(w http.ResponseWriter, r *http.Request) {
 }
 
 func cwJSONMetricAlarm(a CWAlarm, now time.Time) map[string]any {
-	state, reason := cwAlarmEffectiveState(a)
+	o := cwAlarmEffectiveOutcome(a)
+	state, reason := o.state, o.reason
+	configured, stateUpdated := cwAlarmTimes(a, now)
 	dims := make([]map[string]string, 0, len(a.Dimensions))
 	for _, d := range a.Dimensions {
 		dims = append(dims, map[string]string{"Name": d.Name, "Value": d.Value})
 	}
 	entry := map[string]any{
-		"AlarmName":               a.AlarmName,
-		"AlarmArn":                a.AlarmArn,
-		"AlarmDescription":        a.AlarmDescription,
-		"Dimensions":              dims,
-		"Period":                  a.Period,
-		"EvaluationPeriods":       a.EvaluationPeriods,
-		"Threshold":               cwJSONStat(a.Threshold),
-		"ComparisonOperator":      a.ComparisonOperator,
-		"TreatMissingData":        a.TreatMissingData,
-		"ActionsEnabled":          a.ActionsEnabled,
-		"AlarmActions":            a.AlarmActions,
-		"OKActions":               a.OKActions,
-		"InsufficientDataActions": a.InsufficientDataActions,
-		"ActionConfiguration":     a.ActionConfiguration,
-		"Metrics":                 a.Metrics,
-		"StateValue":              state,
-		"StateReason":             reason,
-		"StateUpdatedTimestamp":   float64(now.Unix()),
+		"AlarmName":                          a.AlarmName,
+		"AlarmArn":                           a.AlarmArn,
+		"AlarmDescription":                   a.AlarmDescription,
+		"Dimensions":                         dims,
+		"Period":                             a.Period,
+		"EvaluationPeriods":                  a.EvaluationPeriods,
+		"Threshold":                          cwJSONStat(a.Threshold),
+		"ComparisonOperator":                 a.ComparisonOperator,
+		"TreatMissingData":                   a.TreatMissingData,
+		"ActionsEnabled":                     a.ActionsEnabled,
+		"AlarmActions":                       a.AlarmActions,
+		"OKActions":                          a.OKActions,
+		"InsufficientDataActions":            a.InsufficientDataActions,
+		"ActionConfiguration":                a.ActionConfiguration,
+		"Metrics":                            a.Metrics,
+		"StateValue":                         state,
+		"StateReason":                        reason,
+		"StateUpdatedTimestamp":              float64(stateUpdated.Unix()),
+		"StateTransitionedTimestamp":         float64(stateUpdated.Unix()),
+		"AlarmConfigurationUpdatedTimestamp": float64(configured.Unix()),
+	}
+	if a.Unit != "" {
+		entry["Unit"] = a.Unit
+	}
+	if a.EvaluateLowSampleCountPercentile != "" {
+		entry["EvaluateLowSampleCountPercentile"] = a.EvaluateLowSampleCountPercentile
+	}
+	if a.EvaluationWindow != nil {
+		entry["EvaluationWindow"] = a.EvaluationWindow
+	}
+	if a.WarmUpConfiguration != nil {
+		entry["WarmUpConfiguration"] = a.WarmUpConfiguration
+	}
+	if o.evaluationState != "" {
+		entry["EvaluationState"] = o.evaluationState
+	}
+	if a.DatapointsToAlarm > 0 {
+		entry["DatapointsToAlarm"] = a.DatapointsToAlarm
 	}
 	if a.ExtendedStatistic != "" {
 		entry["ExtendedStatistic"] = a.ExtendedStatistic
@@ -418,14 +440,19 @@ func cwPutCompositeAlarm(name, rule, desc string, actionsEnabled *bool, alarmAct
 }
 
 // A SetAlarmState shows until the evaluator's next pass. Otherwise a read
-// derives the state through the same cwEvaluateAlarmState the evaluator uses;
+// derives the state through the same cwAlarmOutcomeAt the evaluator uses;
 // only the evaluator records it, since the recorded state exists to detect
 // transitions for dispatch.
 func cwAlarmEffectiveState(a CWAlarm) (state, reason string) {
+	o := cwAlarmEffectiveOutcome(a)
+	return o.state, o.reason
+}
+
+func cwAlarmEffectiveOutcome(a CWAlarm) cwAlarmOutcome {
 	if a.ManualState != "" {
-		return a.ManualState, a.ManualStateReason
+		return cwAlarmOutcome{state: a.ManualState, reason: a.ManualStateReason}
 	}
-	return cwEvaluateAlarmState(a)
+	return cwAlarmOutcomeAt(a, time.Now())
 }
 
 func registerCloudWatchAlarmOpsCBOR(srv *sim.Server) {
@@ -597,8 +624,7 @@ func handleCWCBORDescribeAlarmsForMetric(w http.ResponseWriter, r *http.Request)
 	now := time.Now().UTC()
 	alarms := make([]cborMetricAlarm, 0)
 	for _, a := range cwAlarmsForMetric(req.Namespace, req.MetricName, req.Dimensions) {
-		state, reason := cwAlarmEffectiveState(a)
-		alarms = append(alarms, cborMetricAlarmOf(a, state, reason, now))
+		alarms = append(alarms, cborMetricAlarmOf(a, cwAlarmEffectiveOutcome(a), now))
 	}
 	cwWriteCBOR(w, map[string]any{"MetricAlarms": alarms})
 }

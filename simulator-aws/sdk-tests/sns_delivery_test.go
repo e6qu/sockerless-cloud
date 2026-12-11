@@ -470,7 +470,7 @@ func TestSNS_ManagedEndpointRefusalsAreRedriven(t *testing.T) {
 	published, err := snsC.Publish(ctx, &sns.PublishInput{TopicArn: topic.TopicArn, Message: aws.String("refused twice")})
 	require.NoError(t, err)
 
-	codes := map[string]bool{}
+	var codes []string
 	for len(codes) < 2 {
 		received, err := sqsC.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
 			QueueUrl: dlq.QueueUrl, WaitTimeSeconds: 20, MaxNumberOfMessages: 10, MessageAttributeNames: []string{"All"},
@@ -485,9 +485,10 @@ func TestSNS_ManagedEndpointRefusalsAreRedriven(t *testing.T) {
 			assert.Equal(t, "refused twice", envelope["Message"])
 			assert.NotEmpty(t, aws.ToString(m.MessageAttributes["RequestID"].StringValue))
 			assert.NotEmpty(t, aws.ToString(m.MessageAttributes["ErrorMessage"].StringValue))
-			codes[aws.ToString(m.MessageAttributes["ErrorCode"].StringValue)] = true
+			codes = append(codes, aws.ToString(m.MessageAttributes["ErrorCode"].StringValue))
 		}
 	}
-	assert.Equal(t, map[string]bool{"AccessDenied": true, "AccessDeniedException": true}, codes)
+	assert.Equal(t, []string{"AccessDeniedException", "AccessDeniedException"}, codes,
+		"each carries the code its endpoint refused the delivery with")
 	assert.Equal(t, float64(2), snsTopicMetricSum(t, topicName, "NumberOfNotificationsRedrivenToDlq", since))
 }

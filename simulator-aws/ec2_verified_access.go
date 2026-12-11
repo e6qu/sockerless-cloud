@@ -215,7 +215,7 @@ func registerEC2VerifiedAccess(r *AWSQueryRouter, srv *sim.Server) {
 }
 
 func vaArn(resource string) string {
-	return fmt.Sprintf("arn:aws:ec2:%s:%s:%s", awsRegion(), awsAccountID(), resource)
+	return awsRegionalARN("ec2", resource)
 }
 
 // ok is false when the parameter is absent.
@@ -290,44 +290,16 @@ func handleCreateVerifiedAccessInstance(w http.ResponseWriter, r *http.Request) 
 }
 
 func handleDescribeVerifiedAccessInstances(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "VerifiedAccessInstanceId")
-	for _, id := range ids {
-		if _, ok := ec2VaInstances.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidVerifiedAccessInstanceId.NotFound", fmt.Sprintf("The Verified Access instance ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	var items strings.Builder
-	for _, inst := range ec2VaInstances.List() {
-		if len(ids) > 0 && !ec2StrInValues(inst.VerifiedAccessInstanceId, ids) {
-			continue
-		}
-		items.WriteString("<item>" + vaInstanceBodyXML(inst) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeVerifiedAccessInstancesResponse %s>
-  <requestId>%s</requestId>
-  <verifiedAccessInstanceSet>%s</verifiedAccessInstanceSet>
-</DescribeVerifiedAccessInstancesResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeEach(w, r, ec2VaInstances, "VerifiedAccessInstanceId", "InvalidVerifiedAccessInstanceId.NotFound", "The Verified Access instance ID '%s' does not exist",
+		func(it EC2VerifiedAccessInstance) string { return it.VerifiedAccessInstanceId }, vaInstanceBodyXML, "DescribeVerifiedAccessInstances", "verifiedAccessInstanceSet")
 }
 
 func handleModifyVerifiedAccessInstance(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("VerifiedAccessInstanceId")
-	inst, ok := ec2VaInstances.Get(id)
-	if !ok {
-		ec2ErrorXML(w, "InvalidVerifiedAccessInstanceId.NotFound", fmt.Sprintf("The Verified Access instance ID '%s' does not exist", id), http.StatusBadRequest)
-		return
-	}
-	if v := r.FormValue("Description"); v != "" {
-		inst.Description = v
-	}
-	inst.LastUpdatedTime = ec2NowRFC3339Milli()
-	ec2VaInstances.Put(id, inst)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyVerifiedAccessInstanceResponse %s>
-  <requestId>%s</requestId>
-  <verifiedAccessInstance>%s</verifiedAccessInstance>
-</ModifyVerifiedAccessInstanceResponse>`, ec2Xmlns(), sim.NewUUID(), vaInstanceBodyXML(inst))
+	ec2Modify(w, r, ec2VaInstances, "VerifiedAccessInstanceId", "InvalidVerifiedAccessInstanceId.NotFound", "The Verified Access instance ID '%s' does not exist", func(inst *EC2VerifiedAccessInstance) bool {
+		ec2SetIfGiven(r, "Description", &inst.Description)
+		inst.LastUpdatedTime = ec2NowRFC3339Milli()
+		return true
+	}, vaInstanceBodyXML, "ModifyVerifiedAccessInstance", "verifiedAccessInstance")
 }
 
 func handleDeleteVerifiedAccessInstance(w http.ResponseWriter, r *http.Request) {
@@ -389,44 +361,16 @@ func handleCreateVerifiedAccessTrustProvider(w http.ResponseWriter, r *http.Requ
 }
 
 func handleDescribeVerifiedAccessTrustProviders(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "VerifiedAccessTrustProviderId")
-	for _, id := range ids {
-		if _, ok := ec2VaTrustProviders.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidVerifiedAccessTrustProviderId.NotFound", fmt.Sprintf("The Verified Access trust provider ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	var items strings.Builder
-	for _, tp := range ec2VaTrustProviders.List() {
-		if len(ids) > 0 && !ec2StrInValues(tp.VerifiedAccessTrustProviderId, ids) {
-			continue
-		}
-		items.WriteString("<item>" + vaTrustProviderBodyXML(tp) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeVerifiedAccessTrustProvidersResponse %s>
-  <requestId>%s</requestId>
-  <verifiedAccessTrustProviderSet>%s</verifiedAccessTrustProviderSet>
-</DescribeVerifiedAccessTrustProvidersResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeEach(w, r, ec2VaTrustProviders, "VerifiedAccessTrustProviderId", "InvalidVerifiedAccessTrustProviderId.NotFound", "The Verified Access trust provider ID '%s' does not exist",
+		func(it EC2VerifiedAccessTrustProvider) string { return it.VerifiedAccessTrustProviderId }, vaTrustProviderBodyXML, "DescribeVerifiedAccessTrustProviders", "verifiedAccessTrustProviderSet")
 }
 
 func handleModifyVerifiedAccessTrustProvider(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("VerifiedAccessTrustProviderId")
-	tp, ok := ec2VaTrustProviders.Get(id)
-	if !ok {
-		ec2ErrorXML(w, "InvalidVerifiedAccessTrustProviderId.NotFound", fmt.Sprintf("The Verified Access trust provider ID '%s' does not exist", id), http.StatusBadRequest)
-		return
-	}
-	if v := r.FormValue("Description"); v != "" {
-		tp.Description = v
-	}
-	tp.LastUpdatedTime = ec2NowRFC3339Milli()
-	ec2VaTrustProviders.Put(id, tp)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyVerifiedAccessTrustProviderResponse %s>
-  <requestId>%s</requestId>
-  <verifiedAccessTrustProvider>%s</verifiedAccessTrustProvider>
-</ModifyVerifiedAccessTrustProviderResponse>`, ec2Xmlns(), sim.NewUUID(), vaTrustProviderBodyXML(tp))
+	ec2Modify(w, r, ec2VaTrustProviders, "VerifiedAccessTrustProviderId", "InvalidVerifiedAccessTrustProviderId.NotFound", "The Verified Access trust provider ID '%s' does not exist", func(tp *EC2VerifiedAccessTrustProvider) bool {
+		ec2SetIfGiven(r, "Description", &tp.Description)
+		tp.LastUpdatedTime = ec2NowRFC3339Milli()
+		return true
+	}, vaTrustProviderBodyXML, "ModifyVerifiedAccessTrustProvider", "verifiedAccessTrustProvider")
 }
 
 func handleDeleteVerifiedAccessTrustProvider(w http.ResponseWriter, r *http.Request) {
@@ -575,25 +519,15 @@ func handleDescribeVerifiedAccessGroups(w http.ResponseWriter, r *http.Request) 
 }
 
 func handleModifyVerifiedAccessGroup(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("VerifiedAccessGroupId")
-	g, ok := ec2VaGroups.Get(id)
-	if !ok {
-		ec2ErrorXML(w, "InvalidVerifiedAccessGroupId.NotFound", fmt.Sprintf("The Verified Access group ID '%s' does not exist", id), http.StatusBadRequest)
-		return
-	}
-	if v := r.FormValue("Description"); v != "" {
-		g.Description = v
-	}
-	if v := r.FormValue("VerifiedAccessInstanceId"); v != "" {
-		g.VerifiedAccessInstanceId = v
-	}
-	g.LastUpdatedTime = ec2NowRFC3339Milli()
-	ec2VaGroups.Put(id, g)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyVerifiedAccessGroupResponse %s>
-  <requestId>%s</requestId>
-  <verifiedAccessGroup>%s</verifiedAccessGroup>
-</ModifyVerifiedAccessGroupResponse>`, ec2Xmlns(), sim.NewUUID(), vaGroupBodyXML(g))
+	ec2Modify(w, r, ec2VaGroups, "VerifiedAccessGroupId", "InvalidVerifiedAccessGroupId.NotFound", "The Verified Access group ID '%s' does not exist", func(g *EC2VerifiedAccessGroup) bool {
+		if !ec2FoundIfGiven(w, r, "VerifiedAccessInstanceId", ec2VaInstances, "InvalidVerifiedAccessInstanceId.NotFound", "The Verified Access instance ID '%s' does not exist") {
+			return false
+		}
+		ec2SetIfGiven(r, "Description", &g.Description)
+		ec2SetIfGiven(r, "VerifiedAccessInstanceId", &g.VerifiedAccessInstanceId)
+		g.LastUpdatedTime = ec2NowRFC3339Milli()
+		return true
+	}, vaGroupBodyXML, "ModifyVerifiedAccessGroup", "verifiedAccessGroup")
 }
 
 func handleDeleteVerifiedAccessGroup(w http.ResponseWriter, r *http.Request) {
@@ -618,16 +552,7 @@ func handleGetVerifiedAccessGroupPolicy(w http.ResponseWriter, r *http.Request) 
 		ec2ErrorXML(w, "InvalidVerifiedAccessGroupId.NotFound", fmt.Sprintf("The Verified Access group ID '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "text/xml")
-	var b strings.Builder
-	fmt.Fprintf(&b, "<policyEnabled>%t</policyEnabled>", g.PolicyEnabled)
-	if g.PolicyDocument != "" {
-		fmt.Fprintf(&b, "<policyDocument>%s</policyDocument>", xmlEscape(g.PolicyDocument))
-	}
-	fmt.Fprintf(w, `<GetVerifiedAccessGroupPolicyResponse %s>
-  <requestId>%s</requestId>
-  %s
-</GetVerifiedAccessGroupPolicyResponse>`, ec2Xmlns(), sim.NewUUID(), b.String())
+	ec2WriteVerifiedAccessPolicy(w, "GetVerifiedAccessGroupPolicy", g.PolicyDocument, g.PolicyEnabled)
 }
 
 func handleModifyVerifiedAccessGroupPolicy(w http.ResponseWriter, r *http.Request) {
@@ -761,25 +686,15 @@ func handleDescribeVerifiedAccessEndpoints(w http.ResponseWriter, r *http.Reques
 }
 
 func handleModifyVerifiedAccessEndpoint(w http.ResponseWriter, r *http.Request) {
-	id := r.FormValue("VerifiedAccessEndpointId")
-	e, ok := ec2VaEndpoints.Get(id)
-	if !ok {
-		ec2ErrorXML(w, "InvalidVerifiedAccessEndpointId.NotFound", fmt.Sprintf("The Verified Access endpoint ID '%s' does not exist", id), http.StatusBadRequest)
-		return
-	}
-	if v := r.FormValue("Description"); v != "" {
-		e.Description = v
-	}
-	if v := r.FormValue("VerifiedAccessGroupId"); v != "" {
-		e.VerifiedAccessGroupId = v
-	}
-	e.LastUpdatedTime = ec2NowRFC3339Milli()
-	ec2VaEndpoints.Put(id, e)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyVerifiedAccessEndpointResponse %s>
-  <requestId>%s</requestId>
-  <verifiedAccessEndpoint>%s</verifiedAccessEndpoint>
-</ModifyVerifiedAccessEndpointResponse>`, ec2Xmlns(), sim.NewUUID(), vaEndpointBodyXML(e))
+	ec2Modify(w, r, ec2VaEndpoints, "VerifiedAccessEndpointId", "InvalidVerifiedAccessEndpointId.NotFound", "The Verified Access endpoint ID '%s' does not exist", func(e *EC2VerifiedAccessEndpoint) bool {
+		if !ec2FoundIfGiven(w, r, "VerifiedAccessGroupId", ec2VaGroups, "InvalidVerifiedAccessGroupId.NotFound", "The Verified Access group ID '%s' does not exist") {
+			return false
+		}
+		ec2SetIfGiven(r, "Description", &e.Description)
+		ec2SetIfGiven(r, "VerifiedAccessGroupId", &e.VerifiedAccessGroupId)
+		e.LastUpdatedTime = ec2NowRFC3339Milli()
+		return true
+	}, vaEndpointBodyXML, "ModifyVerifiedAccessEndpoint", "verifiedAccessEndpoint")
 }
 
 func handleDeleteVerifiedAccessEndpoint(w http.ResponseWriter, r *http.Request) {
@@ -805,16 +720,7 @@ func handleGetVerifiedAccessEndpointPolicy(w http.ResponseWriter, r *http.Reques
 		ec2ErrorXML(w, "InvalidVerifiedAccessEndpointId.NotFound", fmt.Sprintf("The Verified Access endpoint ID '%s' does not exist", id), http.StatusBadRequest)
 		return
 	}
-	w.Header().Set("Content-Type", "text/xml")
-	var b strings.Builder
-	fmt.Fprintf(&b, "<policyEnabled>%t</policyEnabled>", e.PolicyEnabled)
-	if e.PolicyDocument != "" {
-		fmt.Fprintf(&b, "<policyDocument>%s</policyDocument>", xmlEscape(e.PolicyDocument))
-	}
-	fmt.Fprintf(w, `<GetVerifiedAccessEndpointPolicyResponse %s>
-  <requestId>%s</requestId>
-  %s
-</GetVerifiedAccessEndpointPolicyResponse>`, ec2Xmlns(), sim.NewUUID(), b.String())
+	ec2WriteVerifiedAccessPolicy(w, "GetVerifiedAccessEndpointPolicy", e.PolicyDocument, e.PolicyEnabled)
 }
 
 func handleModifyVerifiedAccessEndpointPolicy(w http.ResponseWriter, r *http.Request) {
@@ -1018,25 +924,8 @@ func handleCreateTrafficMirrorTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDescribeTrafficMirrorTargets(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "TrafficMirrorTargetId")
-	for _, id := range ids {
-		if _, ok := ec2TmTargets.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidTrafficMirrorTargetId.NotFound", fmt.Sprintf("The Traffic Mirror target ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	var items strings.Builder
-	for _, t := range ec2TmTargets.List() {
-		if len(ids) > 0 && !ec2StrInValues(t.TrafficMirrorTargetId, ids) {
-			continue
-		}
-		items.WriteString("<item>" + tmTargetBodyXML(t) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeTrafficMirrorTargetsResponse %s>
-  <requestId>%s</requestId>
-  <trafficMirrorTargetSet>%s</trafficMirrorTargetSet>
-</DescribeTrafficMirrorTargetsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeEach(w, r, ec2TmTargets, "TrafficMirrorTargetId", "InvalidTrafficMirrorTargetId.NotFound", "The Traffic Mirror target ID '%s' does not exist",
+		func(it EC2TrafficMirrorTarget) string { return it.TrafficMirrorTargetId }, tmTargetBodyXML, "DescribeTrafficMirrorTargets", "trafficMirrorTargetSet")
 }
 
 func handleDeleteTrafficMirrorTarget(w http.ResponseWriter, r *http.Request) {
@@ -1134,25 +1023,8 @@ func handleCreateTrafficMirrorFilter(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDescribeTrafficMirrorFilters(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "TrafficMirrorFilterId")
-	for _, id := range ids {
-		if _, ok := ec2TmFilters.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidTrafficMirrorFilterId.NotFound", fmt.Sprintf("The Traffic Mirror filter ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	var items strings.Builder
-	for _, f := range ec2TmFilters.List() {
-		if len(ids) > 0 && !ec2StrInValues(f.TrafficMirrorFilterId, ids) {
-			continue
-		}
-		items.WriteString("<item>" + tmFilterBodyXML(f) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeTrafficMirrorFiltersResponse %s>
-  <requestId>%s</requestId>
-  <trafficMirrorFilterSet>%s</trafficMirrorFilterSet>
-</DescribeTrafficMirrorFiltersResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeEach(w, r, ec2TmFilters, "TrafficMirrorFilterId", "InvalidTrafficMirrorFilterId.NotFound", "The Traffic Mirror filter ID '%s' does not exist",
+		func(it EC2TrafficMirrorFilter) string { return it.TrafficMirrorFilterId }, tmFilterBodyXML, "DescribeTrafficMirrorFilters", "trafficMirrorFilterSet")
 }
 
 func handleDeleteTrafficMirrorFilter(w http.ResponseWriter, r *http.Request) {
@@ -1382,25 +1254,8 @@ func handleCreateTrafficMirrorSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleDescribeTrafficMirrorSessions(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "TrafficMirrorSessionId")
-	for _, id := range ids {
-		if _, ok := ec2TmSessions.Get(id); !ok {
-			ec2ErrorXML(w, "InvalidTrafficMirrorSessionId.NotFound", fmt.Sprintf("The Traffic Mirror session ID '%s' does not exist", id), http.StatusBadRequest)
-			return
-		}
-	}
-	var items strings.Builder
-	for _, s := range ec2TmSessions.List() {
-		if len(ids) > 0 && !ec2StrInValues(s.TrafficMirrorSessionId, ids) {
-			continue
-		}
-		items.WriteString("<item>" + tmSessionBodyXML(s) + "</item>")
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeTrafficMirrorSessionsResponse %s>
-  <requestId>%s</requestId>
-  <trafficMirrorSessionSet>%s</trafficMirrorSessionSet>
-</DescribeTrafficMirrorSessionsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2DescribeEach(w, r, ec2TmSessions, "TrafficMirrorSessionId", "InvalidTrafficMirrorSessionId.NotFound", "The Traffic Mirror session ID '%s' does not exist",
+		func(it EC2TrafficMirrorSession) string { return it.TrafficMirrorSessionId }, tmSessionBodyXML, "DescribeTrafficMirrorSessions", "trafficMirrorSessionSet")
 }
 
 func handleModifyTrafficMirrorSession(w http.ResponseWriter, r *http.Request) {

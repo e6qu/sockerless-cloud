@@ -23,6 +23,8 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	exprpb "google.golang.org/genproto/googleapis/type/expr"
+
+	"github.com/e6qu/sockerless-cloud/sim/fieldmask"
 )
 
 // google.cloud.secretmanager.v1.SecretManagerService on the shared gRPC
@@ -390,6 +392,9 @@ func (s *secretManagerGRPC) CreateSecret(ctx context.Context, req *smpb.CreateSe
 		return nil, status.Errorf(codes.AlreadyExists, "Secret %s already exists", name)
 	}
 	sc := smSecretFromProto(name, req.GetSecret())
+	if err := smVersionAliasesRefusal(sc.VersionAliases); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	sc.CreateTime = time.Now().UTC().Format(time.RFC3339)
 	smSecrets.Put(name, sc)
 	smVersionSeq.Put(name, smSeqRecord{Next: 0})
@@ -419,7 +424,7 @@ func (s *secretManagerGRPC) UpdateSecret(ctx context.Context, req *smpb.UpdateSe
 	if mask == nil || len(mask.GetPaths()) == 0 {
 		return smSecretToProto(sc), nil
 	}
-	for _, field := range mask.GetPaths() {
+	for _, field := range fieldmask.FromPaths(mask.GetPaths()) {
 		switch field {
 		case "labels":
 			sc.Labels = protoSecret.GetLabels()
@@ -433,7 +438,7 @@ func (s *secretManagerGRPC) UpdateSecret(ctx context.Context, req *smpb.UpdateSe
 			sc.Topics = smTopicsFromProto(protoSecret.GetTopics())
 		case "rotation":
 			sc.Rotation = smRotationFromProto(protoSecret.GetRotation())
-		case "expire_time":
+		case "expireTime":
 			if et := protoSecret.GetExpireTime(); et != nil {
 				sc.ExpireTime = et.AsTime().UTC().Format(time.RFC3339)
 			}
@@ -441,8 +446,11 @@ func (s *secretManagerGRPC) UpdateSecret(ctx context.Context, req *smpb.UpdateSe
 			if ttl := protoSecret.GetTtl(); ttl != nil {
 				sc.Ttl = strconv.FormatInt(int64(ttl.AsDuration().Seconds()), 10) + "s"
 			}
-		case "version_aliases":
+		case "versionAliases":
 			sc.VersionAliases = smVersionAliasesFromProto(protoSecret.GetVersionAliases())
+			if err := smVersionAliasesRefusal(sc.VersionAliases); err != nil {
+				return nil, status.Error(codes.InvalidArgument, err.Error())
+			}
 		default:
 			return nil, status.Errorf(codes.InvalidArgument, "unsupported update_mask path %q", field)
 		}
@@ -639,21 +647,17 @@ func smTransitionVersion(name, action string) (*smpb.SecretVersion, error) {
 	return smVersionToProto(updated), nil
 }
 
-// smResolveVersionName expands "latest" to the highest version number;
-// NotFound when the secret has none.
+// smResolveVersionName expands "latest" and an alias to the version number
+// they name; NotFound when they name none.
 func smResolveVersionName(name string) (string, error) {
 	idx := strings.LastIndex(name, "/versions/")
 	if idx < 0 {
 		return "", status.Errorf(codes.InvalidArgument, "name %q is not a SecretVersion", name)
 	}
 	secretName := name[:idx]
-	versionID := name[idx+len("/versions/"):]
-	if versionID != "latest" {
-		return name, nil
-	}
-	resolved, ok := resolveLatestVersionIDForSecret(secretName)
-	if !ok {
-		return "", status.Errorf(codes.NotFound, "Secret %s has no versions", secretName)
+	resolved, err := smResolveVersionID(secretName, name[idx+len("/versions/"):])
+	if err != nil {
+		return "", status.Error(codes.NotFound, err.Error())
 	}
 	return fmt.Sprintf("%s/versions/%s", secretName, resolved), nil
 }

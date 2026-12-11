@@ -80,6 +80,16 @@ type OCIRegistry struct {
 	// control-plane rows that describe that digest. It must not re-enter the
 	// manifest store.
 	OnManifestDelete func(r *http.Request, scope, repo, digest, contentType string)
+	// AdmitManifest, if set, runs under the manifest lock before a client's
+	// manifest PUT is stored, with the digest the manifest has. It returns
+	// false after writing the refusal: Amazon ECR refuses to move a tag its
+	// repository holds immutable. It must not re-enter the manifest store.
+	AdmitManifest func(w http.ResponseWriter, r *http.Request, scope, repo, ref, digest string) bool
+	// ServeManifest, if set, runs before a manifest GET or HEAD is answered,
+	// with the manifest the reference resolved to. It may record the pull, and
+	// returns false to answer as if the manifest were absent: Amazon ECR
+	// refuses to serve an archived image.
+	ServeManifest func(r *http.Request, scope, repo, ref string, m OCIManifest) bool
 	// HydrateManifest, if set, runs on a manifest GET/HEAD miss so the cloud's
 	// pull-through cache can populate the manifest and its blobs through
 	// PutBlob, in the scope of the registry the request addressed. It returns
@@ -295,7 +305,14 @@ func (reg *OCIRegistry) PutBlob(scope, repo, digest, contentType string, data []
 // somewhere else — an image cached through a pull-through cache rule is in the
 // repository exactly as a pushed one is.
 func (reg *OCIRegistry) PutManifest(scope, repo, ref, contentType string, data []byte) {
-	reg.putManifestRaw(nil, scope, repo, ref, contentType, data)
+	reg.putManifestRaw(nil, scope, repo, ref, contentType, data, nil)
+}
+
+// PutManifestIf stores a manifest as PutManifest does when admit, called under
+// the manifest lock with the manifest's digest, allows it, so the check and
+// the store are one step. It reports whether it stored the manifest.
+func (reg *OCIRegistry) PutManifestIf(scope, repo, ref, contentType string, data []byte, admit func(digest string) bool) bool {
+	return reg.putManifestRaw(nil, scope, repo, ref, contentType, data, admit)
 }
 
 func (reg *OCIRegistry) handleBlobUpload(w http.ResponseWriter, r *http.Request, scope, repo, uploadID string) {
@@ -455,6 +472,9 @@ func (reg *OCIRegistry) handleManifest(w http.ResponseWriter, r *http.Request, s
 		if !ok && reg.HydrateManifest != nil && reg.HydrateManifest(reg, scope, repo, ref) {
 			m, ok = reg.Manifests.Get(ociManifestKey(scope, repo, ref))
 		}
+		if ok && reg.ServeManifest != nil {
+			ok = reg.ServeManifest(r, scope, repo, ref, m)
+		}
 		if !ok {
 			if r.Method == http.MethodHead {
 				w.WriteHeader(http.StatusNotFound)
@@ -484,7 +504,13 @@ func (reg *OCIRegistry) handleManifest(w http.ResponseWriter, r *http.Request, s
 		// putManifestRaw fires OnManifestPut under manifestMu so a concurrent
 		// DELETE of the same digest can't race the control-plane row
 		// registration against the data-plane alias writes.
-		reg.putManifestRaw(r, scope, repo, ref, contentType, data)
+		var admit func(string) bool
+		if reg.AdmitManifest != nil {
+			admit = func(digest string) bool { return reg.AdmitManifest(w, r, scope, repo, ref, digest) }
+		}
+		if !reg.putManifestRaw(r, scope, repo, ref, contentType, data, admit) {
+			return
+		}
 		w.Header().Set("Docker-Content-Digest", ociDigest(data))
 		w.Header().Set("Location", fmt.Sprintf("/v2/%s/manifests/%s", repo, ociDigest(data)))
 		w.Header().Set("Content-Length", "0")
@@ -521,7 +547,7 @@ func (reg *OCIRegistry) handleManifest(w http.ResponseWriter, r *http.Request, s
 
 // putManifestRaw stores the manifest under its tag/reference and (using the
 // content digest) under its digest, with the given content type.
-func (reg *OCIRegistry) putManifestRaw(r *http.Request, scope, repo, ref, contentType string, data []byte) {
+func (reg *OCIRegistry) putManifestRaw(r *http.Request, scope, repo, ref, contentType string, data []byte, admit func(digest string) bool) bool {
 	digest := ociDigest(data)
 	m := OCIManifest{
 		Scope: scope, ContentType: contentType, Digest: digest,
@@ -529,6 +555,9 @@ func (reg *OCIRegistry) putManifestRaw(r *http.Request, scope, repo, ref, conten
 	}
 	reg.manifestMu.Lock()
 	defer reg.manifestMu.Unlock()
+	if admit != nil && !admit(digest) {
+		return false
+	}
 	reg.Manifests.Put(ociManifestKey(scope, repo, ref), m)
 	byDigest := m
 	byDigest.Ref = digest
@@ -540,6 +569,7 @@ func (reg *OCIRegistry) putManifestRaw(r *http.Request, scope, repo, ref, conten
 	if reg.OnManifestPut != nil {
 		reg.OnManifestPut(r, scope, repo, ref, contentType, data)
 	}
+	return true
 }
 
 func (reg *OCIRegistry) handleTagsList(w http.ResponseWriter, r *http.Request, scope, repo string) {

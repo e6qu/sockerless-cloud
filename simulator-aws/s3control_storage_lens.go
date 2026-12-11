@@ -37,11 +37,11 @@ var (
 )
 
 func s3StorageLensARN(account, configID string) string {
-	return fmt.Sprintf("arn:aws:s3:%s:%s:storage-lens/%s", awsRegion(), account, configID)
+	return awsARNOf("s3", awsRegion(), account, fmt.Sprintf("storage-lens/%s", configID))
 }
 
 func s3StorageLensGroupARN(account, name string) string {
-	return fmt.Sprintf("arn:aws:s3:%s:%s:storage-lens-group/%s", awsRegion(), account, name)
+	return awsARNOf("s3", awsRegion(), account, fmt.Sprintf("storage-lens-group/%s", name))
 }
 
 func registerS3ControlStorageLens(srv *sim.Server) {

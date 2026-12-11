@@ -1,4 +1,4 @@
-# syntax=mirror.gcr.io/docker/dockerfile:1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
+# syntax=mirror.gcr.io/docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The shared Linux test harness image. `make docker-test` in every simulator
@@ -15,7 +15,7 @@
 # The frontend above and the base image come from mirror.gcr.io, Google's copy
 # of Docker Hub, each pinned to the digest Docker Hub serves: Docker Hub limits
 # anonymous pulls per address.
-FROM mirror.gcr.io/library/ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852
+FROM mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
 
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive

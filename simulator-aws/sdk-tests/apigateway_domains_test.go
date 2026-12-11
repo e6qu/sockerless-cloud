@@ -76,10 +76,9 @@ func TestAPIGateway_DomainNames(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, aws.ToString(regional.RegionalDomainName), aws.ToString(got.RegionalDomainName))
 
-	list, err := c.GetDomainNames(ctx, &apigateway.GetDomainNamesInput{})
-	require.NoError(t, err)
 	var names []string
-	for _, d := range list.Items {
+	for _, d := range apigwAll(t, apigateway.NewGetDomainNamesPaginator(c, &apigateway.GetDomainNamesInput{}),
+		func(o *apigateway.GetDomainNamesOutput) []apigwtypes.DomainName { return o.Items }) {
 		names = append(names, aws.ToString(d.DomainName))
 	}
 	assert.Contains(t, names, edgeName)
@@ -162,10 +161,9 @@ func TestAPIGateway_VpcLinks(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "renamed", aws.ToString(updated.Name))
 
-	list, err := c.GetVpcLinks(ctx, &apigateway.GetVpcLinksInput{})
-	require.NoError(t, err)
 	var ids []string
-	for _, l := range list.Items {
+	for _, l := range apigwAll(t, apigateway.NewGetVpcLinksPaginator(c, &apigateway.GetVpcLinksInput{}),
+		func(o *apigateway.GetVpcLinksOutput) []apigwtypes.VpcLink { return o.Items }) {
 		ids = append(ids, aws.ToString(l.Id))
 	}
 	assert.Contains(t, ids, id)

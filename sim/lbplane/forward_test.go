@@ -312,3 +312,28 @@ func TestForwardIdleTimeoutClosesAQuietTunnel(t *testing.T) {
 	_, err = reader.ReadByte()
 	require.ErrorIs(t, err, io.EOF, "the load balancer closes a tunnel no byte crossed for the idle timeout")
 }
+
+// A streamed forward hands the client each piece of the answer as the
+// target sends it, and a client that hangs up ends the target's request.
+func TestForwardStreamsAnAnswerAndPassesOnAHangUp(t *testing.T) {
+	ended := make(chan struct{})
+	address := targetAddress(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "first\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		close(ended)
+	}))
+	lb := frontEnd(t, address, Upstream{Stream: true})
+	reqCtx, hangUp := context.WithCancel(context.Background())
+	defer hangUp()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, lb.URL+"/", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	line, err := bufio.NewReader(resp.Body).ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "first\n", line, "the first piece arrives while the target still holds the request")
+	hangUp()
+	<-ended
+}

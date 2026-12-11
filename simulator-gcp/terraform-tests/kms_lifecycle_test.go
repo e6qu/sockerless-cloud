@@ -35,6 +35,7 @@ func TestTerraformKMSKeyRingCryptoKey(t *testing.T) {
 	// dropped rotationPeriod leaves it empty.
 	require.Equal(t, "604800s", outputs.must(t, "crypto_key_rotation_period"),
 		"the crypto key's rotation schedule must survive create + read")
+	require.Equal(t, true, outputs.mustValue(t, "import_only_key_import_only"))
 	require.Equal(t, "keys only", outputs.must(t, "crypto_key_iam_condition_title"),
 		"the conditional binding reads back with the condition it was written with")
 

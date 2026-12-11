@@ -70,7 +70,7 @@ func TestAzureStorageDataPlaneStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 
 	const leaseID = "22222222-3333-4444-5555-666666666666"
 	resp = restartRawReq(t, "PUT", endpoint, "/"+share+"?restype=share&comp=lease", filesHost, "", nil,
-		map[string]string{"x-ms-lease-action": "acquire", "x-ms-proposed-lease-id": leaseID})
+		map[string]string{"x-ms-lease-action": "acquire", "x-ms-lease-duration": "-1", "x-ms-proposed-lease-id": leaseID})
 	require.Equal(t, http.StatusCreated, resp.StatusCode)
 	resp.Body.Close()
 

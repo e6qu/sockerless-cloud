@@ -24,12 +24,19 @@ func apigwNewRestAPIWithStage(t *testing.T, c *apigateway.Client, name string) (
 	t.Cleanup(func() {
 		_, _ = c.DeleteRestApi(ctx, &apigateway.DeleteRestApiInput{RestApiId: aws.String(apiID)})
 	})
-	// A GET method on the root gives the export a path.
+	// A GET method with a mock integration on the root gives the deployment a method.
 	_, err = c.PutMethod(ctx, &apigateway.PutMethodInput{
 		RestApiId:         aws.String(apiID),
 		ResourceId:        api.RootResourceId,
 		HttpMethod:        aws.String("GET"),
 		AuthorizationType: aws.String("NONE"),
+	})
+	require.NoError(t, err)
+	_, err = c.PutIntegration(ctx, &apigateway.PutIntegrationInput{
+		RestApiId:  aws.String(apiID),
+		ResourceId: api.RootResourceId,
+		HttpMethod: aws.String("GET"),
+		Type:       apigwtypes.IntegrationTypeMock,
 	})
 	require.NoError(t, err)
 	dep, err := c.CreateDeployment(ctx, &apigateway.CreateDeploymentInput{
@@ -127,10 +134,9 @@ func TestAPIGateway_ClientCertificates(t *testing.T) {
 		_, _ = c.DeleteClientCertificate(ctx, &apigateway.DeleteClientCertificateInput{ClientCertificateId: aws.String(certID)})
 	})
 
-	list, err := c.GetClientCertificates(ctx, &apigateway.GetClientCertificatesInput{})
-	require.NoError(t, err)
 	found := false
-	for _, cc := range list.Items {
+	for _, cc := range apigwAll(t, apigateway.NewGetClientCertificatesPaginator(c, &apigateway.GetClientCertificatesInput{}),
+		func(o *apigateway.GetClientCertificatesOutput) []apigwtypes.ClientCertificate { return o.Items }) {
 		if aws.ToString(cc.ClientCertificateId) == certID {
 			found = true
 		}
@@ -191,10 +197,10 @@ func TestAPIGateway_Documentation(t *testing.T) {
 
 	imp, err := c.ImportDocumentationParts(ctx, &apigateway.ImportDocumentationPartsInput{
 		RestApiId: aws.String(apiID),
-		Body:      []byte(`{"openapi":"3.0.1","info":{"title":"x"}}`),
+		Body:      []byte(`{"openapi":"3.0.1","info":{"title":"x"},"x-amazon-apigateway-documentation":{"documentationParts":[{"location":{"type":"API"},"properties":{"summary":"S"}}]}}`),
 	})
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, len(imp.Ids), 1)
+	assert.Equal(t, []string{partID}, imp.Ids, "the import merges into the part already at the API location")
 
 	ver, err := c.CreateDocumentationVersion(ctx, &apigateway.CreateDocumentationVersionInput{
 		RestApiId:            aws.String(apiID),

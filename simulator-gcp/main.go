@@ -66,7 +66,13 @@ func main() {
 			// console, application monitoring, the OCI registry). The
 			// outermost wrap, so it sees the final handler chain. Inside it,
 			// IAM policy decides every authenticated call.
+			// A retried Compute Engine write under its requestId answers the
+			// original operation, once IAM has decided the call.
+			srv.WrapHandler(gcpRequestIDMiddleware(srv))
 			srv.WrapHandler(iamGateMiddleware(srv))
+			// A body field sent under its proto name reaches the gate and the
+			// handler under its JSON name, as Google's front end parses it.
+			srv.WrapHandler(gcpProtoNameMiddleware)
 			srv.WrapHandler(bearerAuthMiddleware(srv))
 			// A browser's preflight carries no credential: Google's front end
 			// answers it before the service authenticates the call.
@@ -81,6 +87,7 @@ func main() {
 // that run only in the serving process: building the route table in-process
 // (route conformance, coverage probing) must not start one.
 func startGCPListeners(srv *sim.Server, cfg sim.Config) (func(context.Context) error, error) {
+	gcpRestorePublicAddressLeases()
 	grpcPort := grpcPortFromConfig(cfg.ListenAddr)
 	if p := os.Getenv("SIM_GCP_GRPC_PORT"); p != "" {
 		grpcPort = p
@@ -104,6 +111,8 @@ func startGCPListeners(srv *sim.Server, cfg sim.Config) (func(context.Context) e
 	startPubSubPush(srv)
 	startCloudScheduler(srv)
 	startCloudTasks()
+	// The sweep reads stores that every Compute Engine slice has made by now.
+	startGCPHealthChecker(srv)
 	resumeCloudRunWorkloads()
 	return func(context.Context) error {
 		gcpStopPlacement(cfg.Persist)
@@ -272,6 +281,7 @@ func registerAllGRPCServices(gs *grpc.Server) {
 	registerSpannerGRPC(gs)
 	registerCloudKMSGRPC(gs)
 	registerSecretManagerGRPC(gs)
+	registerCloudTasksGRPC(gs)
 }
 
 // newGRPCServer is the gRPC server with every service mounted, verifying each

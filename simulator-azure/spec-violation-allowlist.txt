@@ -22,3 +22,14 @@ GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers
 POST /v1/$batch	unknown-field	$.responses[].body.error.innererror.innererror.line
 POST /v1/$batch	unknown-field	$.responses[].body.error.innererror.innererror.pos
 POST /v1/$batch	unknown-field	$.responses[].body.error.innererror.innererror.token
+
+# BUG-4012: Azure CLI's file-service-properties update adds an empty NfsSetting
+# the vendored 2024-01-01 ProtocolSettings lacks.
+PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Storage/storageAccounts/{accountName}/fileServices/{FileServicesName}	unknown-field	$.properties.protocolSettings.nfs
+
+# BUG-4112: the newest Azure CLI creates container groups under api-version
+# 2024-05-01-preview and sends each container's `configMap`, which the
+# simulator keeps and answers as the service does; the vendored Container
+# Instances spec is 2021-10-01, which predates the field.
+GET /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ContainerInstance/containerGroups/{containerGroupName}	unknown-field	$.properties.containers[].properties.configMap
+PUT /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ContainerInstance/containerGroups/{containerGroupName}	unknown-field	$.properties.containers[].properties.configMap

@@ -144,7 +144,7 @@ func sfnAppendTaskScheduledHistory(executionARN string, state sfnState, input, c
 	}
 	timeoutSeconds := int64(sfnTaskTimeout(state, input, context) / time.Second)
 	if name, directLambda := sfnLambdaNameFromResource(state.Resource); directLambda &&
-		!strings.HasPrefix(state.Resource, "arn:aws:states:::") {
+		!sfnIsIntegration(state.Resource) {
 		details := map[string]any{
 			"resource":     state.Resource,
 			"input":        encodedInput,
@@ -158,7 +158,7 @@ func sfnAppendTaskScheduledHistory(executionARN string, state sfnState, input, c
 		_ = name
 		return
 	}
-	if strings.HasPrefix(state.Resource, "arn:aws:states:::") {
+	if sfnIsIntegration(state.Resource) {
 		resourceType, action := sfnServiceIntegrationParts(state.Resource)
 		details := map[string]any{
 			"parameters":   encodedInput,
@@ -190,7 +190,7 @@ func sfnAppendTaskCompletedHistory(
 		return
 	}
 	if _, directLambda := sfnLambdaNameFromResource(state.Resource); directLambda &&
-		!strings.HasPrefix(state.Resource, "arn:aws:states:::") {
+		!sfnIsIntegration(state.Resource) {
 		if executionErr != nil {
 			eventType := "LambdaFunctionFailed"
 			if executionErr.Name == "States.Timeout" {
@@ -212,7 +212,7 @@ func sfnAppendTaskCompletedHistory(
 		})
 		return
 	}
-	if strings.HasPrefix(state.Resource, "arn:aws:states:::") {
+	if sfnIsIntegration(state.Resource) {
 		resourceType, action := sfnServiceIntegrationParts(state.Resource)
 		if executionErr != nil {
 			eventType := "TaskFailed"
@@ -242,7 +242,7 @@ func sfnAppendTaskCompletedHistory(
 }
 
 func sfnServiceIntegrationParts(resource string) (resourceType, action string) {
-	value := strings.TrimPrefix(resource, "arn:aws:states:::")
+	value, _ := sfnIntegration(resource)
 	parts := strings.SplitN(value, ":", 2)
 	resourceType = parts[0]
 	if len(parts) == 2 {
@@ -331,7 +331,8 @@ func sfnInvokeTaskResource(ctx context.Context, resource string, input any, inpu
 	if strings.Contains(resource, ":activity:") {
 		return sfnInvokeActivity(resource, inputJSON, cancel, heartbeat)
 	}
-	if resource == "arn:aws:states:::lambda:invoke" || resource == "arn:aws:states:::lambda:invoke.waitForTaskToken" {
+	integration, _ := sfnIntegration(resource)
+	if integration == "lambda:invoke" || integration == "lambda:invoke.waitForTaskToken" {
 		parameters, ok := input.(map[string]any)
 		if !ok {
 			return nil, &sfnExecutionError{Name: "States.Runtime", Cause: "Lambda integration parameters must be an object"}
@@ -371,13 +372,13 @@ func sfnInvokeTaskResource(ctx context.Context, resource string, input any, inpu
 	if name, ok := sfnLambdaNameFromResource(resource); ok {
 		return sfnInvokeLambda(ctx, name, inputJSON)
 	}
-	if strings.HasPrefix(resource, "arn:aws:states:::states:startExecution") ||
-		resource == "arn:aws:states:::aws-sdk:sfn:startExecution" {
+	if strings.HasPrefix(integration, "states:startExecution") ||
+		integration == "aws-sdk:sfn:startExecution" {
 		return sfnInvokeNestedExecution(ctx, resource, input, context, cancel, heartbeat)
 	}
-	if resource == "arn:aws:states:::sqs:sendMessage" ||
-		resource == "arn:aws:states:::sqs:sendMessage.waitForTaskToken" ||
-		resource == "arn:aws:states:::aws-sdk:sqs:sendMessage" {
+	if integration == "sqs:sendMessage" ||
+		integration == "sqs:sendMessage.waitForTaskToken" ||
+		integration == "aws-sdk:sqs:sendMessage" {
 		result, taskErr := sfnCallJSON(ctx, "sqs", "AmazonSQS.SendMessage", input)
 		if taskErr != nil {
 			return nil, taskErr
@@ -391,9 +392,9 @@ func sfnInvokeTaskResource(ctx context.Context, resource string, input any, inpu
 		}
 		return result, nil
 	}
-	if resource == "arn:aws:states:::sns:publish" ||
-		resource == "arn:aws:states:::sns:publish.waitForTaskToken" ||
-		resource == "arn:aws:states:::aws-sdk:sns:publish" {
+	if integration == "sns:publish" ||
+		integration == "sns:publish.waitForTaskToken" ||
+		integration == "aws-sdk:sns:publish" {
 		result, taskErr := sfnInvokeSNSPublish(ctx, input)
 		if taskErr != nil {
 			return nil, taskErr
@@ -407,20 +408,20 @@ func sfnInvokeTaskResource(ctx context.Context, resource string, input any, inpu
 		}
 		return result, nil
 	}
-	if resource == "arn:aws:states:::events:putEvents" ||
-		resource == "arn:aws:states:::aws-sdk:eventbridge:putEvents" {
+	if integration == "events:putEvents" ||
+		integration == "aws-sdk:eventbridge:putEvents" {
 		return sfnCallJSON(ctx, "events", "AWSEvents.PutEvents", input)
 	}
-	if resource == "arn:aws:states:::ecs:runTask" ||
-		resource == "arn:aws:states:::ecs:runTask.sync" ||
-		resource == "arn:aws:states:::ecs:runTask.waitForTaskToken" ||
-		resource == "arn:aws:states:::aws-sdk:ecs:runTask" {
+	if integration == "ecs:runTask" ||
+		integration == "ecs:runTask.sync" ||
+		integration == "ecs:runTask.waitForTaskToken" ||
+		integration == "aws-sdk:ecs:runTask" {
 		return sfnInvokeECSRunTask(ctx, resource, input, context, cancel, heartbeat)
 	}
-	if strings.HasPrefix(resource, "arn:aws:states:::codebuild:") {
+	if strings.HasPrefix(integration, "codebuild:") {
 		return sfnInvokeCodeBuild(ctx, resource, input, context, cancel)
 	}
-	if strings.HasPrefix(resource, "arn:aws:states:::aws-sdk:") {
+	if strings.HasPrefix(integration, "aws-sdk:") {
 		return sfnInvokeAWSSDK(ctx, resource, input)
 	}
 	return nil, &sfnExecutionError{
@@ -506,8 +507,8 @@ func sfnCallRefused(prefix string, err error) *sfnExecutionError {
 // sfnInvokeAWSSDK calls the API operation an AWS SDK integration names, as
 // the execution's role.
 func sfnInvokeAWSSDK(ctx context.Context, resource string, input any) (any, *sfnExecutionError) {
-	const prefix = "arn:aws:states:::aws-sdk:"
-	integration := strings.TrimPrefix(resource, prefix)
+	integration, _ := sfnIntegration(resource)
+	integration = strings.TrimPrefix(integration, "aws-sdk:")
 	parts := strings.Split(integration, ":")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return nil, &sfnExecutionError{
@@ -728,12 +729,12 @@ func sfnServiceCall(ctx context.Context, prefix, signingService, target, content
 	if actorErr != nil {
 		return nil, actorErr
 	}
-	status, body, err := awsCallJSON(ctx, actor, signingService, target, contentType, input)
+	status, header, body, err := awsCallJSON(ctx, actor, signingService, target, contentType, input)
 	if err != nil {
 		return nil, sfnCallRefused(prefix, err)
 	}
 	if status >= http.StatusBadRequest {
-		code, message := awsJSONError(body)
+		code, message := awsJSONError(header, body)
 		if code == "" {
 			return nil, &sfnExecutionError{Name: "States.TaskFailed", Cause: message}
 		}
@@ -779,7 +780,8 @@ func sfnStopECSTasks(ctx context.Context, tasks []ECSTask, reason string) {
 }
 
 func sfnInvokeCodeBuild(ctx context.Context, resource string, input, context any, cancel <-chan struct{}) (any, *sfnExecutionError) {
-	action := strings.TrimPrefix(resource, "arn:aws:states:::codebuild:")
+	action, _ := sfnIntegration(resource)
+	action = strings.TrimPrefix(action, "codebuild:")
 	syncIntegration := strings.HasSuffix(action, ".sync")
 	action = strings.TrimSuffix(action, ".sync")
 
@@ -1004,12 +1006,12 @@ func sfnCallJSON(ctx context.Context, signingService, target string, input any) 
 // awsCallJSONTask calls an awsJson operation as actor and returns its output
 // or the error it answered, as a task's result.
 func awsCallJSONTask(ctx context.Context, actor awsActor, signingService, target string, input any) (any, *sfnExecutionError) {
-	status, body, err := awsCallJSON(ctx, actor, signingService, target, "application/x-amz-json-1.0", input)
+	status, header, body, err := awsCallJSON(ctx, actor, signingService, target, "application/x-amz-json-1.0", input)
 	if err != nil {
 		return nil, sfnCallRefused("", err)
 	}
 	if status >= http.StatusBadRequest {
-		code, message := awsJSONError(body)
+		code, message := awsJSONError(header, body)
 		if code == "" {
 			code = "States.TaskFailed"
 		}
@@ -1040,7 +1042,7 @@ func sfnInvokeSNSPublish(ctx context.Context, input any) (any, *sfnExecutionErro
 			form.Set(key, value)
 		}
 	}
-	status, body, err := awsCallQuery(ctx, actor, "sns", "Publish", "2010-03-31", form)
+	status, _, body, err := awsCallQuery(ctx, actor, "sns", "Publish", "2010-03-31", form)
 	if err != nil {
 		return nil, sfnCallRefused("", err)
 	}
@@ -1170,7 +1172,7 @@ func sfnInvokeLambda(ctx context.Context, function, payload string) (any, *sfnEx
 	}
 	body := response.Body.Bytes()
 	if response.StatusCode >= http.StatusBadRequest {
-		code, message := awsJSONError(body)
+		code, message := awsJSONError(response.Header(), body)
 		if code == "" {
 			code = "Unknown"
 		}
@@ -1703,4 +1705,16 @@ func sfnCompareTimestampRule(rule sfnChoiceRule, value, input, context any) bool
 		return compareLiteral(rule.TimestampGreaterThanEquals, rule.TimestampGreaterThanEqualsPath, func(a, b time.Time) bool { return a.After(b) || a.Equal(b) })
 	}
 	return false
+}
+
+// sfnIntegration returns what a service integration's resource ARN,
+// arn:<partition>:states:::<service>:<action>, names after its empty Region and
+// account.
+func sfnIntegration(resource string) (string, bool) {
+	return awsBareARNResource(resource, "states")
+}
+
+func sfnIsIntegration(resource string) bool {
+	_, ok := sfnIntegration(resource)
+	return ok
 }

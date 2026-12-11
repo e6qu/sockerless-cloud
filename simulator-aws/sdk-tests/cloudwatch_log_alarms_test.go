@@ -179,3 +179,64 @@ func TestCloudWatch_PutLogAlarmRejectsBadRequest(t *testing.T) {
 		cwtypes.ComparisonOperatorGreaterThanThreshold))
 	requireAWSErrorCode(t, err, "ResourceConflict")
 }
+
+// TestCloudWatch_LogAlarmWarmUp expects a log alarm with a warm-up to stay in
+// INSUFFICIENT_DATA with EvaluationState IN_WARM_UP while its query already
+// breaches, DescribeAlarms to report the warm-up and the time the alarm's state
+// last changed rather than the time of the read, and an update that drops the
+// warm-up to end it.
+func TestCloudWatch_LogAlarmWarmUp(t *testing.T) {
+	t.Parallel()
+	client := cloudwatchClient()
+	logs := cwLogsClient()
+	name := fmt.Sprintf("sdk-log-alarm-warm-up-%d", nextCloudWatchProbeID())
+	group := seedLogAlarmLogGroup(t, logs, "/sdk/log-alarm-warm-up/"+fmt.Sprint(time.Now().UnixNano()), []string{
+		`{"level":"ERROR","msg":"boom"}`,
+		`{"level":"ERROR","msg":"boom again"}`,
+	})
+	t.Cleanup(func() {
+		_, _ = logs.DeleteLogGroup(ctx, &cloudwatchlogs.DeleteLogGroupInput{LogGroupName: aws.String(group)})
+	})
+	describe := func() cwtypes.LogAlarm {
+		t.Helper()
+		out, err := client.DescribeAlarms(ctx, &cloudwatch.DescribeAlarmsInput{
+			AlarmNames: []string{name},
+			AlarmTypes: []cwtypes.AlarmType{cwtypes.AlarmTypeLogAlarm},
+		})
+		require.NoError(t, err)
+		require.Len(t, out.LogAlarms, 1)
+		return out.LogAlarms[0]
+	}
+
+	created := time.Now().Truncate(time.Second)
+	input := putLogAlarmInput(name, group, "count(*) as hits", 1, cwtypes.ComparisonOperatorGreaterThanThreshold)
+	input.WarmUpConfiguration = &cwtypes.WarmUpConfiguration{
+		WarmUpPeriodDurationInMinutes:            aws.Int32(30),
+		OnlyStartEvaluatingAfterWarmUpPeriodEnds: aws.Bool(true),
+	}
+	_, err := client.PutLogAlarm(ctx, input)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = client.DeleteAlarms(ctx, &cloudwatch.DeleteAlarmsInput{AlarmNames: []string{name}}) })
+
+	warming := describe()
+	require.Equal(t, cwtypes.StateValueInsufficientData, warming.StateValue)
+	require.Equal(t, cwtypes.EvaluationState("IN_WARM_UP"), warming.EvaluationState)
+	require.NotNil(t, warming.WarmUpConfiguration)
+	require.Equal(t, int32(30), aws.ToInt32(warming.WarmUpConfiguration.WarmUpPeriodDurationInMinutes))
+	require.True(t, aws.ToBool(warming.WarmUpConfiguration.OnlyStartEvaluatingAfterWarmUpPeriodEnds))
+	stateUpdated := aws.ToTime(warming.StateUpdatedTimestamp)
+	require.False(t, stateUpdated.Before(created), "StateUpdatedTimestamp %s precedes the alarm's creation at %s", stateUpdated, created)
+	require.Equal(t, stateUpdated, aws.ToTime(warming.StateTransitionedTimestamp))
+	require.Equal(t, stateUpdated, aws.ToTime(describe().StateUpdatedTimestamp), "a second read moved StateUpdatedTimestamp")
+
+	_, err = client.PutLogAlarm(ctx, putLogAlarmInput(name, group, "count(*) as hits", 1, cwtypes.ComparisonOperatorGreaterThanThreshold))
+	require.NoError(t, err)
+	evaluating := describe()
+	require.Equal(t, cwtypes.StateValueAlarm, evaluating.StateValue)
+	require.Empty(t, evaluating.EvaluationState)
+	require.Nil(t, evaluating.WarmUpConfiguration)
+
+	input.WarmUpConfiguration = &cwtypes.WarmUpConfiguration{WarmUpPeriodDurationInMinutes: aws.Int32(2881)}
+	_, err = client.PutLogAlarm(ctx, input)
+	require.Error(t, err, "a warm-up longer than 2,880 minutes")
+}

@@ -314,7 +314,7 @@ func handleCognitoCreateUserPool(w http.ResponseWriter, r *http.Request) {
 	pool := CognitoUserPool{
 		Id:               id,
 		Name:             req.PoolName,
-		Arn:              fmt.Sprintf("arn:aws:cognito-idp:%s:%s:userpool/%s", awsRegion(), awsAccountID(), id),
+		Arn:              awsRegionalARN("cognito-idp", fmt.Sprintf("userpool/%s", id)),
 		CreationDate:     now,
 		LastModifiedDate: now,
 		Schema:           req.Schema,
@@ -1369,7 +1369,7 @@ func handleCognitoListUsers(w http.ResponseWriter, r *http.Request) {
 
 // cognitoPoolForARN reads the user pool a ResourceArn names.
 func cognitoPoolForARN(w http.ResponseWriter, arn string) (CognitoUserPool, bool) {
-	prefix := fmt.Sprintf("arn:aws:cognito-idp:%s:%s:userpool/", awsRegion(), awsAccountID())
+	prefix := awsRegionalARN("cognito-idp", "userpool/")
 	if !strings.HasPrefix(arn, prefix) {
 		cognitoBadRequest(w, "InvalidParameterException", "Invalid resource ARN "+arn+".")
 		return CognitoUserPool{}, false

@@ -120,7 +120,8 @@ func probeActionPort(actionPort int32, containerPort int) int {
 
 // cloudRunNamespacePorts is every port of an instance's network namespace this
 // host reaches: the ingress container's port when the workload serves
-// requests, and the port of each startup probe a container runs. The owner of
+// requests, the port of each startup probe a container runs, and the port of
+// each readiness and liveness probe of a workload that serves. The owner of
 // the namespace publishes them all, since a host that routes no container
 // address reaches a port only where the engine publishes it.
 func cloudRunNamespacePorts(containers []Container, serves bool) []int {
@@ -135,12 +136,7 @@ func cloudRunNamespacePorts(containers []Container, serves bool) []int {
 	if serves {
 		add(cloudRunContainerPort(containers[0]))
 	}
-	for i, c := range containers {
-		if c.StartupProbe == nil && (!serves || i != 0) {
-			continue
-		}
-		p := cloudRunStartupProbe(c)
-		own := cloudRunContainerPort(c)
+	addProbe := func(p Probe, own int) {
 		switch {
 		case p.HTTPGet != nil:
 			add(probeActionPort(p.HTTPGet.Port, own))
@@ -152,7 +148,147 @@ func cloudRunNamespacePorts(containers []Container, serves bool) []int {
 			add(own)
 		}
 	}
+	for i, c := range containers {
+		own := cloudRunContainerPort(c)
+		if c.StartupProbe != nil || serves && i == 0 {
+			addProbe(cloudRunStartupProbe(c), own)
+		}
+		if serves && c.ReadinessProbe != nil {
+			addProbe(*c.ReadinessProbe, own)
+		}
+		if serves && c.LivenessProbe != nil {
+			addProbe(*c.LivenessProbe, own)
+		}
+	}
 	return ports
+}
+
+// cloudRunPeriodicProbe is a container's readiness or liveness probe with the
+// defaults the v2 Probe documents filled in: a 10-second period, a 1-second
+// timeout and 3 failures in a row.
+func cloudRunPeriodicProbe(p Probe) Probe {
+	if p.TimeoutSeconds <= 0 {
+		p.TimeoutSeconds = 1
+	}
+	if p.PeriodSeconds <= 0 {
+		p.PeriodSeconds = 10
+	}
+	if p.FailureThreshold <= 0 {
+		p.FailureThreshold = 3
+	}
+	return p
+}
+
+// The v2 Probe carries no successThreshold; a readiness probe passes again
+// after 2 passes in a row (cloudrun-healthchecks.md.gz).
+const cloudRunReadinessSuccessThreshold = 2
+
+// watchReadiness runs container i's readiness probe from now, once its startup
+// probe passed, until the container exits: Cloud Run stops sending the
+// instance new requests once the probe fails failureThreshold times in a row,
+// without stopping it, and sends them again once it passes twice in a row.
+func (inst *cloudRunServiceInstance) watchReadiness(i int, c Container, member, owner placement.Handle) {
+	probe := cloudRunWatchedProbe(*c.ReadinessProbe, c, owner)
+	probe.SuccessThreshold = cloudRunReadinessSuccessThreshold
+	probe.Watch(time.Now(), member.Exited(), func() { inst.setReady(i, true) }, func() { inst.setReady(i, false) })
+}
+
+// watchLiveness runs container i's liveness probe, once its startup probe
+// passed, until the container exits. A probe that fails failureThreshold
+// times in a row shuts the container down with SIGKILL, and Cloud Run starts
+// a new instance in place of its instance, whose other containers stop.
+func (inst *cloudRunServiceInstance) watchLiveness(i int, c Container, member, owner placement.Handle) {
+	probe := cloudRunWatchedProbe(*c.LivenessProbe, c, owner)
+	probe.Watch(member.StartedAt(), member.Exited(), func() {}, func() {
+		inst.changeServing(func() { inst.killed = true })
+		member.Kill()
+		if i == 0 {
+			return
+		}
+		inst.mu.Lock()
+		ingress := inst.ingress
+		inst.mu.Unlock()
+		if ingress != nil {
+			ingress.Stop()
+		}
+	})
+}
+
+// cloudRunWatchedProbe runs a readiness or liveness probe of container c
+// against the instance's network namespace, which owner holds.
+func cloudRunWatchedProbe(configured Probe, c Container, owner placement.Handle) replicas.Probe {
+	p := cloudRunPeriodicProbe(configured)
+	seconds := func(n int32) time.Duration { return time.Duration(n) * time.Second }
+	return replicas.Probe{
+		Check: func(ctx context.Context) error {
+			route := func(port int) (string, error) { return cloudRunContainerRoute(ctx, owner, port) }
+			return probeOnce(ctx, p, probeTarget{route: route, port: cloudRunContainerPort(c)}, seconds(p.TimeoutSeconds))
+		},
+		InitialDelay:     seconds(p.InitialDelaySeconds),
+		Period:           seconds(p.PeriodSeconds),
+		Timeout:          seconds(p.TimeoutSeconds),
+		FailureThreshold: int(p.FailureThreshold),
+	}
+}
+
+func (inst *cloudRunServiceInstance) setReady(i int, ready bool) {
+	inst.changeServing(func() {
+		if ready {
+			delete(inst.unready, i)
+		} else {
+			inst.unready[i] = true
+		}
+	})
+}
+
+// changeServing applies change under the instance's lock and wakes what
+// waits on whether the instance serves.
+func (inst *cloudRunServiceInstance) changeServing(change func()) {
+	inst.mu.Lock()
+	change()
+	close(inst.servingChanged)
+	inst.servingChanged = make(chan struct{})
+	changed := inst.readinessChanged
+	inst.mu.Unlock()
+	changed()
+}
+
+// serving reports whether Cloud Run sends the instance new requests: whether
+// no container failed its liveness probe and every container that runs a
+// readiness probe passes it.
+func (inst *cloudRunServiceInstance) serving() bool {
+	inst.mu.Lock()
+	defer inst.mu.Unlock()
+	return inst.servingLocked()
+}
+
+func (inst *cloudRunServiceInstance) servingLocked() bool {
+	return !inst.killed && len(inst.unready) == 0
+}
+
+// awaitServing waits for the instance to serve, for as long as Cloud Run's
+// pending queue holds a request, and fails with errCloudRunNoInstance after.
+func (inst *cloudRunServiceInstance) awaitServing(ctx context.Context) error {
+	queued := time.NewTimer(cloudRunMinPendingQueue)
+	defer queued.Stop()
+	for {
+		inst.mu.Lock()
+		serving, killed, changed := inst.servingLocked(), inst.killed, inst.servingChanged
+		inst.mu.Unlock()
+		if serving {
+			return nil
+		}
+		if killed {
+			return errCloudRunNoInstance
+		}
+		select {
+		case <-changed:
+		case <-queued.C:
+			return errCloudRunNoInstance
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // runStartupProbe runs a container's startup probe until it succeeds, fails

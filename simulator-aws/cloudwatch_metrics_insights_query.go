@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/e6qu/sockerless-cloud/sim/metricstat"
 )
 
 // A Metrics Insights query, as "Query components and syntax in CloudWatch
@@ -340,18 +342,20 @@ func (q cwInsightsQuery) admits(dims []CWDimension) bool {
 	return true
 }
 
-func cwInsightsReduce(function string, vals []float64) float64 {
+// cwInsightsReduce applies a Metrics Insights function to a period's
+// datapoints.
+func cwInsightsReduce(function string, p *metricstat.Period) float64 {
 	switch function {
 	case "COUNT":
-		return float64(len(vals))
+		return p.Count()
 	case "SUM":
-		return cwApplyStat("Sum", vals)
+		return p.Sum()
 	case "MIN":
-		return cwApplyStat("Minimum", vals)
+		return p.Min()
 	case "MAX":
-		return cwApplyStat("Maximum", vals)
+		return p.Max()
 	}
-	return cwApplyStat("Average", vals)
+	return p.Mean()
 }
 
 // metricsInsights runs the query over the request's range, no further back
@@ -386,7 +390,7 @@ func (ev *cwMetricEvaluator) metricsInsights(q CWMetricDataQuery) (cwMathValue, 
 	}
 	type group struct {
 		labels  []string
-		buckets map[int64][]float64
+		buckets map[int64]*metricstat.Period
 	}
 	groups := map[string]*group{}
 	p := int64(period)
@@ -402,7 +406,7 @@ func (ev *cwMetricEvaluator) metricsInsights(q CWMetricDataQuery) (cwMathValue, 
 		k := strings.Join(labels, "\x00")
 		g := groups[k]
 		if g == nil {
-			g = &group{labels: labels, buckets: map[int64][]float64{}}
+			g = &group{labels: labels, buckets: map[int64]*metricstat.Period{}}
 			groups[k] = g
 		}
 		for _, d := range data {
@@ -410,7 +414,11 @@ func (ev *cwMetricEvaluator) metricsInsights(q CWMetricDataQuery) (cwMathValue, 
 			if ts < start || ts >= ev.end {
 				continue
 			}
-			g.buckets[(ts/p)*p] = append(g.buckets[(ts/p)*p], d.Value)
+			b := cwPeriodOf(ts, ev.start, p)
+			if g.buckets[b] == nil {
+				g.buckets[b] = &metricstat.Period{}
+			}
+			cwAddDatum(g.buckets[b], d)
 		}
 	}
 	var series []cwMetricSeries
@@ -419,14 +427,20 @@ func (ev *cwMetricEvaluator) metricsInsights(q CWMetricDataQuery) (cwMathValue, 
 		if len(query.groupBy) == 0 {
 			s.Label = query.metric
 		}
-		for t, vals := range g.buckets {
-			s.Points[t] = cwInsightsReduce(query.function, vals)
+		for t, period := range g.buckets {
+			s.Points[t] = cwInsightsReduce(query.function, period)
 		}
 		series = append(series, s)
 	}
 	sort.SliceStable(series, func(i, j int) bool { return series[i].Label < series[j].Label })
 	if query.orderBy != "" {
-		key := func(s cwMetricSeries) float64 { return cwInsightsReduce(query.orderBy, s.values()) }
+		key := func(s cwMetricSeries) float64 {
+			var p metricstat.Period
+			for _, v := range s.values() {
+				p.Add(v, 1)
+			}
+			return cwInsightsReduce(query.orderBy, &p)
+		}
 		sort.SliceStable(series, func(i, j int) bool {
 			if query.descending {
 				return key(series[i]) > key(series[j])

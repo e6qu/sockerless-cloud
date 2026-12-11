@@ -17,25 +17,29 @@ The extractor reads the route out of a single string literal, so a registration 
 
 | Op (verb + path) | sim handler | sdk-test | tf-test | paged-shape verified | notes |
 |---|---|---|---|---|---|
-| `Action AmazonSQS.CreateQueue` | ✓ `simulator-aws/sqs.go:313::handleSQSCreateQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.DeleteQueue` | ✓ `simulator-aws/sqs.go:314::handleSQSDeleteQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.GetQueueUrl` | ✓ `simulator-aws/sqs.go:315::handleSQSGetQueueURL` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.ListQueues` | ✓ `simulator-aws/sqs.go:316::handleSQSListQueues` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.GetQueueAttributes` | ✓ `simulator-aws/sqs.go:317::handleSQSGetQueueAttributes` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.SetQueueAttributes` | ✓ `simulator-aws/sqs.go:318::handleSQSSetQueueAttributes` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.SendMessage` | ✓ `simulator-aws/sqs.go:319::handleSQSSendMessage` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.SendMessageBatch` | ✓ `simulator-aws/sqs.go:320::handleSQSSendMessageBatch` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.ReceiveMessage` | ✓ `simulator-aws/sqs.go:321::handleSQSReceiveMessage` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.DeleteMessage` | ✓ `simulator-aws/sqs.go:322::handleSQSDeleteMessage` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.DeleteMessageBatch` | ✓ `simulator-aws/sqs.go:323::handleSQSDeleteMessageBatch` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.ChangeMessageVisibility` | ✓ `simulator-aws/sqs.go:324::handleSQSChangeMessageVisibility` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.ChangeMessageVisibilityBatch` | ✓ `simulator-aws/sqs.go:325::handleSQSChangeMessageVisibilityBatch` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.AddPermission` | ✓ `simulator-aws/sqs.go:326::handleSQSAddPermission` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.RemovePermission` | ✓ `simulator-aws/sqs.go:327::handleSQSRemovePermission` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.TagQueue` | ✓ `simulator-aws/sqs.go:328::handleSQSTagQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.UntagQueue` | ✓ `simulator-aws/sqs.go:329::handleSQSUntagQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.ListQueueTags` | ✓ `simulator-aws/sqs.go:330::handleSQSListQueueTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `Action AmazonSQS.PurgeQueue` | ✓ `simulator-aws/sqs.go:331::handleSQSPurgeQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.CreateQueue` | ✓ `simulator-aws/sqs.go:309::handleSQSCreateQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.DeleteQueue` | ✓ `simulator-aws/sqs.go:310::handleSQSDeleteQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.GetQueueUrl` | ✓ `simulator-aws/sqs.go:311::handleSQSGetQueueURL` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.ListQueues` | ✓ `simulator-aws/sqs.go:312::handleSQSListQueues` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.GetQueueAttributes` | ✓ `simulator-aws/sqs.go:313::handleSQSGetQueueAttributes` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.SetQueueAttributes` | ✓ `simulator-aws/sqs.go:314::handleSQSSetQueueAttributes` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.SendMessage` | ✓ `simulator-aws/sqs.go:315::handleSQSSendMessage` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.SendMessageBatch` | ✓ `simulator-aws/sqs.go:316::handleSQSSendMessageBatch` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.ReceiveMessage` | ✓ `simulator-aws/sqs.go:317::handleSQSReceiveMessage` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.DeleteMessage` | ✓ `simulator-aws/sqs.go:318::handleSQSDeleteMessage` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.DeleteMessageBatch` | ✓ `simulator-aws/sqs.go:319::handleSQSDeleteMessageBatch` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.ChangeMessageVisibility` | ✓ `simulator-aws/sqs.go:320::handleSQSChangeMessageVisibility` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.ChangeMessageVisibilityBatch` | ✓ `simulator-aws/sqs.go:321::handleSQSChangeMessageVisibilityBatch` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.AddPermission` | ✓ `simulator-aws/sqs.go:322::handleSQSAddPermission` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.RemovePermission` | ✓ `simulator-aws/sqs.go:323::handleSQSRemovePermission` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.TagQueue` | ✓ `simulator-aws/sqs.go:324::handleSQSTagQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.UntagQueue` | ✓ `simulator-aws/sqs.go:325::handleSQSUntagQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.ListQueueTags` | ✓ `simulator-aws/sqs.go:326::handleSQSListQueueTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.PurgeQueue` | ✓ `simulator-aws/sqs.go:327::handleSQSPurgeQueue` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.ListDeadLetterSourceQueues` | ✓ `simulator-aws/sqs_message_move.go:42::handleSQSListDeadLetterSourceQueues` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.StartMessageMoveTask` | ✓ `simulator-aws/sqs_message_move.go:43::handleSQSStartMessageMoveTask` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.ListMessageMoveTasks` | ✓ `simulator-aws/sqs_message_move.go:44::handleSQSListMessageMoveTasks` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
+| `Action AmazonSQS.CancelMessageMoveTask` | ✓ `simulator-aws/sqs_message_move.go:45::handleSQSCancelMessageMoveTask` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 
 ## Coverage status
 

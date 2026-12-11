@@ -16,13 +16,7 @@ import (
 // crjTasks) through cloudrun_v1_jobs_projection.go; there is no v1 store.
 
 // CRJobList mirrors the Discovery ListJobsResponse schema.
-type CRJobList struct {
-	APIVersion  string      `json:"apiVersion"`
-	Kind        string      `json:"kind"`
-	Metadata    *CRListMeta `json:"metadata,omitempty"`
-	Items       []CRJob     `json:"items"`
-	Unreachable []string    `json:"unreachable,omitempty"`
-}
+type CRJobList = knativeList[CRJob]
 
 // CRRunJobRequest mirrors the Discovery RunJobRequest schema.
 type CRRunJobRequest struct {
@@ -45,22 +39,10 @@ type CRContainerOverride struct {
 }
 
 // CRExecutionList mirrors the Discovery ListExecutionsResponse schema.
-type CRExecutionList struct {
-	APIVersion  string        `json:"apiVersion"`
-	Kind        string        `json:"kind"`
-	Metadata    *CRListMeta   `json:"metadata,omitempty"`
-	Items       []CRExecution `json:"items"`
-	Unreachable []string      `json:"unreachable,omitempty"`
-}
+type CRExecutionList = knativeList[CRExecution]
 
 // CRTaskList mirrors the Discovery ListTasksResponse schema.
-type CRTaskList struct {
-	APIVersion  string      `json:"apiVersion"`
-	Kind        string      `json:"kind"`
-	Metadata    *CRListMeta `json:"metadata,omitempty"`
-	Items       []CRTask    `json:"items"`
-	Unreachable []string    `json:"unreachable,omitempty"`
-}
+type CRTaskList = knativeList[CRTask]
 
 // CRListMeta mirrors the Discovery ListMeta schema — the Knative list
 // envelope's paging cursor.
@@ -234,16 +216,9 @@ func registerCloudRunV1Jobs(srv *sim.Server) {
 	})
 
 	srv.HandleFunc("GET /apis/run.googleapis.com/v1/namespaces/{namespace}/jobs", func(w http.ResponseWriter, r *http.Request) {
-		page, next, ok := knativeProjectedPage(w, r, crjJobs, cloudRunV1JobsPrefix(sim.PathParam(r, "namespace")),
+		knativeServeList(w, r, "JobList", crjJobs, cloudRunV1JobsPrefix(sim.PathParam(r, "namespace")),
 			func(j Job) string { return j.Name }, cloudRunV2JobToV1,
 			func(v CRJob) map[string]string { return v.Metadata.Labels }, func(v CRJob) string { return v.Metadata.Name })
-		if !ok {
-			return
-		}
-		sim.WriteJSON(w, http.StatusOK, CRJobList{
-			APIVersion: "run.googleapis.com/v1", Kind: "JobList",
-			Metadata: knativeListMeta(next), Items: page,
-		})
 	})
 
 	srv.HandleFunc("PUT /apis/run.googleapis.com/v1/namespaces/{namespace}/jobs/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -369,16 +344,9 @@ func registerCloudRunV1Jobs(srv *sim.Server) {
 	})
 
 	srv.HandleFunc("GET /apis/run.googleapis.com/v1/namespaces/{namespace}/executions", func(w http.ResponseWriter, r *http.Request) {
-		page, next, ok := knativeProjectedPage(w, r, crjExecutions, cloudRunV1JobsPrefix(sim.PathParam(r, "namespace")),
+		knativeServeList(w, r, "ExecutionList", crjExecutions, cloudRunV1JobsPrefix(sim.PathParam(r, "namespace")),
 			func(e Execution) string { return e.Name }, cloudRunV2ExecutionToV1,
 			func(v CRExecution) map[string]string { return v.Metadata.Labels }, func(v CRExecution) string { return v.Metadata.Name })
-		if !ok {
-			return
-		}
-		sim.WriteJSON(w, http.StatusOK, CRExecutionList{
-			APIVersion: "run.googleapis.com/v1", Kind: "ExecutionList",
-			Metadata: knativeListMeta(next), Items: page,
-		})
 	})
 
 	srv.HandleFunc("DELETE /apis/run.googleapis.com/v1/namespaces/{namespace}/executions/{name}", func(w http.ResponseWriter, r *http.Request) {
@@ -560,4 +528,22 @@ func knativeProjectedPage[S, V any](w http.ResponseWriter, r *http.Request, stor
 		items = append(items, projected)
 	}
 	return knativeListPage(w, r, items, gcpAsc(name))
+}
+
+// knativeList is the list envelope every Knative-style v1 list operation answers with.
+type knativeList[V any] struct {
+	APIVersion  string      `json:"apiVersion"`
+	Kind        string      `json:"kind"`
+	Metadata    *CRListMeta `json:"metadata,omitempty"`
+	Items       []V         `json:"items"`
+	Unreachable []string    `json:"unreachable,omitempty"`
+}
+
+func knativeServeList[S, V any](w http.ResponseWriter, r *http.Request, kind string, store sim.Store[S], prefix string, storedName func(S) string,
+	project func(S) (V, bool), labels func(V) map[string]string, name func(V) string) {
+	page, next, ok := knativeProjectedPage(w, r, store, prefix, storedName, project, labels, name)
+	if !ok {
+		return
+	}
+	sim.WriteJSON(w, http.StatusOK, knativeList[V]{APIVersion: "run.googleapis.com/v1", Kind: kind, Metadata: knativeListMeta(next), Items: page})
 }

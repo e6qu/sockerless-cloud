@@ -1,8 +1,10 @@
 package aws_cli_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestCloudWatchCLI_MetricAlarms covers put-metric-alarm, describe-alarms with
@@ -12,7 +14,7 @@ func TestCloudWatchCLI_MetricAlarms(t *testing.T) {
 	t.Parallel()
 	ns := "Custom/AlarmsCLI"
 	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns,
-		"--metric-data", `[{"MetricName":"Latency","Value":5,"Unit":"Milliseconds"}]`))
+		"--metric-data", `[{"MetricName":"Latency","Value":5,"Unit":"Milliseconds","Timestamp":"`+time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)+`"}]`))
 
 	runCLI(t, awsCLI("cloudwatch", "put-metric-alarm",
 		"--alarm-name", "cli-alarm", "--namespace", ns, "--metric-name", "Latency",
@@ -68,5 +70,44 @@ func TestCloudWatchCLI_AlarmActionConfiguration(t *testing.T) {
 		"--action-configuration", `{"AlarmTagsPropagation":{"Enabled":true,"IncludedTagKeys":["team"],"ExcludedTagKeys":["internal"]}}`))
 	if !strings.Contains(out, "InvalidParameterCombination") {
 		t.Fatalf("both key lists: %s, want InvalidParameterCombination", out)
+	}
+}
+
+// TestCloudWatchCLI_MOutOfNAlarm covers --datapoints-to-alarm: with datapoints
+// 5, 0, 5 over three periods, an alarm that needs 2 of 3 breaching datapoints
+// fires and one that needs all 3 stays OK.
+func TestCloudWatchCLI_MOutOfNAlarm(t *testing.T) {
+	t.Parallel()
+	ns := "Custom/MOutOfNCLI"
+	now := time.Now().UTC()
+	var data []string
+	for i, v := range []int{5, 0, 5} {
+		data = append(data, fmt.Sprintf(`{"MetricName":"Errors","Value":%d,"Timestamp":%q}`,
+			v, now.Add(time.Duration(i-3)*time.Minute).Format(time.RFC3339)))
+	}
+	runCLI(t, awsCLI("cloudwatch", "put-metric-data", "--namespace", ns,
+		"--metric-data", "["+strings.Join(data, ",")+"]"))
+
+	put := func(name string, m ...string) {
+		args := append([]string{"cloudwatch", "put-metric-alarm",
+			"--alarm-name", name, "--namespace", ns, "--metric-name", "Errors",
+			"--comparison-operator", "GreaterThanThreshold", "--evaluation-periods", "3",
+			"--period", "60", "--threshold", "1", "--statistic", "Maximum"}, m...)
+		runCLI(t, awsCLI(args...))
+		t.Cleanup(func() { runCLIIgnoreErr(awsCLI("cloudwatch", "delete-alarms", "--alarm-names", name)) })
+	}
+	put("cli-m-of-n-2", "--datapoints-to-alarm", "2")
+	put("cli-m-of-n-3")
+
+	runCLI(t, awsCLI("cloudwatch", "wait", "alarm-exists",
+		"--alarm-names", "cli-m-of-n-2", "--state-value", "ALARM"))
+	runCLI(t, awsCLI("cloudwatch", "wait", "alarm-exists",
+		"--alarm-names", "cli-m-of-n-3", "--state-value", "OK"))
+
+	m := strings.TrimSpace(runCLI(t, awsCLI("cloudwatch", "describe-alarms",
+		"--alarm-names", "cli-m-of-n-2", "cli-m-of-n-3",
+		"--query", "MetricAlarms[].[AlarmName,DatapointsToAlarm]", "--output", "text")))
+	if m != "cli-m-of-n-2\t2\ncli-m-of-n-3\tNone" {
+		t.Fatalf("describe-alarms DatapointsToAlarm = %q, want 2 for cli-m-of-n-2 and none for cli-m-of-n-3", m)
 	}
 }

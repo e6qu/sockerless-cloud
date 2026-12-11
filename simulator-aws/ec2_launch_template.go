@@ -149,7 +149,7 @@ func handleCreateLaunchTemplateVersion(w http.ResponseWriter, r *http.Request) {
 		VersionNumber:      lt.LatestVersionNumber,
 		VersionDescription: r.FormValue("VersionDescription"),
 		CreateTime:         now,
-		CreatedBy:          fmt.Sprintf("arn:aws:iam::%s:root", awsAccountID()),
+		CreatedBy:          awsGlobalARN("iam", "root"),
 		DefaultVersion:     false,
 		Data:               parseLaunchTemplateData(r, "LaunchTemplateData"),
 	}
@@ -505,7 +505,7 @@ func handleCreateLaunchTemplate(w http.ResponseWriter, r *http.Request) {
 		LaunchTemplateId:     ec2ID("lt"),
 		LaunchTemplateName:   name,
 		CreateTime:           now,
-		CreatedBy:            fmt.Sprintf("arn:aws:iam::%s:root", awsAccountID()),
+		CreatedBy:            awsGlobalARN("iam", "root"),
 		DefaultVersionNumber: 1,
 		LatestVersionNumber:  1,
 		Tags:                 parseTags(r),
@@ -513,7 +513,7 @@ func handleCreateLaunchTemplate(w http.ResponseWriter, r *http.Request) {
 			VersionNumber:      1,
 			VersionDescription: r.FormValue("VersionDescription"),
 			CreateTime:         now,
-			CreatedBy:          fmt.Sprintf("arn:aws:iam::%s:root", awsAccountID()),
+			CreatedBy:          awsGlobalARN("iam", "root"),
 			DefaultVersion:     true,
 			Data:               parseLaunchTemplateData(r, "LaunchTemplateData"),
 		}},
@@ -549,6 +549,13 @@ func handleDescribeLaunchTemplates(w http.ResponseWriter, r *http.Request) {
 		if _, ok := ec2LaunchTemplates.Get(id); !ok {
 			ec2ErrorXML(w, "InvalidLaunchTemplateId.NotFound",
 				fmt.Sprintf("Launch template %s does not exist.", id), 400)
+			return
+		}
+	}
+	for _, name := range names {
+		if _, ok := lookupLaunchTemplate("", name); !ok {
+			ec2ErrorXML(w, "InvalidLaunchTemplateName.NotFoundException",
+				"The specified launch template name does not exist.", 400)
 			return
 		}
 	}

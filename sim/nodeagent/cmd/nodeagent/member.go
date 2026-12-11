@@ -34,6 +34,7 @@ type memberState struct {
 	Labels    map[string]string `json:"labels,omitempty"`
 	ExitCode  int               `json:"exitCode"`
 	Error     string            `json:"error,omitempty"`
+	OOMKilled bool              `json:"oomKilled,omitempty"`
 	StartedAt time.Time         `json:"startedAt"`
 	StoppedAt time.Time         `json:"stoppedAt"`
 }
@@ -52,6 +53,7 @@ type member struct {
 	rootfs    bool
 	exitCode  int
 	err       string
+	oomKilled bool
 	startedAt time.Time
 	stoppedAt time.Time
 	exited    chan struct{}
@@ -198,7 +200,7 @@ func (g *guest) startMember(ctx context.Context, name string) (*member, error) {
 	out, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusCreated {
 		err := fmt.Errorf("start member %s: %s", name, strings.TrimSpace(string(out)))
-		m.markExited(127, err.Error())
+		m.markExited(127, err.Error(), false)
 		return nil, err
 	}
 	m.mu.Lock()
@@ -217,6 +219,15 @@ func slotDevice(slot int) string {
 // stopMember asks guestinit to end the member within its grace and waits for
 // the exit, or for the grace and a margin to pass.
 func (g *guest) stopMember(ctx context.Context, name string) (*member, error) {
+	return g.endMember(ctx, name, "stop", func(m *member) time.Duration { return m.spec.StopGrace })
+}
+
+// killMember has guestinit end the member with SIGKILL, without its grace.
+func (g *guest) killMember(ctx context.Context, name string) (*member, error) {
+	return g.endMember(ctx, name, "kill", func(*member) time.Duration { return 0 })
+}
+
+func (g *guest) endMember(ctx context.Context, name, verb string, grace func(*member) time.Duration) (*member, error) {
 	m, ok := g.member(name)
 	if !ok {
 		return nil, errMemberNotFound
@@ -227,25 +238,25 @@ func (g *guest) stopMember(ctx context.Context, name string) (*member, error) {
 	if !running {
 		return m, nil
 	}
-	log.Printf("nodeagent: guest %s: member %s: stop requested", g.spec.ID, name)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://guest/members/"+name+"/stop", nil)
+	log.Printf("nodeagent: guest %s: member %s: %s requested", g.spec.ID, name, verb)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://guest/members/"+name+"/"+verb, nil)
 	if resp, err := g.vsockClient().Do(req); err == nil {
 		_ = resp.Body.Close()
 	}
 	select {
 	case <-m.exited:
 	case <-g.exited:
-	case <-time.After(m.spec.StopGrace + 15*time.Second):
+	case <-time.After(grace(m) + 15*time.Second):
 	case <-ctx.Done():
 	}
 	return m, nil
 }
 
-func (m *member) markExited(code int, message string) {
+func (m *member) markExited(code int, message string, oomKilled bool) {
 	m.exitOnce.Do(func() {
 		m.mu.Lock()
 		m.status = statusExited
-		m.exitCode, m.err = code, message
+		m.exitCode, m.err, m.oomKilled = code, message, oomKilled
 		m.stoppedAt = time.Now().UTC()
 		m.mu.Unlock()
 		close(m.exited)
@@ -255,5 +266,5 @@ func (m *member) markExited(code int, message string) {
 func (m *member) state() memberState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return memberState{Name: m.spec.Name, Status: m.status, Labels: m.spec.Labels, ExitCode: m.exitCode, Error: m.err, StartedAt: m.startedAt, StoppedAt: m.stoppedAt}
+	return memberState{Name: m.spec.Name, Status: m.status, Labels: m.spec.Labels, ExitCode: m.exitCode, Error: m.err, OOMKilled: m.oomKilled, StartedAt: m.startedAt, StoppedAt: m.stoppedAt}
 }

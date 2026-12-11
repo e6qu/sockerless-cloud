@@ -4,6 +4,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // runCLIIgnore runs a cleanup command whose resource may already be gone.
@@ -126,6 +127,25 @@ func TestOrganizationsCLI_OUTreeAndAccounts(t *testing.T) {
 	}
 
 	runCLI(t, awsCLI("organizations", "close-account", "--account-id", acctID, "--output", "json"))
+	// The closure runs in the background; describe-account reports it.
+	deadline := time.Now().Add(30 * time.Second)
+	var status string
+	for {
+		status = strings.TrimSpace(runCLI(t, awsCLI("organizations", "describe-account", "--account-id", acctID,
+			"--query", "Account.Status", "--output", "text")))
+		if status != "PENDING_CLOSURE" || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if status != "SUSPENDED" {
+		t.Fatalf("describe-account Status after close-account = %q, want SUSPENDED", status)
+	}
+	events := runCLI(t, awsCLI("cloudtrail", "lookup-events", "--lookup-attributes",
+		"AttributeKey=EventName,AttributeValue=CloseAccountResult", "--query", "Events[].CloudTrailEvent", "--output", "json"))
+	if !strings.Contains(events, `\"accountId\":\"`+acctID+`\"`) || !strings.Contains(events, "AwsServiceEvent") {
+		t.Fatalf("lookup-events has no CloseAccountResult service event for %s: %s", acctID, events)
+	}
 	runCLI(t, awsCLI("organizations", "move-account", "--account-id", acctID, "--source-parent-id", ouID, "--destination-parent-id", root, "--output", "json"))
 	runCLI(t, awsCLI("organizations", "remove-account-from-organization", "--account-id", acctID, "--output", "json"))
 }

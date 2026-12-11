@@ -17,8 +17,9 @@ import (
 // the API's front end routes it.
 
 type gateDiscoveryAPI struct {
-	name string
-	host string
+	name    string
+	host    string
+	schemas map[string]*discoverySchema
 }
 
 type gateDiscoverySeg struct {
@@ -42,6 +43,10 @@ type gateDiscoveryMethod struct {
 	id         string
 	httpMethod string
 	templates  []gateDiscoveryTemplate
+	// request is the schema the method's request body takes, if any.
+	request string
+	// requestID marks a method that takes a requestId query parameter.
+	requestID bool
 }
 
 // gateDiscoveryMatch is a call resolved to a Discovery method: the path
@@ -65,7 +70,13 @@ var gateDiscoveryMethods = sync.OnceValues(func() ([]*gateDiscoveryMethod, error
 		Path                    string `json:"path"`
 		FlatPath                string `json:"flatPath"`
 		UseMediaDownloadService bool   `json:"useMediaDownloadService"`
-		MediaUpload             *struct {
+		Request                 *struct {
+			Ref string `json:"$ref"`
+		} `json:"request"`
+		Parameters map[string]struct {
+			Location string `json:"location"`
+		} `json:"parameters"`
+		MediaUpload *struct {
 			Protocols map[string]struct {
 				Path string `json:"path"`
 			} `json:"protocols"`
@@ -82,11 +93,12 @@ var gateDiscoveryMethods = sync.OnceValues(func() ([]*gateDiscoveryMethod, error
 			return nil, err
 		}
 		var doc struct {
-			Name      string                 `json:"name"`
-			RootURL   string                 `json:"rootUrl"`
-			BasePath  string                 `json:"basePath"`
-			Methods   map[string]rawMethod   `json:"methods"`
-			Resources map[string]rawResource `json:"resources"`
+			Name      string                      `json:"name"`
+			RootURL   string                      `json:"rootUrl"`
+			BasePath  string                      `json:"basePath"`
+			Methods   map[string]rawMethod        `json:"methods"`
+			Resources map[string]rawResource      `json:"resources"`
+			Schemas   map[string]*discoverySchema `json:"schemas"`
 		}
 		if err := json.Unmarshal(body, &doc); err != nil {
 			return nil, fmt.Errorf("%s: %w", file, err)
@@ -98,12 +110,16 @@ var gateDiscoveryMethods = sync.OnceValues(func() ([]*gateDiscoveryMethod, error
 		if err != nil {
 			return nil, fmt.Errorf("%s: rootUrl: %w", file, err)
 		}
-		api := &gateDiscoveryAPI{name: doc.Name, host: root.Host}
+		api := &gateDiscoveryAPI{name: doc.Name, host: root.Host, schemas: doc.Schemas}
 		add := func(m rawMethod) {
 			if m.ID == "" || m.HTTPMethod == "" {
 				return
 			}
 			dm := &gateDiscoveryMethod{api: api, id: m.ID, httpMethod: m.HTTPMethod}
+			if m.Request != nil {
+				dm.request = m.Request.Ref
+			}
+			dm.requestID = m.Parameters["requestId"].Location == "query"
 			seen := map[string]bool{}
 			addTemplate := func(path string) {
 				if path == "" || seen[path] {

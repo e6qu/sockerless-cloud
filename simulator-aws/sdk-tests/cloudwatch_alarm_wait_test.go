@@ -54,6 +54,13 @@ func awaitSubscription(ctx context.Context, t *testing.T, snsC *sns.Client, topi
 	}, alarmWaitTimeout, alarmWaitPoll, "the topic never reported its subscription to %s", endpoint)
 }
 
+// completedMinute is a time in the minute before the current one:
+// cloudwatch-alarm-evaluation evaluates an alarm at the end of each minute on
+// the data up to that minute's end.
+func completedMinute() time.Time {
+	return time.Now().UTC().Add(-time.Minute)
+}
+
 func awaitAlarmState(ctx context.Context, t *testing.T, cw *cloudwatch.Client, alarmName string, want cwtypes.StateValue, why string) cwtypes.MetricAlarm {
 	t.Helper()
 	out, err := cloudwatch.NewAlarmExistsWaiter(cw, func(o *cloudwatch.AlarmExistsWaiterOptions) {

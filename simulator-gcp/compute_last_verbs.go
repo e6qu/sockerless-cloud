@@ -35,41 +35,12 @@ func registerComputeLastVerbs(srv *sim.Server) {
 	// health.
 	srv.HandleFunc("GET /compute/v1/projects/{project}/regions/{region}/compositeHealthChecks/{name}/getHealth",
 		func(w http.ResponseWriter, r *http.Request) {
-			held, ok := gcpComputeCompositeHealthChecks.Get(
-				computeScopedKey(r, cScopeRegion, "compositeHealthChecks", sim.PathParam(r, "name")))
-			if !ok {
-				GCPErrorf(w, http.StatusNotFound, "NOT_FOUND",
-					"composite health check %q not found", sim.PathParam(r, "name"))
-				return
-			}
-			sources := []any{}
-			if named, _ := held["healthSources"].([]any); named != nil {
-				sources = named
-			}
-			sim.WriteJSON(w, http.StatusOK, map[string]any{
-				"kind":          "compute#compositeHealthCheckHealth",
-				"healthSources": sources,
-				"healthState":   computeObservedHealth(len(sources)),
-			})
+			computeWriteSourcesHealth(w, r, gcpComputeCompositeHealthChecks, "compositeHealthChecks", "composite health check",
+				"healthSources", "compute#compositeHealthCheckHealth")
 		})
 	srv.HandleFunc("GET /compute/v1/projects/{project}/regions/{region}/healthSources/{name}/getHealth",
 		func(w http.ResponseWriter, r *http.Request) {
-			held, ok := gcpComputeHealthSources.Get(
-				computeScopedKey(r, cScopeRegion, "healthSources", sim.PathParam(r, "name")))
-			if !ok {
-				GCPErrorf(w, http.StatusNotFound, "NOT_FOUND",
-					"health source %q not found", sim.PathParam(r, "name"))
-				return
-			}
-			sources := []any{}
-			if named, _ := held["sources"].([]any); named != nil {
-				sources = named
-			}
-			sim.WriteJSON(w, http.StatusOK, map[string]any{
-				"kind":        "compute#healthSourceHealth",
-				"sources":     sources,
-				"healthState": computeObservedHealth(len(sources)),
-			})
+			computeWriteSourcesHealth(w, r, gcpComputeHealthSources, "healthSources", "health source", "sources", "compute#healthSourceHealth")
 		})
 
 	// A regional backend service's health: what its health checks last found
@@ -194,6 +165,26 @@ func registerComputeLastVerbs(srv *sim.Server) {
 				"recommendations": recommendations,
 			})
 		})
+}
+
+// computeWriteSourcesHealth answers the getHealth of the regional resource the
+// request names, which reports the sources it watches under sourcesField.
+func computeWriteSourcesHealth(w http.ResponseWriter, r *http.Request, store sim.Store[map[string]any], collection, noun, sourcesField, kind string) {
+	name := sim.PathParam(r, "name")
+	held, ok := store.Get(computeScopedKey(r, cScopeRegion, collection, name))
+	if !ok {
+		GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "%s %q not found", noun, name)
+		return
+	}
+	sources := []any{}
+	if named, _ := held[sourcesField].([]any); named != nil {
+		sources = named
+	}
+	sim.WriteJSON(w, http.StatusOK, map[string]any{
+		"kind":        kind,
+		sourcesField:  sources,
+		"healthState": computeObservedHealth(len(sources)),
+	})
 }
 
 // computeObservedHealth reports a check watching nothing as not healthy: it has

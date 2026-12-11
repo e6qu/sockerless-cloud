@@ -5,8 +5,9 @@ import (
 )
 
 // SandboxLambda matches AWS Lambda's container execution environment:
-// read-only rootfs except /tmp; sandbox user (uid 1051); no new
-// privileges; minimal capabilities.
+// read-only rootfs except /tmp, which the environment binds itself so that
+// it outlives a reset; sandbox user (uid 1051); no new privileges; minimal
+// capabilities.
 //
 // Source: AWS Lambda Operator Guide — "Lambda runtime environment"
 // (https://docs.aws.amazon.com/lambda/latest/operatorguide/runtime-environment.html).
@@ -16,7 +17,6 @@ var SandboxLambda = sim.SandboxProfile{
 	User:             "1051:1051", // sbx_user1051
 	CapDrop:          []string{"ALL"},
 	NoNewPrivileges:  true,
-	TmpfsSize:        "size=512m", // Lambda's ephemeral storage is configurable; the simulator always uses the default 512 MB.
 	DenyDockerSocket: true,
 	DenyHostNetwork:  true,
 }

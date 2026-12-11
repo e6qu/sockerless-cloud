@@ -97,12 +97,14 @@ Back in your first terminal:
 <!-- doctest: run -->
 ```sh
 cd "$TUTORIAL_ROOT/simulator-aws/terraform-tests/tutorial"
+export AWS_ENDPOINT_URL=http://localhost:4566
 terraform init
 terraform apply -auto-approve
 ```
 
-The configuration (`main.tf`) sets the AWS provider's `endpoints` to
-`http://localhost:4566`. Nothing else in it is simulator-specific. Apply takes
+`AWS_ENDPOINT_URL` sends the AWS provider to the simulator. The configuration
+(`main.tf`) names no endpoint, and nothing in it is simulator-specific beyond
+its bootstrap credentials. Apply takes
 a few minutes. The simulator does the work AWS would do:
 - it boots the EC2 instance;
 - it starts the Fargate task and waits for it to run;

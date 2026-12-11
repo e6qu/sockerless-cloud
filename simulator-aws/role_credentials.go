@@ -238,7 +238,7 @@ func roleSessionCredential(holder, roleName, sessionName string, now time.Time) 
 		SecretAccessKey: secretAccessKey,
 		SessionToken:    token,
 		RoleName:        roleName,
-		PrincipalArn:    fmt.Sprintf("arn:aws:sts::%s:assumed-role/%s/%s", awsAccountID(), roleName, sessionName),
+		PrincipalArn:    awsGlobalARN("sts", fmt.Sprintf("assumed-role/%s/%s", roleName, sessionName)),
 		Expiration:      expiration.Format(time.RFC3339),
 		CreatedAt:       now.Format(time.RFC3339),
 	}

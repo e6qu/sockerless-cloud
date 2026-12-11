@@ -17,7 +17,7 @@ func TestMetadataServesTheInstanceKeys(t *testing.T) {
 	get := metadataTreeServer(t)
 	number := gcpTestProjectNumber(t)
 	for path, want := range map[string]string{
-		"/computeMetadata/v1/instance/cpu-platform":       gcpZoneCPUPlatform,
+		"/computeMetadata/v1/instance/cpu-platform":       "Intel Skylake",
 		"/computeMetadata/v1/instance/description":        "reads its own metadata",
 		"/computeMetadata/v1/instance/machine-type":       "projects/" + number + "/machineTypes/e2-small",
 		"/computeMetadata/v1/instance/image":              "projects/debian-cloud/global/images/debian-12-bookworm-v20251001",

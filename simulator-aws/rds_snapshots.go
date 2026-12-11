@@ -11,7 +11,7 @@ import (
 )
 
 func rdsSnapshotARN(id string) string {
-	return fmt.Sprintf("arn:aws:rds:%s:%s:snapshot:%s", awsRegion(), awsAccountID(), id)
+	return awsRegionalARN("rds", fmt.Sprintf("snapshot:%s", id))
 }
 
 func renderRDSSnapshot(s RDSSnapshot) string {

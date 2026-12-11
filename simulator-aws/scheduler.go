@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/audit"
 	"github.com/e6qu/sockerless-cloud/sim/cron"
 )
 
@@ -106,11 +107,11 @@ func schedulerRecorded(eventName string, h http.HandlerFunc) http.HandlerFunc {
 		if !awsRESTAuthenticateBody(w, r, "scheduler.amazonaws.com") {
 			return
 		}
-		rec := &cloudTrailStatusRecorder{ResponseWriter: w}
+		rec := &audit.Recorder{ResponseWriter: w, KeepBody: true}
 		if iamEnforceRESTRoute(rec, r, "scheduler.amazonaws.com") {
 			h(rec, r)
 		}
-		if rec.statusCode() >= 500 {
+		if rec.Status() >= 500 {
 			return
 		}
 		var resources []CloudTrailResource
@@ -133,11 +134,11 @@ func schedulerRecorded(eventName string, h http.HandlerFunc) http.HandlerFunc {
 }
 
 func schedulerScheduleARN(group, name string) string {
-	return fmt.Sprintf("arn:aws:scheduler:%s:%s:schedule/%s/%s", awsRegion(), awsAccountID(), group, name)
+	return awsRegionalARN("scheduler", fmt.Sprintf("schedule/%s/%s", group, name))
 }
 
 func schedulerGroupARN(name string) string {
-	return fmt.Sprintf("arn:aws:scheduler:%s:%s:schedule-group/%s", awsRegion(), awsAccountID(), name)
+	return awsRegionalARN("scheduler", fmt.Sprintf("schedule-group/%s", name))
 }
 
 func scheduleKey(group, name string) string { return group + "/" + name }
@@ -578,11 +579,11 @@ func schedulerServeTags(w http.ResponseWriter, r *http.Request) {
 	if !awsRESTAuthenticateBody(w, r, "scheduler.amazonaws.com") {
 		return
 	}
-	rec := &cloudTrailStatusRecorder{ResponseWriter: w}
+	rec := &audit.Recorder{ResponseWriter: w, KeepBody: true}
 	if iamEnforceRESTRoute(rec, r, "scheduler.amazonaws.com") {
 		h(rec, r)
 	}
-	if rec.statusCode() >= 500 {
+	if rec.Status() >= 500 {
 		return
 	}
 	cloudTrailRecord(CloudTrailEvent{

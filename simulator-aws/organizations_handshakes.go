@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"sort"
 	"strings"
@@ -318,6 +319,10 @@ func orgAccepting(w http.ResponseWriter, h OrgHandshake, account string) bool {
 		return true
 	case "INVITE":
 		return orgJoinInvitedAccount(w, account)
+	case "APPROVE_ALL_FEATURES", "ADD_ORGANIZATIONS_SERVICE_LINKED_ROLE":
+		// An approval implicitly recreates a deleted role too, as
+		// organizations-enable-all-features.md.gz describes.
+		orgEnsureServiceLinkedRole(account)
 	}
 	return true
 }
@@ -325,7 +330,7 @@ func orgAccepting(w http.ResponseWriter, h OrgHandshake, account string) bool {
 // orgHandshakeSettled carries a handshake's new state through the migration
 // to all features: the last approval opens the request to finalize it, its
 // acceptance enables all features, and closing it any other way cancels the
-// approvals still open.
+// requests still open.
 func orgHandshakeSettled(h OrgHandshake) {
 	switch {
 	case h.Action == "APPROVE_ALL_FEATURES" && h.State == "ACCEPTED":
@@ -346,7 +351,7 @@ func orgHandshakeSettled(h OrgHandshake) {
 			orgOrg.Put(orgSingletonKey, o)
 		}
 	case h.Action == "ENABLE_ALL_FEATURES" && orgHandshakeClosed(h.State):
-		for _, child := range orgMigrationApprovals(h.Id) {
+		for _, child := range orgHandshakes.Filter(func(c OrgHandshake) bool { return orgParentHandshakeID(c) == h.Id }) {
 			if !orgHandshakeClosed(child.State) {
 				child.State, child.StateTimestamp = "CANCELED", h.StateTimestamp
 				orgHandshakes.Put(child.Id, child)
@@ -390,7 +395,27 @@ func orgJoinInvitedAccount(w http.ResponseWriter, account string) bool {
 	orgAccounts.Put(account, a)
 	orgStandaloneAccounts.Delete(account)
 	orgAttachFullAWSAccess(account)
+	orgEnsureServiceLinkedRole(account)
 	return true
+}
+
+// orgEnsureServiceLinkedRole gives a member account the
+// AWSServiceRoleForOrganizations role organizations-invites.md.gz has
+// Organizations create in it.
+func orgEnsureServiceLinkedRole(account string) {
+	iamEnsureServiceLinkedRole(account, "organizations.amazonaws.com", "")
+}
+
+// orgServiceLinkedRoleUsage holds AWSServiceRoleForOrganizations in use in a
+// member of an organization with all features: organizations-invites.md.gz
+// lets the account delete it only under consolidated billing alone.
+func orgServiceLinkedRoleUsage(account string) (string, []IAMRoleUsage) {
+	org, ok := orgOrg.Get(orgSingletonKey)
+	if !ok || org.FeatureSet != "ALL" || !iamOrganizationMember(account) {
+		return "", nil
+	}
+	return "The organization " + org.Id + " has all features enabled and uses this role.",
+		[]IAMRoleUsage{{Region: awsRegion(), Resources: []string{org.Arn}}}
 }
 
 func handleOrgAcceptHandshake(w http.ResponseWriter, r *http.Request) {
@@ -520,23 +545,62 @@ func handleOrgEnableAllFeatures(w http.ResponseWriter, _ *http.Request) {
 		parent.State = "REQUESTED"
 	}
 	orgHandshakes.Put(parent.Id, parent)
+	// A created account whose administrator deleted
+	// AWSServiceRoleForOrganizations is asked only to recreate it.
+	lacking := orgAccounts.Filter(func(a OrgAccount) bool {
+		if a.JoinedMethod != "CREATED" || a.Id == o.MasterAccountId {
+			return false
+		}
+		_, ok := iamSLRsIn(a.Id).Get(iamSLRName("organizations.amazonaws.com", ""))
+		return !ok
+	})
+	sort.Slice(lacking, func(i, j int) bool { return lacking[i].Id < lacking[j].Id })
+	type request struct{ account, action string }
+	requests := make([]request, 0, len(invited)+len(lacking))
 	for _, a := range invited {
+		requests = append(requests, request{a.Id, "APPROVE_ALL_FEATURES"})
+	}
+	for _, a := range lacking {
+		requests = append(requests, request{a.Id, "ADD_ORGANIZATIONS_SERVICE_LINKED_ROLE"})
+	}
+	for _, req := range requests {
 		approval := OrgHandshake{
 			Id:                  "h-" + orgRandHex(16),
 			State:               "OPEN",
 			RequestedTimestamp:  now,
 			StateTimestamp:      now,
 			ExpirationTimestamp: parent.ExpirationTimestamp,
-			Action:              "APPROVE_ALL_FEATURES",
-			Parties:             []OrgHandshakeParty{organization, {Id: a.Id, Type: "ACCOUNT"}},
+			Action:              req.action,
+			Parties:             []OrgHandshakeParty{organization, {Id: req.account, Type: "ACCOUNT"}},
 			Resources: []OrgHandshakeResource{
 				{Type: "PARENT_HANDSHAKE", Value: parent.Id},
 				{Type: "ORGANIZATION", Value: o.Id},
-				{Type: "ACCOUNT", Value: a.Id},
+				{Type: "ACCOUNT", Value: req.account},
 			},
 		}
 		approval.Arn = orgHandshakeArn(approval.Id, approval.Action)
 		orgHandshakes.Put(approval.Id, approval)
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"Handshake": orgHandshakeToMap(parent)})
+}
+
+// orgInvitationEventRecipients names the management account of the
+// organization whose invitation reqBody's handshake carries, when that is not
+// the invited account that answered it.
+func orgInvitationEventRecipients(invited string, reqBody []byte) []string {
+	var req struct {
+		HandshakeId string `json:"HandshakeId"`
+	}
+	if json.Unmarshal(reqBody, &req) != nil {
+		return nil
+	}
+	h, ok := orgHandshakes.Get(req.HandshakeId)
+	if !ok || h.Action != "INVITE" {
+		return nil
+	}
+	org, ok := orgOrg.Get(orgSingletonKey)
+	if !ok || org.MasterAccountId == invited {
+		return nil
+	}
+	return []string{org.MasterAccountId}
 }

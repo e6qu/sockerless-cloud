@@ -173,6 +173,7 @@ type GuestState struct {
 	AgentAddress string        `json:"agentAddress,omitempty"`
 	ExitCode     int           `json:"exitCode"`
 	Error        string        `json:"error,omitempty"`
+	OOMKilled    bool          `json:"oomKilled,omitempty"`
 	StartedAt    time.Time     `json:"startedAt"`
 	ExitedAt     time.Time     `json:"exitedAt,omitempty"`
 	StoppedAt    time.Time     `json:"stoppedAt"`
@@ -186,6 +187,7 @@ type MemberState struct {
 	Labels    map[string]string `json:"labels,omitempty"`
 	ExitCode  int               `json:"exitCode"`
 	Error     string            `json:"error,omitempty"`
+	OOMKilled bool              `json:"oomKilled,omitempty"`
 	StartedAt time.Time         `json:"startedAt"`
 	StoppedAt time.Time         `json:"stoppedAt"`
 }
@@ -202,6 +204,75 @@ type ExecResponse struct {
 	Stdout   string `json:"stdout"`
 	Stderr   string `json:"stderr"`
 	ExitCode int    `json:"exitCode"`
+}
+
+// Process is one process of a workload's process tree, as the kernel that
+// runs it accounts for it.
+type Process struct {
+	PID  int `json:"pid"`
+	PPID int `json:"ppid"`
+	// User is the owner's name in the process's own root filesystem, or its
+	// numeric user ID where that names none, as ps prints it.
+	User        string        `json:"user"`
+	CommandLine string        `json:"commandLine"`
+	RSSKiB      int64         `json:"rssKiB"`
+	VSZKiB      int64         `json:"vszKiB"`
+	CPUTime     time.Duration `json:"cpuTime"`
+	Elapsed     time.Duration `json:"elapsed"`
+	Threads     []Thread      `json:"threads"`
+}
+
+// Thread is one thread of a Process.
+type Thread struct {
+	TID      int           `json:"tid"`
+	State    string        `json:"state"`
+	CPUTime  time.Duration `json:"cpuTime"`
+	Priority int           `json:"priority"`
+	Elapsed  time.Duration `json:"elapsed"`
+}
+
+// Stats is two readings of a workload's counters, PreRead's and Read's,
+// over which a rate is a delta.
+type Stats struct {
+	Read     time.Time               `json:"read"`
+	CPU      CPUStats                `json:"cpu"`
+	PreRead  time.Time               `json:"preRead"`
+	PreCPU   CPUStats                `json:"preCpu"`
+	Memory   MemoryStats             `json:"memory"`
+	Networks map[string]NetworkStats `json:"networks"`
+}
+
+// CPUStats counts CPU time in nanoseconds: the workload's, split by mode and
+// by CPU, against SystemNanos, the time every CPU of the machine counted.
+type CPUStats struct {
+	TotalNanos       uint64   `json:"totalNanos"`
+	KernelNanos      uint64   `json:"kernelNanos"`
+	UserNanos        uint64   `json:"userNanos"`
+	PerCPUNanos      []uint64 `json:"perCpuNanos,omitempty"`
+	SystemNanos      uint64   `json:"systemNanos"`
+	OnlineCPUs       uint32   `json:"onlineCpus"`
+	Periods          uint64   `json:"periods"`
+	ThrottledPeriods uint64   `json:"throttledPeriods"`
+	ThrottledNanos   uint64   `json:"throttledNanos"`
+}
+
+// MemoryStats counts bytes; MaxUsage is zero where the kernel keeps no peak.
+type MemoryStats struct {
+	Usage    uint64 `json:"usage"`
+	MaxUsage uint64 `json:"maxUsage"`
+	Limit    uint64 `json:"limit"`
+}
+
+// NetworkStats counts one interface's traffic.
+type NetworkStats struct {
+	RxBytes   uint64 `json:"rxBytes"`
+	RxPackets uint64 `json:"rxPackets"`
+	RxErrors  uint64 `json:"rxErrors"`
+	RxDropped uint64 `json:"rxDropped"`
+	TxBytes   uint64 `json:"txBytes"`
+	TxPackets uint64 `json:"txPackets"`
+	TxErrors  uint64 `json:"txErrors"`
+	TxDropped uint64 `json:"txDropped"`
 }
 
 // LogLine is one line a guest's process wrote: the first process when
@@ -241,4 +312,43 @@ const GuestInitPath = "/sbin/sockerless-init"
 const (
 	ControlPort = 5000
 	ExitPort    = 5001
+)
+
+// SessionRequest starts an interactive command in a guest, as ExecRequest
+// names where; with TTY the command runs on a terminal of Rows by Cols.
+type SessionRequest struct {
+	Command []string `json:"command"`
+	Process string   `json:"process,omitempty"`
+	TTY     bool     `json:"tty,omitempty"`
+	Rows    uint16   `json:"rows,omitempty"`
+	Cols    uint16   `json:"cols,omitempty"`
+}
+
+// ProcessRead reads the memory image of a process in the tree of the guest
+// process Process names, as ExecRequest names it: Image is "maps", its
+// mapping table, or "core", an ELF core. The guest refuses with ErrProcessGone
+// when PID no longer runs CommandLine.
+type ProcessRead struct {
+	Process     string `json:"process,omitempty"`
+	PID         int    `json:"pid"`
+	CommandLine string `json:"commandLine"`
+	Image       string `json:"image"`
+}
+
+// SessionProtocol is the Upgrade token of a session: once the guest answers
+// 101, each side writes frames of one kind byte, a big-endian uint32 length
+// and the payload.
+const SessionProtocol = "sockerless-session"
+
+// The frame kinds of a session. The client writes stdin, the end of stdin
+// and resizes (rows then cols, two big-endian uint16s); the guest writes
+// output and, once the command has ended and its output is drained, its exit
+// code as a big-endian int32.
+const (
+	FrameStdin byte = iota
+	FrameStdinEnd
+	FrameResize
+	FrameStdout
+	FrameStderr
+	FrameExit
 )

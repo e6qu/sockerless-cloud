@@ -59,7 +59,7 @@ func appScalingPutCPU(service string, value float64, minutes int, now time.Time)
 	for minute := minutes - 1; minute >= 0; minute-- {
 		cwMetrics.Append(key, CWMetricDatum{
 			Namespace: "AWS/ECS", MetricName: "CPUUtilization", Dimensions: dims, Value: value,
-			Timestamp: float64(now.Add(-time.Duration(minute) * time.Minute).Unix()),
+			Timestamp: float64(now.Add(-time.Duration(minute+1) * time.Minute).Unix()),
 		})
 	}
 }
@@ -253,7 +253,7 @@ func TestAppScalingTargetTrackingScalesOnALBRequestCountPerTarget(t *testing.T) 
 	if len(perLoadBalancer) != 3 || routed != 750 {
 		t.Fatalf("RequestCount reports %v for the load balancer, want 750 requests over three one-minute datapoints", perLoadBalancer)
 	}
-	appScalingEvaluatePolicies(now)
+	appScalingEvaluatePolicies(now.Add(time.Minute))
 	if desired := appScalingDesired(t, "requests"); desired != 3 {
 		t.Fatalf("desired %d after 250 requests a minute against a target of 100, want ceil(1 * 250 / 100) = 3", desired)
 	}

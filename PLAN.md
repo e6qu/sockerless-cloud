@@ -98,9 +98,10 @@ change:
    Cloud Run services, whose instances `sim/replicas` already scales by
    request concurrency, minimum and maximum instances and idle scale-in, and
    whose event triggers are Eventarc on `sim/eventbus`. Closed BUG-3602;
-   narrowed BUG-3603 to the sources whose services do not exist.
+   DynamoDB Streams joined Amazon SQS and Amazon Kinesis as a polled
+   source, closing BUG-3603.
 
-The same pull request landed M3 items 1, 4 and 13 and most of M4 (marked
+The same pull request landed M3 items 1, 2, 3, 4, 5, 7, 9 and 13 and most of M4 (marked
 below), and rebuilt the AWS, Google Cloud and Azure consoles on their real
 consoles' patterns.
 
@@ -128,8 +129,9 @@ consoles' patterns.
   these fixes is the first complete 3.x release.
   CI now builds every simulator for the four release platforms —
   `build-gates` the runner's, the `release platform build` jobs the other
-  three — and checks each Dockerfile's workspace. Release v3.9.0 passed
-  reconciliation with all 30 assets and three multi-architecture indexes.
+  three — and checks each Dockerfile's workspace. Releases v3.9.0 to
+  v3.9.3 passed reconciliation with all 30 assets and three
+  multi-architecture indexes.
 - **Remaining.** Create a GitHub App with contents, pull-requests and
   workflows permissions, install it on the repository, store its ID and
   private key as Actions secrets, and run release-please with its
@@ -154,16 +156,21 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    `arm_lro.go` — as one `sim` primitive beside `Store.Generation`. Every
    one of them and the polling tickers over the simulators' own stores moved
    onto it; the Kudu log stream keeps Kudu's own watcher cadence.
-2. **Long-running operation tracker** (high, medium). Running → done with a
-   result or error, work on `sim/bg`, a done signal, `Await` bounded by the
-   caller, and restart recovery as a hook (Azure fails, Google Cloud
-   re-adopts). Unifies Google Cloud's `operations*.go` and Compute Engine's
-   zone operations with Azure's `arm_lro.go` and `compute_vm_lro.go`.
-3. **Asymmetric cryptography in `sim/simkms`** (high, low–medium). RSA and EC
-   key generation, PSS, PKCS #1 v1.5 and ECDSA signing, OAEP and HMAC, written
-   separately in `simulator-aws/kms_crypto.go`, `simulator-gcp/cloudkms.go`
-   and `cloudkms_grpc.go`, and `simulator-azure/keyvault.go`, which does not
-   use `simkms` at all.
+2. **Long-running operation tracker** — *landed* as `sim/lro` (high,
+   medium). Running → done with a result or error, work on `sim/bg`, a done
+   signal, `Await` bounded by the caller, and restart recovery as a hook
+   (Azure fails, Google Cloud resumes). Google Cloud's long-running and
+   Compute Engine operations, Cloud SQL's `sql#operation` records and Azure
+   Resource Manager's asynchronous operations, the virtual machine
+   operations among them, run on it.
+3. **Asymmetric cryptography in `sim/simkms`** — *landed* (high, low–medium).
+   EC keys on P-256, P-384, P-521, secp256k1 and SM2 with their PKCS #8 and
+   SubjectPublicKeyInfo forms; ECDSA in DER or JWS r || s with optional low-S;
+   SM2DSA with its distinguishing ID and SM2PKE; RSA PSS, PKCS #1 v1.5 and
+   OAEP; Ed25519 and Ed25519ph; ECDH on every curve; ML-DSA and SLH-DSA.
+   AWS KMS, Cloud KMS and Azure Key Vault sign, verify, encrypt and agree
+   keys through it. Narrowed BUG-3793 and BUG-3810 to the external-μ and
+   HashSLH-DSA signers and the KEMs no library backs.
 4. **Probe runner and crash-loop back-off in `sim/replicas`** — *landed*
    with M2's front end (medium–high, low). Cloud Run's TCP, HTTP and gRPC
    probes and startup loop (`cloudrun_probes.go`) and Container Apps' await
@@ -172,44 +179,98 @@ unifies; this pull request carries those it lands, and the rest stay planned.
    Container Apps replicas and Cloud Run worker pools. BUG-3311 and BUG-3539
    stay open on their own causes: no source confirms the back-off for Cloud
    Run, and a replica's containers share one network-namespace owner.
-5. **Time-bounded soft delete** (medium–high, medium). One settle-at-deadline
-   mechanism for Azure Key Vault, AWS KMS pending deletion, AWS Secrets
-   Manager recovery windows, Cloud Storage soft delete, Cloud KMS version
-   destruction, Blob and Files soft delete and the EC2 Recycle Bin.
-   *Closes:* BUG-3606.
-6. **Build runner** (medium–high, high). The step pipeline, workspace,
-   registry credentials, push and cleanup shared by AWS CodeBuild, Cloud
-   Build and Azure Container Registry Tasks (`codebuild.go`, `cloudbuild.go`,
-   `acr_tasks*.go`). Narrows BUG-3225, BUG-3343, BUG-3570.
-7. **Simulated certificate authority `sim/simca`** (medium, low). The
-   `x509.CreateCertificate` sites in AWS Certificate Manager, AWS Private CA,
-   Amazon RDS, Amazon SNS, Memorystore for Redis, IAM, Key Vault and
-   `sim/dbengine`.
-8. **Registry ingest and token service** (medium). Image-save ingestion and
-   manifest hydration shared by Amazon ECR pull-through cache and Artifact
-   Registry remote repositories, extended to Azure Container Registry cache
-   rules; one Docker token flow for Artifact Registry and Azure Container
-   Registry over `sim/ociauth.go`. *Closes:* BUG-3612.
-9. **Field masks and merge patch** (medium, low). The dozen Google Cloud
-   `updateMask` implementations and Azure's RFC 7396 merge patch.
-10. **Metric time series, aggregation and alarms** (medium). Amazon
-    CloudWatch's aggregation and percentiles beside Azure Monitor metrics; a
-    base for Cloud Monitoring (BUG-3522) and Azure metric alerts, and the
-    autoscalers that read metrics (BUG-3434).
-11. **API audit capture middleware** (medium). AWS CloudTrail and Cloud Audit
-    Logs capture; a base for the Azure Activity Log. Narrows BUG-3119.
-12. **Versioned secrets** (medium). Versions, stages and the random password
-    generator shared by AWS Secrets Manager, Systems Manager parameters,
-    Secret Manager and Key Vault secrets.
+5. **Time-bounded soft delete** — *landed* as `sim/deadline` for Azure Key
+   Vault, AWS KMS pending deletion, AWS Secrets Manager recovery windows,
+   Cloud Storage soft delete and Cloud KMS version destruction, closing
+   BUG-3606 (medium–high, medium). A persisted queue of due times, one
+   `sim/bg` timer armed for the earliest, settles each record when its window
+   ends and re-arms from the store after a restart. Azure Blob, container and
+   Files soft delete expire on it too, and so do the Recycle Bin's retention
+   periods and unlock delays, Azure Storage's daily lifecycle management
+   runs and Azure Blob rehydration from the archive tier.
+6. **Build runner** — *landed* as `sim/buildrun` for Cloud Build and Azure
+   Container Registry Tasks (medium–high, high). `Run` starts each step once
+   the steps it depends on succeed, as many at once as the graph allows, and
+   cancels the rest with the first failure as the cause; `Push` sends an
+   image to its registry and returns the digest the registry stored. Cloud
+   Build runs its `waitFor` graph, step timeouts, tolerated failures,
+   scripts, volumes and substitutions on it and reports `results.images`;
+   ACR Tasks run their `when` graph on it and report each output image's
+   digest. AWS CodeBuild runs phases in order inside one container and has
+   no step graph to share. BUG-3225, BUG-3343 and BUG-3570 stay open on
+   their own causes: the workspace as an engine volume with the engine's
+   socket, and CodeBuild's fleets and artifacts.
+7. **Simulated certificate authority `sim/simca`** — *landed* (medium,
+   low). Serials of the width each cloud uses, signing under an authority
+   or self-signed, the authority template, and PEM certificates and PKCS #8
+   keys. AWS Certificate Manager and its ACME endpoint, AWS Private CA,
+   Amazon RDS, Amazon SNS, API Gateway, Cloud SQL, IAM service account keys,
+   Key Vault, the Azure attested document, `sim/cacheengine` (Memorystore for
+   Redis, Amazon ElastiCache and Azure Cache for Redis) and `sim/dbengine`
+   issue through it.
+8. **Registry ingest** — *landed* as `sim.OCIRegistry.IngestEngineImage`
+   (medium). Amazon ECR pull-through cache, Artifact Registry remote
+   repositories and Azure Container Registry cache rules, with their
+   documented wildcard mappings, cache an upstream image through it on a
+   manifest miss. The token services stay per cloud: Artifact Registry's token
+   is an envelope carrying an IAM access token, Azure Container Registry's a
+   JWT minted after a Microsoft Entra exchange, and what the two share — the
+   scope grammar, the challenges, the error envelope — already lives in
+   `sim/ociauth.go`.
+9. **Field masks and merge patch** — *landed* as `sim/fieldmask` and
+   `sim/mergepatch` (medium, low). Every Google Cloud `updateMask` reader —
+   Cloud Run, Cloud Functions, Cloud Build, Cloud Tasks, Cloud KMS, Cloud
+   Quotas, Bigtable, Spanner, Secret Manager, Pub/Sub over REST and gRPC,
+   Memorystore for Redis, IAM roles, service accounts and workload identity
+   pools, and Resource Manager projects, folders and capabilities — parses
+   its mask through one `Parse`, which splits, trims and camel-cases each
+   path, and `Has` matches a field or a path beneath it. Azure Container
+   Apps applies its PATCH bodies through RFC 7396 `mergepatch.Into`.
+10. **Metric statistics** — *landed* as `sim/metricstat` (medium). One
+    period's raw values and statistic sets, and every statistic Amazon
+    CloudWatch defines over them: CloudWatch's metric reads, alarms, metric
+    math, Metrics Insights, metric streams and the readers of its metrics
+    (Application Auto Scaling, Service Quotas) aggregate through it, and so
+    do Azure Monitor metrics and the Azure Cosmos DB metrics. A base for
+    Cloud Monitoring (BUG-3522), Azure metric alerts and the autoscalers that
+    read metrics (BUG-3434).
+11. **API audit capture** — *landed* as `sim/audit` (medium). One
+    `Recorder` keeps the status and, within a bound, the body a handler
+    answers; `CaptureBody` keeps the request body and hands the handler an
+    identical one; `Middleware` audits the calls a resolver claims. AWS
+    CloudTrail's JSON, Query, CBOR and REST recorders, Cloud Audit Logs'
+    REST middleware and the Azure Activity Log capture through it. The
+    coverage gaps BUG-3119 lists stay per service.
+12. **Versioned secrets** — *landed* as `sim/secretver` (medium). A secret's
+    versions and the labels that name them: `Attach` takes a label from the
+    version that held it, `Holder` and `Find` select, and `Prune` drops the
+    oldest unlabeled versions past a count while sparing young ones. AWS
+    Secrets Manager runs on it: the `ClientRequestToken` names the version
+    and makes a retry idempotent, `VersionStages` stage a version without
+    moving `AWSCURRENT`, `AWSPREVIOUS` follows `AWSCURRENT`, and 100 versions
+    are kept beside every one younger than a day. Systems Manager
+    Parameter Store runs on it: 100 versions, ten labels a version, and
+    `name:version` and `name:label` selectors. Secret Manager aliases keep the
+    secret's map the wire carries, held to the alias rules. Key Vault secret
+    versions carry no labels and no retention, so they stay outside it. `RotateSecret` runs the Lambda rotation
+    function's four steps over a version it stages `AWSPENDING`.
 13. **Glob matcher** — *landed* as `sim.Wildcard` (low–medium, trivial).
     The wildcard matchers of Elastic Load Balancing rules, the IAM policy
     simulator, Azure RBAC, Eventarc path patterns, AWS event patterns and
     Amazon EC2 filters run on it. AWS Batch `evaluateOnExit`, Amplify remote
     patterns, CodeBuild report globs and Cloud Storage `matchGlob` keep their
     own, because their syntaxes are segment-aware or richer than `*` and `?`.
-14. **Idempotency tokens** (low–medium). Client-token handling with request
-    digest and window, written ad hoc across about forty AWS files and
-    Google Cloud's `requestId`; `msgq.Dedup` is close.
+14. **Idempotency tokens** — *landed* as `sim/idem` (low–medium). A
+    `Ledger` records each token's request digest and result per scope,
+    serializes requests carrying one token, refuses a mismatched retry and
+    lets a windowed token lapse on a `sim/deadline` queue. Amazon EC2
+    `RunInstances` (zonal or Regional, as the request names a zone), the
+    other Amazon EC2 actions the idempotency page lists, AWS CodeBuild's
+    build and batch starts, Amazon DynamoDB imports and exports, Amazon ECS's
+    `RunTask` (whose token lapses an hour after its tasks stop, through
+    `LapseWhen`), creates and gateways, AWS Glue, and Compute Engine's and
+    Memorystore's `requestId` run on it; the details no vendored source
+    fixes stay in BUG-4044.
 15. **Managed cache engine `sim/cacheengine`** — *landed* (high, medium).
     Memorystore for Redis, Amazon ElastiCache and Azure Cache for Redis run
     on it: snapshots, restores, migrations, import and export move the
@@ -220,14 +281,23 @@ unifies; this pull request carries those it lands, and the rest stay planned.
 
 Intra-module work that makes the code smaller and the gates tighter; no wire
 behaviour changes. This pull request landed every item marked *landed*; the
-ARN and tag-set helpers, the rest of placement everywhere and the 120-token
-step stay planned.
+rest of placement everywhere and the 100-token measurement stay planned.
 
 - **AWS request decoding and errors** — *landed*. Every JSON body goes
   through `sim.ReadJSON`, and `awsWriteError` writes each protocol's envelope
   in place of the twenty-five per-service writers. Closed BUG-3610.
-- **ARN builder and parser** for AWS (about 200 hand-built ARNs and 24
-  `*FromARN` parsers) and **tag-set helpers** (the eight tag-merge copies).
+- **AWS ARN parser** — *landed*. `parseAWSARN` in `aws_arn.go` splits an ARN
+  into its six fields, and the services' `*FromARN` parsers read the resource
+  through it, `awsARNResourceID`, `awsNameOrARN` and `awsARNPathName` instead
+  of slicing at a marker string.
+- **AWS tag-set helpers** — *landed*. `awsMergeTags` and `awsRemoveTags` in
+  `aws_tags.go` take any service's tag shape through its `tagKey`, and the
+  services' merge and removal copies call them; a merge keeps the set's order.
+- **ARN builder** — *landed*. `awsARNOf`, `awsRegionalARN` and
+  `awsGlobalARN` in `aws_partition.go` build the ARNs the services wrote by
+  hand, in the partition the SDKs resolve the Region to from the partitions
+  model the AWS SDK tests' SDK carries. `awsARNOfService`, `awsIsARNOf` and
+  `awsBareARNResource` in `aws_arn.go` read an ARN only in that partition.
 - **Azure resource IDs and ARM CRUD** — *landed*. One ARM resource ID builder
   and one generic ARM CRUD shape for the network and Event Grid resources.
 - **Split giant registration closures and files** — *landed*. `registerIAM`,
@@ -244,8 +314,13 @@ step stay planned.
 - **Placement everywhere.** Route the workloads that reach the engine
   directly through `placement.Backend`. Amplify Hosting builds and compute,
   AWS Batch and AWS CodeBuild recovery, Elastic Load Balancing's task
-  addresses, Memorystore for Redis, Cloud Build and App Service's process
-  kills and configuration reads moved; the sites BUG-3609 names remain.
+  addresses, Memorystore for Redis, Cloud Build, App Service's process
+  kills, configuration reads, process tables, statistics and detectors,
+  Amazon RDS's engine commands and replication network joins, App Service
+  sitecontainers, the interactive sessions of Container Instances exec
+  and attach and Amazon ECS Exec, and App Service's process dumps and
+  loaded modules moved; Azure Container Registry task steps remain
+  (BUG-3609).
 - **Waits on events, not clocks** — *landed*. Amazon ECS, Amplify Hosting,
   Memorystore for Redis and the Container Apps group wait on workload events;
   `sim.WaitContainerRemoved` and `sim.RemoveVolumeSettled` wait on the
@@ -261,9 +336,9 @@ step stay planned.
   `gcpColumnPageOf`. `listq.OffsetPage` and `TokenPage` stayed, now used by
   AWS Glue, AWS Budgets and DynamoDB `ExecuteStatement`.
 - **Tighten the copy-paste gate stepwise.** `scripts/simulators-dupl.sh`
-  holds zero groups at 150 tokens (*landed*); at 120 tokens it finds 32
-  groups in AWS, 2 in Google Cloud and 5 in Azure, which the next step
-  clears before lowering the threshold again.
+  holds zero groups at 100 tokens (*landed*): the shared describe, batch-get,
+  config-resource, list-page, delete, filter and lookup helpers replaced the
+  copies.
 
 ### M5 — Distributed
 

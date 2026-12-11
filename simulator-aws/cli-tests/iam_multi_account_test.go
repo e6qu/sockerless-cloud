@@ -47,7 +47,7 @@ func TestOrganizations_AccountAccessRole_CLI(t *testing.T) {
 	assert.Contains(t, runCLIExpectError(t, awsCLI("iam", "get-role", "--role-name", "cli-member-role")), "NoSuchEntity",
 		"the member account's role is not the management account's")
 	roles := runCLI(t, session.asSession(awsCLI("iam", "list-roles", "--query", "Roles[].RoleName", "--output", "text")))
-	assert.ElementsMatch(t, []string{"CliOrgAdmin", "cli-member-role"}, strings.Fields(roles))
+	assert.ElementsMatch(t, []string{"CliOrgAdmin", "cli-member-role", "AWSServiceRoleForOrganizations"}, strings.Fields(roles))
 	runCLI(t, session.asSession(awsCLI("iam", "delete-role", "--role-name", "cli-member-role")))
 }
 

@@ -80,9 +80,7 @@ func s3StoreObject(obj S3Object, body string, digests blobstore.Digests) (S3Obje
 	obj.VersionID, obj.VersionSeq = "", s3NextVersionSeq()
 	bucket, _, _ := strings.Cut(obj.Key, "/")
 	if obj.RetentionMode == "" {
-		if mode, until, ok := s3DefaultRetainUntil(bucket, time.Now()); ok {
-			obj.RetentionMode, obj.RetainUntilDate = mode, until
-		}
+		s3ApplyDefaultRetention(&obj, bucket, time.Now())
 	}
 	var released []string
 	switch s3VersioningStatus(bucket) {
@@ -94,6 +92,9 @@ func s3StoreObject(obj S3Object, body string, digests blobstore.Digests) (S3Obje
 		if current, ok := s3Objects.Get(obj.Key); ok && current.VersionID != "" {
 			s3ArchiveCurrent(obj.Key)
 		}
+	}
+	if obj.VersionID == "" {
+		s3DropVersionAnnotations(obj.Key, "")
 	}
 	s3Objects.Upsert(obj.Key, func(current *S3Object) {
 		released = append(released, current.Body)
@@ -122,15 +123,31 @@ func s3StoreObjectData(obj S3Object, data []byte) (S3Object, error) {
 
 // s3CopyContents gives the contents of src a payload of their own, returning
 // the object they were read from, which is a newer one when src was
-// overwritten before its file was opened.
-func s3CopyContents(src S3Object) (S3Object, string, blobstore.Digests, error) {
+// overwritten before its file was opened, and the copy's full object checksum
+// under algorithm.
+func s3CopyContents(src S3Object, algorithm string) (S3Object, string, blobstore.Digests, s3ObjectChecksum, error) {
 	current, reader, err := s3OpenObject(src)
 	if err != nil {
-		return src, "", blobstore.Digests{}, err
+		return src, "", blobstore.Digests{}, s3ObjectChecksum{}, err
 	}
 	defer func() { _ = reader.Close() }()
-	ref, digests, err := s3Bodies.WriteFrom(reader)
-	return current, ref, digests, err
+	h := s3ChecksumAlgorithms[algorithm]()
+	ref, digests, err := s3Bodies.WriteFrom(io.TeeReader(reader, h))
+	return current, ref, digests, s3ObjectChecksum{Algorithm: algorithm, Value: s3ChecksumValue(h), Type: "FULL_OBJECT"}, err
+}
+
+// s3CopyChecksumAlgorithm is the algorithm a copy checksums its contents
+// with: the one the request names, else the source's, else CRC64NVME. A copy
+// checksums the whole object, so a composite source checksum becomes a full
+// object one.
+func s3CopyChecksumAlgorithm(requested string, src S3Object) string {
+	switch {
+	case requested != "":
+		return requested
+	case src.Checksum.Algorithm != "":
+		return src.Checksum.Algorithm
+	}
+	return "CRC64NVME"
 }
 
 // s3DeleteObjectRow deletes the object stored under key and releases its
@@ -141,6 +158,7 @@ func s3DeleteObjectRow(key string) bool {
 	if !ok || !s3Objects.Delete(key) {
 		return false
 	}
+	s3DropVersionAnnotations(key, obj.VersionID)
 	if err := s3Bodies.Remove(obj.Body); err != nil {
 		// The row is gone and nothing references the file any more; the next
 		// start's sweep removes it. The deletion itself succeeded.

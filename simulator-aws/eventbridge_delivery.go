@@ -135,31 +135,33 @@ func ebTargetRetryPolicy(target EBTarget) delivery.Policy {
 func ebAttemptTarget(ctx context.Context, d ebTargetDelivery) delivery.Outcome {
 	target, body := d.Target, d.Body
 	switch {
-	case strings.HasPrefix(target.Arn, "arn:aws:sqs:"):
+	case awsIsARNOf(target.Arn, "sqs"):
 		return ebSendToQueue(ctx, d.RuleArn, target, d.Record, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:lambda:"):
+	case awsIsARNOf(target.Arn, "lambda"):
 		return ebInvokeFunction(ctx, d.RuleArn, target, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:sns:"):
+	case awsIsARNOf(target.Arn, "sns"):
 		return ebPublishToTopic(ctx, d.RuleArn, target, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:states:"):
+	case awsIsARNOf(target.Arn, "states"):
 		return ebStartExecution(ctx, d.RuleArn, target, d.Record, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:logs:") && strings.Contains(target.Arn, ":log-group:"):
+	case awsIsARNOf(target.Arn, "logs") && strings.Contains(target.Arn, ":log-group:"):
 		return ebWriteToLogGroup(ctx, d.RuleArn, target, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:ecs:"):
+	case awsIsARNOf(target.Arn, "ecs"):
 		return ebRunTask(ctx, d.RuleArn, target, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:kinesis:"):
+	case awsIsARNOf(target.Arn, "kinesis"):
 		return ebPutStreamRecord(ctx, d.RuleArn, target, d.Record, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:batch:"):
+	case awsIsARNOf(target.Arn, "batch"):
 		return ebSubmitJob(ctx, d.RuleArn, target)
-	case strings.HasPrefix(target.Arn, "arn:aws:codebuild:") && strings.Contains(target.Arn, ":project/"):
+	case awsIsARNOf(target.Arn, "codebuild") && strings.Contains(target.Arn, ":project/"):
 		return ebStartBuild(ctx, d.RuleArn, target, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:firehose:") && strings.Contains(target.Arn, ":deliverystream/"):
+	case awsIsARNOf(target.Arn, "firehose") && strings.Contains(target.Arn, ":deliverystream/"):
 		return ebPutFirehoseRecord(ctx, d.RuleArn, target, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:ssm:") && strings.Contains(target.Arn, ":document/"):
+	case awsIsARNOf(target.Arn, "ssm") && strings.Contains(target.Arn, ":document/"):
 		return ebSendCommand(ctx, d.RuleArn, target, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:events:") && strings.Contains(target.Arn, ":api-destination/"):
+	case awsIsARNOf(target.Arn, "glue") && strings.Contains(target.Arn, ":workflow/"):
+		return ebNotifyGlueWorkflow(d.RuleArn, target, d.Record)
+	case awsIsARNOf(target.Arn, "events") && strings.Contains(target.Arn, ":api-destination/"):
 		return ebInvokeApiDestination(ctx, target, body)
-	case strings.HasPrefix(target.Arn, "arn:aws:events:") && strings.Contains(target.Arn, ":event-bus/"):
+	case awsIsARNOf(target.Arn, "events") && strings.Contains(target.Arn, ":event-bus/"):
 		return ebPutOnBus(ctx, d.RuleArn, target, d.Record)
 	default:
 		return delivery.Permanent(ebTargetError{"UnsupportedTarget", "the simulator does not invoke targets of this service: " + target.Arn})
@@ -177,7 +179,7 @@ func ebDeadLetterTargetDelivery(item delivery.Item[ebTargetDelivery], reason del
 	}
 	cwEvalLogger.Info().Str("rule", d.RuleArn).Str("target", d.Target.Arn).Str("reason", string(reason)).
 		Str("error", item.LastError).Msg("EventBridge could not deliver an event to its target")
-	if !strings.HasPrefix(dlq.Arn, "arn:aws:sqs:") {
+	if !awsIsARNOf(dlq.Arn, "sqs") {
 		return
 	}
 	src := iamServiceSource{Service: "events.amazonaws.com", SourceArn: d.RuleArn, SourceAccount: awsAccountID()}

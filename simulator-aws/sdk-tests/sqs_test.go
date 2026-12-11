@@ -180,6 +180,8 @@ func TestSQS_NonExistentQueue(t *testing.T) {
 	var apiErr smithy.APIError
 	require.True(t, errors.As(err, &apiErr), "expected AWS API error, got %T: %v", err, err)
 	assert.Equal(t, "AWS.SimpleQueueService.NonExistentQueue", apiErr.ErrorCode())
+	var missing *sqstypes.QueueDoesNotExist
+	require.ErrorAs(t, err, &missing, "the SDK finds the modeled exception by its shape")
 }
 
 func TestSQS_ReceiveMessageRejectsInvalidMaxNumberOfMessages(t *testing.T) {

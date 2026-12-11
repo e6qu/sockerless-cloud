@@ -2,7 +2,7 @@ terraform {
   required_providers {
     google = {
       source  = "hashicorp/google"
-      version = "8.10.0"
+      version = "8.12.0"
     }
   }
 }
@@ -35,6 +35,20 @@ resource "google_kms_crypto_key" "tf_key" {
   name            = "tf-kms-key"
   key_ring        = google_kms_key_ring.tf_ring.id
   rotation_period = "604800s"
+}
+
+# An import-only key holds imported versions only, so Cloud KMS creates no
+# initial version for it. import_only forces replacement, so a read that drops
+# importOnly shows up as drift.
+resource "google_kms_crypto_key" "tf_import_only" {
+  name                          = "tf-kms-import-only"
+  key_ring                      = google_kms_key_ring.tf_ring.id
+  import_only                   = true
+  skip_initial_version_creation = true
+}
+
+output "import_only_key_import_only" {
+  value = google_kms_crypto_key.tf_import_only.import_only
 }
 
 # A conditional role binding on the key: the provider reads the policy back at

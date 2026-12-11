@@ -281,11 +281,8 @@ func handleDeleteSnapshot(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("The snapshot %s is currently in use by %s", snapID, images[0].ImageId), http.StatusBadRequest)
 		return
 	}
-	ec2Snapshots.Delete(snapID)
-	if snap.DockerVolumeName != "" {
-		ebsRemoveDockerVolume(snap.DockerVolumeName)
-	} else {
-		_ = os.RemoveAll(snap.HostPath)
+	if ec2Snapshots.Delete(snapID) {
+		ec2DiscardSnapshot(snap)
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DeleteSnapshotResponse %s><requestId>%s</requestId><return>true</return></DeleteSnapshotResponse>`, ec2Xmlns(), sim.NewUUID())

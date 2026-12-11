@@ -311,9 +311,9 @@ func (reg *OCIRegistry) ImportImage(scope, repo string, pull OCIPull, tags []str
 		reg.PutBlob(scope, repo, b.Digest, b.ContentType, b.Data)
 	}
 	for _, m := range pull.Manifests {
-		reg.putManifestRaw(nil, scope, repo, m.Digest, m.ContentType, m.Data)
+		reg.putManifestRaw(nil, scope, repo, m.Digest, m.ContentType, m.Data, nil)
 	}
 	for _, tag := range tags {
-		reg.putManifestRaw(nil, scope, repo, tag, pull.Root.ContentType, pull.Root.Data)
+		reg.putManifestRaw(nil, scope, repo, tag, pull.Root.ContentType, pull.Root.Data, nil)
 	}
 }

@@ -153,9 +153,9 @@ func (t cwAlarmTransition) run() {
 	}
 	for _, target := range t.Targets {
 		switch {
-		case strings.HasPrefix(target, "arn:aws:sns:"):
+		case awsIsARNOf(target, "sns"):
 			cwPublishAlarmNotification(t.Name, target, t.Subject, t.SNSMessage)
-		case strings.HasPrefix(target, "arn:aws:lambda:"):
+		case awsIsARNOf(target, "lambda"):
 			cwInvokeAlarmLambda(t.Name, t.Arn, target, lambdaPayload)
 		}
 	}

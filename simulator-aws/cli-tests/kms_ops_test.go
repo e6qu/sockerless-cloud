@@ -8,7 +8,9 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,22 +58,53 @@ func TestKMSCLI_CancelKeyDeletion(t *testing.T) {
 	t.Parallel()
 	keyId := kmsCreateKeyCLI(t)
 
-	runCLI(t, awsCLI("kms", "schedule-key-deletion", "--key-id", keyId, "--pending-window-in-days", "7"))
+	out := runCLIExpectError(t, awsCLI("kms", "schedule-key-deletion", "--key-id", keyId, "--pending-window-in-days", "31"))
+	assert.Contains(t, out, "ValidationException", "the waiting period runs 7 to 30 days")
+
+	requested := time.Now()
+	scheduleOut := runCLI(t, awsCLI("kms", "schedule-key-deletion", "--key-id", keyId, "--pending-window-in-days", "7", "--output", "json"))
+	var scheduled struct {
+		KeyId               string `json:"KeyId"`
+		KeyState            string `json:"KeyState"`
+		DeletionDate        string `json:"DeletionDate"`
+		PendingWindowInDays int    `json:"PendingWindowInDays"`
+	}
+	parseJSON(t, scheduleOut, &scheduled)
+	assert.True(t, strings.HasPrefix(scheduled.KeyId, "arn:aws:kms:") && strings.HasSuffix(scheduled.KeyId, ":key/"+keyId),
+		"the response names the key by its ARN, got %q", scheduled.KeyId)
+	assert.Equal(t, "PendingDeletion", scheduled.KeyState)
+	assert.Equal(t, 7, scheduled.PendingWindowInDays)
+	deletionDate, err := time.Parse(time.RFC3339, scheduled.DeletionDate)
+	require.NoError(t, err)
+	assert.WithinDuration(t, requested.AddDate(0, 0, 7), deletionDate, 5*time.Second)
+
+	descOut := runCLI(t, awsCLI("kms", "describe-key", "--key-id", keyId, "--output", "json"))
+	var desc struct {
+		KeyMetadata struct {
+			KeyState     string  `json:"KeyState"`
+			DeletionDate *string `json:"DeletionDate"`
+		} `json:"KeyMetadata"`
+	}
+	parseJSON(t, descOut, &desc)
+	assert.Equal(t, "PendingDeletion", desc.KeyMetadata.KeyState)
+	if assert.NotNil(t, desc.KeyMetadata.DeletionDate) {
+		assert.Equal(t, scheduled.DeletionDate, *desc.KeyMetadata.DeletionDate)
+	}
+	out = runCLIExpectError(t, awsCLI("kms", "enable-key", "--key-id", keyId))
+	assert.Contains(t, out, "KMSInvalidStateException")
+
 	cancelOut := runCLI(t, awsCLI("kms", "cancel-key-deletion", "--key-id", keyId, "--output", "json"))
 	var cancel struct {
 		KeyId string `json:"KeyId"`
 	}
 	parseJSON(t, cancelOut, &cancel)
-	assert.Equal(t, keyId, cancel.KeyId)
+	assert.Equal(t, scheduled.KeyId, cancel.KeyId)
 
-	descOut := runCLI(t, awsCLI("kms", "describe-key", "--key-id", keyId, "--output", "json"))
-	var desc struct {
-		KeyMetadata struct {
-			KeyState string `json:"KeyState"`
-		} `json:"KeyMetadata"`
-	}
+	descOut = runCLI(t, awsCLI("kms", "describe-key", "--key-id", keyId, "--output", "json"))
+	desc.KeyMetadata.DeletionDate = nil
 	parseJSON(t, descOut, &desc)
 	assert.Equal(t, "Disabled", desc.KeyMetadata.KeyState)
+	assert.Nil(t, desc.KeyMetadata.DeletionDate)
 }
 
 func TestKMSCLI_UpdateKeyDescription(t *testing.T) {

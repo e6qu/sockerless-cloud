@@ -158,7 +158,7 @@ func (p ssmWindowPlan) first(now time.Time) (time.Time, bool) {
 }
 
 func ssmWindowARN(windowID string) string {
-	return "arn:aws:ssm:" + awsRegion() + ":" + awsAccountID() + ":maintenancewindow/" + windowID
+	return awsRegionalARN("ssm", "maintenancewindow/"+windowID)
 }
 
 // ssmWindowTicker fires each enabled window on its schedule.

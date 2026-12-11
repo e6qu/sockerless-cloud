@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -96,15 +97,15 @@ func run() (int, error) {
 	writeResolvConf(cfg.DNS)
 	_ = os.WriteFile("/etc/hosts", []byte(hostsFile(cfg)), 0o644)
 	if err := configureInterfaces(cfg.Interfaces); err != nil {
-		reportExit("", 127, err.Error(), 0)
+		reportExit("", exitResult{code: 127, message: err.Error()}, 0)
 		return 127, err
 	}
 	if err := addRoutes(cfg.Routes); err != nil {
-		reportExit("", 127, err.Error(), 0)
+		reportExit("", exitResult{code: 127, message: err.Error()}, 0)
 		return 127, err
 	}
 	if err := mountShares(cfg.Mounts, "/", cfg.Address); err != nil {
-		reportExit("", 127, err.Error(), 0)
+		reportExit("", exitResult{code: 127, message: err.Error()}, 0)
 		return 127, err
 	}
 	logs := newLogBook()
@@ -115,13 +116,13 @@ func run() (int, error) {
 	signal.Notify(children, syscall.SIGCHLD)
 	go exits.reap(children)
 	if err := first.start(); err != nil {
-		reportExit("", 127, err.Error(), 0)
+		reportExit("", exitResult{code: 127, message: err.Error()}, 0)
 		return 127, err
 	}
 	group := newMembers(first, logs, cfg.Address)
 	go serveControl(group)
 	result := first.wait()
-	reportExit("", result.code, result.message, logs.count(""))
+	reportExit("", result, logs.count(""))
 	group.closeToNew()
 	group.waitAll()
 	close(group.done)
@@ -310,6 +311,8 @@ func (b *logBook) follow() (past []logLine, ch chan logLine, stop func()) {
 type exitResult struct {
 	code    int
 	message string
+	// oomKilled marks a process the kernel's out-of-memory killer ended.
+	oomKilled bool
 }
 
 // processSpec is what a process runs: the first process from the guest's
@@ -333,6 +336,9 @@ type process struct {
 	pid    int
 	done   chan struct{}
 	result exitResult
+	// killed marks a process this init sent SIGKILL, so its SIGKILL is not
+	// taken for the out-of-memory killer's.
+	killed atomic.Bool
 }
 
 func newProcess(name, root string, spec processSpec, logs *logBook) *process {
@@ -340,14 +346,17 @@ func newProcess(name, root string, spec processSpec, logs *logBook) *process {
 }
 
 func (p *process) start() error {
+	// The engine's runtime creates a working directory the image lacks, owned
+	// by root, before it starts the process there.
+	if p.spec.WorkingDir != "" {
+		if err := os.MkdirAll(filepath.Join("/", p.root, p.spec.WorkingDir), 0o755); err != nil {
+			return fmt.Errorf("create the working directory %s: %w", p.spec.WorkingDir, err)
+		}
+	}
 	env := environ(p.spec.Env, p.spec.User, p.root)
 	cmd, err := p.command(p.spec.Command, p.spec.Args, env)
 	if err != nil {
 		return err
-	}
-	cmd.Dir = p.spec.WorkingDir
-	if cmd.Dir == "" {
-		cmd.Dir = "/"
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -357,6 +366,7 @@ func (p *process) start() error {
 	if err != nil {
 		return err
 	}
+	oomBefore := oomKills("/proc")
 	pid, err := exits.start(cmd)
 	if err != nil {
 		return fmt.Errorf("start %s: %w", p.spec.Command[0], err)
@@ -374,7 +384,8 @@ func (p *process) start() error {
 		killGroup(pid)
 		pipes.Wait()
 		_ = cmd.Process.Release()
-		p.result = exitResult{code: exitCode(status)}
+		p.result = exitResult{code: exitCode(status),
+			oomKilled: status.Signaled() && status.Signal() == syscall.SIGKILL && !p.killed.Load() && oomKills("/proc") > oomBefore}
 		close(p.done)
 	}()
 	return nil
@@ -396,7 +407,13 @@ func (p *process) command(command, args []string, env []string) (*exec.Cmd, erro
 	if err != nil {
 		return nil, err
 	}
-	cmd := &exec.Cmd{Path: path, Args: append(append([]string{command[0]}, command[1:]...), args...), Env: env}
+	// A command run in the process, as the engine's exec does, starts in
+	// the process's working directory.
+	dir := p.spec.WorkingDir
+	if dir == "" {
+		dir = "/"
+	}
+	cmd := &exec.Cmd{Path: path, Args: append(append([]string{command[0]}, command[1:]...), args...), Env: env, Dir: dir}
 	// Each process leads a group of its own, so its tree is one thing to
 	// end.
 	attr := &syscall.SysProcAttr{Setpgid: true}
@@ -538,6 +555,20 @@ func (p *process) stop() {
 	select {
 	case <-p.done:
 	case <-time.After(p.spec.StopGrace):
+		p.killed.Store(true)
+		killGroup(p.pid)
+	}
+}
+
+// kill ends the process's group with SIGKILL at once, giving it no grace.
+func (p *process) kill() {
+	if p.pid == 0 {
+		return
+	}
+	select {
+	case <-p.done:
+	default:
+		p.killed.Store(true)
 		killGroup(p.pid)
 	}
 }
@@ -752,6 +783,24 @@ func (t *exitTable) run(ctx context.Context, cmd *exec.Cmd) (stdout, stderr stri
 	return string(out), string(errs), status, nil
 }
 
+// writeRead answers a read of a running process; an ended one has nothing
+// to read, and its PID may already name another.
+func writeRead(rw http.ResponseWriter, p *process, read func() (any, error)) {
+	select {
+	case <-p.done:
+		http.Error(rw, fmt.Sprintf("process %q has exited", p.name), http.StatusConflict)
+		return
+	default:
+	}
+	out, err := read()
+	if err != nil {
+		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	rw.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(rw).Encode(out)
+}
+
 // serveControl answers the agent over vsock.
 func serveControl(group *members) {
 	listener, err := listenVsock(controlPort)
@@ -840,12 +889,36 @@ func serveControl(group *members) {
 		rw.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(rw).Encode(map[string]any{"stdout": stdout, "stderr": stderr, "exitCode": code})
 	})
+	mux.HandleFunc("POST /session", serveSession(group))
+	mux.HandleFunc("POST /process-image", serveProcessImage(group))
+	mux.HandleFunc("GET /processes", func(rw http.ResponseWriter, r *http.Request) {
+		p, ok := group.process(r.URL.Query().Get("process"))
+		if !ok {
+			http.Error(rw, fmt.Sprintf("no member %q", r.URL.Query().Get("process")), http.StatusNotFound)
+			return
+		}
+		writeRead(rw, p, func() (any, error) { return readProcessTree("/proc", p.pid) })
+	})
+	// The engine's statistics compare two readings a second apart; these do
+	// the same.
+	mux.HandleFunc("GET /stats", func(rw http.ResponseWriter, r *http.Request) {
+		p, ok := group.process(r.URL.Query().Get("process"))
+		if !ok {
+			http.Error(rw, fmt.Sprintf("no member %q", r.URL.Query().Get("process")), http.StatusNotFound)
+			return
+		}
+		writeRead(rw, p, func() (any, error) { return readStats(r.Context(), "/proc", p.pid, time.Second) })
+	})
 	mux.HandleFunc("POST /stop", func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("all") != "" {
 			go group.stopAll()
 		} else {
 			go group.first.stop()
 		}
+		rw.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("POST /kill", func(rw http.ResponseWriter, r *http.Request) {
+		go group.first.kill()
 		rw.WriteHeader(http.StatusAccepted)
 	})
 	mux.HandleFunc("POST /members", func(rw http.ResponseWriter, r *http.Request) {
@@ -867,6 +940,15 @@ func serveControl(group *members) {
 			return
 		}
 		go p.stop()
+		rw.WriteHeader(http.StatusAccepted)
+	})
+	mux.HandleFunc("POST /members/{name}/kill", func(rw http.ResponseWriter, r *http.Request) {
+		p, ok := group.process(r.PathValue("name"))
+		if !ok || p == group.first {
+			http.Error(rw, fmt.Sprintf("no member %q", r.PathValue("name")), http.StatusNotFound)
+			return
+		}
+		go p.kill()
 		rw.WriteHeader(http.StatusAccepted)
 	})
 	mux.HandleFunc("POST /route", func(rw http.ResponseWriter, r *http.Request) {
@@ -929,11 +1011,11 @@ func freezeRoot(request uint) error {
 // reportExit tells the agent how a process ended, the first process when
 // member is empty, with how many lines it wrote; the agent may not be
 // listening, in which case the console carries the exit.
-func reportExit(member string, code int, message string, lines int) {
+func reportExit(member string, result exitResult, lines int) {
 	if member == "" {
-		fmt.Fprintf(os.Stdout, "sockerless-init: workload exited %d %s\n", code, message)
+		fmt.Fprintf(os.Stdout, "sockerless-init: workload exited %d %s\n", result.code, result.message)
 	} else {
-		fmt.Fprintf(os.Stdout, "sockerless-init: member %s exited %d %s\n", member, code, message)
+		fmt.Fprintf(os.Stdout, "sockerless-init: member %s exited %d %s\n", member, result.code, result.message)
 	}
 	conn, err := dialVsock(hostCID, exitPort)
 	if err != nil {
@@ -941,7 +1023,7 @@ func reportExit(member string, code int, message string, lines int) {
 	}
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	_ = json.NewEncoder(conn).Encode(map[string]any{"member": member, "exitCode": code, "error": message, "lines": lines})
+	_ = json.NewEncoder(conn).Encode(map[string]any{"member": member, "exitCode": result.code, "error": result.message, "oomKilled": result.oomKilled, "lines": lines})
 }
 
 // powerOff ends the machine. A power-off on a microVM halts its processor

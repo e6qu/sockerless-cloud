@@ -1,6 +1,7 @@
 package aws_cli_test
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -44,4 +45,26 @@ func TestEC2LaunchTemplateCLI(t *testing.T) {
 	}
 
 	runCLI(t, awsCLI("ec2", "delete-launch-template", "--launch-template-id", ltID))
+}
+
+// A retried create-launch-template under its --client-token answers the
+// first template; other parameters under the token are refused.
+func TestEC2LaunchTemplateCLI_ClientToken(t *testing.T) {
+	t.Parallel()
+	create := func(name string) *exec.Cmd {
+		return awsCLI("ec2", "create-launch-template",
+			"--launch-template-name", name,
+			"--launch-template-data", `{"ImageId":"ami-12345678"}`,
+			"--client-token", "cli-launch-template-token",
+			"--query", "LaunchTemplate.LaunchTemplateId", "--output", "text")
+	}
+	first := strings.TrimSpace(runCLI(t, create("cli-token-lt")))
+	retry := strings.TrimSpace(runCLI(t, create("cli-token-lt")))
+	if retry != first {
+		t.Fatalf("the retry answered %q, want the first template %q", retry, first)
+	}
+	if out := runCLIExpectError(t, create("cli-token-lt-other")); !strings.Contains(out, "IdempotentParameterMismatch") {
+		t.Fatalf("other parameters under the token answered %s", out)
+	}
+	runCLI(t, awsCLI("ec2", "delete-launch-template", "--launch-template-id", first))
 }

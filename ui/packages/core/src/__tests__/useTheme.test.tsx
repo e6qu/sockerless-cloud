@@ -9,11 +9,13 @@ afterEach(() => {
 });
 
 describe("useTheme", () => {
-  test("defaults to dark when no prior preference + OS doesn't say light", () => {
+  // jsdom, like a browser whose user set no preference, reports a preferred
+  // color scheme of light.
+  test("follows the browser's preferred color scheme when nothing is stored", () => {
     const { result } = renderHook(() => useTheme());
-    expect(result.current.theme).toBe("dark");
-    expect(document.documentElement.classList.contains("dark")).toBe(true);
-    expect(document.documentElement.style.colorScheme).toBe("dark");
+    expect(result.current.theme).toBe("light");
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+    expect(document.documentElement.style.colorScheme).toBe("light");
   });
 
   test("toggle flips theme and writes localStorage", () => {
@@ -21,9 +23,9 @@ describe("useTheme", () => {
     act(() => {
       result.current.toggle();
     });
-    expect(result.current.theme).toBe("light");
-    expect(document.documentElement.classList.contains("dark")).toBe(false);
-    expect(window.localStorage.getItem("sockerless:theme")).toBe("light");
+    expect(result.current.theme).toBe("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(window.localStorage.getItem("sockerless:theme")).toBe("dark");
   });
 
   test("setTheme overrides", () => {

@@ -232,29 +232,95 @@ func azureReapplyNAT() {
 }
 
 // In sim.ContainerConfig.Gateway terms: the sidecar of the subnet's NAT
-// gateway, else the network's own gateway, as Azure's default outbound access.
+// gateway, else the network's own gateway, as Azure's default outbound access
+// or another explicit outbound method; with neither, no route out.
 func azureVMGateway(nic NetworkInterface) string {
 	ipcfg := azurePrimaryIPConfig(nic)
 	if ipcfg.Properties.Subnet == nil {
 		return ""
 	}
 	subnet, ok := azureSubnetByID(ipcfg.Properties.Subnet.ID)
-	if !ok || subnet.Properties.NatGateway == nil {
+	if ok && subnet.Properties.NatGateway != nil {
+		azureNATEgressMu.Lock()
+		defer azureNATEgressMu.Unlock()
+		if e, ok := azureNATEgresses[strings.ToLower(subnet.Properties.NatGateway.ID)]; ok {
+			return e.address.String()
+		}
 		return ""
 	}
-	azureNATEgressMu.Lock()
-	defer azureNATEgressMu.Unlock()
-	if e, ok := azureNATEgresses[strings.ToLower(subnet.Properties.NatGateway.ID)]; ok {
-		return e.address.String()
+	if enabled := nic.Properties.DefaultOutboundConnectivityEnabled; enabled != nil && !*enabled && !azureNICHasExplicitOutbound(nic) {
+		return sim.NoGateway
 	}
 	return ""
 }
 
+// The explicit outbound methods besides a NAT gateway: a public IP address on
+// the interface, or a backend pool of a standard load balancer with an
+// outbound rule over it, or of a basic public load balancer.
+func azureNICHasExplicitOutbound(nic NetworkInterface) bool {
+	for _, ipcfg := range nic.Properties.IPConfigurations {
+		if ipcfg.Properties.PublicIPAddress != nil {
+			return true
+		}
+		for _, pool := range ipcfg.Properties.LoadBalancerBackendAddressPools {
+			lb, ok := azureLoadBalancerOfPool(pool.ID)
+			if !ok {
+				continue
+			}
+			if lb.Sku != nil && strings.EqualFold(lb.Sku.Name, "Basic") {
+				for _, frontend := range lb.Properties.FrontendIPConfigurations {
+					if propertySubResourceID(frontend.Properties, "publicIPAddress") != "" {
+						return true
+					}
+				}
+				continue
+			}
+			for _, rule := range lb.Properties.OutboundRules {
+				if azureLoadBalancingRuleTargetsPool(rule, pool.ID) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Azure decides a machine's default outbound access when it allocates the
+// machine: a subnet made private, or public again, reaches a running machine
+// only after a deallocation.
+func azureAllocateVMNetwork(vm VirtualMachine) {
+	for _, ref := range vm.Properties.NetworkProfile.NetworkInterfaces {
+		azureNICs.Update(ref.ID, func(nic *NetworkInterface) {
+			if len(nic.Properties.IPConfigurations) == 0 {
+				return
+			}
+			enabled := true
+			if ipcfg := azurePrimaryIPConfig(*nic); ipcfg.Properties.Subnet != nil {
+				if subnet, ok := azureSubnetByID(ipcfg.Properties.Subnet.ID); ok && subnet.Properties.DefaultOutboundAccess != nil {
+					enabled = *subnet.Properties.DefaultOutboundAccess
+				}
+			}
+			nic.Properties.DefaultOutboundConnectivityEnabled = &enabled
+		})
+	}
+}
+
 // A backend that does not route is left as it is.
 func azureReapplyRoutes() {
+	azureRerouteVMs(func(NetworkInterface) bool { return true })
+}
+
+// azureRerouteMu makes each reroute read the interfaces and apply their
+// routes as one step, so a reroute that read an interface before a change
+// cannot apply its stale route after the change's own reroute.
+var azureRerouteMu sync.Mutex
+
+func azureRerouteVMs(match func(NetworkInterface) bool) {
 	if azureVMs == nil || azureNICs == nil {
 		return
 	}
+	azureRerouteMu.Lock()
+	defer azureRerouteMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	for _, w := range azureRunningVMs() {
@@ -263,13 +329,29 @@ func azureReapplyRoutes() {
 			continue
 		}
 		nic, ok := azureNICs.Get(vm.Properties.NetworkProfile.NetworkInterfaces[0].ID)
-		if !ok {
+		if !ok || !match(nic) {
 			continue
 		}
 		if err := w.handle.SetGateway(ctx, azureVMGateway(nic)); err != nil && !errors.Is(err, placement.ErrNoRouteControl) {
 			log.Printf("compute: route %s: %v", vm.ID, err)
 		}
 	}
+}
+
+// An outbound rule or a basic load balancer's public frontend is an explicit
+// outbound method for the machines in its pools.
+func azureRerouteLoadBalancerBackends(lbID string) {
+	prefix := strings.ToLower(lbID) + "/backendaddresspools/"
+	azureRerouteVMs(func(nic NetworkInterface) bool {
+		for _, ipcfg := range nic.Properties.IPConfigurations {
+			for _, pool := range ipcfg.Properties.LoadBalancerBackendAddressPools {
+				if strings.HasPrefix(strings.ToLower(pool.ID), prefix) {
+					return true
+				}
+			}
+		}
+		return false
+	})
 }
 
 // Every connection opened is an attempted SNAT connection, one refused a

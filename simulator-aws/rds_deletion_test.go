@@ -73,6 +73,7 @@ func TestRDSDeleteDBInstanceHoldsTheIdentifierUntilItsTeardown(t *testing.T) {
 	bg.Await()
 	rdsInstances = sim.MakeStore[RDSInstance](nil, "rds_instances")
 	rdsSnapshots = sim.MakeStore[RDSSnapshot](nil, "rds_snapshots")
+	swapInFreshStore(t, &rdsEngineLogs)
 	const id = "held-db"
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

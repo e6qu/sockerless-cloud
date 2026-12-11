@@ -197,6 +197,9 @@ func forwardToCloudRunContainer(w http.ResponseWriter, r *http.Request, address 
 		Header:        cloudRunForwardedHeader(r.Header),
 		RequestHeader: cloudRunRequestHeaders(r),
 		Timeout:       timeout,
+		// cloudrun-quotas.md.gz: the HTTP/1 response size limit spares a
+		// streamed or chunked response, which Cloud Run relays as it comes.
+		Stream: true,
 	}, lbplane.Answers{
 		Timeout: func(w http.ResponseWriter, _ error) {
 			cloudRunFrontEndError(w, http.StatusGatewayTimeout, "upstream request timeout")
@@ -222,10 +225,16 @@ func serveCloudRunInstance(w http.ResponseWriter, r *http.Request, inst Instance
 		cloudRunFrontEndError(w, http.StatusServiceUnavailable, "The instance is not running.")
 		return
 	}
-	sim.DeclareWait(r.Context(), cloudRunDefaultRequestTimeout)
+	sim.DeclareWait(r.Context(), cloudRunMinPendingQueue+cloudRunDefaultRequestTimeout)
 	address, err := running.awaitReady(r.Context())
 	if err != nil {
 		cloudRunFrontEndError(w, http.StatusServiceUnavailable, html.EscapeString(fmt.Sprintf("The instance failed to start: %v", err)))
+		return
+	}
+	if err := running.awaitServing(r.Context()); err != nil {
+		if errors.Is(err, errCloudRunNoInstance) {
+			cloudRunFrontEndError(w, http.StatusTooManyRequests, cloudRunNoInstanceMessage)
+		}
 		return
 	}
 	forwardToCloudRunContainer(w, r, address, cloudRunDefaultRequestTimeout)

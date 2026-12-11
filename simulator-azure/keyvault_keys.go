@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/simkms"
 )
 
 // KeyVaultKey is a key stored at /keys/{name}. This is the persistence
@@ -27,17 +27,22 @@ type KeyVaultKey struct {
 	JsonWebKey map[string]any    `json:"key,omitempty"`
 	Attributes KeyVaultAttrs     `json:"attributes,omitempty"`
 	Tags       map[string]string `json:"tags,omitempty"`
+	// Managed marks a version of a certificate's addressable key.
+	Managed bool `json:"managed,omitempty"`
 }
 
 // keyBundle is the KeyBundle wire shape: key + attributes + tags, with
 // no top-level kid member.
-func keyBundle(k KeyVaultKey) map[string]any {
+func keyBundle(vault string, k KeyVaultKey) map[string]any {
 	out := map[string]any{
 		"key":        k.JsonWebKey,
-		"attributes": k.Attributes,
+		"attributes": k.Attributes.inVault(vault),
 	}
 	if len(k.Tags) > 0 {
 		out["tags"] = k.Tags
+	}
+	if k.Managed {
+		out["managed"] = true
 	}
 	return out
 }
@@ -173,13 +178,42 @@ func handleKVKey(w http.ResponseWriter, r *http.Request, vault, path string) {
 
 func keyVaultKeyKey(vault, name string) string { return vault + "/" + name }
 
+// kvAppendKeyVersion makes v the key's current version, beside the versions
+// the key already holds.
+func kvAppendKeyVersion(vault, name string, v kvKeyVersion) {
+	keyVaultKeys.Upsert(keyVaultKeyKey(vault, name), func(rec *kvKeyStored) {
+		if len(rec.Versions) == 0 && rec.ID != "" {
+			rec.Versions = []kvKeyVersion{{Version: kvVersionFromID(rec.ID), KeyVaultKey: rec.KeyVaultKey, PrivateKeyPEM: rec.PrivateKeyPEM}}
+		}
+		rec.Vault, rec.Name = vault, name
+		rec.Versions = append(rec.Versions, v)
+		rec.KeyVaultKey = v.KeyVaultKey
+		rec.PrivateKeyPEM = v.PrivateKeyPEM
+	})
+}
+
+// kvKeyWriteRefused refuses a write to a certificate's managed key, which is
+// read-only, and to the name a soft-deleted certificate holds.
+func kvKeyWriteRefused(w http.ResponseWriter, vault, name, operation string) bool {
+	if rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name)); ok && kvKeyRecordManaged(rec) {
+		kvManagedRefusal(w, "Key", operation)
+		return true
+	}
+	if kvCertNameHeldByDeletedCertificate(vault, name) {
+		AzureErrorf(w, "Conflict", http.StatusConflict,
+			"The name %q belongs to a certificate in a deleted state.", name)
+		return true
+	}
+	return false
+}
+
 func handleKVCreateKey(w http.ResponseWriter, r *http.Request, vault, name string) {
 	var body struct {
 		Kty        string            `json:"kty"`
 		KeySize    int               `json:"key_size,omitempty"`
 		Crv        string            `json:"crv,omitempty"`
 		KeyOps     []string          `json:"key_ops,omitempty"`
-		Attributes *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes *kvAttrsPatch     `json:"attributes,omitempty"`
 		Tags       map[string]string `json:"tags,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
@@ -189,6 +223,9 @@ func handleKVCreateKey(w http.ResponseWriter, r *http.Request, vault, name strin
 	if rec, exists := keyVaultKeys.Get(keyVaultKeyKey(vault, name)); exists && rec.isDeleted() {
 		AzureErrorf(w, "Conflict", http.StatusConflict,
 			"Key %q is currently in a deleted state and must be purged or recovered before re-creating.", name)
+		return
+	}
+	if kvKeyWriteRefused(w, vault, name, "create") {
 		return
 	}
 	version := sim.NewUUID()
@@ -217,24 +254,15 @@ func handleKVCreateKey(w http.ResponseWriter, r *http.Request, vault, name strin
 		Attributes: KeyVaultAttrs{Enabled: true, Created: now, Updated: now},
 		Tags:       body.Tags,
 	}
-	if body.Attributes != nil {
-		key.Attributes.Enabled = body.Attributes.Enabled
-	}
-	versionRow := kvKeyVersion{Version: version, KeyVaultKey: key, PrivateKeyPEM: privateKeyPEM}
-	keyVaultKeys.Put(keyVaultKeyKey(vault, name), kvKeyStored{
-		Vault:         vault,
-		Name:          name,
-		Versions:      []kvKeyVersion{versionRow},
-		PrivateKeyPEM: privateKeyPEM,
-		KeyVaultKey:   key,
-	})
-	sim.WriteJSON(w, http.StatusOK, keyBundle(key))
+	body.Attributes.apply(&key.Attributes)
+	kvAppendKeyVersion(vault, name, kvKeyVersion{Version: version, KeyVaultKey: key, PrivateKeyPEM: privateKeyPEM})
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, key))
 }
 
 func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name string) {
 	var body struct {
 		Key        map[string]any    `json:"key"`
-		Attributes *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes *kvAttrsPatch     `json:"attributes,omitempty"`
 		Tags       map[string]string `json:"tags,omitempty"`
 	}
 	if err := azureReadRequiredJSON(r, &body); err != nil {
@@ -246,6 +274,9 @@ func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name strin
 			"Key %q is currently in a deleted state and must be purged or recovered before re-creating.", name)
 		return
 	}
+	if kvKeyWriteRefused(w, vault, name, "import") {
+		return
+	}
 	version := sim.NewUUID()
 	id := buildKVURL(r, vault, "keys", name, version)
 	if body.Key == nil {
@@ -253,6 +284,22 @@ func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name strin
 	}
 	body.Key["kid"] = id
 	privateKeyPEM := rsaPrivatePEMFromJWK(body.Key)
+	if kty, _ := body.Key["kty"].(string); (kty == "EC" || kty == "EC-HSM") && body.Key["d"] != nil {
+		pemText, err := kvECPrivatePEMFromJWK(body.Key)
+		if err != nil {
+			AzureError(w, "BadParameter", "invalid EC key: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		privateKeyPEM = pemText
+	}
+	if kty, _ := body.Key["kty"].(string); kty == "oct" || kty == "oct-HSM" {
+		material, ok := jwkBytes(body.Key, "k")
+		if !ok || len(material) == 0 {
+			AzureError(w, "BadParameter", "invalid symmetric key: the JSON web key has no k member", http.StatusBadRequest)
+			return
+		}
+		privateKeyPEM = base64.RawURLEncoding.EncodeToString(material)
+	}
 	publicKey := publicJWK(body.Key)
 	now := time.Now().Unix()
 	key := KeyVaultKey{
@@ -260,25 +307,14 @@ func handleKVImportKey(w http.ResponseWriter, r *http.Request, vault, name strin
 		Attributes: KeyVaultAttrs{Enabled: true, Created: now, Updated: now},
 		Tags:       body.Tags,
 	}
-	if body.Attributes != nil {
-		key.Attributes.Enabled = body.Attributes.Enabled
-	}
-	versionRow := kvKeyVersion{Version: version, KeyVaultKey: key, PrivateKeyPEM: privateKeyPEM}
-	keyVaultKeys.Put(keyVaultKeyKey(vault, name), kvKeyStored{
-		Vault:         vault,
-		Name:          name,
-		Versions:      []kvKeyVersion{versionRow},
-		PrivateKeyPEM: privateKeyPEM,
-		KeyVaultKey:   key,
-	})
-	sim.WriteJSON(w, http.StatusOK, keyBundle(key))
+	body.Attributes.apply(&key.Attributes)
+	kvAppendKeyVersion(vault, name, kvKeyVersion{Version: version, KeyVaultKey: key, PrivateKeyPEM: privateKeyPEM})
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, key))
 }
 
 func handleKVGetKey(w http.ResponseWriter, r *http.Request, vault, name, version string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	v, ok := rec.findVersion(version)
@@ -287,81 +323,47 @@ func handleKVGetKey(w http.ResponseWriter, r *http.Request, vault, name, version
 			"Version %q of key %q was not found.", version, name)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, keyBundle(v.KeyVaultKey))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, v.KeyVaultKey))
+}
+
+// kvKeyListItem is a KeyItem; key orders the list.
+type kvKeyListItem struct {
+	ID         string            `json:"kid"`
+	Attributes KeyVaultAttrs     `json:"attributes,omitempty"`
+	Tags       map[string]string `json:"tags,omitempty"`
+	Managed    bool              `json:"managed,omitempty"`
+	key        string
 }
 
 func handleKVListKeys(w http.ResponseWriter, r *http.Request, vault string) {
-	type keyItem struct {
-		ID         string            `json:"kid"`
-		Attributes KeyVaultAttrs     `json:"attributes,omitempty"`
-		Tags       map[string]string `json:"tags,omitempty"`
-		name       string
-	}
-	all := keyVaultKeysIn(vault)
-	items := make([]keyItem, 0, len(all))
-	for _, k := range all {
-		if !k.isDeleted() {
-			v, ok := k.latest()
-			if !ok {
-				continue
-			}
-			items = append(items, keyItem{ID: buildKVURL(r, vault, "keys", k.Name, ""), Attributes: v.Attributes, Tags: v.Tags, name: k.Name})
-		}
-	}
-	page, next, pageOK := kvPage(w, r, items, func(k keyItem) string { return k.name })
-	if !pageOK {
-		return
-	}
-	out := map[string]any{"value": page}
-	if next != "" {
-		out["nextLink"] = kvNextLink(r, next)
-	}
-	sim.WriteJSON(w, http.StatusOK, out)
+	items := kvLiveItems(keyVaultKeysIn(vault), func(k kvKeyStored, v kvKeyVersion) kvKeyListItem {
+		return kvKeyListItem{ID: buildKVURL(r, vault, "keys", k.Name, ""), Attributes: v.Attributes.inVault(vault), Tags: v.Tags, Managed: v.Managed, key: k.Name}
+	})
+	kvWritePage(w, r, items)
 }
 
 func handleKVListKeyVersions(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
-	type keyItem struct {
-		ID         string            `json:"kid"`
-		Attributes KeyVaultAttrs     `json:"attributes,omitempty"`
-		Tags       map[string]string `json:"tags,omitempty"`
-		order      string
-	}
-	versions := rec.Versions
-	if len(versions) == 0 {
-		if v, ok := rec.latest(); ok {
-			versions = []kvKeyVersion{v}
-		}
-	}
-	items := make([]keyItem, 0, len(versions))
-	for i, v := range versions {
-		items = append(items, keyItem{ID: v.ID, Attributes: v.Attributes, Tags: v.Tags, order: kvVersionOrder(v.Attributes.Created, i)})
-	}
-	page, next, pageOK := kvPage(w, r, items, func(k keyItem) string { return k.order })
-	if !pageOK {
-		return
-	}
-	out := map[string]any{"value": page}
-	if next != "" {
-		out["nextLink"] = kvNextLink(r, next)
-	}
-	sim.WriteJSON(w, http.StatusOK, out)
+	items := kvVersionItems(rec.Versions, rec.latest,
+		func(v kvKeyVersion, order string) kvKeyListItem {
+			return kvKeyListItem{ID: v.ID, Attributes: v.Attributes.inVault(vault), Tags: v.Tags, Managed: v.Managed, key: order}
+		})
+	kvWritePage(w, r, items)
 }
 
 func handleKVUpdateKey(w http.ResponseWriter, r *http.Request, vault, name, version string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
+		return
+	}
+	if kvKeyWriteRefused(w, vault, name, "update") {
 		return
 	}
 	var body struct {
-		Attributes *KeyVaultAttrs    `json:"attributes,omitempty"`
+		Attributes *kvAttrsPatch     `json:"attributes,omitempty"`
 		KeyOps     []string          `json:"key_ops,omitempty"`
 		Tags       map[string]string `json:"tags,omitempty"`
 	}
@@ -395,21 +397,23 @@ func handleKVUpdateKey(w http.ResponseWriter, r *http.Request, vault, name, vers
 	}
 	keyVaultKeys.Put(keyVaultKeyKey(vault, name), rec)
 	latest, _ := rec.findVersion(version)
-	sim.WriteJSON(w, http.StatusOK, keyBundle(latest.KeyVaultKey))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, latest.KeyVaultKey))
 }
 
 func handleKVDeleteKey(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
+		return
+	}
+	if kvKeyWriteRefused(w, vault, name, "delete") {
 		return
 	}
 	now := time.Now().Unix()
 	rec.DeletedAt = now
-	rec.ScheduledPurgeAt = now + 90*24*60*60
+	rec.ScheduledPurgeAt = kvScheduledPurgeAt(vault, now)
 	rec.RecoveryID = buildKVURL(r, vault, "deletedkeys", name, "")
 	keyVaultKeys.Put(keyVaultKeyKey(vault, name), rec)
+	kvSchedulePurge(kvPurgeKey, keyVaultKeyKey(vault, name), rec.ScheduledPurgeAt)
 	sim.WriteJSON(w, http.StatusOK, deletedKeyBundle(rec))
 }
 
@@ -435,14 +439,18 @@ func handleKVPurgeDeletedKey(w http.ResponseWriter, r *http.Request, vault, name
 			"Deleted key %q was not found.", name)
 		return
 	}
+	if kvPurgeRefused(w, vault) {
+		return
+	}
 	keyVaultKeys.Delete(keyVaultKeyKey(vault, name))
+	kvCancelPurge(kvPurgeKey, keyVaultKeyKey(vault, name))
 	w.WriteHeader(http.StatusNoContent)
 }
 
 func deletedKeyBundle(rec kvKeyStored) map[string]any {
 	return map[string]any{
 		"key":                rec.JsonWebKey,
-		"attributes":         rec.Attributes,
+		"attributes":         rec.Attributes.inVault(rec.Vault),
 		"tags":               rec.Tags,
 		"recoveryId":         rec.RecoveryID,
 		"deletedDate":        rec.DeletedAt,
@@ -451,10 +459,8 @@ func deletedKeyBundle(rec kvKeyStored) map[string]any {
 }
 
 func handleKVBackupKey(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	blob, err := json.Marshal(rec)
@@ -488,7 +494,7 @@ func handleKVRestoreKey(w http.ResponseWriter, r *http.Request, vault string) {
 	rec.Vault = vault
 	keyVaultKeys.Put(keyVaultKeyKey(vault, rec.Name), rec)
 	if latest, ok := rec.latest(); ok {
-		sim.WriteJSON(w, http.StatusOK, keyBundle(latest.KeyVaultKey))
+		sim.WriteJSON(w, http.StatusOK, keyBundle(vault, latest.KeyVaultKey))
 		return
 	}
 	AzureError(w, "BadParameter", "key backup blob does not contain any key versions", http.StatusBadRequest)
@@ -514,7 +520,7 @@ func (e *kvKeyMaterialError) write(w http.ResponseWriter) {
 // and empty selects P-256.
 func generateKVKeyMaterial(kty string, keySize int, crv string) (map[string]any, string, *kvKeyMaterialError) {
 	jwk := map[string]any{"kty": kty}
-	privateKeyPEM := ""
+	var privateKeyPEM string
 	switch kty {
 	case "RSA", "RSA-HSM":
 		bits := keySize
@@ -530,10 +536,6 @@ func generateKVKeyMaterial(kty string, keySize int, crv string) (map[string]any,
 		jwk["e"] = base64.RawURLEncoding.EncodeToString(big.NewInt(int64(k.E)).Bytes())
 		privateKeyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}))
 	case "EC", "EC-HSM":
-		// Generate a real EC public key on the requested curve so
-		// JWK consumers (go-jose, crypto/ecdsa) can parse the
-		// resulting `x` / `y` / `crv` triple. The curve name is
-		// the JWK form (P-256 / P-384 / P-521); map to crypto/elliptic.
 		curveName := crv
 		if curveName == "" {
 			curveName = "P-256"
@@ -543,14 +545,19 @@ func generateKVKeyMaterial(kty string, keySize int, crv string) (map[string]any,
 			return nil, "", &kvKeyMaterialError{"InvalidRequest",
 				"unsupported curve: " + curveName, http.StatusBadRequest}
 		}
-		k, err := ecdsa.GenerateKey(curve, rand.Reader)
+		k, err := simkms.GenerateECKey(curve)
 		if err != nil {
 			return nil, "", &kvKeyMaterialError{"InternalServerError",
 				"failed to generate EC key: " + err.Error(), http.StatusInternalServerError}
 		}
-		jwk["crv"] = curveName
-		jwk["x"] = base64.RawURLEncoding.EncodeToString(k.X.Bytes())
-		jwk["y"] = base64.RawURLEncoding.EncodeToString(k.Y.Bytes())
+		if err := kvECPublicJWK(jwk, curveName, &k.PublicKey); err != nil {
+			return nil, "", &kvKeyMaterialError{"InternalServerError",
+				"failed to encode EC key: " + err.Error(), http.StatusInternalServerError}
+		}
+		if privateKeyPEM, err = kvECPrivatePEM(k); err != nil {
+			return nil, "", &kvKeyMaterialError{"InternalServerError",
+				"failed to encode EC key: " + err.Error(), http.StatusInternalServerError}
+		}
 	case "oct", "oct-HSM":
 		bits := keySize
 		if bits <= 0 {
@@ -584,13 +591,14 @@ func handleKVRecoverDeletedKey(w http.ResponseWriter, r *http.Request, vault, na
 	rec.ScheduledPurgeAt = 0
 	rec.RecoveryID = ""
 	keyVaultKeys.Put(key, rec)
+	kvCancelPurge(kvPurgeKey, key)
 	latest, ok := rec.latest()
 	if !ok {
 		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
 			"A key with (name/id) %q was not found in this key vault.", name)
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, keyBundle(latest.KeyVaultKey))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, latest.KeyVaultKey))
 }
 
 // handleKVRotateKey mints a new version of the key (RotateKey, POST
@@ -600,10 +608,11 @@ func handleKVRecoverDeletedKey(w http.ResponseWriter, r *http.Request, vault, na
 // what Key Vault's rotation produces. When the key's rotation policy sets
 // attributes.expiryTime, the new version's expiry is stamped from it.
 func handleKVRotateKey(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
+		return
+	}
+	if kvKeyWriteRefused(w, vault, name, "rotate") {
 		return
 	}
 	current, ok := rec.latest()
@@ -645,7 +654,7 @@ func handleKVRotateKey(w http.ResponseWriter, r *http.Request, vault, name strin
 	rec.KeyVaultKey = newKey
 	rec.PrivateKeyPEM = privateKeyPEM
 	keyVaultKeys.Put(keyVaultKeyKey(vault, name), rec)
-	sim.WriteJSON(w, http.StatusOK, keyBundle(newKey))
+	sim.WriteJSON(w, http.StatusOK, keyBundle(vault, newKey))
 }
 
 // kvStoredKeyBits reads the strength of a stored key version: the RSA modulus
@@ -714,10 +723,8 @@ func kvDefaultRotationPolicy(created int64) map[string]any {
 // (GET /keys/{name}/rotationpolicy): the stored policy document, or the
 // service's baseline policy when none was ever configured.
 func handleKVGetKeyRotationPolicy(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
 		return
 	}
 	policy := rec.RotationPolicy
@@ -731,10 +738,11 @@ func handleKVGetKeyRotationPolicy(w http.ResponseWriter, r *http.Request, vault,
 // (PUT /keys/{name}/rotationpolicy): stores the client's policy document and
 // echoes it back with the policy identifier and updated timestamps stamped.
 func handleKVUpdateKeyRotationPolicy(w http.ResponseWriter, r *http.Request, vault, name string) {
-	rec, ok := keyVaultKeys.Get(keyVaultKeyKey(vault, name))
-	if !ok || rec.isDeleted() {
-		AzureErrorf(w, "KeyNotFound", http.StatusNotFound,
-			"A key with (name/id) %q was not found in this key vault.", name)
+	rec, ok := kvLiveKey(w, vault, name)
+	if !ok {
+		return
+	}
+	if kvKeyWriteRefused(w, vault, name, "setRotationPolicy") {
 		return
 	}
 	var body struct {
@@ -793,11 +801,9 @@ func defaultKVKty(s string) string {
 	return s
 }
 
-func updateKVKeyVersion(v *kvKeyVersion, attrs *KeyVaultAttrs, keyOps []string, tags map[string]string) {
+func updateKVKeyVersion(v *kvKeyVersion, attrs *kvAttrsPatch, keyOps []string, tags map[string]string) {
 	if attrs != nil {
-		v.Attributes.Enabled = attrs.Enabled
-		v.Attributes.NotBefore = attrs.NotBefore
-		v.Attributes.Expires = attrs.Expires
+		attrs.apply(&v.Attributes)
 		v.Attributes.Updated = time.Now().Unix()
 	}
 	if tags != nil {
@@ -810,3 +816,29 @@ func updateKVKeyVersion(v *kvKeyVersion, attrs *KeyVaultAttrs, keyOps []string, 
 		v.JsonWebKey["key_ops"] = keyOps
 	}
 }
+
+func kvLiveCertificate(w http.ResponseWriter, vault, name string) (kvCertStored, bool) {
+	return kvLiveRecord(w, keyVaultCertificates, keyVaultCertKey(vault, name), "CertificateNotFound", "certificate", name)
+}
+
+func kvLiveKey(w http.ResponseWriter, vault, name string) (kvKeyStored, bool) {
+	return kvLiveRecord(w, keyVaultKeys, keyVaultKeyKey(vault, name), "KeyNotFound", "key", name)
+}
+
+func kvLiveSecret(w http.ResponseWriter, vault, name string) (kvSecretStored, bool) {
+	return kvLiveRecord(w, keyVaultData, keyVaultSecretKey(vault, name), "SecretNotFound", "secret", name)
+}
+
+// kvLiveRecord answers 404 for an object that is missing or soft-deleted.
+func kvLiveRecord[S interface{ isDeleted() bool }](w http.ResponseWriter, store sim.Store[S], key, code, kind, name string) (S, bool) {
+	rec, ok := store.Get(key)
+	if !ok || rec.isDeleted() {
+		AzureErrorf(w, code, http.StatusNotFound, "A %s with (name/id) %q was not found in this key vault.", kind, name)
+		return rec, false
+	}
+	return rec, true
+}
+
+func (i kvKeyListItem) pageKey() string { return i.key }
+
+func (v kvKeyVersion) createdAt() int64 { return v.Attributes.Created }

@@ -675,13 +675,7 @@ func handleBudgetsUntagResource(w http.ResponseWriter, r *http.Request) {
 
 // The provider builds "arn:aws:budgets::<account>:budget/<name>".
 func budgetsNameFromARN(arn string) string {
-	if i := strings.LastIndex(arn, "/"); i >= 0 {
-		return arn[i+1:]
-	}
-	if i := strings.LastIndex(arn, ":"); i >= 0 {
-		return arn[i+1:]
-	}
-	return arn
+	return awsNameOrARN(arn)
 }
 
 var budgetsTags sim.Store[map[string]string]

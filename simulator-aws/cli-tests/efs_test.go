@@ -355,3 +355,27 @@ func TestEFS_DeleteFileSystem(t *testing.T) {
 		assert.NotEqual(t, fs.FileSystemId, f.FileSystemId)
 	}
 }
+
+func TestEFSCLI_CreateAccessPointClientToken(t *testing.T) {
+	t.Parallel()
+	out := runCLI(t, awsCLI("efs", "create-file-system", "--creation-token", "cli-ap-token-fs", "--output", "json"))
+	var fs struct {
+		FileSystemId string `json:"FileSystemId"`
+	}
+	parseJSON(t, out, &fs)
+
+	out = runCLI(t, awsCLI("efs", "create-access-point",
+		"--file-system-id", fs.FileSystemId, "--client-token", "cli-ap-token", "--output", "json"))
+	var ap struct {
+		AccessPointId string `json:"AccessPointId"`
+	}
+	parseJSON(t, out, &ap)
+
+	refused := runCLIExpectError(t, awsCLI("efs", "create-access-point",
+		"--file-system-id", fs.FileSystemId, "--client-token", "cli-ap-token"))
+	assert.Contains(t, refused, "AccessPointAlreadyExists")
+	assert.Contains(t, refused, ap.AccessPointId)
+
+	runCLI(t, awsCLI("efs", "delete-access-point", "--access-point-id", ap.AccessPointId))
+	runCLI(t, awsCLI("efs", "delete-file-system", "--file-system-id", fs.FileSystemId))
+}

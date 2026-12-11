@@ -49,6 +49,9 @@ func TestIAMResourcePolicy_S3BucketPolicyMirror(t *testing.T) {
 		t.Fatalf("CreateBucket: status %d body %s", rr.Code, rr.Body.String())
 	}
 
+	if rr := doReq(t, srv, s3SeedReq("DELETE", "/"+bucket+"?publicAccessBlock", nil)); rr.Code != http.StatusNoContent {
+		t.Fatalf("DeletePublicAccessBlock: status %d body %s", rr.Code, rr.Body.String())
+	}
 	policy := `{"Version":"2012-10-17","Statement":[{"Sid":"S1","Effect":"Allow","Principal":{"AWS":"*"},"Action":"s3:GetObject","Resource":"arn:aws:s3:::policy-bucket/*"}]}`
 	if rr := doReq(t, srv, s3SeedReq("PUT", "/"+bucket+"?policy", strings.NewReader(policy))); rr.Code != http.StatusNoContent {
 		t.Fatalf("PutBucketPolicy: status %d body %s", rr.Code, rr.Body.String())

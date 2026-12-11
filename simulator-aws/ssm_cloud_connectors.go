@@ -61,7 +61,7 @@ func registerSSMCloudConnectors(r *AWSRouter, srv *sim.Server) {
 }
 
 func ssmCloudConnectorARN(id string) string {
-	return "arn:aws:ssm:" + awsRegion() + ":" + awsAccountID() + ":cloud-connector/" + id
+	return awsRegionalARN("ssm", "cloud-connector/"+id)
 }
 
 // ssmParseCloudConnectorConfiguration decodes the CloudConnectorConfiguration

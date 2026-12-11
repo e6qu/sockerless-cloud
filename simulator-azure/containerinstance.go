@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -16,7 +18,6 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim/placement"
 	"github.com/e6qu/sockerless-cloud/sim/workload"
 	"github.com/gorilla/websocket"
-	dockerclient "github.com/moby/moby/client"
 )
 
 // Microsoft.ContainerInstance/containerGroups. With a container runtime the
@@ -52,17 +53,20 @@ type aciRuntimeRecord struct {
 	FinishTime  string            `json:"finishTime,omitempty"`
 }
 
+// aciExecSession is a pending exec: a command to run on a terminal of the
+// size the request named, once the websocket client sends the password.
 type aciExecSession struct {
-	ContainerID string `json:"containerId"`
-	Command     string `json:"command"`
-	Password    string `json:"password"`
+	Key        string
+	Command    string
+	Password   string
+	Rows, Cols uint16
 }
 
 // aciAttachSession is a pending websocket attach to a running container's
-// standard streams.
+// output.
 type aciAttachSession struct {
-	ContainerID string `json:"containerId"`
-	Password    string `json:"password"`
+	Key      string
+	Password string
 }
 
 var (
@@ -70,7 +74,14 @@ var (
 	aciRuntimeRecords  sim.Store[aciRuntimeRecord]
 	aciExecSessions    sync.Map
 	aciAttachSessions  sync.Map
-	aciLogMu           sync.Mutex
+	// aciHandles holds the placement handle of each running container, by
+	// runtime key.
+	aciHandles sync.Map
+	// aciFollowers holds, by runtime key, the attach sessions following a
+	// container's output.
+	aciFollowers   = map[string]map[chan string]struct{}{}
+	aciFollowersMu sync.Mutex
+	aciLogMu       sync.Mutex
 	// Store-backed so a SIM_PERSIST restart keeps serving a finished container's
 	// logs while its group persists, as Azure does.
 	aciLogs sim.Store[[]string]
@@ -285,7 +296,11 @@ func handleACIContainerExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Command string `json:"command"`
+		Command      string `json:"command"`
+		TerminalSize struct {
+			Rows int `json:"rows"`
+			Cols int `json:"cols"`
+		} `json:"terminalSize"`
 	}
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AzureErrorf(w, "BadRequest", http.StatusBadRequest, "invalid request body: %v", err)
@@ -305,26 +320,78 @@ func handleACIContainerExec(w http.ResponseWriter, r *http.Request) {
 	sessionID := sim.NewUUID()
 	password := sim.NewUUID()
 	aciExecSessions.Store(sessionID, aciExecSession{
-		ContainerID: rec.ContainerID,
-		Command:     req.Command,
-		Password:    password,
+		Key:      aciRuntimeKey(id, containerName),
+		Command:  req.Command,
+		Password: password,
+		Rows:     aciTerminalDimension(req.TerminalSize.Rows),
+		Cols:     aciTerminalDimension(req.TerminalSize.Cols),
 	})
+	sim.WriteJSON(w, http.StatusOK, map[string]any{
+		"webSocketUri": aciSessionURI(r, id, containerName, "execSessions", sessionID),
+		"password":     password,
+	})
+}
+
+func aciTerminalDimension(n int) uint16 {
+	if n <= 0 || n > 0xffff {
+		return 0
+	}
+	return uint16(n)
+}
+
+// aciSessionURI is the websocket a client opens for an exec or attach
+// session; the client proves itself with the password as its first message.
+func aciSessionURI(r *http.Request, groupID, containerName, kind, sessionID string) string {
 	scheme := "ws"
 	if strings.EqualFold(azureRequestScheme(r), "https") {
 		scheme = "wss"
 	}
 	query := url.Values{}
-	query.Set("password", password)
 	if apiVersion := r.URL.Query().Get("api-version"); apiVersion != "" {
 		query.Set("api-version", apiVersion)
 	}
-	uri := fmt.Sprintf("%s://%s%s/containers/%s/execSessions/%s?%s",
-		scheme, r.Host, aciContainerGroupID(sim.PathParam(r, "subscriptionId"), sim.PathParam(r, "resourceGroupName"), sim.PathParam(r, "containerGroupName")),
-		containerName, sessionID, query.Encode())
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"webSocketUri": uri,
-		"password":     password,
-	})
+	return fmt.Sprintf("%s://%s%s/containers/%s/%s/%s?%s", scheme, r.Host, groupID, containerName, kind, sessionID, query.Encode())
+}
+
+// aciAcceptSession upgrades the session's websocket and reads the password
+// the client sends first, as the Azure CLI does; a wrong one closes it.
+func aciAcceptSession(w http.ResponseWriter, r *http.Request, password string) *websocket.Conn {
+	conn, err := acaWSUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return nil
+	}
+	_, first, err := conn.ReadMessage()
+	if err != nil {
+		_ = conn.Close()
+		return nil
+	}
+	if subtle.ConstantTimeCompare(first, []byte(password)) != 1 {
+		_ = conn.WriteControl(websocket.CloseMessage,
+			websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "invalid session password"),
+			time.Now().Add(5*time.Second))
+		_ = conn.Close()
+		return nil
+	}
+	return conn
+}
+
+func aciCloseSession(conn *websocket.Conn, code int, text string) {
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(code, text), time.Now().Add(5*time.Second))
+}
+
+// aciSessionWriter sends what a session writes as binary websocket messages.
+type aciSessionWriter struct {
+	conn *websocket.Conn
+	mu   *sync.Mutex
+}
+
+func (w aciSessionWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.conn.WriteMessage(websocket.BinaryMessage, p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 func handleACIContainerExecSession(w http.ResponseWriter, r *http.Request) {
@@ -339,82 +406,45 @@ func handleACIContainerExecSession(w http.ResponseWriter, r *http.Request) {
 		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Exec session %q not found.", sessionID)
 		return
 	}
-	if session.Password != "" && r.URL.Query().Get("password") != session.Password && r.Header.Get("Authorization") != session.Password {
-		AzureError(w, "Unauthorized", "Invalid exec session password.", http.StatusUnauthorized)
-		return
-	}
-	conn, err := acaWSUpgrader.Upgrade(w, r, nil)
-	if err != nil {
+	conn := aciAcceptSession(w, r, session.Password)
+	if conn == nil {
 		return
 	}
 	defer conn.Close() //nolint:errcheck
-
-	cli := sim.DockerClient()
-	if cli == nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "docker client not initialised"))
+	h, ok := aciHandle(session.Key)
+	if !ok {
+		aciCloseSession(conn, websocket.CloseInternalServerErr, "the container is not running")
 		return
 	}
-	command := strings.Fields(session.Command)
-	if len(command) == 0 {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "command is required"))
-		return
-	}
-	execCfg := dockerclient.ExecCreateOptions{
-		Cmd:          command,
-		AttachStdin:  true,
-		AttachStdout: true,
-		AttachStderr: true,
-	}
-	ctx := r.Context()
-	execResp, err := cli.ExecCreate(ctx, session.ContainerID, execCfg)
+	exec, err := h.Session(r.Context(), placement.SessionSpec{
+		Command: strings.Fields(session.Command),
+		TTY:     true,
+		Rows:    session.Rows,
+		Cols:    session.Cols,
+	})
 	if err != nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
+		aciCloseSession(conn, websocket.CloseInternalServerErr, err.Error())
 		return
 	}
-	attach, err := cli.ExecAttach(ctx, execResp.ID, dockerclient.ExecAttachOptions{})
-	if err != nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
-		return
-	}
-	defer attach.Close()
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		buf := make([]byte, 4096)
+	defer exec.Close() //nolint:errcheck
+	bg.Go(func() {
 		for {
-			n, rerr := attach.Reader.Read(buf)
-			if n > 0 {
-				if werr := conn.WriteMessage(websocket.BinaryMessage, buf[:n]); werr != nil {
-					return
-				}
+			_, msg, err := conn.ReadMessage()
+			if err != nil {
+				_ = exec.Close()
+				return
 			}
-			if rerr != nil {
+			if _, err := exec.Write(msg); err != nil {
 				return
 			}
 		}
-	}()
-
-	for {
-		_, msg, err := conn.ReadMessage()
-		if err != nil {
-			break
-		}
-		if _, werr := attach.Conn.Write(msg); werr != nil {
-			break
-		}
+	})
+	out := aciSessionWriter{conn: conn, mu: &sync.Mutex{}}
+	if _, err := exec.Stream(out, out); err != nil {
+		aciCloseSession(conn, websocket.CloseInternalServerErr, err.Error())
+		return
 	}
-	_ = attach.CloseWrite()
-	<-done
-	_ = conn.WriteControl(
-		websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
-		time.Now().Add(5*time.Second),
-	)
+	aciCloseSession(conn, websocket.CloseNormalClosure, "")
 }
 
 func handleACIOperationsList(w http.ResponseWriter, _ *http.Request) {
@@ -534,24 +564,16 @@ func handleACIContainerAttach(w http.ResponseWriter, r *http.Request) {
 	}
 	sessionID := sim.NewUUID()
 	password := sim.NewUUID()
-	aciAttachSessions.Store(sessionID, aciAttachSession{ContainerID: rec.ContainerID, Password: password})
-	scheme := "ws"
-	if strings.EqualFold(azureRequestScheme(r), "https") {
-		scheme = "wss"
-	}
-	query := url.Values{}
-	query.Set("password", password)
-	if apiVersion := r.URL.Query().Get("api-version"); apiVersion != "" {
-		query.Set("api-version", apiVersion)
-	}
-	uri := fmt.Sprintf("%s://%s%s/containers/%s/attachSessions/%s?%s",
-		scheme, r.Host, id, containerName, sessionID, query.Encode())
+	aciAttachSessions.Store(sessionID, aciAttachSession{Key: aciRuntimeKey(id, containerName), Password: password})
 	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"webSocketUri": uri,
+		"webSocketUri": aciSessionURI(r, id, containerName, "attachSessions", sessionID),
 		"password":     password,
 	})
 }
 
+// handleACIContainerAttachSession streams what the container writes from the
+// moment the client attaches until the container exits. An ACI container
+// has no standard input, so what the client sends goes nowhere.
 func handleACIContainerAttachSession(w http.ResponseWriter, r *http.Request) {
 	sessionID := sim.PathParam(r, "sessionID")
 	v, ok := aciAttachSessions.LoadAndDelete(sessionID)
@@ -564,69 +586,97 @@ func handleACIContainerAttachSession(w http.ResponseWriter, r *http.Request) {
 		AzureErrorf(w, "ResourceNotFound", http.StatusNotFound, "Attach session %q not found.", sessionID)
 		return
 	}
-	if session.Password != "" && r.URL.Query().Get("password") != session.Password && r.Header.Get("Authorization") != session.Password {
-		AzureError(w, "Unauthorized", "Invalid attach session password.", http.StatusUnauthorized)
-		return
-	}
-	conn, err := acaWSUpgrader.Upgrade(w, r, nil)
-	if err != nil {
+	conn := aciAcceptSession(w, r, session.Password)
+	if conn == nil {
 		return
 	}
 	defer conn.Close() //nolint:errcheck
-
-	cli := sim.DockerClient()
-	if cli == nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, "docker client not initialised"))
+	h, ok := aciHandle(session.Key)
+	if !ok {
+		aciCloseSession(conn, websocket.CloseInternalServerErr, "the container is not running")
 		return
 	}
-	ctx := r.Context()
-	attach, err := cli.ContainerAttach(ctx, session.ContainerID, dockerclient.ContainerAttachOptions{
-		Stream: true,
-		Stdin:  true,
-		Stdout: true,
-		Stderr: true,
-	})
-	if err != nil {
-		_ = conn.WriteMessage(websocket.CloseMessage,
-			websocket.FormatCloseMessage(websocket.CloseInternalServerErr, err.Error()))
-		return
-	}
-	defer attach.Close()
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		buf := make([]byte, 4096)
+	lines := aciFollow(session.Key)
+	defer aciUnfollow(session.Key, lines)
+	left := make(chan struct{})
+	bg.Go(func() {
+		defer close(left)
 		for {
-			n, rerr := attach.Reader.Read(buf)
-			if n > 0 {
-				if werr := conn.WriteMessage(websocket.BinaryMessage, buf[:n]); werr != nil {
-					return
-				}
-			}
-			if rerr != nil {
+			if _, _, err := conn.ReadMessage(); err != nil {
 				return
 			}
 		}
-	}()
-
+	})
+	exited := h.Exited()
 	for {
-		_, msg, err := conn.ReadMessage()
-		if err != nil {
-			break
-		}
-		if _, werr := attach.Conn.Write(msg); werr != nil {
-			break
+		select {
+		case line := <-lines:
+			if err := conn.WriteMessage(websocket.BinaryMessage, []byte(line+"\n")); err != nil {
+				return
+			}
+		case <-exited:
+			// The backend hands the sink every line before it reports the exit.
+			for {
+				select {
+				case line := <-lines:
+					if err := conn.WriteMessage(websocket.BinaryMessage, []byte(line+"\n")); err != nil {
+						return
+					}
+					continue
+				default:
+				}
+				break
+			}
+			aciCloseSession(conn, websocket.CloseNormalClosure, "")
+			return
+		case <-left:
+			return
 		}
 	}
-	_ = attach.CloseWrite()
-	<-done
-	_ = conn.WriteControl(
-		websocket.CloseMessage,
-		websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
-		time.Now().Add(5*time.Second),
-	)
+}
+
+func aciHandle(key string) (placement.Handle, bool) {
+	v, ok := aciHandles.Load(key)
+	if !ok {
+		return nil, false
+	}
+	h, ok := v.(placement.Handle)
+	return h, ok
+}
+
+// aciFollow subscribes to the lines a container writes from now on.
+func aciFollow(key string) chan string {
+	ch := make(chan string, 256)
+	aciFollowersMu.Lock()
+	defer aciFollowersMu.Unlock()
+	if aciFollowers[key] == nil {
+		aciFollowers[key] = map[chan string]struct{}{}
+	}
+	aciFollowers[key][ch] = struct{}{}
+	return ch
+}
+
+func aciUnfollow(key string, ch chan string) {
+	aciFollowersMu.Lock()
+	defer aciFollowersMu.Unlock()
+	delete(aciFollowers[key], ch)
+	if len(aciFollowers[key]) == 0 {
+		delete(aciFollowers, key)
+	}
+}
+
+// aciPublishLine hands a container's line to each attach session following
+// it; a session that has fallen a buffer behind misses the line rather than
+// stalling the container's log.
+func aciPublishLine(key, line string) {
+	aciFollowersMu.Lock()
+	defer aciFollowersMu.Unlock()
+	for ch := range aciFollowers[key] {
+		select {
+		case ch <- line:
+		default:
+		}
+	}
 }
 
 // The link lives on the subnet, so the subnet has to exist; answering 204 for
@@ -782,75 +832,18 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 	// The group's containers share the first container's network namespace, so
 	// they reach each other on localhost.
 	owner := ""
-	containers := aciContainers(&group)
-	for _, c := range containers {
-		name, _ := c["name"].(string)
-		props, _ := c["properties"].(map[string]any)
-		image, _ := props["image"].(string)
-		if name == "" || image == "" {
-			return fmt.Errorf("container name and image are required")
+	for _, c := range aciContainers(&group) {
+		key, cfg, err := aciContainerWorkload(group, c, network)
+		if err != nil {
+			return err
 		}
-		key := aciRuntimeKey(group.ID, name)
 		if rec, ok := aciRuntimeRecords.Get(key); ok && rec.ContainerID != "" && rec.State == ACIStateRunning {
 			if owner == "" {
 				owner = rec.ContainerID
 			}
 			continue
 		}
-		command := stringSlice(props["command"])
-		env := map[string]string{}
-		if vals, ok := props["environmentVariables"].([]any); ok {
-			for _, item := range vals {
-				m, _ := item.(map[string]any)
-				n, _ := m["name"].(string)
-				v, _ := m["value"].(string)
-				if v == "" {
-					if sv, ok := m["secureValue"].(string); ok {
-						v = sv
-					}
-				}
-				if n != "" {
-					env[n] = v
-				}
-			}
-		}
-		logKey := key
-		sink := sim.FuncSink(func(line sim.LogLine) {
-			// The mutex keeps concurrent sink callbacks from dropping lines in this
-			// read-modify-write.
-			aciLogMu.Lock()
-			lines, _ := aciLogs.Get(logKey)
-			aciLogs.Put(logKey, append(lines, line.Text))
-			aciLogMu.Unlock()
-		})
-		localImage := sim.ResolveLocalImage(image)
-		// The platform comes from the image's own manifest; the host's architecture
-		// may not be one the image was built for.
-		platform, err := workload.LocalImagePlatform(context.Background(), localImage, "")
-		if err != nil {
-			return fmt.Errorf("inspect container %q image platform: %w", name, err)
-		}
-		cfg := sim.ContainerConfig{
-			CancelGracePeriod: 5 * time.Second,
-			Image:             localImage,
-			Architecture:      platform,
-			Env:               env,
-			Labels: map[string]string{
-				"sockerless-sim": "true",
-				"aci-group":      group.ID,
-				"aci-container":  name,
-			},
-			Name:    "sockerless-aci-" + sanitizeContainerName(group.Name) + "-" + sanitizeContainerName(name),
-			Network: network.Network,
-			DNS:     network.resolvers(),
-			Sandbox: SandboxACA,
-		}
-		if len(command) > 0 {
-			cfg.Command = command[:1]
-			if len(command) > 1 {
-				cfg.Args = command[1:]
-			}
-		}
+		sink := aciLogSink(key)
 		var handle placement.Handle
 		if owner == "" {
 			address, release, err := azureWorkloadAddress(context.Background(), network, subnetID, cfg.Name)
@@ -870,23 +863,12 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 			cfg.Network, cfg.DNS = "", nil
 			handle, err = backend.PlaceMember(context.Background(), owner, cfg, sink)
 			if err != nil {
-				return fmt.Errorf("start container %q in the group's network namespace: %w", name, err)
+				return fmt.Errorf("start container %q in the group's network namespace: %w", cfg.Labels["aci-container"], err)
 			}
 		}
 		start := time.Now().UTC().Format(time.RFC3339Nano)
 		aciRuntimeRecords.Put(key, aciRuntimeRecord{ContainerID: handle.ID(), State: ACIStateRunning, StartTime: start})
-		groupID, h := group.ID, handle
-		var res sim.ProcessResult
-		bg.WatchThen(func() { res = h.Wait() }, func() {
-			aciRuntimeRecords.Update(key, func(rec *aciRuntimeRecord) {
-				rec.State = ACIStateTerminated
-				rec.ExitCode = res.ExitCode
-				rec.FinishTime = time.Now().UTC().Format(time.RFC3339Nano)
-			})
-			aciContainerGroups.Update(groupID, func(stored *ACIContainerGroup) {
-				aciSetGroupState(stored, ACIStateTerminated)
-			})
-		})
+		aciTrack(group.ID, key, handle)
 	}
 	aciContainerGroups.Update(group.ID, func(stored *ACIContainerGroup) {
 		aciSetGroupState(stored, ACIStateRunning)
@@ -899,16 +881,220 @@ func aciStartGroupContainers(group ACIContainerGroup) error {
 	return nil
 }
 
-func aciStopGroupContainers(group ACIContainerGroup) {
-	for _, c := range aciContainers(&group) {
-		name, _ := c["name"].(string)
-		key := aciRuntimeKey(group.ID, name)
-		if rec, ok := aciRuntimeRecords.Get(key); ok && rec.ContainerID != "" {
-			sim.StopAndRemoveContainer(rec.ContainerID, 5*time.Second)
-			rec.State = ACIStateStopped
-			rec.FinishTime = time.Now().UTC().Format(time.RFC3339Nano)
-			aciRuntimeRecords.Put(key, rec)
+// aciContainerWorkload is the workload a group's container runs as, on the
+// group's network, with its runtime key; the caller adds the address.
+func aciContainerWorkload(group ACIContainerGroup, c map[string]any, network azureWorkloadNetwork) (key string, cfg sim.ContainerConfig, err error) {
+	name, _ := c["name"].(string)
+	props, _ := c["properties"].(map[string]any)
+	image, _ := props["image"].(string)
+	if name == "" || image == "" {
+		return "", cfg, fmt.Errorf("container name and image are required")
+	}
+	command := stringSlice(props["command"])
+	env := map[string]string{}
+	if vals, ok := props["environmentVariables"].([]any); ok {
+		for _, item := range vals {
+			m, _ := item.(map[string]any)
+			n, _ := m["name"].(string)
+			v, _ := m["value"].(string)
+			if v == "" {
+				if sv, ok := m["secureValue"].(string); ok {
+					v = sv
+				}
+			}
+			if n != "" {
+				env[n] = v
+			}
 		}
+	}
+	localImage := sim.ResolveLocalImage(image)
+	// The platform comes from the image's own manifest; the host's architecture
+	// may not be one the image was built for.
+	platform, err := workload.LocalImagePlatform(context.Background(), localImage, "")
+	if err != nil {
+		return "", cfg, fmt.Errorf("inspect container %q image platform: %w", name, err)
+	}
+	cfg = sim.ContainerConfig{
+		CancelGracePeriod: 5 * time.Second,
+		Image:             localImage,
+		Architecture:      platform,
+		Env:               env,
+		Labels: map[string]string{
+			"sockerless-sim": "true",
+			"aci-group":      group.ID,
+			"aci-container":  name,
+		},
+		Name:    "sockerless-aci-" + sanitizeContainerName(group.Name) + "-" + sanitizeContainerName(name),
+		Network: network.Network,
+		DNS:     network.resolvers(),
+		Sandbox: SandboxACA,
+	}
+	if len(command) > 0 {
+		cfg.Command = command[:1]
+		if len(command) > 1 {
+			cfg.Args = command[1:]
+		}
+	}
+	return aciRuntimeKey(group.ID, name), cfg, nil
+}
+
+func aciLogSink(key string) sim.LogSink {
+	return sim.FuncSink(func(line sim.LogLine) {
+		// The mutex keeps concurrent sink callbacks from dropping lines in this
+		// read-modify-write.
+		aciLogMu.Lock()
+		lines, _ := aciLogs.Get(key)
+		aciLogs.Put(key, append(lines, line.Text))
+		aciLogMu.Unlock()
+		aciPublishLine(key, line.Text)
+	})
+}
+
+// aciTrack holds a running container's handle and settles its record when
+// the container exits on its own; one the group's stop ended stays Stopped.
+func aciTrack(groupID, key string, h placement.Handle) {
+	aciHandles.Store(key, h)
+	var res sim.ProcessResult
+	bg.WatchThen(func() { res = h.Wait() }, func() {
+		aciHandles.CompareAndDelete(key, h)
+		if aciSettleExit(key, h.ID(), res.ExitCode) {
+			aciContainerGroups.Update(groupID, func(stored *ACIContainerGroup) {
+				aciSetGroupState(stored, ACIStateTerminated)
+			})
+		}
+	})
+}
+
+// aciSettleExit records a running container's exit and reports whether the
+// record was still the running container id names.
+func aciSettleExit(key, id string, exitCode int) bool {
+	exited := false
+	aciRuntimeRecords.Update(key, func(rec *aciRuntimeRecord) {
+		if rec.State != ACIStateRunning || rec.ContainerID != id {
+			return
+		}
+		exited = true
+		rec.State = ACIStateTerminated
+		rec.ExitCode = exitCode
+		rec.FinishTime = time.Now().UTC().Format(time.RFC3339Nano)
+	})
+	return exited
+}
+
+// adoptACIContainerGroups takes over the containers an earlier persistent
+// process left running: each record still Running whose workload runs is
+// adopted, its log rebuilt from the workload's own, and the first container
+// holds its address again; a workload that exited meanwhile reports its exit
+// through the adopted handle, and a record whose workload is gone reads
+// Terminated.
+func adoptACIContainerGroups(ctx context.Context) {
+	if !sim.HasPersistentWorkloadIdentity() {
+		return
+	}
+	backend, err := azurePlacementBackend(placementContainerInstances)
+	if err != nil {
+		log.Printf("Container Instances: adopt containers: %v", err)
+		return
+	}
+	existing, err := backend.Find(ctx, map[string]string{"aci-group": ""})
+	if err != nil {
+		log.Printf("Container Instances: find the containers an earlier process left: %v", err)
+		return
+	}
+	byID := map[string]placement.Existing{}
+	for _, e := range existing {
+		byID[e.ID] = e
+	}
+	adopted := map[string]bool{}
+	for _, group := range aciContainerGroups.List() {
+		for i, c := range aciContainers(&group) {
+			name, _ := c["name"].(string)
+			key := aciRuntimeKey(group.ID, name)
+			rec, ok := aciRuntimeRecords.Get(key)
+			if !ok || rec.State != ACIStateRunning {
+				continue
+			}
+			e, found := byID[rec.ContainerID]
+			if !found {
+				if aciSettleExit(key, rec.ContainerID, rec.ExitCode) {
+					aciContainerGroups.Update(group.ID, func(stored *ACIContainerGroup) {
+						aciSetGroupState(stored, ACIStateTerminated)
+					})
+				}
+				continue
+			}
+			if err := adoptACIContainer(ctx, backend, group, c, i == 0, e); err != nil {
+				log.Printf("Container Instances: adopt container %s of %s: %v", name, group.Name, err)
+				continue
+			}
+			adopted[e.ID] = true
+		}
+	}
+	for _, e := range existing {
+		if !adopted[e.ID] {
+			if err := backend.Remove(ctx, e.ID); err != nil {
+				log.Printf("Container Instances: remove container %s: %v", e.ID, err)
+			}
+		}
+	}
+}
+
+func adoptACIContainer(ctx context.Context, backend placement.Backend, group ACIContainerGroup, c map[string]any, first bool, e placement.Existing) error {
+	network, subnetID, err := aciGroupNetwork(ctx, group)
+	if err != nil {
+		return err
+	}
+	key, cfg, err := aciContainerWorkload(group, c, network)
+	if err != nil {
+		return err
+	}
+	// The workload's log is the container's whole log; adoption replays it.
+	aciLogMu.Lock()
+	aciLogs.Put(key, nil)
+	aciLogMu.Unlock()
+	handle, err := backend.Adopt(ctx, e.ID, cfg, aciLogSink(key))
+	if err != nil {
+		return err
+	}
+	if first && e.Running {
+		address, err := handle.Address(ctx)
+		if err != nil {
+			handle.Cancel()
+			return err
+		}
+		release, err := azureAdoptWorkloadAddress(ctx, network, subnetID, cfg.Name, address)
+		if err != nil {
+			handle.Cancel()
+			return err
+		}
+		azureReleaseOnExit(handle.Exited(), release)
+	}
+	aciTrack(group.ID, key, handle)
+	return nil
+}
+
+// aciStopGroupContainers stops each container through its handle, the
+// members before the first container whose namespace they share; a handle
+// removes its workload once it exits.
+func aciStopGroupContainers(group ACIContainerGroup) {
+	containers := aciContainers(&group)
+	for i := len(containers) - 1; i >= 0; i-- {
+		name, _ := containers[i]["name"].(string)
+		key := aciRuntimeKey(group.ID, name)
+		rec, ok := aciRuntimeRecords.Get(key)
+		if !ok || rec.ContainerID == "" {
+			continue
+		}
+		rec.State = ACIStateStopped
+		aciRuntimeRecords.Put(key, rec)
+		if h, ok := aciHandle(key); ok {
+			aciHandles.CompareAndDelete(key, h)
+			h.Stop()
+			<-h.Exited()
+		}
+		aciRuntimeRecords.Update(key, func(rec *aciRuntimeRecord) {
+			rec.FinishTime = time.Now().UTC().Format(time.RFC3339Nano)
+		})
 	}
 	aciContainerGroups.Update(group.ID, func(stored *ACIContainerGroup) {
 		aciSetGroupState(stored, ACIStateStopped)

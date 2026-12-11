@@ -16,7 +16,9 @@ go run scripts/gen-aws-service-quotas.go
 go run scripts/gen-cloudwatch-logs-ocsf.go
 go run scripts/gen-cloudwatch-logs-cldr.go
 go run scripts/gen-aws-error-message-members.go
+go run scripts/gen-aws-cloudtrail-elements.go
 go run scripts/generate-sfn-rest-integrations.go
 bash scripts/gen-aws-iam-resource-types.sh
 go run scripts/gen-gcp-audit-methods.go
 go run scripts/gen-gcp-iam-catalog.go
+go run scripts/gen-gcp-compute-zones.go

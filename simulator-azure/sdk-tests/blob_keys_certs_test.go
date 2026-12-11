@@ -238,8 +238,15 @@ func TestKeyVault_KeysAndCertificates(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	resp.Body.Close()
 
-	// Create a certificate.
-	certBody := `{"policy":{"x509_props":{"subject":"CN=test"}}}`
+	// A policy without an issuer names the Unknown issuer, whose certificate
+	// waits for a merge.
+	resp = kvReq(t, "POST", vault, "/certificates/pending-cert/create", []byte(`{"policy":{"x509_props":{"subject":"CN=test"}}}`))
+	require.Equal(t, http.StatusAccepted, resp.StatusCode)
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	assert.Contains(t, string(body), `"status":"inProgress"`)
+
+	certBody := `{"policy":{"issuer":{"name":"Self"},"x509_props":{"subject":"CN=test"}}}`
 	resp = kvReq(t, "POST", vault, "/certificates/mycert/create", []byte(certBody))
 	require.Equal(t, http.StatusAccepted, resp.StatusCode)
 	body, _ = io.ReadAll(resp.Body)

@@ -790,11 +790,11 @@ func sfnRequestQualifier(r *http.Request, body []byte) string {
 		if arn == "" {
 			continue
 		}
-		machine, found := strings.CutPrefix(arn, "arn:aws:states:")
+		machine, found := awsARNOfService(arn, "states")
 		if !found {
 			continue
 		}
-		fields := strings.Split(machine, ":")
+		fields := strings.Split(machine.Region+":"+machine.AccountID+":"+machine.Resource, ":")
 		// region, account, "stateMachine", name[, qualifier]
 		if len(fields) >= 5 && fields[2] == "stateMachine" {
 			return fields[4]

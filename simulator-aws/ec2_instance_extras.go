@@ -152,7 +152,7 @@ func ec2IamProfileArnAndID(r *http.Request) (arn, id string) {
 	arn = r.FormValue("IamInstanceProfile.Arn")
 	name := r.FormValue("IamInstanceProfile.Name")
 	if arn == "" && name != "" {
-		arn = fmt.Sprintf("arn:aws:iam::%s:instance-profile/%s", awsAccountID(), name)
+		arn = awsGlobalARN("iam", fmt.Sprintf("instance-profile/%s", name))
 	}
 	return arn, ec2ID("AIPA")
 }
@@ -186,7 +186,7 @@ func handleAssociateIamInstanceProfile(w http.ResponseWriter, r *http.Request) {
 	ec2IamInstanceProfileAssocs.Put(assoc.AssociationId, assoc)
 	ec2Instances.Update(instanceID, func(i *EC2Instance) {
 		i.IamInstanceProfileArn = arn
-		i.IamInstanceProfileName = strings.TrimPrefix(arn, fmt.Sprintf("arn:aws:iam::%s:instance-profile/", awsAccountID()))
+		i.IamInstanceProfileName = strings.TrimPrefix(arn, awsGlobalARN("iam", "instance-profile/"))
 	})
 	ssmRegisterManagedNode(instanceID)
 	_ = inst
@@ -234,7 +234,7 @@ func handleReplaceIamInstanceProfileAssociation(w http.ResponseWriter, r *http.R
 	ec2IamInstanceProfileAssocs.Put(id, old)
 	ec2Instances.Update(old.InstanceId, func(i *EC2Instance) {
 		i.IamInstanceProfileArn = arn
-		i.IamInstanceProfileName = strings.TrimPrefix(arn, fmt.Sprintf("arn:aws:iam::%s:instance-profile/", awsAccountID()))
+		i.IamInstanceProfileName = strings.TrimPrefix(arn, awsGlobalARN("iam", "instance-profile/"))
 	})
 	ssmRegisterManagedNode(old.InstanceId)
 	w.Header().Set("Content-Type", "text/xml")
@@ -816,6 +816,10 @@ func ec2SqlHaSelected(r *http.Request) []EC2InstanceSqlHaState {
 }
 
 func handleDescribeInstanceSqlHaStates(w http.ResponseWriter, r *http.Request) {
+	writeEC2SqlHaStates(w, r, "DescribeInstanceSqlHaStates")
+}
+
+func writeEC2SqlHaStates(w http.ResponseWriter, r *http.Request, action string) {
 	states := ec2SqlHaSelected(r)
 	results, nextToken, pageOK := awsKeyPage(w, ec2BadToken, states, func(it EC2InstanceSqlHaState) string { return it.InstanceId }, r.FormValue("NextToken"), ec2AtoiOr(r.FormValue("MaxResults"), 0), 0)
 	if !pageOK {
@@ -832,29 +836,12 @@ func handleDescribeInstanceSqlHaStates(w http.ResponseWriter, r *http.Request) {
 		nextTokenXML = "<nextToken>" + nextToken + "</nextToken>"
 	}
 	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeInstanceSqlHaStatesResponse %s><requestId>%s</requestId><instanceSet>%s</instanceSet>%s</DescribeInstanceSqlHaStatesResponse>`,
-		ec2Xmlns(), sim.NewUUID(), items.String(), nextTokenXML)
+	fmt.Fprintf(w, `<%sResponse %s><requestId>%s</requestId><instanceSet>%s</instanceSet>%s</%sResponse>`,
+		action, ec2Xmlns(), sim.NewUUID(), items.String(), nextTokenXML, action)
 }
 
 func handleDescribeInstanceSqlHaHistoryStates(w http.ResponseWriter, r *http.Request) {
-	states := ec2SqlHaSelected(r)
-	results, nextToken, pageOK := awsKeyPage(w, ec2BadToken, states, func(it EC2InstanceSqlHaState) string { return it.InstanceId }, r.FormValue("NextToken"), ec2AtoiOr(r.FormValue("MaxResults"), 0), 0)
-	if !pageOK {
-		return
-	}
-	var items strings.Builder
-	for _, s := range results {
-		items.WriteString("<item>")
-		items.WriteString(ec2SqlHaStateXML(s))
-		items.WriteString("</item>")
-	}
-	nextTokenXML := ""
-	if nextToken != "" {
-		nextTokenXML = "<nextToken>" + nextToken + "</nextToken>"
-	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<DescribeInstanceSqlHaHistoryStatesResponse %s><requestId>%s</requestId><instanceSet>%s</instanceSet>%s</DescribeInstanceSqlHaHistoryStatesResponse>`,
-		ec2Xmlns(), sim.NewUUID(), items.String(), nextTokenXML)
+	writeEC2SqlHaStates(w, r, "DescribeInstanceSqlHaHistoryStates")
 }
 
 func ec2SqlHaStandbyDetection(w http.ResponseWriter, r *http.Request, root string, enable bool) {

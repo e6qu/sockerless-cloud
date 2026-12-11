@@ -9,6 +9,8 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   Manager hierarchy, so retained entries reached the configured ancestor sinks.
 - Persistent CloudWatch metrics stored new samples in individually indexed rows.
   Existing series remained readable alongside the new samples.
+- Each simulator leased its stored public addresses again before it served,
+  so an allocation after a restart never handed out a held address.
 
 ## Layout
 
@@ -23,7 +25,7 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   the consoles' OpenID Connect layer and the `GET /monitoring/observation`
   endpoint; `testutil/` holds test-only helpers (`simready`, `heldports`,
   `baseimage`, `scratchimage`, `uniquename`, `httpsgateway`, `registrytrust`,
-  `samlidp`, `githttp`), which the nine suites share instead of copying. The
+  `samlidp`, `githttp`, `tfplugincache`), which the nine suites share instead of copying. The
   simulators pin `sim` and `ui-auth` by pseudo-version and resolve them
   locally through the root `go.work`.
 - **Test modules.** `simulator-<cloud>/{sdk,cli,terraform}-tests` are separate
@@ -58,7 +60,16 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
   schemas and Amazon Security Lake mappings CloudWatch Logs' `parseToOCSF`
   writes, and the CLDR 39 data and JDK 17 sources its `dateTimeConverter`
   formats with; `specs/SIM_SURFACE_TABLES/` holds the per-operation tables.
-  The CI workflow checks and captures specification drift per provider.
+  The CI workflow checks and captures specification drift per provider, and
+  the daily refresh re-vendors each drifted row through the fetcher its
+  origin names (`scripts/refresh-drifted-specs.sh`): AWS SDK models, the
+  Service Reference, user-guide pages on GitHub and on docs.aws.amazon.com,
+  the CloudWatch captures, the transformer sources, Kudu sources, and single
+  source files through `scripts/fetch-github-source.sh`. The refresh acts
+  on the list of drifted rows and pins the daily check writes beside its
+  captures, skipping a row the branch it lands on has already moved, rather
+  than sampling every upstream a second time. A refused GitHub answer is an
+  upstream the check could not read, never drift.
 - **No built artifacts in git.** The console `dist/` directories are
   ignored; the network sidecar, the node agent and Amazon RDS's
   `AWSAuthenticationPlugin` are built on the container engine from embedded
@@ -70,10 +81,17 @@ The state of the sockerless-cloud repository. `PLAN.md` holds the roadmap,
 middleware chain, configuration from `SIM_*` variables, durable state on
 SQLite (`Store`, `PrefixStore`, cached stores, generations and
 `GenerationIndex`), the container-engine layer, the OCI Distribution data
-plane, diagnostics (`/debug/inflight`, `/debug/stores`) and runtime
+plane with its upstream image ingest, diagnostics (`/debug/inflight`, `/debug/stores`) and runtime
 wire-shape validation. A cloud's error shapes, protocol routers, sandbox
 profiles, console coordinates, request rewrites and registry behaviour live in
-that cloud's module and reach `sim` through hooks.
+that cloud's module and reach `sim` through hooks. Within the AWS simulator,
+`aws_arn.go` parses the ARNs the services read: `parseAWSARN` and the
+resource helpers on it replaced the per-service marker slicing, and
+`aws_partition.go` builds them in the partition the SDKs resolve the
+configured Region to. `aws_tags.go`
+merges and removes tags for every service's tag shape, in a stable order,
+and `ec2_tag_stores.go` lets the EC2 tag operations reach every resource
+kind that carries tags.
 
 Shared mechanisms, one package each:
 
@@ -84,8 +102,8 @@ Shared mechanisms, one package each:
 | Messaging and events | `signals` (keyed change signals; `sim.Announcing` stores announce their writes), `msgq` (leased queues and the long-poll `Waiter`), `streamlog` (partitioned logs), `eventbus` (fan-out with a filter hook, batching, input transformation, archive and replay), `delivery` (persisted push delivery with retries and dead letters), `cron` |
 | Runs and functions | `jobrun` (executions of N tasks with parallelism, retries, timeouts, cancellation and restart recovery), `funcrt` (execution-environment pools, concurrency limits, provisioned environments and event-source pollers) |
 | Storage and data | `blobstore`, `sparse`, `kvstore`, `listq` (offset, key and multi-column pages, filters, ordering), `logstore`, `dbengine` with `pgwire` and `mysqlwire` |
-| Identity and keys | `simjwt`, `oidcfed`, `simkms`, registry authentication (`ociauth.go`) |
-| Plumbing | `bg` (counted background work), `archive`, `Server.Call` (in-process calls through the whole request chain), `Wildcard` (the one `*` pattern matcher) |
+| Identity and keys | `simjwt`, `oidcfed`, `simkms`, `simca` (certificate authorities, issued and self-signed certificates), registry authentication (`ociauth.go`) |
+| Plumbing | `bg` (counted background work), `deadline` (persisted due times settled on one re-armed timer), `idem` (idempotency tokens: a retried request replays, a mismatched one is refused), `secretver` (secret versions and the labels that name them), `metricstat` (one period's raw values and statistic sets, and the percentile, trimmed, winsorized and rank statistics over them), `audit` (the request body, status and response body of an audited call, and the middleware that captures the calls a resolver claims), `lro` (long-running operations: run, finish once, await, recover after a restart), `archive`, `Server.Call` (in-process calls through the whole request chain), `Wildcard` (the one `*` pattern matcher) |
 
 ## Services on the shared libraries
 
@@ -104,13 +122,13 @@ Shared mechanisms, one package each:
   wake on the write. The Kudu log stream keeps the 1.5-second cadence of
   Kudu's own Linux file watcher, because the site's container writes those
   files.
-- **`eventbus`**: Amazon EventBridge rules, scheduled rules, archives and
-  replays; Amazon SNS, every protocol through one dispatcher with the
+- **`eventbus`**: Amazon EventBridge rules, scheduled rules, persisted
+  archives and background replays; Amazon SNS, every protocol through one dispatcher with the
   per-protocol retry policy and the subscription's dead-letter queue; Azure
   Event Grid subscriptions; Pub/Sub topic fan-out and Eventarc Cloud Audit
   Logs triggers, both into queues that own their retries.
-- **`cron` and `delivery`**: Cloud Scheduler, EventBridge Scheduler,
-  CloudWatch Logs scheduled queries and Container Apps scheduled jobs; Cloud Tasks HTTP tasks go out through
+- **`cron` and `delivery`**: Cloud Scheduler on unix-cron and English-like schedules, EventBridge Scheduler,
+  CloudWatch Logs scheduled queries, Container Apps scheduled jobs and the polling interval of event-driven ones; Cloud Tasks HTTP tasks go out through
   `delivery.Post`, keeping their attempts in the queue; CloudWatch Logs
   subscription filters and the account-level subscription filter policy
   forward matching events to Amazon Kinesis Data Streams, Amazon Data
@@ -121,8 +139,8 @@ Shared mechanisms, one package each:
   Balancing, Application Gateway, Azure Load Balancer and the Google Cloud
   load balancers forward through `Serve`. Route 53 health checks probe
   through `ProbeHTTP` and `ProbeTCP`.
-- **`replicas`**: Cloud Run startup probes and Container Apps startup,
-  readiness and liveness probes run on `Probes`; Container Apps revisions and
+- **`replicas`**: Cloud Run startup, readiness and liveness probes and Container Apps
+  startup, readiness and liveness probes run on `Probes`; Container Apps revisions and
   Cloud Run services and worker pools restart under `CrashLoopBackoff`.
 - **`jobrun`**: Cloud Run jobs run one container group per task attempt with
   `CLOUD_RUN_TASK_INDEX`, `CLOUD_RUN_TASK_COUNT` and `CLOUD_RUN_TASK_ATTEMPT`,
@@ -130,15 +148,73 @@ Shared mechanisms, one package each:
   Apps jobs run their replicas under parallelism, `replicaCompletionCount`,
   `replicaRetryLimit` and `replicaTimeout`. Both resume after a restart.
   Amazon ECS `RunTask` and AWS Batch keep their own schedulers.
-- **`funcrt`**: AWS Lambda reuses execution environments, scales out, is
-  throttled by reserved concurrency and the account's unreserved concurrency,
-  keeps provisioned environments warm, and polls Amazon SQS and Amazon Kinesis
-  Data Streams event sources. Azure Functions keeps its App Service site
-  instance and Cloud Run functions stay Cloud Run services on `replicas`.
+- **`funcrt`**: AWS Lambda reuses execution environments, resets one in
+  place after a crash or a timeout, scales out, is throttled by reserved
+  concurrency and the account's unreserved concurrency, keeps provisioned
+  environments warm, splitting a weighted alias's between its two versions
+  by weight, and polls Amazon SQS, Amazon Kinesis Data Streams and
+  Amazon DynamoDB Streams event sources, enhanced fan-out consumers
+  included, and sends asynchronous invocation records to Amazon SQS, Amazon
+  SNS, AWS Lambda, Amazon EventBridge and, on failure, Amazon S3
+  destinations. Azure Functions keeps
+  its App Service site instance and Cloud Run functions stay Cloud Run
+  services on `replicas`.
+- **`simkms`**: AWS KMS, Cloud KMS and Azure Key Vault generate, encode,
+  sign with, verify, encrypt under and agree keys through it: RSA, EC on
+  P-256, P-384, P-521, secp256k1 and SM2, Ed25519, ML-DSA and SLH-DSA. AWS
+  KMS binds an encryption context into symmetric ciphertext and serves
+  RSAES-OAEP and SM2PKE encryption; Cloud KMS signs low-S on secp256k1;
+  Key Vault keys on every JsonWebKeyCurveName sign with ES256, ES384, ES512
+  and ES256K, and its oct-HSM keys run AES-GCM, AES-CBC, AES Key Wrap
+  (RFC 3394, which `simkms` serves beside RFC 5649) and HMAC.
+- **`deadline`**: Azure Key Vault purges a deleted vault, Managed HSM, key,
+  secret or certificate at its `scheduledPurgeDate`, which follows the
+  vault's `softDeleteRetentionInDays`; AWS KMS deletes a key at its
+  `DeletionDate` with its aliases, grants and material, and refuses the
+  operations `kms-key-state.md.gz` lists for a key pending deletion; AWS
+  Secrets Manager deletes a secret when its recovery window ends; Cloud
+  Storage removes a soft-deleted object at its `hardDeleteTime`; Cloud KMS
+  destroys a version at its `destroyTime`; Azure Storage deletes a
+  soft-deleted blob, snapshot, blob version, container or file share when the
+  retention period in force at its deletion ends, and reports the days left,
+  and a deleted storage account takes its linked private endpoints with it;
+  the Recycle Bin deletes a retained Amazon EBS snapshot, volume or AMI when
+  the longest matching rule's retention period ends, and ends a rule's unlock
+  delay; Azure Storage runs each lifecycle management policy daily, tiering
+  and deleting blobs, previous versions and snapshots whose conditions have
+  passed, with last access time tracked on reads and writes; an archived blob
+  refuses reads and modification and comes back online when its rehydration,
+  by Set Blob Tier or by a copy, reaches its priority's bound. Amazon ECR
+  runs each repository's lifecycle policy daily, expiring and archiving the
+  images its rules mark in priority order, and its preview evaluates the
+  same rules; an archived image refuses pulls until a restore or a push
+  brings it back, and a pull records `lastRecordedPullTime`. Its
+  repositories hold immutable tags, with their exclusion filters, against
+  `PutImage` and registry pushes.
+- **`lro`**: Google Cloud's long-running, Compute Engine and Cloud SQL
+  operations and Azure Resource Manager's asynchronous operations end once, wake their
+  waiters, and settle after a restart as each cloud does: Azure fails an
+  operation its process lost, Google Cloud resumes from the resource.
+- **`simca`**: AWS Certificate Manager and its ACME endpoint, AWS Private CA,
+  Amazon RDS, Amazon SNS, API Gateway client certificates, Cloud SQL, IAM
+  service account keys, Azure Key Vault, the Azure attested document and the
+  cache and database engines issue every certificate through it.
+- **`fieldmask` and `mergepatch`**: every Google Cloud update method reads its
+  `updateMask` through `fieldmask`, in snake_case or lowerCamelCase and with
+  nested paths; Azure Container Apps applies PATCH bodies as RFC 7396 merge
+  patches.
+- **`buildrun`**: Cloud Build runs its steps under `waitFor`, as many at
+  once as the graph allows, with step timeouts, `allowFailure` and
+  `allowExitCodes`, `script`, named volumes, `options.env` and the
+  substitution rules (MUST_MATCH and ALLOW_LOOSE, dynamic substitutions with
+  bash expansions, automapped substitutions), refuses an invalid build before
+  it queues, pushes `images` and reports their digests in `results` with a
+  `failureInfo` on failure; ACR Tasks run their `when` graph on it and report
+  each output image's digest.
 
 ## What the simulators serve
 
-- **AWS**: the 42 vendored Smithy models are implemented or exempt in full.
+- **AWS**: every vendored Smithy model is implemented or exempt in full.
   Requests are SigV4-verified and authorized by an IAM gate that derives each
   operation's resources from the Service Reference's ARN formats, resolves
   its declared condition keys or classifies them with a reason
@@ -151,14 +227,37 @@ Shared mechanisms, one package each:
   reached through `OrganizationAccountAccessRole`, the management account's
   root user signs with `root`/`root`, and service control
   policies govern their principals. AWS Organizations holds each operation
-  to the callers its model names, removed accounts run standalone, and
-  invitations and the migration to all features run through handshakes
+  to the callers its model names, removed accounts run standalone, closed
+  accounts pass through `PENDING_CLOSURE` with a `CloseAccountResult`
+  CloudTrail service event, and invitations and the migration to all features run through handshakes
   their parties answer.
+  Member accounts hold `AWSServiceRoleForOrganizations`, which IAM keeps in
+  use while the organization has all features, so a deletion task for it
+  fails, and the migration to all features asks a created account that
+  deleted it to recreate it.
+  AWS CloudTrail keeps an event history and trails per account, a member
+  account's trail delivers its events to a bucket another account owns, an
+  organization trail delivers every account's events and digests under the
+  organization's prefix, and
+  an invitation's AcceptHandshake reaches both the invited and the management
+  account.
+  AWS Secrets Manager runs a rotation through the function's steps as
+  `secretsmanager.amazonaws.com` and records its `RotationStarted`,
+  `RotationSucceeded` or `RotationFailed` CloudTrail service events.
+  Amazon CloudWatch serves every statistic its definitions page names, over
+  `Values` with `Counts` and statistic sets on every protocol, stores each
+  datum at its `StorageResolution`, aggregates it by age as long-term storage
+  does, and rounds a query's start as the model
+  documents. CloudWatch's
+  and Amazon SQS's refusals reach the SDKs as their modeled exceptions,
+  carrying the query code in `X-Amzn-Query-Error`.
   Amazon CloudWatch evaluates every metric math function, `SERVICE_QUOTA`
   and `DB_PERF_INSIGHTS` included, Metrics Insights queries without resource
   tags, single-metric and metric math anomaly detectors, and the metric
   widget's views and annotations; `GetMetricData` pages by `MaxDatapoints`
-  and expands dynamic labels. CloudWatch publishes `AWS/Usage` metrics:
+  and expands dynamic labels. Its alarms evaluate "M out of N" over
+  `DatapointsToAlarm` and `TreatMissingData` as the alarm evaluation pages
+  document. CloudWatch publishes `AWS/Usage` metrics:
   `CallCount` for the services the "AWS API usage metrics" table lists, and
   `ResourceCount` for Amazon EC2 and AWS Fargate vCPUs, Amazon ECR
   repositories and images, and Amazon Data Firehose streams. Service Quotas
@@ -170,15 +269,123 @@ Shared mechanisms, one package each:
   Ingestion paths hold their documented payload limits: Amazon CloudWatch
   Logs `PutLogEvents` batches, Amazon Kinesis Data Streams records, Amazon
   Data Firehose records and batches, and AWS Lambda invocation requests and
-  responses. CloudWatch Logs data protection, field index and metric
+  responses. Amazon Data Firehose accepts a record it cannot deliver yet and
+  retries the Amazon S3 delivery until the record is 24 hours old, naming
+  each object as the developer guide gives it, one delivery per stream at a
+  time outside the record lock. A CloudWatch metric stream sends each
+  metric's data point once its minute has closed, and never again. CloudWatch Logs data protection, field index and metric
   extraction policies take effect at ingestion; ingested events carry the
   data source their log group's tags name, and an AWS service writing to a
   log group as its own principal is held to the CloudWatch Logs resource
-  policies.
+  policies. DynamoDB point-in-time recovery keeps each table's item history
+  for its recovery period: tables restore to a time in the window, export
+  full or incrementally to Amazon S3 in DynamoDB JSON or Amazon Ion, and
+  import from Amazon S3 in DynamoDB JSON, Amazon Ion or CSV, each job running
+  the caller's own Amazon S3 calls. Amazon S3 encrypts every write as its
+  request, the bucket's default encryption or SSE-S3 says, and wraps SSE-KMS
+  data keys through AWS KMS as the caller, and every read Amazon S3 serves,
+  UploadPartCopy and SelectObjectContent among them, decrypts them as the
+  caller. Once a bucket unblocks SSE-C, a write under a customer-provided key
+  keeps only a salted HMAC of it, and reads, copies and multipart parts open
+  the object only with that key; AWS Lambda reads a deployment package from Amazon S3 once, through
+  GetObject, keeping its own copy in COPY mode and the resolved object
+  version in REFERENCE mode, and GetAccountSettings counts each function
+  version's and layer version's copy against the 300 GB of Lambda-managed
+  storage, refusing with `CodeStorageExceededException` a write that would
+  pass it; VM Import/Export reads each disk image through GetObject as its
+  service role, which it assumes with the external ID `vmimport`; Aurora's
+  restore from Amazon S3 lists the backup prefix through ListObjectsV2 and
+  reads each file through GetObject as the ingestion role; AWS Amplify
+  reads an `s3://` deployment source the same way as `amplify.amazonaws.com`,
+  presenting the percent-encoded branch ARN as `aws:SourceArn`; AWS Glue
+  reads a job's script through GetObject
+  as the job's role when the run starts; Amazon Data Firehose delivers
+  through PutObject as its role, AWS Private CA writes CRLs and audit
+  reports through it as `acm-pca.amazonaws.com`, and CloudWatch Logs writes
+  data protection findings through it as `delivery.logs.amazonaws.com` and
+  scheduled query results as the destination's role, and Amazon ElastiCache
+  exports snapshots and reads seed files through PutObject and GetObject as
+  its snapshot service;
+  Amazon S3 checksums uploads, parts, annotations and copies with all ten
+  algorithms of the integrity page, MD5, SHA-512 and the xxHash family
+  among them, under the page's multipart rules. An object keeps its system
+  metadata, CopyObject follows its metadata and
+  tagging directives and copy-source conditions, checksums the copy and
+  carries the source version's annotations unless told to exclude them,
+  object annotations hang off one object version under the naming, size,
+  count and Object Lock rules of the user guide, Object Lock serves variable
+  retention through event holds, and Amazon S3 Batch Operations runs each
+  job's tasks, AWS Lambda invocations, copies, retention settings, access
+  control lists, restores, encryption updates, computed checksums and Batch
+  Replication with their settings included, its manifest read and report
+  write as the job's role. Amazon S3 replication replicates each new version
+  a rule of the bucket's replication configuration selects, its delete
+  markers, annotations and ACL changes to the destination as the replication role,
+  under the source's version id, reporting PENDING, COMPLETED, FAILED and
+  REPLICA, bringing later tag, ACL, annotation and Object Lock changes to the
+  replicas and, under replica modification sync on both rules, a replica's
+  changes back to its source, and a rule with S3 Replication metrics on publishes
+  `s3:Replication:OperationFailedReplication` with the failure reason and
+  `ReplicationLatency`, `BytesPendingReplication`,
+  `OperationsPendingReplication` and `OperationsFailedReplication` to Amazon
+  CloudWatch. A new bucket starts at Object Ownership `BucketOwnerEnforced`
+  with Block Public Access on; ACL headers on object writes store the
+  object's ACL, and Block Public Access refuses public ACLs and policies.
+  S3 Control serves the account's Block Public Access, which every bucket and
+  access point of the account meets, and access points keep their own
+  settings. A read of a missing key answers 403 to a caller not allowed
+  `s3:ListBucket`. Event notifications honour each configuration's prefix and suffix filter, name it
+  in `configurationId` (Amazon S3 assigns an Id to one that names none), and
+  fire for PutObject, CopyObject, CompleteMultipartUpload, deletes, tagging,
+  ACL changes, retention, annotations, multipart parts and aborts, and
+  restores; each record carries eventVersion 2.7 and names the caller's
+  unique ID and address and the `x-amz-request-id` and `x-amz-id-2` Amazon S3
+  answered the request with. PutBucketNotificationConfiguration refuses two
+  configurations a key can satisfy both of for one event type. With
+  `EventBridgeConfiguration` on, every event type s3-ev-mapping-troubleshooting
+  maps reaches the default event bus under its detail type, with the detail
+  s3-ev-events prints.
+  S3 Lifecycle acts on a bucket's lifecycle configuration when it is written
+  and at every midnight UTC after: each enabled rule's prefix, tag and
+  object-size filter selects objects, expirations delete them (or leave a
+  delete marker in a versioned bucket) and remove expired object delete
+  markers, transitions move them down the storage-class waterfall to the
+  coldest class due (past 128 KB unless a size filter or
+  `varies_by_storage_class` says otherwise), noncurrent actions count from the
+  successor version and honour `NewerNoncurrentVersions` and Object Lock, and
+  incomplete multipart uploads abort. Each action notifies
+  `LifecycleExpiration:*` or `LifecycleTransition` and, with EventBridge on,
+  `Object Deleted` or `Object Storage Class Changed`. PutObject, GetObject
+  and HeadObject name the expiration due and its rule in `x-amz-expiration`.
+  AWS CloudTrail trails keep every CreateTrail and UpdateTrail
+  setting and deliver their log files through PutObject as
+  `cloudtrail.amazonaws.com`, under the bucket policy and, with a KMS key,
+  under its key policy, publish a notification of each log file to the
+  trail's Amazon SNS topic as `cloudtrail.amazonaws.com` and write each event
+  into the trail's CloudWatch Logs log group as the trail's role, and
+  CreateTrail and UpdateTrail refuse a bucket, key, topic or role that would
+  refuse that delivery. A global service event (AWS Identity and Access
+  Management, Amazon CloudFront) records in us-east-1 and reaches only a trail
+  that includes global service events and is multi-Region or homed there, and
+  a multi-Region trail must include them. With log file integrity validation
+  on, a trail hashes each log file it delivers and every hour writes a digest
+  file signed SHA256withRSA under the Region's key, chained to the digest
+  before it; StopLogging logs its own call and then delivers the chain's
+  final digest, which covers that call, ListPublicKeys
+  returns the Region's keys and `aws cloudtrail validate-logs` validates the
+  chain. UpdateObjectEncryption re-keys the version it addresses to a full
+  SSE-KMS key ARN of the bucket owner's account and leaves a version under
+  Object Lock as it is. AWS CodeBuild uploads artifacts SSE-KMS under
+  the build's `encryptionKey` unless an artifact sets `encryptionDisabled`.
+  AWS KMS authorizes a key only as its key policy allows the caller or
+  enables IAM policies, runs the policy lockout safety check on CreateKey and
+  PutKeyPolicy, and gives each AWS managed key the policy that lets the
+  account use it only through its service.
 - **Google Cloud**: every method spelling across the 35 vendored Discovery
   documents, Cloud Tasks, Cloud Scheduler and Cloud Quotas among them, reaches a route that
-  serves it or answers a declared 501; the gRPC door serves all but three
-  methods, each named in the simulator's README. Every gRPC service is crossed against its REST door.
+  serves it or answers a declared 501; the gRPC door, Cloud Tasks
+  included, serves all but three methods, each named in the simulator's
+  README. Every gRPC service is crossed against its REST door.
   One IAM gate decides every authenticated REST and gRPC call from the
   method's sourced permission and the policies on the resource and its
   ancestors; the bootstrap account is an Owner through an organization-level
@@ -206,7 +413,8 @@ Shared mechanisms, one package each:
   worker pools and functions, Cloud Build, Container Apps apps and jobs,
   Container Instances, App Service and Azure Functions — run their workloads
   as real containers or guests, stream output to the cloud's log service, and
-  honour the cloud's own timeouts and stop grace.
+  honour the cloud's own timeouts and stop grace. AWS CodeBuild uploads the
+  artifacts a buildspec declares to Amazon S3 as the project's service role.
 - A VPC, Compute Engine subnetwork or Azure virtual network prefix is an
   engine network over its own range; workloads on no cloud network join the
   platform network. Each network carries a sidecar at the address its cloud
@@ -247,8 +455,9 @@ Shared mechanisms, one package each:
   console's URLs under `/ui/` with `?project=`, filter-bar tables, full-page
   creates with Equivalent code, and operations waited on through each API's
   own wait.
-- **Azure** keeps its earlier portal shell; its rebuild on the Azure portal's
-  patterns follows (`DO_NEXT.md`).
+- **Azure** follows the Azure portal: its top bar with Notifications,
+  Settings, Help + support and the account card, browse and resource blades,
+  and create wizards.
 - **Browser suites** (Playwright, one per console) sign their operator in the
   way a deployment does: simulator-azure's Microsoft Entra ID is the OpenID
   Connect issuer, federated into AWS through `AssumeRoleWithWebIdentity` and
@@ -305,7 +514,7 @@ a gate whose scan set can go empty exits non-zero.
   `check-locked-helpers.sh`, `check-casefold-slice.sh`,
   `check-repo-config-sane.sh`, `scan-mux-overlap.sh`, the generated surface
   tables, the shard-coverage checks, `simulators-deadcode.sh`,
-  `simulators-dupl.sh` (zero clone groups at 150 tokens),
+  `simulators-dupl.sh` (zero clone groups at 100 tokens),
   `simulators-knip.sh`, `gofmt`, `golangci-lint`, `shellcheck`,
   `terraform fmt`, workflow timeouts and concurrency, and the
   required-status-check manifest, which a pre-push hook also compares against
@@ -338,7 +547,10 @@ golangci-lint cache and restores the newest older entry when its exact key
 misses. A `warm-base-images` job fetches each base image set once per run
 into a cache the other jobs restore, and every suite
 takes base images through `testutil/baseimage.Ensure`; Docker's official
-images come from `mirror.gcr.io`. A push to `main` whose tree already passed
+images come from `mirror.gcr.io`. The Terraform suites share a provider
+plugin cache per cloud and take `testutil/tfplugincache`'s lock for each
+`terraform init`. The AWS configurations carry no `endpoints` block; the
+harness passes the simulator's address as `AWS_ENDPOINT_URL`. A push to `main` whose tree already passed
 on its pull request skips the suites (`scripts/ci-verified-on-pr.sh`).
 Separate workflows refresh the vendored specifications daily, check
 dependency freshness, publish per-commit container images and prune them.
@@ -352,6 +564,6 @@ with consoles embedded (linux and darwin, amd64 and arm64), the console
 bundles and the per-architecture images composed into an unsuffixed OCI index,
 then reconciles them (`scripts/verify-release-complete.sh`). Release images
 are immortal; the per-commit image stream is pruned. Go consumers pin the
-release commit. Release v3.9.0 passed reconciliation with all 30 assets and all three
-multi-architecture image indexes; release-please runs with the Actions token
+release commit. Every release from v3.9.0 to v3.9.3 passed reconciliation with
+all 30 assets and all three multi-architecture image indexes; release-please runs with the Actions token
 until the owner installs a GitHub App for it (BUG-3465).

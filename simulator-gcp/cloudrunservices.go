@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"cloud.google.com/go/run/apiv2/runpb"
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
 	"github.com/e6qu/sockerless-cloud/sim/placement"
@@ -87,28 +88,11 @@ func (e ingressString) MarshalJSON() ([]byte, error) {
 type vpcEgressString string
 
 func (e *vpcEgressString) UnmarshalJSON(data []byte) error {
-	if len(data) == 0 || string(data) == "null" {
-		*e = ""
-		return nil
+	name, err := protoEnumFieldOf(data, runpb.VpcAccess_VpcEgress_name, "VpcAccess egress", "unknown VpcAccess egress enum")
+	if err != nil {
+		return err
 	}
-	if data[0] == '"' {
-		var s string
-		if err := json.Unmarshal(data, &s); err != nil {
-			return err
-		}
-		*e = vpcEgressString(s)
-		return nil
-	}
-	switch strings.TrimSpace(string(data)) {
-	case "1":
-		*e = "ALL_TRAFFIC"
-	case "2":
-		*e = "PRIVATE_RANGES_ONLY"
-	case "0":
-		*e = ""
-	default:
-		return fmt.Errorf("unknown VpcAccess egress enum %s", data)
-	}
+	*e = vpcEgressString(name)
 	return nil
 }
 
@@ -310,6 +294,16 @@ type cloudRunServiceInstance struct {
 	// group is the instance's containers once they all started.
 	group   *workload.Group
 	stopped bool
+	// unready holds the containers whose readiness probe failed and has not
+	// passed again since; Cloud Run sends the instance new requests only
+	// while it holds none. servingChanged closes, and is replaced, when it
+	// changes, and readinessChanged runs after.
+	unready          map[int]bool
+	servingChanged   chan struct{}
+	readinessChanged func()
+	// killed says a container failed its liveness probe, which ends the
+	// instance: it takes no request after.
+	killed bool
 }
 
 // awaitReady waits for the instance's startup probes and returns the address
@@ -357,7 +351,7 @@ func ensureCloudRunServiceInstance(ctx context.Context, name, serviceID string, 
 	cloudRunServiceInstances.Unlock()
 	stopCloudRunServiceInstance(old)
 
-	inst, err := startCloudRunServiceInstance(ctx, name, serviceID, sim.RandomHex(8), vpc, containers, volumes, sink)
+	inst, err := startCloudRunServiceInstance(ctx, name, serviceID, sim.RandomHex(8), vpc, containers, volumes, sink, func() {})
 	if err != nil {
 		return nil, err
 	}
@@ -375,8 +369,10 @@ func ensureCloudRunServiceInstance(ctx context.Context, name, serviceID string, 
 // startCloudRunServiceInstance starts the containers of instance instanceID
 // of name, a service revision or a Cloud Run instance: the container that
 // owns its network namespace at once, and the others and the startup probes
-// in the background, in dependsOn order; awaitReady waits for them.
-func startCloudRunServiceInstance(ctx context.Context, name, serviceID, instanceID string, vpc *VpcAccess, containers []Container, volumes []Volume, sink sim.LogSink) (*cloudRunServiceInstance, error) {
+// in the background, in dependsOn order; awaitReady waits for them. Each
+// container's readiness probe runs once its startup probe passes, and
+// readinessChanged runs whenever the instance starts or stops serving.
+func startCloudRunServiceInstance(ctx context.Context, name, serviceID, instanceID string, vpc *VpcAccess, containers []Container, volumes []Volume, sink sim.LogSink, readinessChanged func()) (*cloudRunServiceInstance, error) {
 	specSig := serviceContainersSignature(containers, volumes)
 	_, err := cloudRunContainerStartOrder(containers)
 	if err != nil {
@@ -486,11 +482,14 @@ func startCloudRunServiceInstance(ctx context.Context, name, serviceID, instance
 	}
 	lifeCtx, stop := context.WithCancel(context.Background())
 	inst := &cloudRunServiceInstance{
-		specSig:       specSig,
-		stop:          stop,
-		ready:         make(chan struct{}),
-		releaseMounts: releaseMounts,
-		cpu:           cpu,
+		specSig:          specSig,
+		stop:             stop,
+		ready:            make(chan struct{}),
+		releaseMounts:    releaseMounts,
+		cpu:              cpu,
+		unready:          map[int]bool{},
+		servingChanged:   make(chan struct{}),
+		readinessChanged: readinessChanged,
 	}
 	mountsHeld, cpuHeld = false, false
 
@@ -522,6 +521,26 @@ func startCloudRunServiceInstance(ctx context.Context, name, serviceID, instance
 		}
 		ingressAddress = address
 		return nil
+	}
+	for i, c := range containers {
+		if c.ReadinessProbe == nil && c.LivenessProbe == nil {
+			continue
+		}
+		startup := members[i].Startup
+		members[i].Startup = func(ctx context.Context, member, owner placement.Handle) error {
+			if startup != nil {
+				if err := startup(ctx, member, owner); err != nil {
+					return err
+				}
+			}
+			if c.LivenessProbe != nil {
+				inst.watchLiveness(i, c, member, owner)
+			}
+			if c.ReadinessProbe != nil {
+				inst.watchReadiness(i, c, member, owner)
+			}
+			return nil
+		}
 	}
 	bg.Go(func() {
 		defer close(inst.ready)
@@ -670,6 +689,13 @@ func serviceContainersSignature(containers []Container, volumes []Volume) string
 		probe, err := json.Marshal(c.StartupProbe)
 		if err != nil {
 			panic(err)
+		}
+		if c.ReadinessProbe != nil {
+			readiness, err := json.Marshal(c.ReadinessProbe)
+			if err != nil {
+				panic(err)
+			}
+			probe = append(append(probe, '|'), readiness...)
 		}
 		parts = append(parts, c.Name+"|"+sim.ResolveLocalImage(c.Image)+"|"+strings.Join(c.Command, "\x00")+"|"+strings.Join(c.Args, "\x00")+"|"+envSignature(env)+"|"+volumeMountsSignature(c.VolumeMounts)+
 			"|"+strconv.Itoa(cloudRunContainerPort(c))+"|"+strings.Join(c.DependsOn, "\x00")+"|"+string(probe))

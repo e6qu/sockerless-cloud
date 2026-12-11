@@ -1,9 +1,47 @@
 package aws_cli_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
+
+// cliAllowCloudTrail gives bucket the policy cloudtrail-s3-bucket-policy
+// documents for trail: CloudTrail may read the bucket's ACL and write the
+// trail's log files under prefix with bucket-owner-full-control.
+func cliAllowCloudTrail(t *testing.T, bucket, prefix, trail string) {
+	t.Helper()
+	logs := "arn:aws:s3:::" + bucket + "/"
+	if prefix != "" {
+		logs += prefix + "/"
+	}
+	trailARN := "arn:aws:cloudtrail:us-east-1:123456789012:trail/" + trail
+	policy, err := json.Marshal(map[string]any{
+		"Version": "2012-10-17",
+		"Statement": []map[string]any{{
+			"Sid":       "AWSCloudTrailAclCheck20150319",
+			"Effect":    "Allow",
+			"Principal": map[string]string{"Service": "cloudtrail.amazonaws.com"},
+			"Action":    "s3:GetBucketAcl",
+			"Resource":  "arn:aws:s3:::" + bucket,
+			"Condition": map[string]any{"StringEquals": map[string]string{"aws:SourceArn": trailARN}},
+		}, {
+			"Sid":       "AWSCloudTrailWrite20150319",
+			"Effect":    "Allow",
+			"Principal": map[string]string{"Service": "cloudtrail.amazonaws.com"},
+			"Action":    "s3:PutObject",
+			"Resource":  logs + "AWSLogs/123456789012/*",
+			"Condition": map[string]any{"StringEquals": map[string]string{
+				"s3:x-amz-acl":  "bucket-owner-full-control",
+				"aws:SourceArn": trailARN,
+			}},
+		}},
+	})
+	require.NoError(t, err)
+	runCLI(t, awsCLI("s3api", "put-bucket-policy", "--bucket", bucket, "--policy", string(policy)))
+}
 
 func TestAutoScalingGroupLifecycleCLI(t *testing.T) {
 	t.Parallel()
@@ -221,6 +259,7 @@ func TestAutoScalingCLI_PoliciesAndHooks(t *testing.T) {
 func TestCloudTrailRecordsAPICallsCLI(t *testing.T) {
 	t.Parallel()
 	runCLI(t, awsCLI("s3api", "create-bucket", "--bucket", "cli-cloudtrail-bucket"))
+	cliAllowCloudTrail(t, "cli-cloudtrail-bucket", "trail-logs", "cli-trail")
 	runCLI(t, awsCLI("cloudtrail", "create-trail",
 		"--name", "cli-trail",
 		"--s3-bucket-name", "cli-cloudtrail-bucket",
@@ -241,7 +280,7 @@ func TestCloudTrailRecordsAPICallsCLI(t *testing.T) {
 		"--prefix", "trail-logs/AWSLogs/123456789012/CloudTrail/us-east-1/",
 		"--query", "Contents[0].Key",
 		"--output", "text"))
-	if !strings.Contains(strings.TrimSpace(out), "cli-trail_") {
+	if !strings.Contains(strings.TrimSpace(out), "/123456789012_CloudTrail_us-east-1_") {
 		t.Fatalf("expected delivered CloudTrail log object, got %q", out)
 	}
 
