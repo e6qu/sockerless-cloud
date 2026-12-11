@@ -245,7 +245,8 @@
       "Intel Sapphire Rapids",
       "Intel Emerald Rapids",
       "Intel Granite Rapids",
-      "AMD Milan"
+      "AMD Milan",
+      "AMD Turin"
     ]
   },
   {
@@ -629,6 +630,7 @@
       "Intel Emerald Rapids",
       "Intel Granite Rapids",
       "AMD Milan",
+      "AMD Turin",
       "Google Axion"
     ]
   },
@@ -1805,7 +1807,8 @@
       "AMD Milan",
       "AMD Genoa",
       "AMD Turin",
-      "Google Axion"
+      "Google Axion",
+      "NVIDIA Grace"
     ]
   },
   {
