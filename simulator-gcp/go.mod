@@ -7,7 +7,7 @@ require (
 	cloud.google.com/go/apigateway v1.17.1
 	cloud.google.com/go/artifactregistry v1.28.1
 	cloud.google.com/go/bigtable v1.60.0
-	cloud.google.com/go/cloudbuild v1.37.0
+	cloud.google.com/go/cloudbuild v1.38.0
 	cloud.google.com/go/cloudquotas v1.14.1
 	cloud.google.com/go/cloudtasks v1.21.1
 	cloud.google.com/go/eventarc v1.27.1
@@ -45,16 +45,16 @@ require (
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
-	google.golang.org/genproto v0.0.0-20261202194610-22e8acf14972
+	google.golang.org/genproto v0.0.0-20261208174415-ec42e8b014cb
 	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb
-	google.golang.org/grpc v1.85.1
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
 )
 
 require (
-	cel.dev/expr v0.26.0 // indirect
+	cel.dev/expr v0.27.0 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
 	cloud.google.com/go/pubsub/v2 v2.9.0 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -87,7 +87,7 @@ require (
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
-	github.com/ncruces/go-strftime v1.2.0 // indirect
+	github.com/ncruces/go-strftime v1.2.1 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/parquet-go/bitpack v1.1.1 // indirect
@@ -117,7 +117,7 @@ require (
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
-	modernc.org/libc v1.83.0 // indirect
+	modernc.org/libc v1.83.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.13.1 // indirect
+	modernc.org/memory v1.13.2 // indirect
 )
