@@ -250,7 +250,11 @@ func ec2InstanceMatchesFilters(inst EC2Instance, filters map[string][]string) (b
 			case name == "key-name":
 				matched = inst.KeyName == value
 			case name == "availability-zone":
-				matched = awsAvailabilityZone() == value
+				matched = ec2InstanceAvailabilityZone(inst) == value
+			case name == "spot-instance-request-id":
+				matched = inst.SpotInstanceRequestId == value
+			case name == "instance-lifecycle":
+				matched = inst.InstanceLifecycle == value
 			case name == "group-id":
 				matched = stringInSlice(value, inst.SecurityGroupIds)
 			case name == "tag-key":

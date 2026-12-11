@@ -439,6 +439,9 @@ func ec2FinishHalt(instanceID, next string) {
 				i.State = "terminated"
 			}
 		})
+		if next == "terminated" {
+			ec2SettleEndingFleets()
+		}
 	})
 }
 

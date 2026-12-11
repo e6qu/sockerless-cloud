@@ -5,6 +5,44 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## EC2 fleets launch through RunInstances
+
+EC2 Fleet, Spot Fleet, RequestSpotInstances and RunScheduledInstances launch
+each instance as a RunInstances request built from the configuration they
+name (`ec2LaunchOne` in `ec2_fleet_launch.go`), so a fleet instance boots the
+same machine, is refused for the same reasons and claims the same capacity as
+any other. Before, they recorded instances that ran nothing, with the made-up
+AMI `ami-12345678`, the state `running` from the start and the first
+configuration's instance type.
+
+A fleet reads every launch template configuration and override (or Spot Fleet
+launch specification) as a pool, one per subnet in a comma-separated list, and
+fills its On-Demand and Spot targets by weighted capacity, trying the pools by
+priority and then in request order and moving past a pool RunInstances
+refuses. An instant fleet returns the launches and the refusals in
+`fleetInstanceSet` and `errorSet`; DescribeFleets and DescribeSpotFleetRequests
+echo the configurations and compute the fulfilled capacity from the instances
+still pending or running. ModifyFleet and ModifySpotFleetRequest, for
+`maintain` fleets only, launch on a raised target and terminate the excess on a
+lowered one unless the policy says not to. The history records each state
+change, launch, termination and refusal when it happens, under the EC2 Fleet
+event type names (`instance-change`, `fleet-change`, `service-error`) or the
+Spot Fleet ones, and honours `StartTime`. DeleteFleets and CancelSpotFleetRequests with
+`TerminateInstances` terminate the instances as TerminateInstances does,
+releasing their network interfaces and delete-on-termination volumes, and the
+fleet moves on from `deleted-terminating` or `cancelled_terminating` to
+`deleted` or `cancelled` when its last instance has terminated.
+RequestSpotInstances launches a Spot
+Instance per request and leaves a request `open` with `capacity-not-available`
+when capacity runs out; RunScheduledInstances launches the schedule's
+instance type in its Availability Zone.
+
+RunInstances now refuses a launch template that does not exist or a version it
+does not have, as DescribeLaunchTemplateVersions does, where it had launched
+without the template. DescribeInstances filters by `spot-instance-request-id`
+and `instance-lifecycle`, and its `availability-zone` filter compares the
+instance's zone rather than the Region's first.
+
 ## Amazon EC2 boots by the AMI's boot mode and the instance type
 
 An instance's boot mode, its NitroTPM and its UEFI variable store come from

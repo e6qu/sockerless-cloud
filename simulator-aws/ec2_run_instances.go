@@ -19,27 +19,15 @@ import (
 )
 
 // ok is false when the request supplies no LaunchTemplate.
-func runInstancesLaunchTemplate(r *http.Request) (id, name, version string, data EC2LaunchTemplateData, ok bool) {
+func runInstancesLaunchTemplate(r *http.Request) (id, name, version string, data EC2LaunchTemplateData, ok bool, problem *awsCallError) {
 	reqId := r.FormValue("LaunchTemplate.LaunchTemplateId")
 	reqName := r.FormValue("LaunchTemplate.LaunchTemplateName")
 	if reqId == "" && reqName == "" {
-		return "", "", "", EC2LaunchTemplateData{}, false
+		return "", "", "", EC2LaunchTemplateData{}, false, nil
 	}
-	lt, found := lookupLaunchTemplate(reqId, reqName)
-	if !found {
-		return "", "", "", EC2LaunchTemplateData{}, false
-	}
-	reqVersion := r.FormValue("LaunchTemplate.Version")
-	verNum := lt.DefaultVersionNumber
-	switch reqVersion {
-	case "", "$Default":
-		verNum = lt.DefaultVersionNumber
-	case "$Latest":
-		verNum = lt.LatestVersionNumber
-	default:
-		if _, err := fmt.Sscanf(reqVersion, "%d", &verNum); err != nil {
-			verNum = lt.DefaultVersionNumber
-		}
+	lt, verNum, problem := ec2ResolveLaunchTemplate(reqId, reqName, r.FormValue("LaunchTemplate.Version"))
+	if problem != nil {
+		return "", "", "", EC2LaunchTemplateData{}, false, problem
 	}
 	for _, v := range lt.Versions {
 		if v.VersionNumber == verNum {
@@ -49,7 +37,30 @@ func runInstancesLaunchTemplate(r *http.Request) (id, name, version string, data
 	}
 	// DescribeInstances echoes the numeric version; the provider diff-suppresses
 	// its $Latest / $Default config against it.
-	return lt.LaunchTemplateId, lt.LaunchTemplateName, fmt.Sprintf("%d", verNum), data, true
+	return lt.LaunchTemplateId, lt.LaunchTemplateName, fmt.Sprintf("%d", verNum), data, true, nil
+}
+
+// ec2ResolveLaunchTemplate finds a launch template by ID or name and the
+// version number a version selector ("", $Default, $Latest or a number) names.
+func ec2ResolveLaunchTemplate(id, name, version string) (EC2LaunchTemplate, int64, *awsCallError) {
+	lt, found := lookupLaunchTemplate(id, name)
+	if !found {
+		if id != "" {
+			return lt, 0, &awsCallError{Status: http.StatusBadRequest, Code: "InvalidLaunchTemplateId.NotFound", Message: fmt.Sprintf("Launch template %s does not exist.", id)}
+		}
+		return lt, 0, &awsCallError{Status: http.StatusBadRequest, Code: "InvalidLaunchTemplateName.NotFoundException", Message: "The specified launch template name does not exist."}
+	}
+	switch version {
+	case "", "$Default":
+		return lt, lt.DefaultVersionNumber, nil
+	case "$Latest":
+		return lt, lt.LatestVersionNumber, nil
+	}
+	n, err := strconv.ParseInt(version, 10, 64)
+	if err != nil || !ltHasVersion(lt, n) {
+		return lt, 0, &awsCallError{Status: http.StatusBadRequest, Code: "InvalidLaunchTemplateId.VersionNotFound", Message: fmt.Sprintf("Launch template version %s does not exist.", version)}
+	}
+	return lt, n, nil
 }
 
 func runInstancesSecurityGroups(r *http.Request) []string {
@@ -188,7 +199,11 @@ func runInstances(w http.ResponseWriter, r *http.Request) (EC2RunInstancesToken,
 	}
 	// The launch template supplies image and type unless the request overrides
 	// them, and DescribeInstances echoes it.
-	ltID, _, ltVersion, ltData, hasLT := runInstancesLaunchTemplate(r)
+	ltID, _, ltVersion, ltData, hasLT, ltProblem := runInstancesLaunchTemplate(r)
+	if ltProblem != nil {
+		ec2ErrorXML(w, ltProblem.Code, ltProblem.Message, ltProblem.Status)
+		return EC2RunInstancesToken{}, false
+	}
 	imageID := r.FormValue("ImageId")
 	if imageID == "" {
 		imageID = ltData.ImageId
