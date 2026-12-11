@@ -37,7 +37,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/miekg/dns v1.1.74
 	github.com/moby/moby/api v1.57.1
-	github.com/moby/moby/client v0.6.3
+	github.com/moby/moby/client v0.6.4
 	github.com/parquet-go/parquet-go v0.33.1
 	github.com/rs/zerolog v1.35.1
 	github.com/stretchr/testify v1.12.1

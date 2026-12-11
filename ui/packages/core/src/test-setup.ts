@@ -38,21 +38,3 @@ afterEach(() => {
   Object.defineProperty(window, "localStorage", { value: polyfill, configurable: true });
   Object.defineProperty(window, "sessionStorage", { value: polyfill, configurable: true });
 }
-
-// Bun's matchMedia returns undefined; jsdom doesn't ship one either.
-// useTheme reads `prefers-color-scheme` so give tests a stable false.
-if (!window.matchMedia) {
-  Object.defineProperty(window, "matchMedia", {
-    value: (query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }),
-    configurable: true,
-  });
-}

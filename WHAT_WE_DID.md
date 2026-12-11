@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## jsdom answers media queries
+
+jsdom 31.1 implements `window.matchMedia`, and like a browser whose user chose
+no scheme, it prefers light. The console test setup had installed a
+`matchMedia` that answered every query false, only where the window lacked
+one, so it stopped installing. The theme hook then resolved light on first
+mount, and its tests, which had asserted the dark fallback, failed. The tests
+assert the preference jsdom reports, and the dead polyfill is gone. A test
+that depends on what the environment expresses states that expression rather
+than inheriting it from a shim.
+
 ## The AWS Terraform suite passes its endpoint through the environment
 
 Every AWS Terraform command cost a near-constant 7 to 13 seconds whatever the
