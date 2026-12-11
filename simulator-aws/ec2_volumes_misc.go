@@ -25,18 +25,6 @@ var (
 	ec2MacModificationTasks   sim.Store[EC2MacModificationTask]
 )
 
-type EC2ReplaceRootVolumeTask struct {
-	ReplaceRootVolumeTaskId  string
-	InstanceId               string
-	TaskState                string
-	StartTime                string
-	CompleteTime             string
-	ImageId                  string
-	SnapshotId               string
-	DeleteReplacedRootVolume bool
-	Tags                     []EC2Tag
-}
-
 // TaskType is sip-modification or volume-ownership-delegation.
 type EC2MacModificationTask struct {
 	MacModificationTaskId string
@@ -349,76 +337,6 @@ func handleDescribeLockedSnapshots(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DescribeLockedSnapshotsResponse %s><requestId>%s</requestId><snapshotSet/></DescribeLockedSnapshotsResponse>`,
 		ec2Xmlns(), sim.NewUUID())
-}
-
-func handleCreateReplaceRootVolumeTask(w http.ResponseWriter, r *http.Request) {
-	instID := r.FormValue("InstanceId")
-	if instID == "" {
-		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter InstanceId", http.StatusBadRequest)
-		return
-	}
-	if _, ok := ec2Instances.Get(instID); !ok {
-		ec2ErrorXML(w, "InvalidInstanceID.NotFound", fmt.Sprintf("The instance ID %q does not exist", instID), http.StatusBadRequest)
-		return
-	}
-	task := EC2ReplaceRootVolumeTask{
-		ReplaceRootVolumeTaskId:  ec2ID("replacevol"),
-		InstanceId:               instID,
-		TaskState:                "pending",
-		StartTime:                time.Now().UTC().Format(time.RFC3339),
-		ImageId:                  r.FormValue("ImageId"),
-		SnapshotId:               r.FormValue("SnapshotId"),
-		DeleteReplacedRootVolume: ec2BoolStr(r.FormValue("DeleteReplacedRootVolume")),
-		Tags:                     parseTags(r),
-	}
-	ec2ReplaceRootVolumeTasks.Put(task.ReplaceRootVolumeTaskId, task)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<CreateReplaceRootVolumeTaskResponse %s><requestId>%s</requestId><replaceRootVolumeTask>%s</replaceRootVolumeTask></CreateReplaceRootVolumeTaskResponse>`,
-		ec2Xmlns(), sim.NewUUID(), replaceRootVolumeTaskBodyXML(task))
-}
-
-func replaceRootVolumeTaskBodyXML(t EC2ReplaceRootVolumeTask) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, `<replaceRootVolumeTaskId>%s</replaceRootVolumeTaskId><instanceId>%s</instanceId><taskState>%s</taskState><startTime>%s</startTime>`,
-		t.ReplaceRootVolumeTaskId, t.InstanceId, t.TaskState, t.StartTime)
-	if t.CompleteTime != "" {
-		fmt.Fprintf(&b, `<completeTime>%s</completeTime>`, t.CompleteTime)
-	}
-	if t.ImageId != "" {
-		fmt.Fprintf(&b, `<imageId>%s</imageId>`, t.ImageId)
-	}
-	if t.SnapshotId != "" {
-		fmt.Fprintf(&b, `<snapshotId>%s</snapshotId>`, t.SnapshotId)
-	}
-	fmt.Fprintf(&b, `<deleteReplacedRootVolume>%t</deleteReplacedRootVolume>`, t.DeleteReplacedRootVolume)
-	b.WriteString(writeTagSetXML(t.Tags))
-	return b.String()
-}
-
-func handleDescribeReplaceRootVolumeTasks(w http.ResponseWriter, r *http.Request) {
-	ids := ec2ParamList(r, "ReplaceRootVolumeTaskId")
-	var tasks []EC2ReplaceRootVolumeTask
-	for _, t := range ec2ReplaceRootVolumeTasks.List() {
-		if len(ids) > 0 && !ec2StrInValues(t.ReplaceRootVolumeTaskId, ids) {
-			continue
-		}
-		// A read settles a pending task to succeeded.
-		if t.TaskState == "pending" || t.TaskState == "in-progress" {
-			t.TaskState = "succeeded"
-			t.CompleteTime = time.Now().UTC().Format(time.RFC3339)
-			ec2ReplaceRootVolumeTasks.Put(t.ReplaceRootVolumeTaskId, t)
-		}
-		tasks = append(tasks, t)
-	}
-	sort.Slice(tasks, func(i, j int) bool { return tasks[i].ReplaceRootVolumeTaskId < tasks[j].ReplaceRootVolumeTaskId })
-	w.Header().Set("Content-Type", "text/xml")
-	var b strings.Builder
-	fmt.Fprintf(&b, `<DescribeReplaceRootVolumeTasksResponse %s><requestId>%s</requestId><replaceRootVolumeTaskSet>`, ec2Xmlns(), sim.NewUUID())
-	for _, t := range tasks {
-		b.WriteString("<item>" + replaceRootVolumeTaskBodyXML(t) + "</item>")
-	}
-	b.WriteString(`</replaceRootVolumeTaskSet></DescribeReplaceRootVolumeTasksResponse>`)
-	_, _ = w.Write([]byte(b.String()))
 }
 
 func handleCreateDelegateMacVolumeOwnershipTask(w http.ResponseWriter, r *http.Request) {

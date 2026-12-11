@@ -118,6 +118,10 @@ func asLaunchTestStores(t *testing.T) {
 
 	t.Setenv("SIM_EBS_DATA_DIR", t.TempDir())
 	ec2Subnets.Put("subnet-asg", EC2Subnet{SubnetId: "subnet-asg", CidrBlock: "10.61.0.0/24"})
+	for _, id := range []string{"ami-launch", "ami-new"} {
+		ec2Images.Put(id, EC2Image{ImageId: id, State: "available", Architecture: "x86_64", ImageType: "machine",
+			RootDeviceType: "ebs", RootDeviceName: "/dev/xvda", VirtualizationType: "hvm"})
+	}
 	asLaunchConfigurations.Put("lc", ASLaunchConfiguration{Name: "lc", ImageId: "ami-launch", InstanceType: "t3.micro"})
 }
 

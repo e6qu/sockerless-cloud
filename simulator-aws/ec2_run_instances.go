@@ -640,6 +640,7 @@ func ec2CreateInstance(spec EC2InstanceCreateSpec) (EC2Instance, error) {
 			return EC2Instance{}, err
 		}
 	}
+	inst.RootVolumeId = "vol-" + strings.TrimPrefix(instanceID, "i-")
 	ec2Instances.Put(instanceID, inst)
 	ec2NetworkInterfaces.Put(eniID, EC2NetworkInterface{
 		NetworkInterfaceId:  eniID,
@@ -655,7 +656,7 @@ func ec2CreateInstance(spec EC2InstanceCreateSpec) (EC2Instance, error) {
 		Tags:                spec.Tags,
 		OwnerId:             ec2Owner(),
 	})
-	rootVolumeID := "vol-" + strings.TrimPrefix(instanceID, "i-")
+	rootVolumeID := inst.RootVolumeId
 	rootVolume := EC2Volume{
 		VolumeId:         rootVolumeID,
 		Size:             rootVolSize,

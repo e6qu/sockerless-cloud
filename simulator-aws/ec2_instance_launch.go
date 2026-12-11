@@ -135,6 +135,11 @@ func ec2InstanceSpec(ctx context.Context, inst EC2Instance) (vminstance.Spec, aw
 		return vminstance.Spec{}, awsWorkloadNetwork{}, fmt.Errorf("the image id '[%s]' does not exist", inst.ImageId)
 	}
 	rootfs, err := ec2ImageRootFS(img)
+	if inst.RootImage != "" {
+		var platform string
+		platform, err = ec2PlatformForArchitecture(img.Architecture)
+		rootfs = vminstance.Image{OCI: inst.RootImage, Architecture: platform}
+	}
 	if err != nil {
 		return vminstance.Spec{}, awsWorkloadNetwork{}, fmt.Errorf("image %s: %w", inst.ImageId, err)
 	}

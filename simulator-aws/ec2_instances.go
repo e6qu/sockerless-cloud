@@ -31,6 +31,7 @@ func instanceStateCode(state string) int {
 }
 
 func ec2InstanceXML(inst EC2Instance) string {
+	rootVolumeID, rootAttachTime, rootDeleteOnTermination := ec2InstanceRootAttachment(inst)
 	var groups strings.Builder
 	for _, groupID := range inst.SecurityGroupIds {
 		name := groupID
@@ -146,7 +147,7 @@ func ec2InstanceXML(inst EC2Instance) string {
     <architecture>%s</architecture>
     <rootDeviceType>ebs</rootDeviceType>
     <rootDeviceName>%s</rootDeviceName>
-    <blockDeviceMapping><item><deviceName>%s</deviceName><ebs><volumeId>%s</volumeId><status>attached</status><attachTime>%s</attachTime><deleteOnTermination>true</deleteOnTermination></ebs></item></blockDeviceMapping>
+    <blockDeviceMapping><item><deviceName>%s</deviceName><ebs><volumeId>%s</volumeId><status>attached</status><attachTime>%s</attachTime><deleteOnTermination>%t</deleteOnTermination></ebs></item></blockDeviceMapping>
     <virtualizationType>hvm</virtualizationType>
     <clientToken/>%s
     <ebsOptimized>%t</ebsOptimized>
@@ -157,7 +158,7 @@ func ec2InstanceXML(inst EC2Instance) string {
 		inst.InstanceId, inst.ImageId, instanceStateCode(inst.State), inst.State,
 		ec2PrivateDNSName(inst.PrivateIpAddress), dnsNameXML, reasonXML, keyNameXML, inst.AmiLaunchIndex, inst.InstanceType, inst.LaunchTime,
 		ec2PlacementXML(inst), monitoringState, inst.SubnetId, inst.VpcId, inst.PrivateIpAddress, publicXML, inst.SourceDestCheck, groups.String(), stateReasonXML,
-		inst.Architecture, inst.RootDeviceName, inst.RootDeviceName, "vol-"+strings.TrimPrefix(inst.InstanceId, "i-"), inst.LaunchTime,
+		inst.Architecture, inst.RootDeviceName, inst.RootDeviceName, rootVolumeID, rootAttachTime, rootDeleteOnTermination,
 		ec2InstanceLifecycleXML(inst), inst.EbsOptimized, iamXML, metaXML, cpuXML+ec2InstanceCapacityReservationXML(inst)+ec2InstanceBootXML(inst),
 		writeTagSetXML(inst.Tags), ni.String())
 }

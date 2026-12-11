@@ -175,7 +175,7 @@ func handleCreateImage(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	ec2Snapshots.Put(img.SnapshotId, EC2Snapshot{
 		SnapshotId:    img.SnapshotId,
-		VolumeId:      "vol-" + strings.TrimPrefix(instanceID, "i-"),
+		VolumeId:      ec2InstanceRootVolumeID(inst),
 		VolumeSize:    size,
 		State:         "pending",
 		StartTime:     now.Format(time.RFC3339),

@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A root volume replacement reboots the instance onto a new disk
+
+CreateReplaceRootVolumeTask resolves its source, then reboots the running
+instance onto a new root disk in the background (`ec2_replace_root_volume.go`):
+the task reports pending, then in-progress while the machine's disk is
+discarded and a fresh one boots, then succeeded. The launch state boots the
+AMI or captured image the current root came from, an AMI boots that AMI and
+becomes the instance's `ImageId` (and so its instance metadata), and a
+snapshot or volume boots the root filesystem a `CreateImage` capture of the
+instance's root volume holds. The instance keeps its network interface and
+address. The replacement gets a new volume ID, which DescribeInstances
+reports in the block device mapping; the replaced volume stays detached
+unless DeleteReplacedRootVolume deletes it, and its snapshots can restore the
+root again. A source that holds no root filesystem fails the task, which
+reboots the instance on its original volume, as ec2-replace-root describes.
+DescribeReplaceRootVolumeTasks only reads, and filters by `instance-id`.
+
+The Auto Scaling unit fixtures register the AMIs they launch, since
+RunInstances refuses an AMI that does not exist.
+
 ## EC2 fleets launch through RunInstances
 
 EC2 Fleet, Spot Fleet, RequestSpotInstances and RunScheduledInstances launch

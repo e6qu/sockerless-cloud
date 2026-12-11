@@ -141,34 +141,83 @@ func TestEC2_RecycleBinSDK(t *testing.T) {
 	requireAWSErrorCode(t, err, "InvalidVolume.NotFound")
 }
 
+// TestEC2_ReplaceRootVolumeSDK replaces a running instance's root volume three
+// ways and reads each result inside the guest: the launch state drops what
+// the guest wrote, a CreateImage snapshot brings back what it captured, and an
+// AMI boots the other operating system.
 func TestEC2_ReplaceRootVolumeSDK(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
+	s := ssmClient()
+	instID := ec2UserDataInstance(t, c, "10.211.0.0/16", "")
+	launchRoot := ec2RootVolumeID(t, c, instID)
+	ssmShell(t, s, instID, "echo written > /var/tmp/marker")
 
-	vpc, err := c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.211.0.0/16")})
+	_, err := c.CreateReplaceRootVolumeTask(ctx, &ec2.CreateReplaceRootVolumeTaskInput{
+		InstanceId: aws.String(instID), ImageId: aws.String(ec2UbuntuAMI(t)), SnapshotId: aws.String("snap-0123456789abcdef0"),
+	})
+	requireAWSErrorCode(t, err, "InvalidParameterCombination")
+
+	rrv, err := c.CreateReplaceRootVolumeTask(ctx, &ec2.CreateReplaceRootVolumeTaskInput{InstanceId: aws.String(instID)})
 	require.NoError(t, err)
-	subnet := createSubnetFor(t, c, vpc.Vpc.VpcId, "10.211.1.0/24")
-	run, err := c.RunInstances(ctx, &ec2.RunInstancesInput{
-		ImageId: aws.String(ec2AmazonLinuxAMI(t)), InstanceType: types.InstanceTypeT3Micro,
-		MinCount: aws.Int32(1), MaxCount: aws.Int32(1), SubnetId: subnet,
+	assert.Equal(t, types.ReplaceRootVolumeTaskStatePending, rrv.ReplaceRootVolumeTask.TaskState)
+	task := waitForReplaceRootVolumeTask(t, c, aws.ToString(rrv.ReplaceRootVolumeTask.ReplaceRootVolumeTaskId))
+	assert.Equal(t, types.ReplaceRootVolumeTaskStateSucceeded, task.TaskState)
+	assert.NotEmpty(t, aws.ToString(task.CompleteTime))
+	restoredRoot := ec2RootVolumeID(t, c, instID)
+	assert.NotEqual(t, launchRoot, restoredRoot, "the replacement is a new volume")
+	assert.Equal(t, "gone\n", ssmShell(t, s, instID, "test -e /var/tmp/marker && echo kept || echo gone"),
+		"the launch state holds nothing the guest wrote")
+	vols, err := c.DescribeVolumes(ctx, &ec2.DescribeVolumesInput{VolumeIds: []string{launchRoot}})
+	require.NoError(t, err)
+	assert.Equal(t, types.VolumeStateAvailable, vols.Volumes[0].State, "the replaced root volume stays, detached")
+	assert.Empty(t, vols.Volumes[0].Attachments)
+
+	ssmShell(t, s, instID, "echo captured > /var/tmp/marker")
+	img, err := c.CreateImage(ctx, &ec2.CreateImageInput{
+		InstanceId: aws.String(instID), Name: aws.String(uniquename.New("replace-root")), NoReboot: aws.Bool(true),
 	})
 	require.NoError(t, err)
-	terminateEC2InstancesOnCleanup(t, c, run)
-	instID := aws.ToString(run.Instances[0].InstanceId)
+	t.Cleanup(func() {
+		_, _ = c.DeregisterImage(ctx, &ec2.DeregisterImageInput{ImageId: img.ImageId})
+	})
+	images, err := ec2.NewImageAvailableWaiter(c, func(o *ec2.ImageAvailableWaiterOptions) {
+		o.MinDelay = waiterMinDelay
+		o.MaxDelay = waiterMaxDelay
+	}).WaitForOutput(ctx, &ec2.DescribeImagesInput{ImageIds: []string{aws.ToString(img.ImageId)}}, 5*time.Minute)
+	require.NoError(t, err)
+	snapshotID := aws.ToString(images.Images[0].BlockDeviceMappings[0].Ebs.SnapshotId)
+	ssmShell(t, s, instID, "rm /var/tmp/marker")
 
-	rrv, err := c.CreateReplaceRootVolumeTask(ctx, &ec2.CreateReplaceRootVolumeTaskInput{
-		InstanceId: aws.String(instID), ImageId: aws.String(ec2UbuntuAMI(t)),
+	rrv, err = c.CreateReplaceRootVolumeTask(ctx, &ec2.CreateReplaceRootVolumeTaskInput{
+		InstanceId: aws.String(instID), SnapshotId: aws.String(snapshotID), DeleteReplacedRootVolume: aws.Bool(true),
 	})
 	require.NoError(t, err)
-	taskID := aws.ToString(rrv.ReplaceRootVolumeTask.ReplaceRootVolumeTaskId)
-	require.NotEmpty(t, taskID)
+	task = waitForReplaceRootVolumeTask(t, c, aws.ToString(rrv.ReplaceRootVolumeTask.ReplaceRootVolumeTaskId))
+	assert.Equal(t, types.ReplaceRootVolumeTaskStateSucceeded, task.TaskState)
+	assert.Equal(t, snapshotID, aws.ToString(task.SnapshotId))
+	assert.Equal(t, "captured\n", ssmShell(t, s, instID, "cat /var/tmp/marker"), "the snapshot restores what CreateImage captured")
+	_, err = c.DescribeVolumes(ctx, &ec2.DescribeVolumesInput{VolumeIds: []string{restoredRoot}})
+	requireAWSErrorCode(t, err, "InvalidVolume.NotFound")
 
-	desc, err := c.DescribeReplaceRootVolumeTasks(ctx, &ec2.DescribeReplaceRootVolumeTasksInput{
-		ReplaceRootVolumeTaskIds: []string{taskID},
+	ubuntu := ec2UbuntuAMI(t)
+	rrv, err = c.CreateReplaceRootVolumeTask(ctx, &ec2.CreateReplaceRootVolumeTaskInput{
+		InstanceId: aws.String(instID), ImageId: aws.String(ubuntu), DeleteReplacedRootVolume: aws.Bool(true),
 	})
 	require.NoError(t, err)
-	require.Len(t, desc.ReplaceRootVolumeTasks, 1)
-	assert.Equal(t, instID, aws.ToString(desc.ReplaceRootVolumeTasks[0].InstanceId))
+	task = waitForReplaceRootVolumeTask(t, c, aws.ToString(rrv.ReplaceRootVolumeTask.ReplaceRootVolumeTaskId))
+	assert.Equal(t, types.ReplaceRootVolumeTaskStateSucceeded, task.TaskState)
+	desc, err := c.DescribeInstances(ctx, &ec2.DescribeInstancesInput{InstanceIds: []string{instID}})
+	require.NoError(t, err)
+	assert.Equal(t, ubuntu, aws.ToString(desc.Reservations[0].Instances[0].ImageId))
+	assert.Equal(t, types.InstanceStateNameRunning, desc.Reservations[0].Instances[0].State.Name)
+	assert.Equal(t, "ubuntu\n", ssmShell(t, s, instID, ". /etc/os-release; echo $ID"))
+
+	listed, err := c.DescribeReplaceRootVolumeTasks(ctx, &ec2.DescribeReplaceRootVolumeTasksInput{
+		Filters: []types.Filter{{Name: aws.String("instance-id"), Values: []string{instID}}},
+	})
+	require.NoError(t, err)
+	assert.Len(t, listed.ReplaceRootVolumeTasks, 3)
 
 	mac, err := c.CreateDelegateMacVolumeOwnershipTask(ctx, &ec2.CreateDelegateMacVolumeOwnershipTaskInput{
 		InstanceId:     aws.String(instID),
@@ -559,4 +608,36 @@ func TestEC2_InterruptibleAndTasksSDK(t *testing.T) {
 	cidrs, err := c.GetAssociatedIpv6PoolCidrs(ctx, &ec2.GetAssociatedIpv6PoolCidrsInput{PoolId: aws.String("ipv6pool-ec2-0123456789abcdef0")})
 	require.NoError(t, err)
 	assert.Empty(t, cidrs.Ipv6CidrAssociations)
+}
+
+func ec2RootVolumeID(t *testing.T, c *ec2.Client, instanceID string) string {
+	t.Helper()
+	desc, err := c.DescribeInstances(ctx, &ec2.DescribeInstancesInput{InstanceIds: []string{instanceID}})
+	require.NoError(t, err)
+	inst := desc.Reservations[0].Instances[0]
+	for _, m := range inst.BlockDeviceMappings {
+		if aws.ToString(m.DeviceName) == aws.ToString(inst.RootDeviceName) {
+			return aws.ToString(m.Ebs.VolumeId)
+		}
+	}
+	t.Fatalf("instance %s maps no root volume", instanceID)
+	return ""
+}
+
+// The SDK has no waiter for a root volume replacement task, so poll its state.
+func waitForReplaceRootVolumeTask(t *testing.T, c *ec2.Client, taskID string) types.ReplaceRootVolumeTask {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Minute)
+	for {
+		desc, err := c.DescribeReplaceRootVolumeTasks(ctx, &ec2.DescribeReplaceRootVolumeTasksInput{ReplaceRootVolumeTaskIds: []string{taskID}})
+		require.NoError(t, err)
+		require.Len(t, desc.ReplaceRootVolumeTasks, 1)
+		task := desc.ReplaceRootVolumeTasks[0]
+		switch task.TaskState {
+		case types.ReplaceRootVolumeTaskStateSucceeded, types.ReplaceRootVolumeTaskStateFailed, types.ReplaceRootVolumeTaskStateFailedDetached:
+			return task
+		}
+		require.True(t, time.Now().Before(deadline), "task %s still %s", taskID, task.TaskState)
+		time.Sleep(time.Second)
+	}
 }

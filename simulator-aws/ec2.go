@@ -252,6 +252,13 @@ type EC2Instance struct {
 	CpuThreadsPerCore              int
 	RootVolumeSize                 int
 	RootVolumeType                 string
+	RootVolumeId                   string
+	// ReplacedRootVolumeIds are the root volumes a root volume replacement
+	// detached, whose snapshots can restore the root volume again.
+	ReplacedRootVolumeIds []string
+	// RootImage is the OCI image a root volume replacement booted from a
+	// captured snapshot instead of the AMI's.
+	RootImage string
 	// ShutdownBehavior is InstanceInitiatedShutdownBehavior: "stop" or
 	// "terminate".
 	ShutdownBehavior     string

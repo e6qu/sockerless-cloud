@@ -598,3 +598,4 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `ec2-launch-instance-boot-mode.md.gz` | `docs.aws.amazon.com` | `AWSEC2/latest/UserGuide/launch-instance-boot-mode.md` | CC-BY-SA-4.0 | `sha256ca6e2d82fcb325c40abb7f950d2781bdb86524fc456decf6686eb66afe6580ac` | 2026-12-11T16:29:14Z |
 | `ec2-instance-type-boot-mode.md.gz` | `docs.aws.amazon.com` | `AWSEC2/latest/UserGuide/instance-type-boot-mode.md` | CC-BY-SA-4.0 | `sha256ec74d1211d28df25a84c009408cbfa78d64c347280a2dcd2fa4f9863bc27e9bb` | 2026-12-11T16:29:14Z |
 | `ec2-nitro-instances.md.gz` | `docs.aws.amazon.com` | `ec2/latest/instancetypes/ec2-nitro-instances.md` | CC-BY-SA-4.0 | `sha25624aa304d7ea031e4fdcf8a9c0247ee7168eb1f5bdf5060a17ea35f9f8e9d7169` | 2026-12-11T16:29:15Z |
+| `ec2-replace-root.md.gz` | `docs.aws.amazon.com` | `AWSEC2/latest/UserGuide/replace-root.md` | CC-BY-SA-4.0 | `sha256e41712c9a1f05f56a79f753d51a70156d7b8be10aa49e8e3db9f6f069f0a4d0a` | 2026-12-11T19:31:41Z |

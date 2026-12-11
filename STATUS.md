@@ -412,7 +412,8 @@ Shared mechanisms, one package each:
   as its AMI's boot mode and its instance type decide, and carries a NitroTPM
   and a UEFI variable store where they allow one. EC2 Fleet, Spot Fleet, Spot
   Instance requests and Scheduled Instances launch their instances through
-  RunInstances. Compute services — Amazon ECS, AWS Lambda, AWS
+  RunInstances, and a root volume replacement reboots the instance onto a
+  new root disk from its launch state, an AMI or a captured snapshot. Compute services — Amazon ECS, AWS Lambda, AWS
   Batch, AWS CodeBuild, AWS Glue, Amplify Hosting, Cloud Run services, jobs,
   worker pools and functions, Cloud Build, Container Apps apps and jobs,
   Container Instances, App Service and Azure Functions — run their workloads
