@@ -5,6 +5,33 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon EC2 boots by the AMI's boot mode and the instance type
+
+An instance's boot mode, its NitroTPM and its UEFI variable store come from
+the AMI and the instance type, as the vendored boot-mode, Nitro System and
+NitroTPM pages decide them. `scripts/gen-aws-ec2-platform.go` reads those
+pages into `ec2_platform_vendored.json`: the families built on the Nitro
+System, the UEFI exceptions (bare metal, DL1, G4ad, P4, the U-*tb1 sizes and
+VT1) and the NitroTPM families. RunInstances resolves the AMI's boot mode
+parameter against the type (Graviton boots UEFI only, a Xen type Legacy BIOS
+only, `uefi-preferred` takes UEFI where the type offers it) and refuses with
+`UnsupportedOperation` what the type cannot boot; ModifyInstanceAttribute
+applies the same rule to a stopped instance's new type. DescribeInstances
+reports `bootMode`, `currentInstanceBootMode` and `tpmSupport`.
+
+RegisterImage keeps `TpmSupport`, `UefiData`, `SriovNetSupport`, `KernelId`
+and `RamdiskId`, which it had dropped, and DescribeImages and
+DescribeImageAttribute report them from the AMI; DescribeImageAttribute had
+answered `uefi` for every boot mode, `simple` for every `sriovNetSupport` and
+nothing from the published AMIs. A NitroTPM instance holds an RSA-2048 and an
+ECC P-384 endorsement key generated at launch. GetInstanceTpmEkPub returns
+either as a PKIX key or as the TPMT_PUBLIC the documented `tpmt` example
+decodes to (TCG EK template L-1 for RSA), and refuses an instance without a
+NitroTPM with `InstanceTpmEkPubNotFound`. A UEFI instance's variable store
+starts as the AMI's `UefiData`, persists across stop/start and passes to an
+AMI CreateImage captures. GetConsoleScreenshot draws the console's last 25
+rows into a JPG under 100 KB, where it had returned a fixed 1x1 PNG.
+
 ## jsdom answers media queries
 
 jsdom 31.1 implements `window.matchMedia`, and like a browser whose user chose

@@ -272,6 +272,15 @@ type EC2Instance struct {
 	// DescribeInstances returns for stopped and terminated instances.
 	StateReasonCode    string
 	StateReasonMessage string
+	// BootMode is the AMI's boot mode parameter; CurrentInstanceBootMode is
+	// the mode the instance boots in, uefi or legacy-bios.
+	BootMode                string
+	CurrentInstanceBootMode string
+	// TpmSupport is "v2.0" for an instance with a NitroTPM.
+	TpmSupport string
+	// UefiData is the instance's non-volatile UEFI variable store, which
+	// persists across reboot and stop/start.
+	UefiData string
 }
 
 type EC2Placement struct {

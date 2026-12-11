@@ -227,6 +227,10 @@ func runInstances(w http.ResponseWriter, r *http.Request) (EC2RunInstancesToken,
 			http.StatusBadRequest)
 		return EC2RunInstancesToken{}, false
 	}
+	if _, _, err := ec2InstanceBoot(image, instanceType); err != nil {
+		ec2ErrorXML(w, "UnsupportedOperation", err.Error(), http.StatusBadRequest)
+		return EC2RunInstancesToken{}, false
+	}
 	subnetID := r.FormValue("SubnetId")
 	if subnetID == "" {
 		subnetID = r.FormValue("NetworkInterface.1.SubnetId")
@@ -552,6 +556,14 @@ func ec2CreateInstance(spec EC2InstanceCreateSpec) (EC2Instance, error) {
 	if spec.Context == nil {
 		spec.Context = context.Background()
 	}
+	image, ok := ec2LookupImage(spec.ImageId)
+	if !ok {
+		return EC2Instance{}, fmt.Errorf("InvalidAMIID.NotFound: The image id '[%s]' does not exist", spec.ImageId)
+	}
+	bootMode, nitroTPM, err := ec2InstanceBoot(image, spec.InstanceType)
+	if err != nil {
+		return EC2Instance{}, fmt.Errorf("UnsupportedOperation: %w", err)
+	}
 	instanceID := ec2ID("i")
 	eniID := ec2ID("eni")
 	rootDevice := "/dev/sda1"
@@ -598,6 +610,20 @@ func ec2CreateInstance(spec EC2InstanceCreateSpec) (EC2Instance, error) {
 		MetadataInstanceTags:     spec.MetadataInstanceTags,
 		MetadataHttpProtocolIpv6: spec.MetadataHttpProtocolIpv6,
 		Placement:                spec.Placement,
+		BootMode:                 image.BootMode,
+		CurrentInstanceBootMode:  bootMode,
+	}
+	if bootMode == ec2BootModeUEFI {
+		inst.UefiData = image.UefiData
+		if inst.UefiData == "" {
+			inst.UefiData = ec2EmptyUEFIVariableStore()
+		}
+	}
+	if nitroTPM {
+		inst.TpmSupport = "v2.0"
+		if err := ec2CreateEndorsementKeys(instanceID); err != nil {
+			return EC2Instance{}, err
+		}
 	}
 	ec2Instances.Put(instanceID, inst)
 	ec2NetworkInterfaces.Put(eniID, EC2NetworkInterface{

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"os"
@@ -49,6 +50,13 @@ type EC2Image struct {
 	// ImdsSupport "v2.0" makes instances launched from the AMI require IMDSv2
 	// unless the launch says otherwise.
 	ImdsSupport string
+	// TpmSupport "v2.0" gives instances launched from the AMI a NitroTPM.
+	TpmSupport string
+	// UefiData seeds the UEFI variable store of each instance the AMI launches.
+	UefiData        string
+	SriovNetSupport string
+	KernelId        string
+	RamdiskId       string
 }
 
 type EC2PlacementGroup struct {
@@ -154,6 +162,12 @@ func handleCreateImage(w http.ResponseWriter, r *http.Request) {
 		PlatformDetails:    "Linux/UNIX",
 		UsageOperation:     "RunInstances",
 		EnaSupport:         true,
+		BootMode:           inst.BootMode,
+		TpmSupport:         inst.TpmSupport,
+		UefiData:           inst.UefiData,
+	}
+	if source, ok := ec2LookupImage(inst.ImageId); ok {
+		img.SriovNetSupport = source.SriovNetSupport
 	}
 	ec2Images.Put(img.ImageId, img)
 	// The capture is an EBS snapshot of the root volume: the image's block device
@@ -278,10 +292,37 @@ func handleRegisterImage(w http.ResponseWriter, r *http.Request) {
 		EnaSupport:         r.FormValue("EnaSupport") == "true",
 		BootMode:           r.FormValue("BootMode"),
 		ImdsSupport:        r.FormValue("ImdsSupport"),
+		TpmSupport:         r.FormValue("TpmSupport"),
+		UefiData:           r.FormValue("UefiData"),
+		SriovNetSupport:    r.FormValue("SriovNetSupport"),
+		KernelId:           r.FormValue("KernelId"),
+		RamdiskId:          r.FormValue("RamdiskId"),
 	}
 	if img.ImdsSupport != "" && img.ImdsSupport != "v2.0" {
 		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Value (%s) for parameter imdsSupport is invalid. Valid values: v2.0", img.ImdsSupport), http.StatusBadRequest)
 		return
+	}
+	if img.TpmSupport != "" && img.TpmSupport != "v2.0" {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Value (%s) for parameter tpmSupport is invalid. Valid values: v2.0", img.TpmSupport), http.StatusBadRequest)
+		return
+	}
+	if img.BootMode != "" && !ec2ValidBootMode(img.BootMode) {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Value (%s) for parameter bootMode is invalid. Valid values: legacy-bios, uefi, uefi-preferred", img.BootMode), http.StatusBadRequest)
+		return
+	}
+	if img.SriovNetSupport != "" && img.SriovNetSupport != "simple" {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Value (%s) for parameter sriovNetSupport is invalid. Valid values: simple", img.SriovNetSupport), http.StatusBadRequest)
+		return
+	}
+	if img.UefiData != "" {
+		if len(img.UefiData) > 64000 {
+			ec2ErrorXML(w, "InvalidParameterValue", "Value for parameter uefiData is longer than 64000 characters", http.StatusBadRequest)
+			return
+		}
+		if _, err := base64.StdEncoding.DecodeString(img.UefiData); err != nil {
+			ec2ErrorXML(w, "InvalidParameterValue", "Value for parameter uefiData is not valid base64", http.StatusBadRequest)
+			return
+		}
 	}
 	ec2Images.Put(img.ImageId, img)
 	w.Header().Set("Content-Type", "text/xml")
@@ -376,10 +417,22 @@ func ec2StoredImageXML(img EC2Image) string {
 		fmt.Fprintf(&extra, "<usageOperation>%s</usageOperation>", xmlEscape(img.UsageOperation))
 	}
 	if img.EnaSupport {
-		extra.WriteString("<enaSupport>true</enaSupport><sriovNetSupport>simple</sriovNetSupport>")
+		extra.WriteString("<enaSupport>true</enaSupport>")
+	}
+	if img.SriovNetSupport != "" {
+		fmt.Fprintf(&extra, "<sriovNetSupport>%s</sriovNetSupport>", xmlEscape(img.SriovNetSupport))
+	}
+	if img.KernelId != "" {
+		fmt.Fprintf(&extra, "<kernelId>%s</kernelId>", xmlEscape(img.KernelId))
+	}
+	if img.RamdiskId != "" {
+		fmt.Fprintf(&extra, "<ramdiskId>%s</ramdiskId>", xmlEscape(img.RamdiskId))
 	}
 	if img.BootMode != "" {
 		fmt.Fprintf(&extra, "<bootMode>%s</bootMode>", xmlEscape(img.BootMode))
+	}
+	if img.TpmSupport != "" {
+		fmt.Fprintf(&extra, "<tpmSupport>%s</tpmSupport>", xmlEscape(img.TpmSupport))
 	}
 	if img.ImdsSupport != "" {
 		fmt.Fprintf(&extra, "<imdsSupport>%s</imdsSupport>", xmlEscape(img.ImdsSupport))

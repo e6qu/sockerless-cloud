@@ -158,7 +158,7 @@ func ec2InstanceXML(inst EC2Instance) string {
 		ec2PrivateDNSName(inst.PrivateIpAddress), dnsNameXML, reasonXML, keyNameXML, inst.AmiLaunchIndex, inst.InstanceType, inst.LaunchTime,
 		ec2PlacementXML(inst), monitoringState, inst.SubnetId, inst.VpcId, inst.PrivateIpAddress, publicXML, inst.SourceDestCheck, groups.String(), stateReasonXML,
 		inst.Architecture, inst.RootDeviceName, inst.RootDeviceName, "vol-"+strings.TrimPrefix(inst.InstanceId, "i-"), inst.LaunchTime,
-		ec2InstanceLifecycleXML(inst), inst.EbsOptimized, iamXML, metaXML, cpuXML+ec2InstanceCapacityReservationXML(inst),
+		ec2InstanceLifecycleXML(inst), inst.EbsOptimized, iamXML, metaXML, cpuXML+ec2InstanceCapacityReservationXML(inst)+ec2InstanceBootXML(inst),
 		writeTagSetXML(inst.Tags), ni.String())
 }
 
@@ -547,9 +547,30 @@ func ec2ShutdownBehavior(inst EC2Instance) string {
 
 func handleModifyInstanceAttribute(w http.ResponseWriter, r *http.Request) {
 	instanceID := r.FormValue("InstanceId")
-	if _, ok := ec2Instances.Get(instanceID); !ok {
+	current, ok := ec2Instances.Get(instanceID)
+	if !ok {
 		ec2ErrorXML(w, "InvalidInstanceID.NotFound", fmt.Sprintf("The instance ID '%s' does not exist", instanceID), http.StatusBadRequest)
 		return
+	}
+	// The instance boots in the mode the new type resolves at its next start.
+	newType := r.FormValue("InstanceType.Value")
+	var newBootMode string
+	if newType != "" {
+		if current.State != "stopped" {
+			ec2ErrorXML(w, "IncorrectInstanceState", fmt.Sprintf("The instance '%s' is not in the 'stopped' state.", instanceID), http.StatusBadRequest)
+			return
+		}
+		image, ok := ec2LookupImage(current.ImageId)
+		if !ok {
+			ec2ErrorXML(w, "InvalidAMIID.NotFound", fmt.Sprintf("The image id '[%s]' does not exist", current.ImageId), http.StatusBadRequest)
+			return
+		}
+		mode, _, err := ec2InstanceBoot(image, newType)
+		if err != nil {
+			ec2ErrorXML(w, "UnsupportedOperation", err.Error(), http.StatusBadRequest)
+			return
+		}
+		newBootMode = mode
 	}
 	shutdownBehavior := r.FormValue("InstanceInitiatedShutdownBehavior.Value")
 	if shutdownBehavior != "" && !ec2ValidShutdownBehavior(w, shutdownBehavior) {
@@ -567,8 +588,12 @@ func handleModifyInstanceAttribute(w http.ResponseWriter, r *http.Request) {
 		if v := r.FormValue("EbsOptimized.Value"); v != "" {
 			inst.EbsOptimized = v == "true"
 		}
-		if v := r.FormValue("InstanceType.Value"); v != "" {
-			inst.InstanceType = v
+		if newType != "" {
+			inst.InstanceType = newType
+			inst.CurrentInstanceBootMode = newBootMode
+			if newBootMode == ec2BootModeUEFI && inst.UefiData == "" {
+				inst.UefiData = ec2EmptyUEFIVariableStore()
+			}
 		}
 		if v := r.FormValue("UserData.Value"); v != "" {
 			inst.UserData = v
@@ -648,6 +673,20 @@ func handleDescribeImages(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DescribeImagesResponse %s><requestId>%s</requestId><imagesSet>%s</imagesSet></DescribeImagesResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+}
+
+func ec2InstanceBootXML(inst EC2Instance) string {
+	var b strings.Builder
+	if inst.BootMode != "" {
+		fmt.Fprintf(&b, "<bootMode>%s</bootMode>", inst.BootMode)
+	}
+	if inst.CurrentInstanceBootMode != "" {
+		fmt.Fprintf(&b, "<currentInstanceBootMode>%s</currentInstanceBootMode>", inst.CurrentInstanceBootMode)
+	}
+	if inst.TpmSupport != "" {
+		fmt.Fprintf(&b, "<tpmSupport>%s</tpmSupport>", inst.TpmSupport)
+	}
+	return b.String()
 }
 
 // An AMI the launch path cannot find reports x86_64 until the boot refuses

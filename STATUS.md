@@ -408,7 +408,9 @@ Shared mechanisms, one package each:
 - Amazon EC2, Compute Engine and Azure virtual machine instances boot from
   each cloud's image catalog through `sim/machine`, run the image's cloud-init
   over their user data, stop and start on their own root disk, capture images
-  and serve their console. Compute services — Amazon ECS, AWS Lambda, AWS
+  and serve their console. An Amazon EC2 instance boots UEFI or Legacy BIOS
+  as its AMI's boot mode and its instance type decide, and carries a NitroTPM
+  and a UEFI variable store where they allow one. Compute services — Amazon ECS, AWS Lambda, AWS
   Batch, AWS CodeBuild, AWS Glue, Amplify Hosting, Cloud Run services, jobs,
   worker pools and functions, Cloud Build, Container Apps apps and jobs,
   Container Instances, App Service and Azure Functions — run their workloads
