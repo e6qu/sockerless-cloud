@@ -3,6 +3,7 @@ package aws_cli_test
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func snapshotForEBSCLI(t *testing.T, q func(args ...string) string) string {
@@ -57,12 +58,23 @@ func TestEC2CLI_FastSnapshotRestores(t *testing.T) {
 		t.Fatalf("enable-fast-snapshot-restores Successful: got %q, want 2", n)
 	}
 
-	state := q("ec2", "describe-fast-snapshot-restores",
-		"--filters", "Name=snapshot-id,Values="+snap,
-		"--query", "FastSnapshotRestores[0].State", "--output", "text")
-	if state != "enabled" {
-		t.Fatalf("describe state: got %q, want enabled", state)
+	// The AWS CLI has no waiter for fast snapshot restore, so poll its state.
+	awaitState := func(az, want string) {
+		t.Helper()
+		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(time.Second) {
+			state := q("ec2", "describe-fast-snapshot-restores",
+				"--filters", "Name=snapshot-id,Values="+snap, "Name=availability-zone,Values="+az,
+				"--query", "FastSnapshotRestores[0].State", "--output", "text")
+			if state == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("fast snapshot restore in %s is %q, want %q", az, state, want)
+			}
+		}
 	}
+	awaitState("us-east-1a", "enabled")
+	awaitState("us-east-1b", "enabled")
 
 	dis := q("ec2", "disable-fast-snapshot-restores",
 		"--source-snapshot-ids", snap, "--availability-zones", "us-east-1a",
@@ -70,6 +82,7 @@ func TestEC2CLI_FastSnapshotRestores(t *testing.T) {
 	if dis != "disabling" {
 		t.Fatalf("disable state: got %q, want disabling", dis)
 	}
+	awaitState("us-east-1a", "disabled")
 }
 
 func TestEC2CLI_SnapshotTier(t *testing.T) {

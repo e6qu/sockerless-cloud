@@ -1509,7 +1509,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon EC2 launch template
             cloud: aws
-            tf_packages: "./launch-template ./ec2-instance-type ./ec2-instance ./ec2-fleet"
+            tf_packages: "./launch-template ./ec2-instance-type ./ec2-instance ./ec2-fleet ./ebs-fast-snapshot-restore"
             timeout_minutes: 12
           - suite: aws Amazon EC2 network interface
             cloud: aws

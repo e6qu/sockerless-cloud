@@ -2,6 +2,7 @@ package aws_sdk_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -56,8 +57,9 @@ func TestEC2_EbsEncryptionByDefaultSDK(t *testing.T) {
 	assert.Contains(t, aws.ToString(reset.KmsKeyId), "aws/ebs", "Reset reverts to the AWS-managed key")
 }
 
-// TestEC2_FastSnapshotRestoresSDK waits for fast snapshot restores to settle
-// to enabled.
+// TestEC2_FastSnapshotRestoresSDK enables fast snapshot restore in two
+// Availability Zones, watches each optimize to enabled, restores a volume
+// before the credit bucket holds a credit and disables one zone again.
 func TestEC2_FastSnapshotRestoresSDK(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
@@ -71,7 +73,7 @@ func TestEC2_FastSnapshotRestoresSDK(t *testing.T) {
 	require.Len(t, en.Successful, 2)
 	assert.Empty(t, en.Unsuccessful)
 	assert.Equal(t, snapID, aws.ToString(en.Successful[0].SnapshotId))
-	assert.NotEmpty(t, string(en.Successful[0].State))
+	assert.Equal(t, types.FastSnapshotRestoreStateCodeEnabling, en.Successful[0].State)
 
 	badEn, err := c.EnableFastSnapshotRestores(ctx, &ec2.EnableFastSnapshotRestoresInput{
 		SourceSnapshotIds: []string{"snap-ffffffffffffffff"},
@@ -82,15 +84,22 @@ func TestEC2_FastSnapshotRestoresSDK(t *testing.T) {
 	assert.Equal(t, "snap-ffffffffffffffff", aws.ToString(badEn.Unsuccessful[0].SnapshotId))
 	require.Len(t, badEn.Unsuccessful[0].FastSnapshotRestoreStateErrors, 1)
 
-	desc, err := c.DescribeFastSnapshotRestores(ctx, &ec2.DescribeFastSnapshotRestoresInput{
-		Filters: []types.Filter{{Name: aws.String("snapshot-id"), Values: []string{snapID}}},
+	for _, az := range []string{"us-east-1a", "us-east-1b"} {
+		f := waitForFastSnapshotRestore(t, c, snapID, az, types.FastSnapshotRestoreStateCodeEnabled)
+		require.NotNil(t, f.OptimizingTime, "the restore optimized before it was enabled")
+		require.NotNil(t, f.EnabledTime)
+		assert.False(t, f.EnabledTime.Before(*f.OptimizingTime))
+	}
+
+	// The credit bucket starts empty, so the first volume is not initialized.
+	vol, err := c.CreateVolume(ctx, &ec2.CreateVolumeInput{
+		AvailabilityZone: aws.String("us-east-1a"), SnapshotId: aws.String(snapID),
 	})
 	require.NoError(t, err)
-	require.Len(t, desc.FastSnapshotRestores, 2)
-	for _, f := range desc.FastSnapshotRestores {
-		assert.Equal(t, snapID, aws.ToString(f.SnapshotId))
-		assert.Equal(t, types.FastSnapshotRestoreStateCodeEnabled, f.State, "FSR settles to enabled on read")
-	}
+	t.Cleanup(func() { _, _ = c.DeleteVolume(ctx, &ec2.DeleteVolumeInput{VolumeId: vol.VolumeId}) })
+	vols, err := c.DescribeVolumes(ctx, &ec2.DescribeVolumesInput{VolumeIds: []string{aws.ToString(vol.VolumeId)}})
+	require.NoError(t, err)
+	assert.False(t, aws.ToBool(vols.Volumes[0].FastRestored))
 
 	dis, err := c.DisableFastSnapshotRestores(ctx, &ec2.DisableFastSnapshotRestoresInput{
 		SourceSnapshotIds: []string{snapID},
@@ -99,6 +108,31 @@ func TestEC2_FastSnapshotRestoresSDK(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, dis.Successful, 1)
 	assert.Equal(t, types.FastSnapshotRestoreStateCodeDisabling, dis.Successful[0].State)
+	f := waitForFastSnapshotRestore(t, c, snapID, "us-east-1a", types.FastSnapshotRestoreStateCodeDisabled)
+	assert.NotNil(t, f.DisabledTime)
+	waitForFastSnapshotRestore(t, c, snapID, "us-east-1b", types.FastSnapshotRestoreStateCodeEnabled)
+}
+
+// The SDK has no waiter for fast snapshot restore, so poll its state.
+func waitForFastSnapshotRestore(t *testing.T, c *ec2.Client, snapID, az string, want types.FastSnapshotRestoreStateCode) types.DescribeFastSnapshotRestoreSuccessItem {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		desc, err := c.DescribeFastSnapshotRestores(ctx, &ec2.DescribeFastSnapshotRestoresInput{
+			Filters: []types.Filter{
+				{Name: aws.String("snapshot-id"), Values: []string{snapID}},
+				{Name: aws.String("availability-zone"), Values: []string{az}},
+			},
+		})
+		require.NoError(t, err)
+		require.Len(t, desc.FastSnapshotRestores, 1)
+		f := desc.FastSnapshotRestores[0]
+		if f.State == want {
+			return f
+		}
+		require.True(t, time.Now().Before(deadline), "fast snapshot restore of %s in %s is %s, want %s", snapID, az, f.State, want)
+		time.Sleep(time.Second)
+	}
 }
 
 // TestEC2_SnapshotTierSDK covers the tiering and restore start times and the

@@ -140,7 +140,11 @@ func ebsPrepareVolumeHostPath(vol *EC2Volume) error {
 }
 
 func ec2VolumeXML(vol EC2Volume) string {
-	return "<item>" + ec2VolumeFieldsXML(vol) + "</item>"
+	fast := ""
+	if vol.SnapshotId != "" {
+		fast = fmt.Sprintf("<fastRestored>%t</fastRestored>", vol.FastRestored)
+	}
+	return "<item>" + ec2VolumeFieldsXML(vol) + fast + "</item>"
 }
 
 func ec2VolumeFieldsXML(vol EC2Volume) string {
@@ -289,6 +293,15 @@ func handleCreateVolume(w http.ResponseWriter, r *http.Request) {
 		}
 		snapshotHostPath = snap.HostPath
 	}
+	fastRestored := false
+	if snapshotID != "" {
+		if staged, ok := ec2TakeFSRCredit(snapshotID, az, size); ok {
+			fastRestored = true
+			if snapshotHostPath != "" {
+				snapshotHostPath = staged
+			}
+		}
+	}
 	volType := r.FormValue("VolumeType")
 	if volType == "" {
 		volType = "gp3"
@@ -308,6 +321,7 @@ func handleCreateVolume(w http.ResponseWriter, r *http.Request) {
 		KmsKeyId:           r.FormValue("KmsKeyId"),
 		Encrypted:          r.FormValue("Encrypted") == "true" || r.FormValue("KmsKeyId") != "",
 		MultiAttachEnabled: r.FormValue("MultiAttachEnabled") == "true",
+		FastRestored:       fastRestored,
 		Tags:               parseTags(r),
 	}
 	if err := ebsPrepareVolumeHostPath(&vol); err != nil {

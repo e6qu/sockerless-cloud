@@ -232,6 +232,7 @@ func ec2CaptureImage(imageID, instanceID string) {
 		}
 		snap.State, snap.Progress = "completed", "100%"
 	})
+	ec2SnapshotCaptures.Announce(snapshotID)
 }
 
 // DeleteSnapshot asks which image still maps a snapshot.

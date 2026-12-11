@@ -5,6 +5,22 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Fast snapshot restore stages the snapshot and spends credits
+
+EnableFastSnapshotRestores answers `enabling` and optimizes behind the
+request: once the snapshot's capture completes (`ec2SnapshotCaptures`
+announces it), the restore reports `optimizing`, copies the snapshot's data
+into a staged copy for that Availability Zone, and reports `enabled` when
+the copy is in place, or `disabling` and then `disabled` if it fails.
+DisableFastSnapshotRestores removes the staged copy before reporting
+`disabled`. DescribeFastSnapshotRestores only reads, and reports
+`optimizingTime`. Each restore keeps the volume creation credit bucket
+ebs-fsr-volume-creation-credits defines: it starts empty, fills at
+MIN(10, 1024 ÷ size GiB) credits an hour, and holds at most
+MAX(1, that rate). CreateVolume from the snapshot in an enabled zone with a
+credit takes one, hydrates from the staged copy, and DescribeVolumes reports
+the volume `fastRestored`. A unit test moves `ec2FSRNow` to fill the bucket.
+
 ## A root volume replacement reboots the instance onto a new disk
 
 CreateReplaceRootVolumeTask resolves its source, then reboots the running

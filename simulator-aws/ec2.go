@@ -369,10 +369,12 @@ type EC2Volume struct {
 	KmsKeyId           string
 	Encrypted          bool
 	MultiAttachEnabled bool
-	Tags               []EC2Tag
-	Attachments        []EC2VolumeAttachment
-	HostPath           string
-	DockerVolumeName   string
+	// FastRestored marks a volume a fast snapshot restore credit initialized.
+	FastRestored     bool
+	Tags             []EC2Tag
+	Attachments      []EC2VolumeAttachment
+	HostPath         string
+	DockerVolumeName string
 }
 
 type EC2VolumeModification struct {
