@@ -277,6 +277,55 @@ unifies; this pull request carries those it lands, and the rest stay planned.
     engine's data, and ElastiCache users, token rotation, upgrades and Auto
     Discovery act on the engine. BUG-3835, BUG-3840 and BUG-3845 track what remains.
 
+### M6 — The next shared libraries
+
+Mechanisms the fake-behaviour audit found implemented once per cloud, or not
+yet at all, behind surfaces whose answers are canned or absent. Each item
+names what it unifies and which open bugs it closes; each consumer keeps its
+SDK, CLI and Terraform tests.
+
+1. **API gateway runner `sim/gateway`** (high value, high effort). None of the
+   three API gateways serves its data plane: nothing answers at Amazon API
+   Gateway's `execute-api` hosts (BUG-3127), at Azure API Management's
+   `gatewayUrl` (BUG-4127) or at a Google Cloud API Gateway gateway's
+   `defaultHostname` (BUG-4128), and API Gateway's TestInvokeMethod and
+   TestInvokeAuthorizer answer canned results (BUG-4125). The library holds
+   the mechanism the three share:
+   - a host-routed front end on `lbplane.HostRouter`, one host per API stage,
+     service or gateway;
+   - a route table that matches a method and a path against templates, with
+     greedy `{proxy+}` captures, and reports the captured parameters;
+   - an invocation pipeline — authorize, transform the request, call the
+     backend, select and transform the response — whose stages are hooks, so
+     each cloud keeps its own vocabulary;
+   - backend calls over HTTP, or through `sim.Server.Call` as the service
+     principal for a backend that is a service of the same simulator (a
+     Lambda function, an Azure Functions app, a Cloud Run service);
+   - a trace of each stage with its measured duration, which TestInvokeMethod
+     reports as its log and `latency`.
+
+   Each cloud keeps its wire shapes and its transformation language: AWS its
+   Velocity Template Language mapping templates (`$input`, `$util`,
+   `$context`, `$stageVariables`), selection patterns, parameter mappings,
+   the Lambda proxy payload formats 1.0 and 2.0 and its TOKEN and REQUEST
+   authorizers; Azure the API Management policy pipeline (`inbound`,
+   `backend`, `outbound`, `on-error`) and its policy expressions; Google
+   Cloud the `x-google-backend` extension with its path translation and the
+   ID token it mints. The work starts by vendoring the mapping template,
+   Lambda proxy, policy and `x-google-backend` reference pages it serves.
+   *Closes:* BUG-4125, BUG-3127, BUG-4127, BUG-4128.
+2. **Network path analysis `sim/netpath`** (high, medium). Amazon EC2
+   Reachability Analyzer and Network Insights (`ec2_reachability.go`) match
+   security group and network ACL rules with a copy of their own, while
+   Azure Network Watcher's IP flow verify, next hop and effective routes run
+   on `sim/netrules`. The library holds the mechanism both share, and that
+   Google Cloud's Network Management connectivity tests would take:
+   longest-prefix route lookup with the cloud's route-type precedence as a
+   hook, a hop-by-hop walk over a graph of interfaces, subnets, gateways and
+   peerings that refuses loops, rule evaluation through `sim/netrules` with
+   stateful return traffic, and an explanation trace whose component names
+   each cloud supplies. *Narrows:* BUG-3783 (Network Insights) and BUG-4120.
+
 ### M4 — Cleanups
 
 Intra-module work that makes the code smaller and the gates tighter; no wire
