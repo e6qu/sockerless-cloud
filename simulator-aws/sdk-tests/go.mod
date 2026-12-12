@@ -4,55 +4,55 @@ go 1.26.0
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.1
-	github.com/aws/aws-sdk-go-v2/config v1.33.29
-	github.com/aws/aws-sdk-go-v2/credentials v1.21.10
+	github.com/aws/aws-sdk-go-v2/config v1.33.30
+	github.com/aws/aws-sdk-go-v2/credentials v1.21.11
 	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.16
-	github.com/aws/aws-sdk-go-v2/service/acm v1.54.0
-	github.com/aws/aws-sdk-go-v2/service/acmpca v1.59.0
+	github.com/aws/aws-sdk-go-v2/service/acm v1.54.1
+	github.com/aws/aws-sdk-go-v2/service/acmpca v1.59.1
 	github.com/aws/aws-sdk-go-v2/service/amplify v1.50.0
-	github.com/aws/aws-sdk-go-v2/service/apigateway v1.54.0
-	github.com/aws/aws-sdk-go-v2/service/apigatewayv2 v1.47.0
-	github.com/aws/aws-sdk-go-v2/service/applicationautoscaling v1.52.0
-	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.83.0
-	github.com/aws/aws-sdk-go-v2/service/batch v1.80.0
+	github.com/aws/aws-sdk-go-v2/service/apigateway v1.54.1
+	github.com/aws/aws-sdk-go-v2/service/apigatewayv2 v1.47.1
+	github.com/aws/aws-sdk-go-v2/service/applicationautoscaling v1.52.1
+	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.83.1
+	github.com/aws/aws-sdk-go-v2/service/batch v1.80.1
 	github.com/aws/aws-sdk-go-v2/service/budgets v1.55.0
 	github.com/aws/aws-sdk-go-v2/service/cloudfront v1.79.0
-	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.66.0
-	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.78.0
-	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.93.0
+	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.66.1
+	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.78.1
+	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.93.1
 	github.com/aws/aws-sdk-go-v2/service/codebuild v1.80.0
 	github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider v1.81.0
-	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.75.0
-	github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.49.0
-	github.com/aws/aws-sdk-go-v2/service/ec2 v1.353.0
-	github.com/aws/aws-sdk-go-v2/service/ecr v1.71.0
-	github.com/aws/aws-sdk-go-v2/service/ecs v1.107.0
-	github.com/aws/aws-sdk-go-v2/service/efs v1.54.0
-	github.com/aws/aws-sdk-go-v2/service/elasticache v1.67.0
-	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.66.0
-	github.com/aws/aws-sdk-go-v2/service/eventbridge v1.56.0
+	github.com/aws/aws-sdk-go-v2/service/dynamodb v1.75.1
+	github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.49.1
+	github.com/aws/aws-sdk-go-v2/service/ec2 v1.354.0
+	github.com/aws/aws-sdk-go-v2/service/ecr v1.71.1
+	github.com/aws/aws-sdk-go-v2/service/ecs v1.107.1
+	github.com/aws/aws-sdk-go-v2/service/efs v1.54.1
+	github.com/aws/aws-sdk-go-v2/service/elasticache v1.67.1
+	github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2 v1.67.0
+	github.com/aws/aws-sdk-go-v2/service/eventbridge v1.56.1
 	github.com/aws/aws-sdk-go-v2/service/firehose v1.53.0
 	github.com/aws/aws-sdk-go-v2/service/glue v1.179.0
 	github.com/aws/aws-sdk-go-v2/service/iam v1.71.0
-	github.com/aws/aws-sdk-go-v2/service/kinesis v1.59.0
-	github.com/aws/aws-sdk-go-v2/service/kms v1.64.0
-	github.com/aws/aws-sdk-go-v2/service/lambda v1.120.0
+	github.com/aws/aws-sdk-go-v2/service/kinesis v1.59.1
+	github.com/aws/aws-sdk-go-v2/service/kms v1.64.1
+	github.com/aws/aws-sdk-go-v2/service/lambda v1.120.1
 	github.com/aws/aws-sdk-go-v2/service/organizations v1.65.0
-	github.com/aws/aws-sdk-go-v2/service/pi v1.47.0
-	github.com/aws/aws-sdk-go-v2/service/rbin v1.37.0
-	github.com/aws/aws-sdk-go-v2/service/rds v1.137.0
+	github.com/aws/aws-sdk-go-v2/service/pi v1.47.1
+	github.com/aws/aws-sdk-go-v2/service/rbin v1.37.1
+	github.com/aws/aws-sdk-go-v2/service/rds v1.137.1
 	github.com/aws/aws-sdk-go-v2/service/route53 v1.74.0
-	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.0
-	github.com/aws/aws-sdk-go-v2/service/s3control v1.83.0
-	github.com/aws/aws-sdk-go-v2/service/scheduler v1.28.0
-	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.52.0
-	github.com/aws/aws-sdk-go-v2/service/servicediscovery v1.51.0
-	github.com/aws/aws-sdk-go-v2/service/servicequotas v1.44.0
-	github.com/aws/aws-sdk-go-v2/service/sfn v1.54.0
-	github.com/aws/aws-sdk-go-v2/service/sns v1.49.0
-	github.com/aws/aws-sdk-go-v2/service/sqs v1.54.0
-	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.0
-	github.com/aws/aws-sdk-go-v2/service/sts v1.56.0
+	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
+	github.com/aws/aws-sdk-go-v2/service/s3control v1.83.1
+	github.com/aws/aws-sdk-go-v2/service/scheduler v1.28.1
+	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.52.1
+	github.com/aws/aws-sdk-go-v2/service/servicediscovery v1.51.1
+	github.com/aws/aws-sdk-go-v2/service/servicequotas v1.44.1
+	github.com/aws/aws-sdk-go-v2/service/sfn v1.54.1
+	github.com/aws/aws-sdk-go-v2/service/sns v1.49.1
+	github.com/aws/aws-sdk-go-v2/service/sqs v1.54.1
+	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1
+	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
 	github.com/aws/aws-sdk-go-v2/service/wafv2 v1.90.0
 	github.com/aws/smithy-go v1.29.0
 	github.com/cespare/xxhash/v2 v2.3.0
