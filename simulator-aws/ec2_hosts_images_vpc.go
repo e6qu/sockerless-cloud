@@ -65,8 +65,6 @@ type EC2ImageAttributes struct {
 	Description      string
 	LaunchPermUsers  []string
 	LaunchPermGroups []string
-	BootMode         string
-	TpmSupport       string
 }
 
 type EC2SnapshotAttributes struct {
@@ -820,7 +818,7 @@ func handleDescribeImageAttribute(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "MissingParameter", "ImageId and Attribute are required", http.StatusBadRequest)
 		return
 	}
-	img, ok := ec2Images.Get(imageID)
+	img, ok := ec2LookupImage(imageID)
 	if !ok {
 		ec2ErrorXML(w, "InvalidAMIID.NotFound", fmt.Sprintf("The image id %q does not exist", imageID), http.StatusBadRequest)
 		return
@@ -845,19 +843,19 @@ func handleDescribeImageAttribute(w http.ResponseWriter, r *http.Request) {
 		}
 		body.WriteString("</launchPermission>")
 	case "kernel":
-		body.WriteString("<kernel><value></value></kernel>")
+		body.WriteString(ec2AttributeValueXML("kernel", img.KernelId))
 	case "ramdisk":
-		body.WriteString("<ramdisk><value></value></ramdisk>")
+		body.WriteString(ec2AttributeValueXML("ramdisk", img.RamdiskId))
 	case "sriovNetSupport":
-		body.WriteString("<sriovNetSupport><value>simple</value></sriovNetSupport>")
+		body.WriteString(ec2AttributeValueXML("sriovNetSupport", img.SriovNetSupport))
 	case "bootMode":
-		bm := ia.BootMode
-		if bm == "" {
-			bm = "uefi"
-		}
-		fmt.Fprintf(&body, "<bootMode><value>%s</value></bootMode>", bm)
+		body.WriteString(ec2AttributeValueXML("bootMode", img.BootMode))
 	case "tpmSupport":
-		fmt.Fprintf(&body, "<tpmSupport><value>%s</value></tpmSupport>", ia.TpmSupport)
+		body.WriteString(ec2AttributeValueXML("tpmSupport", img.TpmSupport))
+	case "uefiData":
+		body.WriteString(ec2AttributeValueXML("uefiData", img.UefiData))
+	case "imdsSupport":
+		body.WriteString(ec2AttributeValueXML("imdsSupport", img.ImdsSupport))
 	case "productCodes":
 		body.WriteString("<productCodes/>")
 	case "blockDeviceMapping":
@@ -869,6 +867,14 @@ func handleDescribeImageAttribute(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DescribeImageAttributeResponse %s><requestId>%s</requestId>%s</DescribeImageAttributeResponse>`,
 		ec2Xmlns(), sim.NewUUID(), body.String())
+}
+
+// An attribute the AMI does not carry is an empty element.
+func ec2AttributeValueXML(name, value string) string {
+	if value == "" {
+		return "<" + name + "/>"
+	}
+	return fmt.Sprintf("<%s><value>%s</value></%s>", name, xmlEscape(value), name)
 }
 
 func handleModifyImageAttribute(w http.ResponseWriter, r *http.Request) {

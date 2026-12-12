@@ -1,13 +1,20 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"log"
+	"math"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
+	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/sparse"
 )
 
 // Response element and list casing follows the Smithy model's ec2QueryName
@@ -33,9 +40,9 @@ func (s *ebsEncryptionState) defaultKeyID() string {
 
 var ec2EBSEncryption sim.Store[ebsEncryptionState]
 
-// Amazon EC2 moves enabling → optimizing → enabled. The simulator reports
-// enabling on creation and DescribeFastSnapshotRestores settles it to
-// enabled.
+// enabling → optimizing → enabled, and disabling → disabled, as
+// ebs-fsr-states lists them. Credits and CreditsAt hold the volume creation
+// credit bucket as of its last change.
 type fastSnapshotRestore struct {
 	SnapshotID            string
 	AvailabilityZone      string
@@ -43,9 +50,12 @@ type fastSnapshotRestore struct {
 	StateTransitionReason string
 	OwnerID               string
 	EnablingTime          time.Time
+	OptimizingTime        time.Time
 	EnabledTime           time.Time
 	DisablingTime         time.Time
 	DisabledTime          time.Time
+	Credits               float64
+	CreditsAt             time.Time
 }
 
 // For a temporarily restored archived snapshot, also the restore expiry.
@@ -159,25 +169,6 @@ func handleResetEbsDefaultKmsKeyId(w http.ResponseWriter, r *http.Request) {
 
 func fsrKey(snapID, az string) string { return snapID + "|" + az }
 
-// The simulator collapses optimizing: the next read completes the transition,
-// like the snapshot pending → completed settle.
-func ec2SettleFSR(f *fastSnapshotRestore) {
-	switch f.State {
-	case "enabling", "optimizing":
-		f.State = "enabled"
-		f.StateTransitionReason = "Client.UserInitiated - Lifecycle state transition"
-		if f.EnabledTime.IsZero() {
-			f.EnabledTime = time.Now().UTC()
-		}
-	case "disabling":
-		f.State = "disabled"
-		f.StateTransitionReason = "Client.UserInitiated - Lifecycle state transition"
-		if f.DisabledTime.IsZero() {
-			f.DisabledTime = time.Now().UTC()
-		}
-	}
-}
-
 func handleEnableFastSnapshotRestores(w http.ResponseWriter, r *http.Request) {
 	azs := ec2ParamList(r, "AvailabilityZone")
 	snaps := ec2ParamList(r, "SourceSnapshotId")
@@ -190,16 +181,25 @@ func handleEnableFastSnapshotRestores(w http.ResponseWriter, r *http.Request) {
 		f          *fastSnapshotRestore
 	}
 	type errItem struct {
-		snapID, az, msg string
+		snapID, az, code, msg string
 	}
 	var successful []succ
 	var unsuccessful []errItem
-	now := time.Now().UTC()
+	now := ec2FSRNow().UTC()
+	var started []fastSnapshotRestore
 	for _, snapID := range snaps {
-		_, exists := ec2Snapshots.Get(snapID)
+		snap, exists := ec2Snapshots.Get(snapID)
 		for _, az := range azs {
 			if !exists {
-				unsuccessful = append(unsuccessful, errItem{snapID, az, "The snapshot does not exist."})
+				unsuccessful = append(unsuccessful, errItem{snapID, az, "InvalidSnapshot.NotFound", "The snapshot does not exist."})
+				continue
+			}
+			if snap.VolumeSize > ec2FSRMaxSnapshotGiB {
+				unsuccessful = append(unsuccessful, errItem{snapID, az, "InvalidParameterValue", "Fast snapshot restore can be enabled on snapshots with a size of 16 TiB or less."})
+				continue
+			}
+			if f, ok := ec2FSR.Get(fsrKey(snapID, az)); ok && f.State != "disabled" && f.State != "disabling" {
+				successful = append(successful, succ{snapID, az, &f})
 				continue
 			}
 			f := fastSnapshotRestore{
@@ -209,10 +209,15 @@ func handleEnableFastSnapshotRestores(w http.ResponseWriter, r *http.Request) {
 				StateTransitionReason: "Client.UserInitiated",
 				OwnerID:               awsAccountID(),
 				EnablingTime:          now,
+				CreditsAt:             now,
 			}
 			ec2FSR.Put(fsrKey(snapID, az), f)
 			successful = append(successful, succ{snapID, az, &f})
+			started = append(started, f)
 		}
+	}
+	for _, f := range started {
+		bg.Go(func() { ec2OptimizeFSR(f.SnapshotID, f.AvailabilityZone) })
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	var b strings.Builder
@@ -222,8 +227,8 @@ func handleEnableFastSnapshotRestores(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(`</successful><unsuccessful>`)
 	for _, e := range unsuccessful {
-		fmt.Fprintf(&b, `<item><snapshotId>%s</snapshotId><fastSnapshotRestoreStateErrorSet><item><availabilityZone>%s</availabilityZone><error><code>InvalidSnapshot.NotFound</code><message>%s</message></error></item></fastSnapshotRestoreStateErrorSet></item>`,
-			e.snapID, e.az, xmlEscape(e.msg))
+		fmt.Fprintf(&b, `<item><snapshotId>%s</snapshotId><fastSnapshotRestoreStateErrorSet><item><availabilityZone>%s</availabilityZone><error><code>%s</code><message>%s</message></error></item></fastSnapshotRestoreStateErrorSet></item>`,
+			e.snapID, e.az, e.code, xmlEscape(e.msg))
 	}
 	b.WriteString(`</unsuccessful></EnableFastSnapshotRestoresResponse>`)
 	_, _ = w.Write([]byte(b.String()))
@@ -239,12 +244,12 @@ func handleDisableFastSnapshotRestores(w http.ResponseWriter, r *http.Request) {
 	type errItem struct{ snapID, az, msg string }
 	var successful []fastSnapshotRestore
 	var unsuccessful []errItem
-	now := time.Now().UTC()
+	now := ec2FSRNow().UTC()
 	for _, snapID := range snaps {
 		for _, az := range azs {
 			key := fsrKey(snapID, az)
 			f, ok := ec2FSR.Get(key)
-			if !ok {
+			if !ok || f.State == "disabled" {
 				unsuccessful = append(unsuccessful, errItem{snapID, az, "Fast snapshot restore is not enabled for the specified Availability Zone."})
 				continue
 			}
@@ -253,6 +258,7 @@ func handleDisableFastSnapshotRestores(w http.ResponseWriter, r *http.Request) {
 			f.DisablingTime = now
 			ec2FSR.Put(key, f)
 			successful = append(successful, f)
+			bg.Go(func() { ec2DisableFSR(snapID, az) })
 		}
 	}
 	w.Header().Set("Content-Type", "text/xml")
@@ -273,11 +279,7 @@ func handleDisableFastSnapshotRestores(w http.ResponseWriter, r *http.Request) {
 func handleDescribeFastSnapshotRestores(w http.ResponseWriter, r *http.Request) {
 	filters := ec2Filters(r)
 	var items []fastSnapshotRestore
-	for _, f := range ec2FSR.List() {
-		ec2SettleFSR(&f)
-		ec2FSR.Put(fsrKey(f.SnapshotID, f.AvailabilityZone), f)
-		items = append(items, f)
-	}
+	items = append(items, ec2FSR.List()...)
 	var matched []fastSnapshotRestore
 	for _, f := range items {
 		if !fsrMatchesFilters(f, filters) {
@@ -341,6 +343,7 @@ func fsrItemXML(f fastSnapshotRestore) string {
 	fmt.Fprintf(&b, "<stateTransitionReason>%s</stateTransitionReason>", xmlEscape(f.StateTransitionReason))
 	fmt.Fprintf(&b, "<ownerId>%s</ownerId>", f.OwnerID)
 	b.WriteString(fsrTimeXML("enablingTime", f.EnablingTime))
+	b.WriteString(fsrTimeXML("optimizingTime", f.OptimizingTime))
 	b.WriteString(fsrTimeXML("enabledTime", f.EnabledTime))
 	b.WriteString(fsrTimeXML("disablingTime", f.DisablingTime))
 	b.WriteString(fsrTimeXML("disabledTime", f.DisabledTime))
@@ -481,4 +484,104 @@ func handleModifyVolumeAttribute(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<ModifyVolumeAttributeResponse %s><requestId>%s</requestId><return>true</return></ModifyVolumeAttributeResponse>`,
 		ec2Xmlns(), sim.NewUUID())
+}
+
+// A fast snapshot restore stages the snapshot's data in its Availability
+// Zone while optimizing and is enabled once the copy is in place; volumes
+// created there from the snapshot hydrate from that copy.
+func ebsFSRHostDir(snapshotID, az string) string {
+	return filepath.Join(ebsHostRoot(), "fast-snapshot-restores", snapshotID, az)
+}
+
+// The credit bucket fills at MIN(10, 1024 ÷ size GiB) credits an hour up to
+// MAX(1, MIN(10, 1024 ÷ size GiB)), starting empty, as
+// volume-creation-credits states.
+func fsrCreditRate(sizeGiB int) (perHour, capacity float64) {
+	if sizeGiB < 1 {
+		sizeGiB = 1
+	}
+	perHour = math.Min(10, 1024/float64(sizeGiB))
+	return perHour, math.Max(1, perHour)
+}
+
+// A unit test moves the clock the credit bucket fills by.
+var ec2FSRNow = time.Now
+
+const ec2FSRMaxSnapshotGiB = 16 * 1024
+
+func (f *fastSnapshotRestore) credits(sizeGiB int, now time.Time) float64 {
+	perHour, capacity := fsrCreditRate(sizeGiB)
+	return math.Min(capacity, f.Credits+perHour*now.Sub(f.CreditsAt).Hours())
+}
+
+// Optimizes behind the request: stages the snapshot's data, then enables.
+func ec2OptimizeFSR(snapshotID, az string) {
+	key := fsrKey(snapshotID, az)
+	ec2FSR.Update(key, func(f *fastSnapshotRestore) {
+		if f.State == "enabling" {
+			f.State = "optimizing"
+			f.StateTransitionReason = "Client.UserInitiated - Lifecycle state transition"
+			f.OptimizingTime = ec2FSRNow().UTC()
+		}
+	})
+	err := ec2AwaitSnapshotCaptured(context.Background(), snapshotID)
+	snap, ok := ec2Snapshots.Get(snapshotID)
+	switch {
+	case err != nil:
+	case !ok:
+		err = fmt.Errorf("the snapshot %s no longer exists", snapshotID)
+	case snap.State != "completed":
+		err = fmt.Errorf("the snapshot %s is %s", snapshotID, snap.State)
+	case snap.HostPath != "":
+		err = sparse.CopyTree(ebsFSRHostDir(snapshotID, az), snap.HostPath)
+	}
+	optimized := false
+	ec2FSR.Update(key, func(f *fastSnapshotRestore) {
+		if f.State != "optimizing" {
+			return
+		}
+		optimized = err == nil
+		if err != nil {
+			f.State = "disabling"
+			f.StateTransitionReason = "Server.InternalError - " + err.Error()
+			f.DisablingTime = ec2FSRNow().UTC()
+			return
+		}
+		f.State = "enabled"
+		f.EnabledTime = ec2FSRNow().UTC()
+	})
+	if !optimized {
+		ec2DisableFSR(snapshotID, az)
+	}
+}
+
+// Removes the staged copy, then reports disabled.
+func ec2DisableFSR(snapshotID, az string) {
+	if err := os.RemoveAll(ebsFSRHostDir(snapshotID, az)); err != nil {
+		log.Printf("Amazon EC2: remove fast snapshot restore of %s in %s: %v", snapshotID, az, err)
+	}
+	ec2FSR.Update(fsrKey(snapshotID, az), func(f *fastSnapshotRestore) {
+		if f.State == "disabling" {
+			f.State = "disabled"
+			f.DisabledTime = ec2FSRNow().UTC()
+		}
+	})
+}
+
+// Takes one credit from an enabled fast snapshot restore and returns the
+// staged copy a volume hydrates from.
+func ec2TakeFSRCredit(snapshotID, az string, sizeGiB int) (string, bool) {
+	taken := false
+	ec2FSR.Update(fsrKey(snapshotID, az), func(f *fastSnapshotRestore) {
+		if f.State != "enabled" {
+			return
+		}
+		now := ec2FSRNow().UTC()
+		credits := f.credits(sizeGiB, now)
+		if credits < 1 {
+			return
+		}
+		f.Credits, f.CreditsAt, taken = credits-1, now, true
+	})
+	return ebsFSRHostDir(snapshotID, az), taken
 }

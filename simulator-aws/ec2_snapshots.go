@@ -10,6 +10,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/bg"
+	"github.com/e6qu/sockerless-cloud/sim/signals"
 	"github.com/e6qu/sockerless-cloud/sim/sparse"
 )
 
@@ -111,7 +112,20 @@ var ec2SnapshotCaptureStarting = func(snapshotID string) {}
 
 // The source is a volume for CreateSnapshot and a snapshot for CopySnapshot;
 // it runs off the request path, then completes the snapshot.
+// ec2SnapshotCaptures announces a snapshot when its capture ends.
+var ec2SnapshotCaptures = signals.New[string]()
+
+// Returns once the snapshot is no longer pending.
+func ec2AwaitSnapshotCaptured(ctx context.Context, snapshotID string) error {
+	return ec2SnapshotCaptures.Await(ctx, snapshotID, func() bool {
+		ec2SettleSnapshot(snapshotID)
+		snap, ok := ec2Snapshots.Get(snapshotID)
+		return !ok || snap.State != "pending"
+	})
+}
+
 func ec2CaptureSnapshotData(snapshotID, dockerSrc, dockerDst, hostSrc, hostDst string) {
+	defer ec2SnapshotCaptures.Announce(snapshotID)
 	ec2SnapshotCaptureStarting(snapshotID)
 	var err error
 	switch {

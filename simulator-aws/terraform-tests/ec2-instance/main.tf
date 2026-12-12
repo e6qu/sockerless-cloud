@@ -102,6 +102,25 @@ output "association_id" {
   value = aws_ssm_association.golden.association_id
 }
 
+# An AMI over the same root filesystem that boots UEFI with a NitroTPM and
+# seeds its instances' UEFI variable stores.
+resource "aws_ami" "nitrotpm" {
+  name                = "golden-nitrotpm"
+  image_location      = data.aws_ami.al2023.image_location
+  architecture        = "x86_64"
+  root_device_name    = "/dev/xvda"
+  virtualization_type = "hvm"
+  boot_mode           = "uefi"
+  tpm_support         = "v2.0"
+  uefi_data           = "eJwFwQEKACAIA8Cv7GsWEyJDmNb7u6ucmwpWoSmZpw4ufeGZlo0gqlP8RX0PrQ=="
+}
+
+resource "aws_instance" "nitrotpm" {
+  ami           = aws_ami.nitrotpm.id
+  instance_type = "t3.micro"
+  subnet_id     = aws_subnet.main.id
+}
+
 resource "aws_ami_from_instance" "golden" {
   name               = "golden-from-instance"
   source_instance_id = aws_instance.golden.id
@@ -178,4 +197,16 @@ output "clone_ami" {
 
 output "captured_ami" {
   value = aws_ami_from_instance.golden.id
+}
+
+output "nitrotpm_ami_boot_mode" {
+  value = aws_ami.nitrotpm.boot_mode
+}
+
+output "nitrotpm_ami_tpm_support" {
+  value = aws_ami.nitrotpm.tpm_support
+}
+
+output "nitrotpm_state" {
+  value = aws_instance.nitrotpm.instance_state
 }

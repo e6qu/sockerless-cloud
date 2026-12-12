@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,8 +76,6 @@ type EC2Fleet struct {
 	CreateTime                       string
 	ClientToken                      string
 	ExcessCapacityTerminationPolicy  string
-	FulfilledCapacity                float64
-	FulfilledOnDemandCapacity        float64
 	TotalTargetCapacity              int
 	OnDemandTargetCapacity           int
 	SpotTargetCapacity               int
@@ -86,15 +85,17 @@ type EC2Fleet struct {
 	ValidFrom                        string
 	ValidUntil                       string
 	ReplaceUnhealthyInstances        bool
-	LaunchTemplateId                 string
-	LaunchTemplateName               string
-	LaunchTemplateVersion            string
-	InstanceType                     string
-	InstanceIds                      []string
+	SpotInterruptionBehavior         string
+	SpotAllocationStrategy           string
+	OnDemandAllocationStrategy       string
+	InstanceTags                     []EC2Tag
+	Candidates                       []EC2FleetCandidate
+	Members                          []EC2FleetMember
+	Errors                           []EC2FleetError
+	Events                           []EC2FleetEvent
 	Tags                             []EC2Tag
 }
 
-// A one-off request settles active/fulfilled with a backing instance.
 type EC2SpotInstanceRequest struct {
 	SpotInstanceRequestId        string
 	SpotPrice                    string
@@ -115,30 +116,31 @@ type EC2SpotInstanceRequest struct {
 	Tags                         []EC2Tag
 }
 
-// A spot fleet settles active/fulfilled against its target capacity.
 type EC2SpotFleetRequest struct {
-	SpotFleetRequestId           string
-	SpotFleetRequestState        string
-	ActivityStatus               string
-	CreateTime                   string
-	IamFleetRole                 string
-	AllocationStrategy           string
-	TargetCapacity               int
-	OnDemandTargetCapacity       int
-	FulfilledCapacity            float64
-	SpotPrice                    string
-	Type                         string
-	ValidFrom                    string
-	ValidUntil                   string
-	TerminateInstancesWithExp    bool
-	InstanceInterruptionBehavior string
-	LaunchInstanceType           string
-	LaunchImageId                string
-	InstanceIds                  []string
-	Tags                         []EC2Tag
+	SpotFleetRequestId              string
+	SpotFleetRequestState           string
+	ActivityStatus                  string
+	CreateTime                      string
+	IamFleetRole                    string
+	AllocationStrategy              string
+	OnDemandAllocationStrategy      string
+	ExcessCapacityTerminationPolicy string
+	TargetCapacity                  int
+	OnDemandTargetCapacity          int
+	SpotPrice                       string
+	Type                            string
+	ValidFrom                       string
+	ValidUntil                      string
+	TerminateInstancesWithExp       bool
+	ReplaceUnhealthyInstances       bool
+	InstanceInterruptionBehavior    string
+	Candidates                      []EC2FleetCandidate
+	Members                         []EC2FleetMember
+	Errors                          []EC2FleetError
+	Events                          []EC2FleetEvent
+	Tags                            []EC2Tag
 }
 
-// The account-wide singleton.
 type EC2SpotDatafeedSubscription struct {
 	Bucket  string
 	Prefix  string
@@ -675,136 +677,151 @@ func handleCancelCapacityReservationFleets(w http.ResponseWriter, r *http.Reques
 		ec2Xmlns(), sim.NewUUID(), success.String(), failed.String())
 }
 
+// The EC2 Fleet history names the Spot Fleet event types differently.
+var ec2FleetEventTypes = map[string]string{
+	ec2EventInstanceChange: "instance-change",
+	ec2EventFleetChange:    "fleet-change",
+	ec2EventError:          "service-error",
+}
+
 func handleCreateFleet(w http.ResponseWriter, r *http.Request) {
-	total := ec2AtoiOr(r.FormValue("TargetCapacitySpecification.TotalTargetCapacity"), 0)
-	onDemand := ec2AtoiOr(r.FormValue("TargetCapacitySpecification.OnDemandTargetCapacity"), 0)
-	spot := ec2AtoiOr(r.FormValue("TargetCapacitySpecification.SpotTargetCapacity"), 0)
-	defType := r.FormValue("TargetCapacitySpecification.DefaultTargetCapacityType")
-	if defType == "" {
-		defType = "on-demand"
+	totalRaw := r.FormValue("TargetCapacitySpecification.TotalTargetCapacity")
+	if totalRaw == "" {
+		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter TargetCapacitySpecification.TotalTargetCapacity", http.StatusBadRequest)
+		return
 	}
-	fleetType := r.FormValue("Type")
-	if fleetType == "" {
-		fleetType = "maintain"
+	if !ec2HasFormPrefix(r, "LaunchTemplateConfigs.1") {
+		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter LaunchTemplateConfigs", http.StatusBadRequest)
+		return
 	}
-	// Only the first launch template config's override shapes the instances; one
-	// instance launches per unit of target capacity.
-	ltID := r.FormValue("LaunchTemplateConfigs.1.LaunchTemplateSpecification.LaunchTemplateId")
-	ltName := r.FormValue("LaunchTemplateConfigs.1.LaunchTemplateSpecification.LaunchTemplateName")
-	ltVersion := r.FormValue("LaunchTemplateConfigs.1.LaunchTemplateSpecification.Version")
-	instType := r.FormValue("LaunchTemplateConfigs.1.Overrides.1.InstanceType")
-	if instType == "" {
-		instType = "t3.micro"
+	fleetType := firstNonEmpty(r.FormValue("Type"), "maintain")
+	if !slices.Contains([]string{"maintain", "request", "instant"}, fleetType) {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Value (%s) for parameter Type is invalid.", fleetType), http.StatusBadRequest)
+		return
 	}
+	candidates, problem := ec2FleetLaunchTemplateCandidates(r, "LaunchTemplateConfigs", "MaxPrice")
+	if problem != nil {
+		ec2ErrorXML(w, problem.Code, problem.Message, problem.Status)
+		return
+	}
+	now := ec2NowMilli()
 	fleet := EC2Fleet{
 		FleetId:                          ec2ID("fleet"),
+		FleetState:                       "submitted",
 		Type:                             fleetType,
-		CreateTime:                       ec2NowMilli(),
+		CreateTime:                       now,
 		ClientToken:                      r.FormValue("ClientToken"),
 		ExcessCapacityTerminationPolicy:  r.FormValue("ExcessCapacityTerminationPolicy"),
-		TotalTargetCapacity:              total,
-		OnDemandTargetCapacity:           onDemand,
-		SpotTargetCapacity:               spot,
-		DefaultTargetCapacityType:        defType,
+		TotalTargetCapacity:              ec2AtoiOr(totalRaw, 0),
+		OnDemandTargetCapacity:           ec2AtoiOr(r.FormValue("TargetCapacitySpecification.OnDemandTargetCapacity"), 0),
+		SpotTargetCapacity:               ec2AtoiOr(r.FormValue("TargetCapacitySpecification.SpotTargetCapacity"), 0),
+		DefaultTargetCapacityType:        firstNonEmpty(r.FormValue("TargetCapacitySpecification.DefaultTargetCapacityType"), ec2LifecycleOnDemand),
 		TerminateInstancesWithExpiration: r.FormValue("TerminateInstancesWithExpiration") == "true",
 		ReplaceUnhealthyInstances:        r.FormValue("ReplaceUnhealthyInstances") == "true",
 		ValidFrom:                        r.FormValue("ValidFrom"),
 		ValidUntil:                       r.FormValue("ValidUntil"),
-		LaunchTemplateId:                 ltID,
-		LaunchTemplateName:               ltName,
-		LaunchTemplateVersion:            ltVersion,
-		InstanceType:                     instType,
-		Tags:                             ec2ParseTagSpecs(r),
+		SpotInterruptionBehavior:         r.FormValue("SpotOptions.InstanceInterruptionBehavior"),
+		SpotAllocationStrategy:           r.FormValue("SpotOptions.AllocationStrategy"),
+		OnDemandAllocationStrategy:       r.FormValue("OnDemandOptions.AllocationStrategy"),
+		InstanceTags:                     ec2TagSpecsFor(r, "TagSpecification", "instance"),
+		Tags:                             ec2TagSpecsFor(r, "TagSpecification", "fleet"),
+		Candidates:                       candidates,
+		Events:                           []EC2FleetEvent{{Timestamp: now, Type: ec2EventFleetChange, SubType: "submitted"}},
 	}
-	// Every fleet type launches real instances into the default subnet.
-	for i := 0; i < total; i++ {
-		id := ec2LaunchFleetInstance(instType, ltID)
-		fleet.InstanceIds = append(fleet.InstanceIds, id)
-	}
-	fleet.FulfilledCapacity = float64(total)
-	if onDemand > 0 {
-		fleet.FulfilledOnDemandCapacity = float64(onDemand)
-	}
-	fleet.FleetState = "active"
-	fleet.ActivityStatus = "fulfilled"
+	ec2FleetMu.Lock()
+	ec2FillFleet(r.Context(), &fleet, false)
 	ec2Fleets.Put(fleet.FleetId, fleet)
+	ec2FleetMu.Unlock()
 
-	w.Header().Set("Content-Type", "text/xml")
-	// "instant" returns the fleetInstanceSet; "request" and "maintain" only the
-	// fleetId.
 	if fleetType == "instant" {
-		var instXML strings.Builder
-		instXML.WriteString("<fleetInstanceSet>")
-		instXML.WriteString(ec2CreateFleetInstanceXML(fleet))
-		instXML.WriteString("</fleetInstanceSet>")
-		fmt.Fprintf(w, `<CreateFleetResponse %s><requestId>%s</requestId><fleetId>%s</fleetId><errorSet/>%s</CreateFleetResponse>`,
-			ec2Xmlns(), sim.NewUUID(), fleet.FleetId, instXML.String())
+		ec2WriteResponse(w, "CreateFleet", "<fleetId>"+fleet.FleetId+"</fleetId>"+ec2InstantFleetSetsXML(fleet.Candidates, fleet.Members, fleet.Errors))
 		return
 	}
-	fmt.Fprintf(w, `<CreateFleetResponse %s><requestId>%s</requestId><fleetId>%s</fleetId></CreateFleetResponse>`,
-		ec2Xmlns(), sim.NewUUID(), fleet.FleetId)
+	ec2WriteResponse(w, "CreateFleet", "<fleetId>"+fleet.FleetId+"</fleetId>")
 }
 
-func ec2LaunchFleetInstance(instanceType, _ string) string {
-	subnet := defaultVPCSubnetID()
-	inst := EC2Instance{
-		InstanceId:     ec2ID("i"),
-		ImageId:        "ami-12345678",
-		InstanceType:   instanceType,
-		State:          "running",
-		SubnetId:       subnet,
-		Architecture:   "x86_64",
-		RootDeviceName: "/dev/sda1",
-		RootVolumeSize: 8,
-		LaunchTime:     ec2NowMilli(),
+// ec2FillFleet launches toward an EC2 Fleet's targets and, when shrink is set
+// and the fleet's policy allows, terminates what exceeds them.
+func ec2FillFleet(ctx context.Context, fleet *EC2Fleet, shrink bool) {
+	if fleet.FleetState == "submitted" {
+		fleet.FleetState = "active"
+		fleet.Events = append(fleet.Events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: "active"})
 	}
-	if v, ok := ec2Vpcs.Get("vpc-sim"); ok {
-		inst.VpcId = v.VpcId
+	fill := ec2FleetFill{
+		ctx:        ctx,
+		candidates: fleet.Candidates,
+		tags:       fleet.InstanceTags,
+		systemTags: []EC2Tag{{Key: "aws:ec2:fleet-id", Value: fleet.FleetId}},
+		spot:       ec2SpotLaunch{InstanceInterruptionBehavior: firstNonEmpty(fleet.SpotInterruptionBehavior, "terminate")},
+		members:    fleet.Members,
+		events:     fleet.Events,
 	}
-	ec2Instances.Put(inst.InstanceId, inst)
-	return inst.InstanceId
+	onDemandTarget, spotTarget := ec2FleetTargets(fleet.TotalTargetCapacity, fleet.OnDemandTargetCapacity, fleet.SpotTargetCapacity, fleet.DefaultTargetCapacityType)
+	if shrink && fleet.ExcessCapacityTerminationPolicy != "no-termination" {
+		fill.shrink(ec2LifecycleOnDemand, onDemandTarget)
+		fill.shrink(ec2LifecycleSpot, spotTarget)
+	}
+	met := fill.run(ec2LifecycleOnDemand, onDemandTarget)
+	met = fill.run(ec2LifecycleSpot, spotTarget) && met
+	fleet.Members, fleet.Events = fill.members, fill.events
+	fleet.Errors = append(fleet.Errors, fill.errors...)
+	fleet.ActivityStatus = ec2FleetActivity(met, len(fill.errors))
 }
 
-func ec2CreateFleetInstanceXML(fleet EC2Fleet) string {
-	var ids strings.Builder
-	ids.WriteString("<instanceIds>")
-	for _, id := range fleet.InstanceIds {
-		fmt.Fprintf(&ids, "<item>%s</item>", id)
+func ec2FleetActivity(met bool, refusals int) string {
+	switch {
+	case met:
+		return "fulfilled"
+	case refusals > 0:
+		return "error"
+	default:
+		return "pending_fulfillment"
 	}
-	ids.WriteString("</instanceIds>")
-	lifecycle := "on-demand"
-	if fleet.DefaultTargetCapacityType == "spot" {
-		lifecycle = "spot"
-	}
-	return fmt.Sprintf("<item><lifecycle>%s</lifecycle>%s<instanceType>%s</instanceType></item>",
-		lifecycle, ids.String(), fleet.InstanceType)
 }
 
 func ec2FleetFieldsXML(fleet EC2Fleet) string {
-	var instSet strings.Builder
-	if len(fleet.InstanceIds) > 0 {
-		instSet.WriteString("<fleetInstanceSet>")
-		instSet.WriteString(ec2CreateFleetInstanceXML(fleet))
-		instSet.WriteString("</fleetInstanceSet>")
-	}
-	validFrom := ""
-	if fleet.ValidFrom != "" {
-		validFrom = fmt.Sprintf("<validFrom>%s</validFrom>", fleet.ValidFrom)
-	}
-	validUntil := ""
-	if fleet.ValidUntil != "" {
-		validUntil = fmt.Sprintf("<validUntil>%s</validUntil>", fleet.ValidUntil)
-	}
-	clientToken := ""
+	var b strings.Builder
+	fmt.Fprintf(&b, "<activityStatus>%s</activityStatus><createTime>%s</createTime><fleetId>%s</fleetId><fleetState>%s</fleetState>",
+		fleet.ActivityStatus, fleet.CreateTime, fleet.FleetId, fleet.FleetState)
 	if fleet.ClientToken != "" {
-		clientToken = fmt.Sprintf("<clientToken>%s</clientToken>", fleet.ClientToken)
+		fmt.Fprintf(&b, "<clientToken>%s</clientToken>", xmlEscape(fleet.ClientToken))
 	}
-	return fmt.Sprintf("<activityStatus>%s</activityStatus><createTime>%s</createTime><fleetId>%s</fleetId><fleetState>%s</fleetState>%s<fulfilledCapacity>%s</fulfilledCapacity><fulfilledOnDemandCapacity>%s</fulfilledOnDemandCapacity><targetCapacitySpecification><totalTargetCapacity>%d</totalTargetCapacity><onDemandTargetCapacity>%d</onDemandTargetCapacity><spotTargetCapacity>%d</spotTargetCapacity><defaultTargetCapacityType>%s</defaultTargetCapacityType></targetCapacitySpecification><terminateInstancesWithExpiration>%t</terminateInstancesWithExpiration><type>%s</type>%s%s<replaceUnhealthyInstances>%t</replaceUnhealthyInstances>%s%s",
-		fleet.ActivityStatus, fleet.CreateTime, fleet.FleetId, fleet.FleetState, clientToken,
-		ec2FloatStr(fleet.FulfilledCapacity), ec2FloatStr(fleet.FulfilledOnDemandCapacity),
-		fleet.TotalTargetCapacity, fleet.OnDemandTargetCapacity, fleet.SpotTargetCapacity, fleet.DefaultTargetCapacityType,
-		fleet.TerminateInstancesWithExpiration, fleet.Type, validFrom, validUntil,
-		fleet.ReplaceUnhealthyInstances, instSet.String(), writeTagSetXML(fleet.Tags))
+	if fleet.ExcessCapacityTerminationPolicy != "" {
+		fmt.Fprintf(&b, "<excessCapacityTerminationPolicy>%s</excessCapacityTerminationPolicy>", fleet.ExcessCapacityTerminationPolicy)
+	}
+	fmt.Fprintf(&b, "<fulfilledCapacity>%s</fulfilledCapacity><fulfilledOnDemandCapacity>%s</fulfilledOnDemandCapacity>%s",
+		ec2FloatStr(ec2FleetFulfilled(fleet.Members, "")), ec2FloatStr(ec2FleetFulfilled(fleet.Members, ec2LifecycleOnDemand)),
+		ec2FleetLaunchTemplateConfigsXML(fleet.Candidates, "maxPrice"))
+	fmt.Fprintf(&b, "<targetCapacitySpecification><totalTargetCapacity>%d</totalTargetCapacity><onDemandTargetCapacity>%d</onDemandTargetCapacity><spotTargetCapacity>%d</spotTargetCapacity><defaultTargetCapacityType>%s</defaultTargetCapacityType></targetCapacitySpecification>",
+		fleet.TotalTargetCapacity, fleet.OnDemandTargetCapacity, fleet.SpotTargetCapacity, fleet.DefaultTargetCapacityType)
+	fmt.Fprintf(&b, "<terminateInstancesWithExpiration>%t</terminateInstancesWithExpiration><type>%s</type>", fleet.TerminateInstancesWithExpiration, fleet.Type)
+	if fleet.ValidFrom != "" {
+		fmt.Fprintf(&b, "<validFrom>%s</validFrom>", fleet.ValidFrom)
+	}
+	if fleet.ValidUntil != "" {
+		fmt.Fprintf(&b, "<validUntil>%s</validUntil>", fleet.ValidUntil)
+	}
+	fmt.Fprintf(&b, "<replaceUnhealthyInstances>%t</replaceUnhealthyInstances>", fleet.ReplaceUnhealthyInstances)
+	// The options echo only the members the request stated.
+	if fleet.SpotAllocationStrategy != "" || fleet.SpotInterruptionBehavior != "" {
+		b.WriteString("<spotOptions>")
+		if fleet.SpotAllocationStrategy != "" {
+			fmt.Fprintf(&b, "<allocationStrategy>%s</allocationStrategy>", fleet.SpotAllocationStrategy)
+		}
+		if fleet.SpotInterruptionBehavior != "" {
+			fmt.Fprintf(&b, "<instanceInterruptionBehavior>%s</instanceInterruptionBehavior>", fleet.SpotInterruptionBehavior)
+		}
+		b.WriteString("</spotOptions>")
+	}
+	if fleet.OnDemandAllocationStrategy != "" {
+		fmt.Fprintf(&b, "<onDemandOptions><allocationStrategy>%s</allocationStrategy></onDemandOptions>", fleet.OnDemandAllocationStrategy)
+	}
+	b.WriteString(writeTagSetXML(fleet.Tags))
+	// Only an instant fleet reports its launches and errors.
+	if fleet.Type == "instant" {
+		b.WriteString(ec2InstantFleetSetsXML(fleet.Candidates, fleet.Members, fleet.Errors))
+	}
+	return b.String()
 }
 
 func handleDescribeFleets(w http.ResponseWriter, r *http.Request) {
@@ -818,52 +835,57 @@ func handleDescribeFleetInstances(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ec2WriteResponse(w, "DescribeFleetInstances", "<fleetId>"+id+"</fleetId>"+ec2ActiveInstanceSetXML(f.InstanceIds, f.InstanceType))
-}
-
-func ec2ActiveInstanceSetXML(ids []string, instanceType string) string {
-	var items strings.Builder
-	for _, iid := range ids {
-		fmt.Fprintf(&items, "<item><instanceId>%s</instanceId><instanceType>%s</instanceType><instanceHealth>healthy</instanceHealth></item>", iid, instanceType)
-	}
-	return "<activeInstanceSet>" + items.String() + "</activeInstanceSet>"
+	ec2WriteResponse(w, "DescribeFleetInstances", "<fleetId>"+id+"</fleetId>"+ec2ActiveInstancesXML(f.Members))
 }
 
 func handleDescribeFleetHistory(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("FleetId")
-	f, ok := ec2Fleets.Get(id)
+	f, ok := ec2Find(w, ec2Fleets, id, "InvalidFleetId.NotFound", "The fleet ID %q does not exist")
 	if !ok {
-		ec2ErrorXML(w, "InvalidFleetId.NotFound", fmt.Sprintf("The fleet ID %q does not exist", id), http.StatusBadRequest)
 		return
 	}
-	writeEC2FleetHistory(w, "DescribeFleetHistory", "fleetId", "EC2 Fleet", id, f.CreateTime, f.InstanceIds)
-}
-
-func writeEC2FleetHistory(w http.ResponseWriter, action, idElem, fleetKind, id, createTime string, instanceIds []string) {
-	now := ec2NowMilli()
-	var records strings.Builder
-	fmt.Fprintf(&records, "<item><timestamp>%s</timestamp><eventType>fleetRequestChange</eventType><eventInformation><eventSubType>active</eventSubType><eventDescription>%s %s is in the active state.</eventDescription></eventInformation></item>", createTime, fleetKind, id)
-	for _, iid := range instanceIds {
-		fmt.Fprintf(&records, "<item><timestamp>%s</timestamp><eventType>instanceChange</eventType><eventInformation><eventSubType>launched</eventSubType><instanceId>%s</instanceId></eventInformation></item>", now, iid)
+	since, ok := ec2HistoryStart(w, r)
+	if !ok {
+		return
 	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<%sResponse %s><requestId>%s</requestId><%s>%s</%s><startTime>%s</startTime><lastEvaluatedTime>%s</lastEvaluatedTime><historyRecordSet>%s</historyRecordSet></%sResponse>`,
-		action, ec2Xmlns(), sim.NewUUID(), idElem, id, idElem, createTime, now, records.String(), action)
+	ec2WriteFleetHistory(w, "DescribeFleetHistory", "fleetId", id, since, f.Events, ec2FleetEventTypes)
 }
 
 func handleModifyFleet(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("FleetId")
-	f, ok := ec2Fleets.Get(id)
+	ec2FleetMu.Lock()
+	defer ec2FleetMu.Unlock()
+	f, ok := ec2Find(w, ec2Fleets, id, "InvalidFleetId.NotFound", "The fleet ID %q does not exist")
 	if !ok {
-		ec2ErrorXML(w, "InvalidFleetId.NotFound", fmt.Sprintf("The fleet ID %q does not exist", id), http.StatusBadRequest)
 		return
 	}
-	if v := r.FormValue("TargetCapacitySpecification.TotalTargetCapacity"); v != "" {
-		f.TotalTargetCapacity = ec2AtoiOr(v, f.TotalTargetCapacity)
+	if f.Type != "maintain" {
+		ec2ErrorXML(w, "UnsupportedOperation", fmt.Sprintf("You can only modify an EC2 Fleet request of type maintain. The fleet %s is of type %s.", id, f.Type), http.StatusBadRequest)
+		return
 	}
+	if f.FleetState != "active" {
+		ec2ErrorXML(w, "IncorrectState", fmt.Sprintf("The fleet %s is in the %s state.", id, f.FleetState), http.StatusBadRequest)
+		return
+	}
+	if ec2HasFormPrefix(r, "LaunchTemplateConfig.1") {
+		candidates, problem := ec2FleetLaunchTemplateCandidates(r, "LaunchTemplateConfig", "MaxPrice")
+		if problem != nil {
+			ec2ErrorXML(w, problem.Code, problem.Message, problem.Status)
+			return
+		}
+		f.Candidates = candidates
+	}
+	if v := r.FormValue("ExcessCapacityTerminationPolicy"); v != "" {
+		f.ExcessCapacityTerminationPolicy = v
+	}
+	f.TotalTargetCapacity = ec2AtoiOr(r.FormValue("TargetCapacitySpecification.TotalTargetCapacity"), f.TotalTargetCapacity)
+	f.OnDemandTargetCapacity = ec2AtoiOr(r.FormValue("TargetCapacitySpecification.OnDemandTargetCapacity"), f.OnDemandTargetCapacity)
+	f.SpotTargetCapacity = ec2AtoiOr(r.FormValue("TargetCapacitySpecification.SpotTargetCapacity"), f.SpotTargetCapacity)
+	f.Events = append(f.Events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: "modify_in_progress"})
+	ec2FillFleet(r.Context(), &f, true)
+	f.Events = append(f.Events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: "modify_succeeded"})
 	ec2Fleets.Put(id, f)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifyFleetResponse %s><requestId>%s</requestId><return>true</return></ModifyFleetResponse>`, ec2Xmlns(), sim.NewUUID())
+	ec2WriteResponse(w, "ModifyFleet", "<return>true</return>")
 }
 
 func handleDeleteFleets(w http.ResponseWriter, r *http.Request) {
@@ -871,30 +893,39 @@ func handleDeleteFleets(w http.ResponseWriter, r *http.Request) {
 		action: "DeleteFleets", idParam: "FleetId", idElem: "fleetId", stateElem: "FleetState",
 		missingCode: "fleetIdDoesNotExist", missingMsg: "The fleet ID %s does not exist",
 		successSet: "successfulFleetDeletionSet", failedSet: "unsuccessfulFleetDeletionSet",
-		runningState: "deleted-running", terminatingState: "deleted-terminating",
-	}, ec2Fleets, func(f *EC2Fleet) (*string, []string) { return &f.FleetState, f.InstanceIds })
+		runningState: "deleted-running", terminatingState: "deleted-terminating", endedState: "deleted",
+	}, ec2Fleets, func(f *EC2Fleet) (*string, []EC2FleetMember, *[]EC2FleetEvent) {
+		return &f.FleetState, f.Members, &f.Events
+	})
 }
 
 type ec2FleetEnding struct {
-	action, idParam, idElem, stateElem, missingCode, missingMsg, successSet, failedSet, runningState, terminatingState string
+	action, idParam, idElem, stateElem, missingCode, missingMsg, successSet, failedSet, runningState, terminatingState, endedState string
 }
 
 // ec2EndFleets deletes EC2 Fleets or cancels Spot Fleet requests, which differ only in their wire names.
-func ec2EndFleets[T any](w http.ResponseWriter, r *http.Request, e ec2FleetEnding, store sim.Store[T], fields func(*T) (state *string, instanceIds []string)) {
+func ec2EndFleets[T any](w http.ResponseWriter, r *http.Request, e ec2FleetEnding, store sim.Store[T], fields func(*T) (state *string, members []EC2FleetMember, events *[]EC2FleetEvent)) {
 	terminate := r.FormValue("TerminateInstances") == "true"
 	var success, failed strings.Builder
+	ec2FleetMu.Lock()
+	defer ec2FleetMu.Unlock()
 	for _, id := range ec2ParamList(r, e.idParam) {
 		f, ok := store.Get(id)
 		if !ok {
 			fmt.Fprintf(&failed, "<item><%s>%s</%s><error><code>%s</code><message>"+e.missingMsg+"</message></error></item>", e.idElem, id, e.idElem, e.missingCode, id)
 			continue
 		}
-		state, instanceIds := fields(&f)
+		state, members, events := fields(&f)
 		prev := *state
 		*state = e.runningState
 		if terminate {
 			*state = e.terminatingState
-			ec2TerminateFleetInstances(r.Context(), instanceIds)
+			ec2TerminateFleetInstances(r.Context(), ec2FleetMemberIDs(members))
+		}
+		*events = append(*events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: *state})
+		if terminate && ec2FleetInstancesGone(members) {
+			*state = e.endedState
+			*events = append(*events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: *state})
 		}
 		store.Put(id, f)
 		fmt.Fprintf(&success, "<item><current%s>%s</current%s><previous%s>%s</previous%s><%s>%s</%s></item>", e.stateElem, *state, e.stateElem, e.stateElem, prev, e.stateElem, e.idElem, id, e.idElem)
@@ -904,63 +935,99 @@ func ec2EndFleets[T any](w http.ResponseWriter, r *http.Request, e ec2FleetEndin
 		e.action, ec2Xmlns(), sim.NewUUID(), e.successSet, success.String(), e.successSet, e.failedSet, failed.String(), e.failedSet, e.action)
 }
 
+// ec2SettleEndingFleets moves each fleet that is terminating its instances on
+// deletion or cancellation to its final state once none is left.
+func ec2SettleEndingFleets() {
+	ec2FleetMu.Lock()
+	defer ec2FleetMu.Unlock()
+	for _, f := range ec2Fleets.List() {
+		if f.FleetState == "deleted-terminating" && ec2FleetInstancesGone(f.Members) {
+			ec2Fleets.Update(f.FleetId, func(held *EC2Fleet) {
+				held.FleetState = "deleted"
+				held.Events = append(held.Events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: "deleted"})
+			})
+		}
+	}
+	for _, sfr := range ec2SpotFleetRequests.List() {
+		if sfr.SpotFleetRequestState == "cancelled_terminating" && ec2FleetInstancesGone(sfr.Members) {
+			ec2SpotFleetRequests.Update(sfr.SpotFleetRequestId, func(held *EC2SpotFleetRequest) {
+				held.SpotFleetRequestState = "cancelled"
+				held.Events = append(held.Events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: "cancelled"})
+			})
+		}
+	}
+}
+
+func ec2FleetInstancesGone(members []EC2FleetMember) bool {
+	for _, m := range members {
+		if inst, ok := ec2Instances.Get(m.InstanceId); ok && inst.State != "terminated" {
+			return false
+		}
+	}
+	return true
+}
+
 func handleRequestSpotInstances(w http.ResponseWriter, r *http.Request) {
 	count := ec2AtoiOr(r.FormValue("InstanceCount"), 1)
-	spotPrice := r.FormValue("SpotPrice")
-	if spotPrice == "" {
-		spotPrice = "0.0035"
+	reqType := firstNonEmpty(r.FormValue("Type"), "one-time")
+	spot := ec2SpotLaunch{
+		MaxPrice:                     r.FormValue("SpotPrice"),
+		SpotInstanceType:             reqType,
+		InstanceInterruptionBehavior: firstNonEmpty(r.FormValue("InstanceInterruptionBehavior"), "terminate"),
 	}
-	reqType := r.FormValue("Type")
-	if reqType == "" {
-		reqType = "one-time"
+	const s = "LaunchSpecification."
+	params := map[string]string{
+		"ImageId":                 r.FormValue(s + "ImageId"),
+		"InstanceType":            r.FormValue(s + "InstanceType"),
+		"KeyName":                 r.FormValue(s + "KeyName"),
+		"SubnetId":                r.FormValue(s + "SubnetId"),
+		"UserData":                r.FormValue(s + "UserData"),
+		"EbsOptimized":            r.FormValue(s + "EbsOptimized"),
+		"Monitoring.Enabled":      r.FormValue(s + "Monitoring.Enabled"),
+		"IamInstanceProfile.Arn":  r.FormValue(s + "IamInstanceProfile.Arn"),
+		"IamInstanceProfile.Name": r.FormValue(s + "IamInstanceProfile.Name"),
 	}
-	interruption := r.FormValue("InstanceInterruptionBehavior")
-	if interruption == "" {
-		interruption = "terminate"
+	for k := 1; ; k++ {
+		group := r.FormValue(fmt.Sprintf("%sSecurityGroupId.%d", s, k))
+		if group == "" {
+			break
+		}
+		params[fmt.Sprintf("SecurityGroupId.%d", k)] = group
 	}
-	instanceType := r.FormValue("LaunchSpecification.InstanceType")
-	if instanceType == "" {
-		instanceType = "t3.micro"
+	if zone := r.FormValue(s + "Placement.AvailabilityZone"); zone != "" && params["SubnetId"] == "" {
+		if params["SubnetId"] = ec2DefaultSubnetInZone(zone); params["SubnetId"] == "" {
+			ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("Invalid availability zone: [%s]", zone), http.StatusBadRequest)
+			return
+		}
 	}
-	imageID := r.FormValue("LaunchSpecification.ImageId")
-	if imageID == "" {
-		imageID = "ami-12345678"
-	}
-	now := ec2NowMilli()
+	tags := ec2TagSpecsFor(r, "TagSpecification", "spot-instances-request")
 	var items strings.Builder
 	for i := 0; i < count; i++ {
-		instID := ec2LaunchFleetInstance(instanceType, "")
-		sir := EC2SpotInstanceRequest{
-			SpotInstanceRequestId:        ec2ID("sir"),
-			SpotPrice:                    spotPrice,
-			Type:                         reqType,
-			State:                        "active",
-			StatusCode:                   "fulfilled",
-			StatusMessage:                "Your spot request is fulfilled.",
-			StatusUpdateTime:             now,
-			InstanceId:                   instID,
-			ProductDescription:           "Linux/UNIX",
-			LaunchedAvailabilityZone:     awsAvailabilityZone(),
-			InstanceInterruptionBehavior: interruption,
-			ValidFrom:                    r.FormValue("ValidFrom"),
-			ValidUntil:                   r.FormValue("ValidUntil"),
-			CreateTime:                   now,
-			ImageId:                      imageID,
-			LaunchInstanceType:           instanceType,
-			Tags:                         ec2ParseTagSpecs(r),
+		inst, refusal := ec2LaunchOne(r.Context(), params, nil, &spot)
+		var sir EC2SpotInstanceRequest
+		switch {
+		case refusal == nil:
+			sir, _ = ec2SpotInstanceRequests.Get(inst.SpotInstanceRequestId)
+		case ec2IsCapacityError(refusal.Code):
+			// The request stays open until capacity frees; nothing retries it.
+			now := ec2NowMilli()
+			sir = EC2SpotInstanceRequest{
+				SpotInstanceRequestId: ec2ID("sir"), SpotPrice: spot.MaxPrice, Type: reqType,
+				State: "open", StatusCode: "capacity-not-available", StatusMessage: "There is not enough capacity available for the instances that you requested.",
+				StatusUpdateTime: now, ProductDescription: "Linux/UNIX", InstanceInterruptionBehavior: spot.InstanceInterruptionBehavior,
+				CreateTime: now, ImageId: params["ImageId"], LaunchInstanceType: firstNonEmpty(params["InstanceType"], "t3.micro"),
+			}
+		default:
+			ec2ErrorXML(w, refusal.Code, refusal.Message, refusal.Status)
+			return
 		}
+		sir.ValidFrom = r.FormValue("ValidFrom")
+		sir.ValidUntil = r.FormValue("ValidUntil")
+		sir.Tags = tags
 		ec2SpotInstanceRequests.Put(sir.SpotInstanceRequestId, sir)
-		ec2Instances.Update(instID, func(held *EC2Instance) {
-			held.InstanceLifecycle = "spot"
-			held.SpotInstanceRequestId = sir.SpotInstanceRequestId
-		})
-		items.WriteString("<item>")
-		items.WriteString(ec2SpotInstanceRequestXML(sir))
-		items.WriteString("</item>")
+		items.WriteString("<item>" + ec2SpotInstanceRequestXML(sir) + "</item>")
 	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<RequestSpotInstancesResponse %s><requestId>%s</requestId><spotInstanceRequestSet>%s</spotInstanceRequestSet></RequestSpotInstancesResponse>`,
-		ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2WriteResponse(w, "RequestSpotInstances", "<spotInstanceRequestSet>"+items.String()+"</spotInstanceRequestSet>")
 }
 
 func ec2SpotInstanceRequestXML(sir EC2SpotInstanceRequest) string {
@@ -1046,77 +1113,147 @@ func handleCancelSpotInstanceRequests(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleRequestSpotFleet(w http.ResponseWriter, r *http.Request) {
-	target := ec2AtoiOr(r.FormValue("SpotFleetRequestConfig.TargetCapacity"), 0)
-	onDemand := ec2AtoiOr(r.FormValue("SpotFleetRequestConfig.OnDemandTargetCapacity"), 0)
-	role := r.FormValue("SpotFleetRequestConfig.IamFleetRole")
-	allocStrategy := r.FormValue("SpotFleetRequestConfig.AllocationStrategy")
-	if allocStrategy == "" {
-		allocStrategy = "lowestPrice"
+	const p = "SpotFleetRequestConfig."
+	role := r.FormValue(p + "IamFleetRole")
+	if role == "" {
+		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter SpotFleetRequestConfig.IamFleetRole", http.StatusBadRequest)
+		return
 	}
-	fleetType := r.FormValue("SpotFleetRequestConfig.Type")
-	if fleetType == "" {
-		fleetType = "maintain"
+	targetRaw := r.FormValue(p + "TargetCapacity")
+	if targetRaw == "" {
+		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter SpotFleetRequestConfig.TargetCapacity", http.StatusBadRequest)
+		return
 	}
-	spotPrice := r.FormValue("SpotFleetRequestConfig.SpotPrice")
-	interruption := r.FormValue("SpotFleetRequestConfig.InstanceInterruptionBehavior")
-	if interruption == "" {
-		interruption = "terminate"
+	var candidates []EC2FleetCandidate
+	var problem *awsCallError
+	switch {
+	case ec2HasFormPrefix(r, p+"LaunchSpecifications.1"):
+		candidates, problem = ec2SpotFleetSpecCandidates(r, p+"LaunchSpecifications")
+	case ec2HasFormPrefix(r, p+"LaunchTemplateConfigs.1"):
+		candidates, problem = ec2FleetLaunchTemplateCandidates(r, p+"LaunchTemplateConfigs", "SpotPrice")
+	default:
+		problem = &awsCallError{Status: http.StatusBadRequest, Code: "MissingParameter", Message: "The request must contain the parameter SpotFleetRequestConfig.LaunchSpecifications or SpotFleetRequestConfig.LaunchTemplateConfigs"}
 	}
-	// Only the first launch specification shapes the instances.
-	instType := r.FormValue("SpotFleetRequestConfig.LaunchSpecifications.1.InstanceType")
-	if instType == "" {
-		instType = "t3.micro"
+	if problem != nil {
+		ec2ErrorXML(w, problem.Code, problem.Message, problem.Status)
+		return
 	}
-	imageID := r.FormValue("SpotFleetRequestConfig.LaunchSpecifications.1.ImageId")
-	if imageID == "" {
-		imageID = "ami-12345678"
-	}
+	now := ec2NowMilli()
 	sfr := EC2SpotFleetRequest{
-		SpotFleetRequestId:           ec2ID("sfr"),
-		SpotFleetRequestState:        "active",
-		ActivityStatus:               "fulfilled",
-		CreateTime:                   ec2NowMilli(),
-		IamFleetRole:                 role,
-		AllocationStrategy:           allocStrategy,
-		TargetCapacity:               target,
-		OnDemandTargetCapacity:       onDemand,
-		FulfilledCapacity:            float64(target),
-		SpotPrice:                    spotPrice,
-		Type:                         fleetType,
-		ValidFrom:                    r.FormValue("SpotFleetRequestConfig.ValidFrom"),
-		ValidUntil:                   r.FormValue("SpotFleetRequestConfig.ValidUntil"),
-		TerminateInstancesWithExp:    r.FormValue("SpotFleetRequestConfig.TerminateInstancesWithExpiration") == "true",
-		InstanceInterruptionBehavior: interruption,
-		LaunchInstanceType:           instType,
-		LaunchImageId:                imageID,
+		SpotFleetRequestId:              ec2ID("sfr"),
+		SpotFleetRequestState:           "submitted",
+		CreateTime:                      now,
+		IamFleetRole:                    role,
+		AllocationStrategy:              firstNonEmpty(r.FormValue(p+"AllocationStrategy"), "lowestPrice"),
+		OnDemandAllocationStrategy:      firstNonEmpty(r.FormValue(p+"OnDemandAllocationStrategy"), "lowestPrice"),
+		ExcessCapacityTerminationPolicy: r.FormValue(p + "ExcessCapacityTerminationPolicy"),
+		TargetCapacity:                  ec2AtoiOr(targetRaw, 0),
+		OnDemandTargetCapacity:          ec2AtoiOr(r.FormValue(p+"OnDemandTargetCapacity"), 0),
+		SpotPrice:                       r.FormValue(p + "SpotPrice"),
+		Type:                            firstNonEmpty(r.FormValue(p+"Type"), "maintain"),
+		ValidFrom:                       r.FormValue(p + "ValidFrom"),
+		ValidUntil:                      r.FormValue(p + "ValidUntil"),
+		TerminateInstancesWithExp:       r.FormValue(p+"TerminateInstancesWithExpiration") == "true",
+		ReplaceUnhealthyInstances:       r.FormValue(p+"ReplaceUnhealthyInstances") == "true",
+		InstanceInterruptionBehavior:    firstNonEmpty(r.FormValue(p+"InstanceInterruptionBehavior"), "terminate"),
+		Candidates:                      candidates,
+		Events:                          []EC2FleetEvent{{Timestamp: now, Type: ec2EventFleetChange, SubType: "submitted"}},
+		Tags:                            ec2TagSpecsFor(r, p+"TagSpecification", "spot-fleet-request"),
 	}
-	for i := 0; i < target; i++ {
-		sfr.InstanceIds = append(sfr.InstanceIds, ec2LaunchFleetInstance(instType, ""))
-	}
+	ec2FleetMu.Lock()
+	ec2FillSpotFleet(r.Context(), &sfr, false)
 	ec2SpotFleetRequests.Put(sfr.SpotFleetRequestId, sfr)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<RequestSpotFleetResponse %s><requestId>%s</requestId><spotFleetRequestId>%s</spotFleetRequestId></RequestSpotFleetResponse>`,
-		ec2Xmlns(), sim.NewUUID(), sfr.SpotFleetRequestId)
+	ec2FleetMu.Unlock()
+	ec2WriteResponse(w, "RequestSpotFleet", "<spotFleetRequestId>"+sfr.SpotFleetRequestId+"</spotFleetRequestId>")
+}
+
+// ec2FillSpotFleet launches toward a Spot Fleet's targets: the On-Demand
+// target On-Demand and the rest as Spot Instances.
+func ec2FillSpotFleet(ctx context.Context, sfr *EC2SpotFleetRequest, shrink bool) {
+	if sfr.SpotFleetRequestState == "submitted" {
+		sfr.SpotFleetRequestState = "active"
+		sfr.Events = append(sfr.Events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: "active"})
+	}
+	fill := ec2FleetFill{
+		ctx:        ctx,
+		candidates: sfr.Candidates,
+		systemTags: []EC2Tag{{Key: "aws:ec2spot:fleet-request-id", Value: sfr.SpotFleetRequestId}},
+		spot:       ec2SpotLaunch{MaxPrice: sfr.SpotPrice, InstanceInterruptionBehavior: sfr.InstanceInterruptionBehavior},
+		members:    sfr.Members,
+		events:     sfr.Events,
+	}
+	onDemandTarget := float64(min(sfr.OnDemandTargetCapacity, sfr.TargetCapacity))
+	spotTarget := float64(sfr.TargetCapacity) - onDemandTarget
+	if shrink && sfr.ExcessCapacityTerminationPolicy != "noTermination" {
+		fill.shrink(ec2LifecycleOnDemand, onDemandTarget)
+		fill.shrink(ec2LifecycleSpot, spotTarget)
+	}
+	met := fill.run(ec2LifecycleOnDemand, onDemandTarget)
+	met = fill.run(ec2LifecycleSpot, spotTarget) && met
+	sfr.Members, sfr.Events = fill.members, fill.events
+	sfr.Errors = append(sfr.Errors, fill.errors...)
+	sfr.ActivityStatus = ec2FleetActivity(met, len(fill.errors))
 }
 
 func ec2SpotFleetConfigXML(sfr EC2SpotFleetRequest) string {
-	validFrom := ""
-	if sfr.ValidFrom != "" {
-		validFrom = fmt.Sprintf("<validFrom>%s</validFrom>", sfr.ValidFrom)
+	var b strings.Builder
+	fmt.Fprintf(&b, "<allocationStrategy>%s</allocationStrategy><onDemandAllocationStrategy>%s</onDemandAllocationStrategy>", sfr.AllocationStrategy, sfr.OnDemandAllocationStrategy)
+	if sfr.ExcessCapacityTerminationPolicy != "" {
+		fmt.Fprintf(&b, "<excessCapacityTerminationPolicy>%s</excessCapacityTerminationPolicy>", sfr.ExcessCapacityTerminationPolicy)
 	}
-	validUntil := ""
-	if sfr.ValidUntil != "" {
-		validUntil = fmt.Sprintf("<validUntil>%s</validUntil>", sfr.ValidUntil)
+	fmt.Fprintf(&b, "<fulfilledCapacity>%s</fulfilledCapacity><onDemandFulfilledCapacity>%s</onDemandFulfilledCapacity><iamFleetRole>%s</iamFleetRole>",
+		ec2FloatStr(ec2FleetFulfilled(sfr.Members, "")), ec2FloatStr(ec2FleetFulfilled(sfr.Members, ec2LifecycleOnDemand)), sfr.IamFleetRole)
+	var specs strings.Builder
+	for i, c := range sfr.Candidates {
+		if c.LaunchTemplateId != "" || (i > 0 && sfr.Candidates[i-1].Config == c.Config) {
+			continue
+		}
+		specs.WriteString("<item>")
+		if c.ImageId != "" {
+			fmt.Fprintf(&specs, "<imageId>%s</imageId>", c.ImageId)
+		}
+		if c.InstanceType != "" {
+			fmt.Fprintf(&specs, "<instanceType>%s</instanceType>", c.InstanceType)
+		}
+		if c.AvailabilityZone != "" {
+			fmt.Fprintf(&specs, "<placement><availabilityZone>%s</availabilityZone></placement>", c.AvailabilityZone)
+		}
+		var subnets []string
+		for _, s := range sfr.Candidates {
+			if s.Config == c.Config && s.SubnetId != "" && c.AvailabilityZone == "" {
+				subnets = append(subnets, s.SubnetId)
+			}
+		}
+		if len(subnets) > 0 {
+			fmt.Fprintf(&specs, "<subnetId>%s</subnetId>", strings.Join(subnets, ","))
+		}
+		if price := firstNonEmpty(c.MaxPrice, sfr.SpotPrice); price != "" {
+			fmt.Fprintf(&specs, "<spotPrice>%s</spotPrice>", price)
+		}
+		if c.WeightStated {
+			fmt.Fprintf(&specs, "<weightedCapacity>%s</weightedCapacity>", ec2FloatStr(c.WeightedCapacity))
+		}
+		specs.WriteString("</item>")
 	}
-	spotPrice := ""
+	if specs.Len() > 0 {
+		b.WriteString("<launchSpecifications>" + specs.String() + "</launchSpecifications>")
+	} else {
+		b.WriteString(ec2FleetLaunchTemplateConfigsXML(sfr.Candidates, "spotPrice"))
+	}
 	if sfr.SpotPrice != "" {
-		spotPrice = fmt.Sprintf("<spotPrice>%s</spotPrice>", sfr.SpotPrice)
+		fmt.Fprintf(&b, "<spotPrice>%s</spotPrice>", sfr.SpotPrice)
 	}
-	launchSpecs := fmt.Sprintf("<launchSpecifications><item><imageId>%s</imageId><instanceType>%s</instanceType></item></launchSpecifications>", sfr.LaunchImageId, sfr.LaunchInstanceType)
-	return fmt.Sprintf("<allocationStrategy>%s</allocationStrategy><fulfilledCapacity>%s</fulfilledCapacity><iamFleetRole>%s</iamFleetRole>%s%s<targetCapacity>%d</targetCapacity><onDemandTargetCapacity>%d</onDemandTargetCapacity><terminateInstancesWithExpiration>%t</terminateInstancesWithExpiration><type>%s</type>%s%s<instanceInterruptionBehavior>%s</instanceInterruptionBehavior>",
-		sfr.AllocationStrategy, ec2FloatStr(sfr.FulfilledCapacity), sfr.IamFleetRole, spotPrice, launchSpecs,
-		sfr.TargetCapacity, sfr.OnDemandTargetCapacity, sfr.TerminateInstancesWithExp, sfr.Type,
-		validFrom, validUntil, sfr.InstanceInterruptionBehavior)
+	fmt.Fprintf(&b, "<targetCapacity>%d</targetCapacity><onDemandTargetCapacity>%d</onDemandTargetCapacity><terminateInstancesWithExpiration>%t</terminateInstancesWithExpiration><type>%s</type>",
+		sfr.TargetCapacity, sfr.OnDemandTargetCapacity, sfr.TerminateInstancesWithExp, sfr.Type)
+	if sfr.ValidFrom != "" {
+		fmt.Fprintf(&b, "<validFrom>%s</validFrom>", sfr.ValidFrom)
+	}
+	if sfr.ValidUntil != "" {
+		fmt.Fprintf(&b, "<validUntil>%s</validUntil>", sfr.ValidUntil)
+	}
+	fmt.Fprintf(&b, "<replaceUnhealthyInstances>%t</replaceUnhealthyInstances><instanceInterruptionBehavior>%s</instanceInterruptionBehavior>",
+		sfr.ReplaceUnhealthyInstances, sfr.InstanceInterruptionBehavior)
+	return b.String()
 }
 
 func handleDescribeSpotFleetRequests(w http.ResponseWriter, r *http.Request) {
@@ -1151,35 +1288,56 @@ func handleDescribeSpotFleetInstances(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ec2WriteResponse(w, "DescribeSpotFleetInstances", "<spotFleetRequestId>"+id+"</spotFleetRequestId>"+ec2ActiveInstanceSetXML(sfr.InstanceIds, sfr.LaunchInstanceType))
+	ec2WriteResponse(w, "DescribeSpotFleetInstances", "<spotFleetRequestId>"+id+"</spotFleetRequestId>"+ec2ActiveInstancesXML(sfr.Members))
 }
 
 func handleDescribeSpotFleetRequestHistory(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("SpotFleetRequestId")
-	sfr, ok := ec2SpotFleetRequests.Get(id)
+	sfr, ok := ec2Find(w, ec2SpotFleetRequests, id, "InvalidSpotFleetRequestId.NotFound", "The spot fleet request ID %q does not exist")
 	if !ok {
-		ec2ErrorXML(w, "InvalidSpotFleetRequestId.NotFound", fmt.Sprintf("The spot fleet request ID %q does not exist", id), http.StatusBadRequest)
 		return
 	}
-	writeEC2FleetHistory(w, "DescribeSpotFleetRequestHistory", "spotFleetRequestId", "Spot Fleet", id, sfr.CreateTime, sfr.InstanceIds)
+	since, ok := ec2HistoryStart(w, r)
+	if !ok {
+		return
+	}
+	ec2WriteFleetHistory(w, "DescribeSpotFleetRequestHistory", "spotFleetRequestId", id, since, sfr.Events, nil)
 }
 
 func handleModifySpotFleetRequest(w http.ResponseWriter, r *http.Request) {
 	id := r.FormValue("SpotFleetRequestId")
-	sfr, ok := ec2SpotFleetRequests.Get(id)
+	ec2FleetMu.Lock()
+	defer ec2FleetMu.Unlock()
+	sfr, ok := ec2Find(w, ec2SpotFleetRequests, id, "InvalidSpotFleetRequestId.NotFound", "The spot fleet request ID %q does not exist")
 	if !ok {
-		ec2ErrorXML(w, "InvalidSpotFleetRequestId.NotFound", fmt.Sprintf("The spot fleet request ID %q does not exist", id), http.StatusBadRequest)
 		return
 	}
-	if v := r.FormValue("TargetCapacity"); v != "" {
-		sfr.TargetCapacity = ec2AtoiOr(v, sfr.TargetCapacity)
+	if sfr.Type != "maintain" {
+		ec2ErrorXML(w, "UnsupportedOperation", fmt.Sprintf("You can only modify a Spot Fleet request of type maintain. The Spot Fleet request %s is of type %s.", id, sfr.Type), http.StatusBadRequest)
+		return
 	}
-	if v := r.FormValue("OnDemandTargetCapacity"); v != "" {
-		sfr.OnDemandTargetCapacity = ec2AtoiOr(v, sfr.OnDemandTargetCapacity)
+	if sfr.SpotFleetRequestState != "active" {
+		ec2ErrorXML(w, "IncorrectState", fmt.Sprintf("The Spot Fleet request %s is in the %s state.", id, sfr.SpotFleetRequestState), http.StatusBadRequest)
+		return
 	}
+	if ec2HasFormPrefix(r, "LaunchTemplateConfig.1") {
+		candidates, problem := ec2FleetLaunchTemplateCandidates(r, "LaunchTemplateConfig", "SpotPrice")
+		if problem != nil {
+			ec2ErrorXML(w, problem.Code, problem.Message, problem.Status)
+			return
+		}
+		sfr.Candidates = candidates
+	}
+	if v := r.FormValue("ExcessCapacityTerminationPolicy"); v != "" {
+		sfr.ExcessCapacityTerminationPolicy = v
+	}
+	sfr.TargetCapacity = ec2AtoiOr(r.FormValue("TargetCapacity"), sfr.TargetCapacity)
+	sfr.OnDemandTargetCapacity = ec2AtoiOr(r.FormValue("OnDemandTargetCapacity"), sfr.OnDemandTargetCapacity)
+	sfr.Events = append(sfr.Events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: "modify_in_progress"})
+	ec2FillSpotFleet(r.Context(), &sfr, true)
+	sfr.Events = append(sfr.Events, EC2FleetEvent{Timestamp: ec2NowMilli(), Type: ec2EventFleetChange, SubType: "modify_succeeded"})
 	ec2SpotFleetRequests.Put(id, sfr)
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ModifySpotFleetRequestResponse %s><requestId>%s</requestId><return>true</return></ModifySpotFleetRequestResponse>`, ec2Xmlns(), sim.NewUUID())
+	ec2WriteResponse(w, "ModifySpotFleetRequest", "<return>true</return>")
 }
 
 func handleCancelSpotFleetRequests(w http.ResponseWriter, r *http.Request) {
@@ -1187,8 +1345,10 @@ func handleCancelSpotFleetRequests(w http.ResponseWriter, r *http.Request) {
 		action: "CancelSpotFleetRequests", idParam: "SpotFleetRequestId", idElem: "spotFleetRequestId", stateElem: "SpotFleetRequestState",
 		missingCode: "InvalidSpotFleetRequestId.NotFound", missingMsg: "The spot fleet request ID %s does not exist",
 		successSet: "successfulFleetRequestSet", failedSet: "unsuccessfulFleetRequestSet",
-		runningState: "cancelled_running", terminatingState: "cancelled_terminating",
-	}, ec2SpotFleetRequests, func(s *EC2SpotFleetRequest) (*string, []string) { return &s.SpotFleetRequestState, s.InstanceIds })
+		runningState: "cancelled_running", terminatingState: "cancelled_terminating", endedState: "cancelled",
+	}, ec2SpotFleetRequests, func(s *EC2SpotFleetRequest) (*string, []EC2FleetMember, *[]EC2FleetEvent) {
+		return &s.SpotFleetRequestState, s.Members, &s.Events
+	})
 }
 
 func handleCreateSpotDatafeedSubscription(w http.ResponseWriter, r *http.Request) {
@@ -1317,19 +1477,55 @@ func handleRunScheduledInstances(w http.ResponseWriter, r *http.Request) {
 		ec2ErrorXML(w, "InvalidScheduledInstance", fmt.Sprintf("The scheduled instance ID %q does not exist", id), http.StatusBadRequest)
 		return
 	}
-	count := ec2AtoiOr(r.FormValue("InstanceCount"), si.InstanceCount)
-	instType := r.FormValue("LaunchSpecification.InstanceType")
-	if instType == "" {
-		instType = si.InstanceType
+	const s = "LaunchSpecification."
+	if r.FormValue(s+"ImageId") == "" {
+		ec2ErrorXML(w, "MissingParameter", "The request must contain the parameter LaunchSpecification.ImageId", http.StatusBadRequest)
+		return
+	}
+	count := ec2AtoiOr(r.FormValue("InstanceCount"), 1)
+	if count < 1 || count > si.InstanceCount {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("The instance count %d is outside the %d instances the Scheduled Instance %s holds.", count, si.InstanceCount, id), http.StatusBadRequest)
+		return
+	}
+	// The launch must match the schedule's instance type and Availability Zone.
+	if t := r.FormValue(s + "InstanceType"); t != "" && t != si.InstanceType {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("The instance type %s does not match the instance type %s of the Scheduled Instance %s.", t, si.InstanceType, id), http.StatusBadRequest)
+		return
+	}
+	params := map[string]string{
+		"ImageId":                 r.FormValue(s + "ImageId"),
+		"InstanceType":            si.InstanceType,
+		"KeyName":                 r.FormValue(s + "KeyName"),
+		"SubnetId":                r.FormValue(s + "SubnetId"),
+		"UserData":                r.FormValue(s + "UserData"),
+		"EbsOptimized":            r.FormValue(s + "EbsOptimized"),
+		"Monitoring.Enabled":      r.FormValue(s + "Monitoring.Enabled"),
+		"IamInstanceProfile.Arn":  r.FormValue(s + "IamInstanceProfile.Arn"),
+		"IamInstanceProfile.Name": r.FormValue(s + "IamInstanceProfile.Name"),
+	}
+	for k := 1; ; k++ {
+		group := r.FormValue(fmt.Sprintf("%sSecurityGroupId.%d", s, k))
+		if group == "" {
+			break
+		}
+		params[fmt.Sprintf("SecurityGroupId.%d", k)] = group
+	}
+	if params["SubnetId"] == "" {
+		params["SubnetId"] = ec2DefaultSubnetInZone(si.AvailabilityZone)
+	} else if subnet, ok := ec2Subnets.Get(params["SubnetId"]); ok && subnet.AvailabilityZone != si.AvailabilityZone {
+		ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("The subnet %s is not in the Availability Zone %s of the Scheduled Instance %s.", subnet.SubnetId, si.AvailabilityZone, id), http.StatusBadRequest)
+		return
 	}
 	var items strings.Builder
 	for i := 0; i < count; i++ {
-		iid := ec2LaunchFleetInstance(instType, "")
-		fmt.Fprintf(&items, "<item>%s</item>", iid)
+		inst, refusal := ec2LaunchOne(r.Context(), params, nil, nil)
+		if refusal != nil {
+			ec2ErrorXML(w, refusal.Code, refusal.Message, refusal.Status)
+			return
+		}
+		fmt.Fprintf(&items, "<item>%s</item>", inst.InstanceId)
 	}
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<RunScheduledInstancesResponse %s><requestId>%s</requestId><instanceIdSet>%s</instanceIdSet></RunScheduledInstancesResponse>`,
-		ec2Xmlns(), sim.NewUUID(), items.String())
+	ec2WriteResponse(w, "RunScheduledInstances", "<instanceIdSet>"+items.String()+"</instanceIdSet>")
 }
 
 // The simulator advertises a small catalog of offerings.
@@ -1496,6 +1692,13 @@ func ec2TerminateFleetInstances(ctx context.Context, instanceIDs []string) {
 		}
 		if err := ec2HaltInstance(ctx, id, "terminated"); err != nil {
 			fmt.Fprintf(os.Stderr, "[sim-ec2] terminate fleet instance %s: %v\n", id, err)
+			continue
 		}
+		// As TerminateInstances does, release the primary network interface and
+		// the volumes deleted on termination.
+		if inst.NetworkInterfaceId != "" {
+			ec2NetworkInterfaces.Delete(inst.NetworkInterfaceId)
+		}
+		ec2DeleteOnTerminationVolumes(id)
 	}
 }

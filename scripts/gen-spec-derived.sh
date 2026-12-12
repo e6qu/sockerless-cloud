@@ -13,6 +13,7 @@ go run scripts/gen-cloudwatch-cbor-shapes.go acm-pca com.amazonaws.acmpca pca si
 go run scripts/gen-cloudwatch-cbor-shapes.go codebuild com.amazonaws.codebuild codeBuild simulator-aws/codebuild_cbor_shapes_gen.go
 go run scripts/gen-cloudwatch-cbor-shapes.go servicediscovery com.amazonaws.servicediscovery cloudMap simulator-aws/cloudmap_cbor_shapes_gen.go
 go run scripts/gen-aws-service-quotas.go
+go run scripts/gen-aws-ec2-platform.go
 go run scripts/gen-cloudwatch-logs-ocsf.go
 go run scripts/gen-cloudwatch-logs-cldr.go
 go run scripts/gen-aws-error-message-members.go

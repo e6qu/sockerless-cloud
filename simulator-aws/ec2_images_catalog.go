@@ -48,6 +48,7 @@ var ec2ImageCatalog = sync.OnceValues(func() ([]EC2Image, map[string]EC2Image) {
 			UsageOperation:     "RunInstances",
 			BootMode:           "uefi-preferred",
 			EnaSupport:         true,
+			SriovNetSupport:    "simple",
 		}
 	}
 	list := []EC2Image{

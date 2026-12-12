@@ -5,6 +5,107 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Fast snapshot restore stages the snapshot and spends credits
+
+EnableFastSnapshotRestores answers `enabling` and optimizes behind the
+request: once the snapshot's capture completes (`ec2SnapshotCaptures`
+announces it), the restore reports `optimizing`, copies the snapshot's data
+into a staged copy for that Availability Zone, and reports `enabled` when
+the copy is in place, or `disabling` and then `disabled` if it fails.
+DisableFastSnapshotRestores removes the staged copy before reporting
+`disabled`. DescribeFastSnapshotRestores only reads, and reports
+`optimizingTime`. Each restore keeps the volume creation credit bucket
+ebs-fsr-volume-creation-credits defines: it starts empty, fills at
+MIN(10, 1024 ÷ size GiB) credits an hour, and holds at most
+MAX(1, that rate). CreateVolume from the snapshot in an enabled zone with a
+credit takes one, hydrates from the staged copy, and DescribeVolumes reports
+the volume `fastRestored`. A unit test moves `ec2FSRNow` to fill the bucket.
+
+## A root volume replacement reboots the instance onto a new disk
+
+CreateReplaceRootVolumeTask resolves its source, then reboots the running
+instance onto a new root disk in the background (`ec2_replace_root_volume.go`):
+the task reports pending, then in-progress while the machine's disk is
+discarded and a fresh one boots, then succeeded. The launch state boots the
+AMI or captured image the current root came from, an AMI boots that AMI and
+becomes the instance's `ImageId` (and so its instance metadata), and a
+snapshot or volume boots the root filesystem a `CreateImage` capture of the
+instance's root volume holds. The instance keeps its network interface and
+address. The replacement gets a new volume ID, which DescribeInstances
+reports in the block device mapping; the replaced volume stays detached
+unless DeleteReplacedRootVolume deletes it, and its snapshots can restore the
+root again. A source that holds no root filesystem fails the task, which
+reboots the instance on its original volume, as ec2-replace-root describes.
+DescribeReplaceRootVolumeTasks only reads, and filters by `instance-id`.
+
+The Auto Scaling unit fixtures register the AMIs they launch, since
+RunInstances refuses an AMI that does not exist.
+
+## EC2 fleets launch through RunInstances
+
+EC2 Fleet, Spot Fleet, RequestSpotInstances and RunScheduledInstances launch
+each instance as a RunInstances request built from the configuration they
+name (`ec2LaunchOne` in `ec2_fleet_launch.go`), so a fleet instance boots the
+same machine, is refused for the same reasons and claims the same capacity as
+any other. Before, they recorded instances that ran nothing, with the made-up
+AMI `ami-12345678`, the state `running` from the start and the first
+configuration's instance type.
+
+A fleet reads every launch template configuration and override (or Spot Fleet
+launch specification) as a pool, one per subnet in a comma-separated list, and
+fills its On-Demand and Spot targets by weighted capacity, trying the pools by
+priority and then in request order and moving past a pool RunInstances
+refuses. An instant fleet returns the launches and the refusals in
+`fleetInstanceSet` and `errorSet`; DescribeFleets and DescribeSpotFleetRequests
+echo the configurations and compute the fulfilled capacity from the instances
+still pending or running. ModifyFleet and ModifySpotFleetRequest, for
+`maintain` fleets only, launch on a raised target and terminate the excess on a
+lowered one unless the policy says not to. The history records each state
+change, launch, termination and refusal when it happens, under the EC2 Fleet
+event type names (`instance-change`, `fleet-change`, `service-error`) or the
+Spot Fleet ones, and honours `StartTime`. DeleteFleets and CancelSpotFleetRequests with
+`TerminateInstances` terminate the instances as TerminateInstances does,
+releasing their network interfaces and delete-on-termination volumes, and the
+fleet moves on from `deleted-terminating` or `cancelled_terminating` to
+`deleted` or `cancelled` when its last instance has terminated.
+RequestSpotInstances launches a Spot
+Instance per request and leaves a request `open` with `capacity-not-available`
+when capacity runs out; RunScheduledInstances launches the schedule's
+instance type in its Availability Zone.
+
+RunInstances now refuses a launch template that does not exist or a version it
+does not have, as DescribeLaunchTemplateVersions does, where it had launched
+without the template. DescribeInstances filters by `spot-instance-request-id`
+and `instance-lifecycle`, and its `availability-zone` filter compares the
+instance's zone rather than the Region's first.
+
+## Amazon EC2 boots by the AMI's boot mode and the instance type
+
+An instance's boot mode, its NitroTPM and its UEFI variable store come from
+the AMI and the instance type, as the vendored boot-mode, Nitro System and
+NitroTPM pages decide them. `scripts/gen-aws-ec2-platform.go` reads those
+pages into `ec2_platform_vendored.json`: the families built on the Nitro
+System, the UEFI exceptions (bare metal, DL1, G4ad, P4, the U-*tb1 sizes and
+VT1) and the NitroTPM families. RunInstances resolves the AMI's boot mode
+parameter against the type (Graviton boots UEFI only, a Xen type Legacy BIOS
+only, `uefi-preferred` takes UEFI where the type offers it) and refuses with
+`UnsupportedOperation` what the type cannot boot; ModifyInstanceAttribute
+applies the same rule to a stopped instance's new type. DescribeInstances
+reports `bootMode`, `currentInstanceBootMode` and `tpmSupport`.
+
+RegisterImage keeps `TpmSupport`, `UefiData`, `SriovNetSupport`, `KernelId`
+and `RamdiskId`, which it had dropped, and DescribeImages and
+DescribeImageAttribute report them from the AMI; DescribeImageAttribute had
+answered `uefi` for every boot mode, `simple` for every `sriovNetSupport` and
+nothing from the published AMIs. A NitroTPM instance holds an RSA-2048 and an
+ECC P-384 endorsement key generated at launch. GetInstanceTpmEkPub returns
+either as a PKIX key or as the TPMT_PUBLIC the documented `tpmt` example
+decodes to (TCG EK template L-1 for RSA), and refuses an instance without a
+NitroTPM with `InstanceTpmEkPubNotFound`. A UEFI instance's variable store
+starts as the AMI's `UefiData`, persists across stop/start and passes to an
+AMI CreateImage captures. GetConsoleScreenshot draws the console's last 25
+rows into a JPG under 100 KB, where it had returned a fixed 1x1 PNG.
+
 ## jsdom answers media queries
 
 jsdom 31.1 implements `window.matchMedia`, and like a browser whose user chose
