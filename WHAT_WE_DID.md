@@ -5,6 +5,16 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Performance Insights stamps a sample with the engine's clock
+
+Each sampling query's first column is the engine's own clock at the moment
+it read its sessions (`clock_timestamp()` on PostgreSQL, `SYSDATE(6)` on
+MySQL and MariaDB), and `piEngineSample` stamps the sample with it. A stamp
+taken when the sampler's tick fired put a sample seconds early whenever
+`docker exec` or the client was slow to start, or an automated backup had
+paused the engine for a full-copy capture: load landed in the window before
+the one it belonged to, and an analysis report compared the wrong windows.
+
 ## Fast snapshot restore stages the snapshot and spends credits
 
 EnableFastSnapshotRestores answers `enabling` and optimizes behind the

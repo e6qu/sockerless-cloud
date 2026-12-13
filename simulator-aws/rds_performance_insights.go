@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"net/http"
 	"regexp"
 	"sort"
@@ -166,7 +167,7 @@ func piSampleAll(now time.Time, lastCounters, lastProcesslist map[string]time.Ti
 				delete(piSampling, instance.DbiResourceId)
 				piSamplerMu.Unlock()
 			}()
-			sampled, viaProcesslist := piSampleInstance(instance, engine, now, processlistDue)
+			sampled, viaProcesslist := piSampleInstance(instance, engine, processlistDue)
 			if sampled && viaProcesslist {
 				mu.Lock()
 				lastProcesslist[instance.DbiResourceId] = now
@@ -210,13 +211,13 @@ func piRecordCounters(resource string, at time.Time, counters map[string]float64
 // piSampleInstance takes one sample of instance's active sessions. A MySQL
 // or MariaDB engine whose Performance Schema is off is sampled from its
 // process list once every five seconds only.
-func piSampleInstance(instance RDSInstance, engine dbengine.Engine, now time.Time, processlistDue bool) (sampled, viaProcesslist bool) {
+func piSampleInstance(instance RDSInstance, engine dbengine.Engine, processlistDue bool) (sampled, viaProcesslist bool) {
 	if engine.Family == dbengine.Postgres {
-		sessions, err := piPostgresSessions(instance, engine)
+		sessions, at, err := piPostgresSessions(instance, engine)
 		if err != nil {
 			return false, false
 		}
-		piRecordSample(instance.DbiResourceId, now, sessions)
+		piRecordSample(instance.DbiResourceId, at, sessions)
 		return true, false
 	}
 	on, err := piPerformanceSchemaOn(instance, engine)
@@ -227,18 +228,18 @@ func piSampleInstance(instance RDSInstance, engine dbengine.Engine, now time.Tim
 		if !processlistDue {
 			return false, true
 		}
-		sessions, err := piProcesslistSessions(instance, engine)
+		sessions, at, err := piProcesslistSessions(instance, engine)
 		if err != nil {
 			return false, true
 		}
-		piRecordSample(instance.DbiResourceId, now, sessions)
+		piRecordSample(instance.DbiResourceId, at, sessions)
 		return true, true
 	}
-	sessions, err := piPerformanceSchemaSessions(instance, engine)
+	sessions, at, err := piPerformanceSchemaSessions(instance, engine)
 	if err != nil {
 		return false, false
 	}
-	piRecordSample(instance.DbiResourceId, now, sessions)
+	piRecordSample(instance.DbiResourceId, at, sessions)
 	return true, false
 }
 
@@ -262,7 +263,29 @@ func piEngineQuery(instance RDSInstance, query string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-const piPostgresSessionsQuery = `SELECT coalesce(json_agg(json_build_object(
+// piEngineSample runs a sampling query whose first column is the engine's
+// clock as Unix seconds, and stamps the sample with it: the moment the engine
+// was read, however long the client took to start or the engine was frozen.
+func piEngineSample(instance RDSInstance, query string) (time.Time, string, error) {
+	out, err := piEngineQuery(instance, query)
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	// psql -At separates columns with "|", the mysql client in batch mode with
+	// a tab; the clock column holds only digits and a point.
+	end := strings.IndexFunc(out, func(r rune) bool { return (r < '0' || r > '9') && r != '.' })
+	if end <= 0 || (out[end] != '|' && out[end] != '\t') {
+		return time.Time{}, "", fmt.Errorf("read the sample's clock from %q", out)
+	}
+	clock, rest := out[:end], out[end+1:]
+	seconds, err := strconv.ParseFloat(strings.TrimSpace(clock), 64)
+	if err != nil {
+		return time.Time{}, "", fmt.Errorf("read the sample's clock %q: %w", clock, err)
+	}
+	return time.UnixMicro(int64(math.Round(seconds * 1e6))), strings.TrimSpace(rest), nil
+}
+
+const piPostgresSessionsQuery = `SELECT extract(epoch FROM clock_timestamp()), coalesce(json_agg(json_build_object(
  'db', coalesce(a.datname, ''), 'app', coalesce(a.application_name, ''),
  'host', coalesce(host(a.client_addr), ''), 'hostname', coalesce(a.client_hostname, ''),
  'type', coalesce(a.backend_type, ''), 'uid', coalesce(a.usesysid::text, ''), 'user', coalesce(a.usename, ''),
@@ -270,10 +293,10 @@ const piPostgresSessionsQuery = `SELECT coalesce(json_agg(json_build_object(
  'query_id', coalesce(to_jsonb(a)->>'query_id', ''), 'sql', coalesce(a.query, ''))), '[]')
  FROM pg_stat_activity a WHERE a.state = 'active' AND a.pid <> pg_backend_pid()`
 
-func piPostgresSessions(instance RDSInstance, engine dbengine.Engine) ([]piSession, error) {
-	out, err := piEngineQuery(instance, piPostgresSessionsQuery)
+func piPostgresSessions(instance RDSInstance, engine dbengine.Engine) ([]piSession, time.Time, error) {
+	at, out, err := piEngineSample(instance, piPostgresSessionsQuery)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	var rows []struct {
 		DB       string `json:"db"`
@@ -289,7 +312,7 @@ func piPostgresSessions(instance RDSInstance, engine dbengine.Engine) ([]piSessi
 		SQL      string `json:"sql"`
 	}
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
-		return nil, fmt.Errorf("read pg_stat_activity: %w", err)
+		return nil, time.Time{}, fmt.Errorf("read pg_stat_activity: %w", err)
 	}
 	sessions := make([]piSession, 0, len(rows))
 	for _, row := range rows {
@@ -312,7 +335,7 @@ func piPostgresSessions(instance RDSInstance, engine dbengine.Engine) ([]piSessi
 		piSetStatement(&s, row.SQL, row.QueryID, "")
 		sessions = append(sessions, s)
 	}
-	return sessions, nil
+	return sessions, at, nil
 }
 
 // piSchemaChecks remembers, per resource, whether its engine runs the
@@ -359,7 +382,7 @@ func piCheckPerformanceSchema(instance RDSInstance, engine dbengine.Engine) (boo
 	return err == nil, err
 }
 
-const piPerformanceSchemaQuery = `SELECT JSON_ARRAYAGG(JSON_OBJECT(
+const piPerformanceSchemaQuery = `SELECT UNIX_TIMESTAMP(SYSDATE(6)), JSON_ARRAYAGG(JSON_OBJECT(
  'db', COALESCE(t.PROCESSLIST_DB, ''), 'user', COALESCE(t.PROCESSLIST_USER, ''), 'host', COALESCE(t.PROCESSLIST_HOST, ''),
  'sql', COALESCE(s.SQL_TEXT, ''), 'digest', COALESCE(s.DIGEST, ''), 'digest_text', COALESCE(s.DIGEST_TEXT, ''),
  'wait', COALESCE(w.EVENT_NAME, '')))
@@ -369,13 +392,13 @@ const piPerformanceSchemaQuery = `SELECT JSON_ARRAYAGG(JSON_OBJECT(
  WHERE t.TYPE = 'FOREGROUND' AND t.PROCESSLIST_COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID')
  AND t.PROCESSLIST_ID <> CONNECTION_ID()`
 
-func piPerformanceSchemaSessions(instance RDSInstance, engine dbengine.Engine) ([]piSession, error) {
-	out, err := piEngineQuery(instance, piPerformanceSchemaQuery)
+func piPerformanceSchemaSessions(instance RDSInstance, engine dbengine.Engine) ([]piSession, time.Time, error) {
+	at, out, err := piEngineSample(instance, piPerformanceSchemaQuery)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if out == "" || out == "NULL" {
-		return []piSession{}, nil
+		return []piSession{}, at, nil
 	}
 	var rows []struct {
 		DB         string `json:"db"`
@@ -387,7 +410,7 @@ func piPerformanceSchemaSessions(instance RDSInstance, engine dbengine.Engine) (
 		Wait       string `json:"wait"`
 	}
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
-		return nil, fmt.Errorf("read the Performance Schema: %w", err)
+		return nil, time.Time{}, fmt.Errorf("read the Performance Schema: %w", err)
 	}
 	sessions := make([]piSession, 0, len(rows))
 	for _, row := range rows {
@@ -404,24 +427,24 @@ func piPerformanceSchemaSessions(instance RDSInstance, engine dbengine.Engine) (
 		piSetStatement(&s, row.SQL, row.Digest, row.DigestText)
 		sessions = append(sessions, s)
 	}
-	return sessions, nil
+	return sessions, at, nil
 }
 
 // piProcesslistSessions reads the process list, whose STATE stands in for
 // the wait event, and which carries no per-SQL detail.
-func piProcesslistSessions(instance RDSInstance, engine dbengine.Engine) ([]piSession, error) {
-	out, err := piEngineQuery(instance, `SELECT JSON_ARRAYAGG(JSON_OBJECT('db', COALESCE(DB, ''), 'user', COALESCE(USER, ''),
+func piProcesslistSessions(instance RDSInstance, engine dbengine.Engine) ([]piSession, time.Time, error) {
+	at, out, err := piEngineSample(instance, `SELECT UNIX_TIMESTAMP(SYSDATE(6)), JSON_ARRAYAGG(JSON_OBJECT('db', COALESCE(DB, ''), 'user', COALESCE(USER, ''),
  'host', COALESCE(HOST, ''), 'state', COALESCE(STATE, ''))) FROM information_schema.PROCESSLIST
  WHERE COMMAND NOT IN ('Sleep', 'Daemon', 'Binlog Dump', 'Binlog Dump GTID') AND ID <> CONNECTION_ID()`)
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	if out == "" || out == "NULL" {
-		return []piSession{}, nil
+		return []piSession{}, at, nil
 	}
 	var rows []struct{ DB, User, Host, State string }
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
-		return nil, fmt.Errorf("read the process list: %w", err)
+		return nil, time.Time{}, fmt.Errorf("read the process list: %w", err)
 	}
 	sessions := make([]piSession, 0, len(rows))
 	for _, row := range rows {
@@ -432,7 +455,7 @@ func piProcesslistSessions(instance RDSInstance, engine dbengine.Engine) ([]piSe
 		sessions = append(sessions, piSession{Database: row.DB, HostID: piMySQLHost(row.Host), HostName: piMySQLHost(row.Host),
 			UserID: row.User, UserName: row.User, WaitEvent: state, WaitType: state})
 	}
-	return sessions, nil
+	return sessions, at, nil
 }
 
 // piMySQLHost drops the client port MySQL reports with the host.

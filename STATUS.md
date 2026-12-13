@@ -265,7 +265,8 @@ Shared mechanisms, one package each:
   an increase request is approved and applied, and AWS Lambda's concurrency,
   Amazon RDS's DB instances and Amazon VPC's security group checks read the
   applied value. Amazon RDS Performance Insights samples each enabled DB
-  instance's real engine every second and its counters every minute.
+  instance's real engine every second, stamped with the engine's own clock,
+  and its counters every minute.
   Ingestion paths hold their documented payload limits: Amazon CloudWatch
   Logs `PutLogEvents` batches, Amazon Kinesis Data Streams records, Amazon
   Data Firehose records and batches, and AWS Lambda invocation requests and
