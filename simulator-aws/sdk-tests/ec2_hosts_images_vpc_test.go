@@ -486,7 +486,6 @@ func TestEC2_VpcBlockPublicAccessSDK(t *testing.T) {
 // RunInstances, and sees it take one slot and the host refuse a type it does
 // not run.
 func TestEC2_DedicatedHostCapacitySDK(t *testing.T) {
-	t.Parallel()
 	c := ec2Client()
 	alloc, err := c.AllocateHosts(ctx, &ec2.AllocateHostsInput{
 		AvailabilityZone: aws.String("us-east-1a"),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -1431,6 +1432,7 @@ func asLaunchInstance(group string, l asLaunch) {
 			}
 		})
 		reason := fmt.Sprintf("Instance %s failed to launch: %v", l.instanceID, err)
+		fmt.Fprintf(os.Stderr, "[sim-autoscaling] group %s: %s\n", group, reason)
 		asFinishActivity(l.activityID, "Failed", reason)
 		asRefreshInstanceSettled(group, l.instanceID, reason)
 	case !launched:

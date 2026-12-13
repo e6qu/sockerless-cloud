@@ -5,6 +5,16 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## The Dedicated Host capacity test runs alone
+
+`TestEC2_DedicatedHostCapacitySDK` launches an `m5.large` onto a Dedicated
+Host, and every instance, a host's included, runs on the one engine and
+needs its type's memory free there. Beside the parallel Amazon EC2 and Auto
+Scaling SDK tests on a 15 GB host, their instances left no room for its 8 GiB
+and the launch failed with `InsufficientInstanceCapacity`. The test is listed
+in `simulator-aws/sdk-tests/serial-tests.txt`, so Go runs it before any
+parallel test starts.
+
 ## A runtime package's publication time may drift between CDN edges
 
 Alpine's CDN edges answer one file's `Last-Modified` up to a minute apart:
