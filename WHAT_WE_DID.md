@@ -5,6 +5,39 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon API Gateway REST APIs serve their stages on `sim/gateway`
+
+The three clouds' API gateways share one mechanism, so it lives in
+`sim/gateway`: a route table over `{name}`, `{name+}` and `{*name}` path
+templates that prefers a literal segment to a parameter and a parameter to a
+greedy capture, and an exact method to `ANY`; a pipeline of authorize,
+request, backend and response hooks over each cloud's own execution type, each
+stage timed by a trace; refusals that carry a gateway response kind and
+status; and HTTP backend calls that report a timeout apart from a failure.
+Each cloud keeps its vocabulary in its hooks. Amazon API Gateway's
+transformation language needed two more libraries: `sim/velocity`, an
+Apache Velocity 1.7 engine whose values behave as Java's (string `+`
+concatenates, `#set` of a null leaves the target alone, macro arguments
+pass by name, macros nest at most 20 deep), and `sim/jsonpath`, Goessner's
+JSONPath over objects that keep their member order, so `$input.json` writes
+a payload back as it arrived.
+
+A deployment freezes the API, resource IDs included, and a stage serves that
+snapshot; TestInvokeMethod runs the same pipeline over the API as defined
+now, on `test-invoke-stage`, skipping the method's authorization as the
+console's test does. API Gateway invokes a Lambda function, an authorizer's
+included, as `apigateway.amazonaws.com` with the method's `execute-api`
+ARN as the source, so the function's resource-based policy decides; an
+integration's `credentials` role or the caller's own identity
+(`arn:aws:iam::*:user/*`) replaces that. A usage plan meters each request
+an API key makes, per UTC day, and GetUsage and the quota read those counts;
+UpdateUsage's granted remainder replaces what the key had used that day.
+Throttles are token buckets holding the burst limit and refilling at the rate
+limit. The data plane's tests call the API's own
+`<api-id>.execute-api.<region>.amazonaws.com` host: the SDK suite resolves it
+to the simulator and the CLI and Terraform suites reach it through the
+simulator as their proxy, the one coordinate that differs.
+
 ## The Dedicated Host capacity test runs alone
 
 `TestEC2_DedicatedHostCapacitySDK` launches an `m5.large` onto a Dedicated

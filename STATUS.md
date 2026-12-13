@@ -133,9 +133,16 @@ Shared mechanisms, one package each:
   subscription filters and the account-level subscription filter policy
   forward matching events to Amazon Kinesis Data Streams, Amazon Data
   Firehose, AWS Lambda and destinations through it.
+- **`gateway`, `velocity` and `jsonpath`**: Amazon API Gateway's REST APIs
+  serve their `execute-api` stages on the `gateway` route table and
+  pipeline, with Velocity mapping templates and JSONPath selections; every
+  integration type, the IAM, Lambda and Amazon Cognito authorizers, resource
+  policies, gateway responses and usage plan keys, quotas, throttles and
+  metering run there, and TestInvokeMethod and TestInvokeAuthorizer run the
+  same pipeline over the API as currently defined.
 - **`lbplane`**: `HostRouter` fronts Cloud Run services and instances, Cloud
-  Run functions, Container Apps ingress, App Service sites and slots, and
-  AWS Lambda function URLs. Those and Amplify Hosting compute, Elastic Load
+  Run functions, Container Apps ingress, App Service sites and slots, AWS
+  Lambda function URLs and Amazon API Gateway's `execute-api` hosts. Those and Amplify Hosting compute, Elastic Load
   Balancing, Application Gateway, Azure Load Balancer and the Google Cloud
   load balancers forward through `Serve`. Route 53 health checks probe
   through `ProbeHTTP` and `ProbeTCP`.

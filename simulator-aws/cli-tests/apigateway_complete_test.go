@@ -14,8 +14,7 @@ import (
 // TestAPIGatewayCompleteCLIUpdateLifecycle covers update-rest-api,
 // update-resource, update-method, update-method-response, update-integration,
 // update-model, update-request-validator, update-deployment, update-stage,
-// flush-stage-cache, flush-stage-authorizers-cache, test-invoke-method and
-// test-invoke-authorizer.
+// flush-stage-cache and flush-stage-authorizers-cache.
 func TestAPIGatewayCompleteCLIUpdateLifecycle(t *testing.T) {
 	t.Parallel()
 	var api struct {
@@ -123,31 +122,6 @@ func TestAPIGatewayCompleteCLIUpdateLifecycle(t *testing.T) {
 
 	runCLI(t, awsCLI("apigateway", "flush-stage-cache", "--rest-api-id", api.ID, "--stage-name", "prod"))
 	runCLI(t, awsCLI("apigateway", "flush-stage-authorizers-cache", "--rest-api-id", api.ID, "--stage-name", "prod"))
-
-	var invoke struct {
-		Status int `json:"status"`
-	}
-	out = runCLI(t, awsCLI("apigateway", "test-invoke-method", "--rest-api-id", api.ID, "--resource-id", res.ID,
-		"--http-method", "GET", "--path-with-query-string", "/gadgets"))
-	require.NoError(t, json.Unmarshal([]byte(out), &invoke))
-	assert.Equal(t, 200, invoke.Status)
-
-	var authz struct {
-		ID string `json:"id"`
-	}
-	out = runCLI(t, awsCLI("apigateway", "create-authorizer", "--rest-api-id", api.ID, "--name", "authz",
-		"--type", "TOKEN", "--identity-source", "method.request.header.Authorization",
-		"--authorizer-uri", "arn:aws:apigateway:us-east-1:lambda:path/x"))
-	require.NoError(t, json.Unmarshal([]byte(out), &authz))
-	var authResult struct {
-		ClientStatus int    `json:"clientStatus"`
-		PrincipalID  string `json:"principalId"`
-	}
-	out = runCLI(t, awsCLI("apigateway", "test-invoke-authorizer", "--rest-api-id", api.ID,
-		"--authorizer-id", authz.ID, "--headers", "Authorization=tok"))
-	require.NoError(t, json.Unmarshal([]byte(out), &authResult))
-	assert.Equal(t, 200, authResult.ClientStatus)
-	assert.Equal(t, "test-principal", authResult.PrincipalID)
 }
 
 func TestAPIGatewayCompleteCLIImportAndTag(t *testing.T) {

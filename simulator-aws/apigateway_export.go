@@ -19,6 +19,7 @@ import (
 type apigwDeployedApi struct {
 	Api              APIGWRestApi                      `json:"api"`
 	Paths            map[string]map[string]APIGWMethod `json:"paths"`
+	ResourceIds      map[string]string                 `json:"resourceIds,omitempty"`
 	Models           []APIGWModel                      `json:"models,omitempty"`
 	Authorizers      []APIGWAuthorizer                 `json:"authorizers,omitempty"`
 	Validators       []APIGWRequestValidator           `json:"validators,omitempty"`
@@ -44,8 +45,9 @@ func apigwListItems[T any](store sim.Store[T], apiId string) []T {
 // apigwSnapshot freezes the API's definition for a deployment, refusing an
 // API without methods or with a method that has no integration.
 func apigwSnapshot(api APIGWRestApi) (apigwDeployedApi, string) {
-	snap := apigwDeployedApi{Api: api, Paths: map[string]map[string]APIGWMethod{}}
+	snap := apigwDeployedApi{Api: api, Paths: map[string]map[string]APIGWMethod{}, ResourceIds: map[string]string{}}
 	for _, res := range apigwListItems(apigwResources, api.Id) {
+		snap.ResourceIds[res.Path] = res.Id
 		for _, k := range apigwMethods.ListPrefix(api.Id + "/" + res.Id + "/") {
 			view := apigwMethodView(k.Item)
 			if view.MethodIntegration == nil {

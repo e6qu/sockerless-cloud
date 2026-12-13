@@ -304,6 +304,7 @@ func registerAPIGateway(srv *sim.Server) {
 
 	registerAPIGatewayExtras(srv)
 	registerAPIGatewayComplete(srv)
+	registerAPIGatewayExecuteAPI(srv)
 	registerAPIGatewayDomains(srv)
 	registerAPIGatewayV2Domains(srv)
 }
@@ -698,7 +699,7 @@ func handleAPIGWDeleteApiKey(w http.ResponseWriter, r *http.Request) {
 	for _, k := range apigwUsagePlanKeys.List() {
 		if k.Id == keyID {
 			apigwUsagePlanKeys.Delete(k.UsagePlanId + "/" + keyID)
-			apigwUsageExtensions.Delete(k.UsagePlanId + "/" + keyID)
+			apigwForgetUsage(k.UsagePlanId + "/" + keyID)
 		}
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -767,7 +768,7 @@ func handleAPIGWDeleteUsagePlan(w http.ResponseWriter, r *http.Request) {
 	for _, k := range apigwUsagePlanKeys.List() {
 		if k.UsagePlanId == id {
 			apigwUsagePlanKeys.Delete(id + "/" + k.Id)
-			apigwUsageExtensions.Delete(id + "/" + k.Id)
+			apigwForgetUsage(id + "/" + k.Id)
 		}
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -842,7 +843,7 @@ func handleAPIGWDeleteUsagePlanKey(w http.ResponseWriter, r *http.Request) {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Usage Plan Key identifier specified")
 		return
 	}
-	apigwUsageExtensions.Delete(usagePlanId + "/" + keyId)
+	apigwForgetUsage(usagePlanId + "/" + keyId)
 	w.WriteHeader(http.StatusAccepted)
 }
 

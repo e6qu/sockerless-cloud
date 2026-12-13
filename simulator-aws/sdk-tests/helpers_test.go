@@ -221,7 +221,7 @@ func simDialContext(ctx context.Context, network, addr string) (net.Conn, error)
 	switch {
 	case isLocalhostName(host):
 		addr = net.JoinHostPort("127.0.0.1", port)
-	case isS3ExpressName(host), isS3AccessPointName(host), isLambdaFunctionURLName(host), isCognitoName(host), isELBPublicKeysName(host):
+	case isS3ExpressName(host), isS3AccessPointName(host), isLambdaFunctionURLName(host), isCognitoName(host), isELBPublicKeysName(host), isExecuteAPIName(host):
 		addr = net.JoinHostPort("127.0.0.1", strconv.Itoa(simPort))
 	case host == "127.0.0.1" || host == "::1":
 	default:
@@ -249,6 +249,13 @@ func isS3AccessPointName(host string) bool {
 func isLambdaFunctionURLName(host string) bool {
 	h := strings.ToLower(strings.TrimSuffix(host, "."))
 	return strings.Contains(h, ".lambda-url.") && strings.HasSuffix(h, ".on.aws")
+}
+
+// isExecuteAPIName reports whether a hostname is an Amazon API Gateway REST
+// API's default endpoint, `<api-id>.execute-api.<region>.amazonaws.com`.
+func isExecuteAPIName(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	return strings.Contains(h, ".execute-api.") && strings.HasSuffix(h, ".amazonaws.com")
 }
 
 // isCognitoName reports whether a hostname belongs to an Amazon Cognito user
@@ -286,7 +293,7 @@ func isS3ExpressName(host string) bool {
 // proxy Go would otherwise apply to a name other than `localhost`.
 func simProxy(req *http.Request) (*url.URL, error) {
 	if host := req.URL.Hostname(); isLocalhostName(host) || isS3ExpressName(host) || isS3AccessPointName(host) ||
-		isLambdaFunctionURLName(host) || isCognitoName(host) || isELBPublicKeysName(host) {
+		isLambdaFunctionURLName(host) || isCognitoName(host) || isELBPublicKeysName(host) || isExecuteAPIName(host) {
 		return nil, nil
 	}
 	return http.ProxyFromEnvironment(req)

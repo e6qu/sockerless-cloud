@@ -14,14 +14,37 @@ import (
 )
 
 // APIGWUsageExtension is the remaining quota UpdateUsage granted an API key
-// on a UTC day; it holds until the plan's quota period ends.
+// on a UTC day; it holds until the plan's quota period ends. Used is the
+// key's requests that day before the grant, which the grant replaces.
 type APIGWUsageExtension struct {
 	Day       string `json:"day"`
 	Remaining int64  `json:"remaining"`
+	Used      int64  `json:"used"`
 }
 
 // Keyed by `<usagePlanId>/<keyId>`.
 var apigwUsageExtensions sim.Store[APIGWUsageExtension]
+
+// APIGWUsageCount is the requests an API key made through a usage plan on a
+// UTC day.
+type APIGWUsageCount struct {
+	Used int64 `json:"used"`
+}
+
+// Keyed by `<usagePlanId>/<keyId>/<day>`.
+var apigwUsageCounts sim.Store[APIGWUsageCount]
+
+func apigwForgetUsage(planKey string) {
+	apigwUsageExtensions.Delete(planKey)
+	for _, k := range apigwUsageCounts.ListPrefix(planKey + "/") {
+		apigwUsageCounts.Delete(k.ID)
+	}
+}
+
+func apigwUsedOn(planKey string, day time.Time) int64 {
+	c, _ := apigwUsageCounts.Get(planKey + "/" + day.Format(apigwUsageDay))
+	return c.Used
+}
 
 const apigwUsageDay = "2006-01-02"
 
@@ -36,33 +59,41 @@ func apigwQuotaPeriodStart(period string, day time.Time) time.Time {
 }
 
 // apigwDailyUsage is one key's `[used, remaining]` log for each day from
-// start to end. Nothing answers at the execute-api hosts, so no request
-// counts against a quota and every day's use is zero.
+// start to end.
 func apigwDailyUsage(up APIGWUsagePlan, keyID string, start, end time.Time) [][]int64 {
+	var out [][]int64
+	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
+		out = append(out, []int64{apigwUsedOn(up.Id+"/"+keyID, day), apigwQuotaRemaining(up, keyID, day)})
+	}
+	return out
+}
+
+// apigwQuotaRemaining is what the key has left of the plan's quota at the end
+// of day: the period's limit, less the offset in the plan's first period,
+// less the key's requests since the period began or UpdateUsage last granted
+// it a remainder.
+func apigwQuotaRemaining(up APIGWUsagePlan, keyID string, day time.Time) int64 {
 	var limit, offset int64
 	period := ""
 	if up.Quota != nil {
 		limit, offset = int64(up.Quota.Limit), int64(up.Quota.Offset)
 		period = up.Quota.Period
 	}
-	initial := apigwQuotaPeriodStart(period, time.Unix(up.Created, 0).UTC().Truncate(24*time.Hour))
-	ext, extended := apigwUsageExtensions.Get(up.Id + "/" + keyID)
-	var extDay time.Time
-	if extended {
-		extDay, extended = apigwParseUsageDay(ext.Day)
+	planKey := up.Id + "/" + keyID
+	periodStart := apigwQuotaPeriodStart(period, day)
+	remaining, from := limit, periodStart
+	if up.Created != 0 && periodStart.Equal(apigwQuotaPeriodStart(period, time.Unix(up.Created, 0).UTC().Truncate(24*time.Hour))) {
+		remaining = max(0, limit-offset)
 	}
-	var out [][]int64
-	for day := start; !day.After(end); day = day.AddDate(0, 0, 1) {
-		remaining := limit
-		if up.Created != 0 && apigwQuotaPeriodStart(period, day).Equal(initial) {
-			remaining = max(0, limit-offset)
+	if ext, ok := apigwUsageExtensions.Get(planKey); ok {
+		if extDay, ok := apigwParseUsageDay(ext.Day); ok && !day.Before(extDay) && periodStart.Equal(apigwQuotaPeriodStart(period, extDay)) {
+			remaining, from = ext.Remaining+ext.Used, extDay
 		}
-		if extended && !day.Before(extDay) && apigwQuotaPeriodStart(period, day).Equal(apigwQuotaPeriodStart(period, extDay)) {
-			remaining = ext.Remaining
-		}
-		out = append(out, []int64{0, remaining})
 	}
-	return out
+	for d := from; !d.After(day); d = d.AddDate(0, 0, 1) {
+		remaining -= apigwUsedOn(planKey, d)
+	}
+	return max(0, remaining)
 }
 
 func apigwParseUsageDay(s string) (time.Time, bool) {
@@ -164,7 +195,7 @@ func handleAPIGWUpdateUsage(w http.ResponseWriter, r *http.Request) {
 			AWSErrorf(w, "BadRequestException", http.StatusBadRequest, "Invalid remaining quota specified: %s", op.Value)
 			return
 		}
-		ext, extended = APIGWUsageExtension{Day: today.Format(apigwUsageDay), Remaining: n}, true
+		ext, extended = APIGWUsageExtension{Day: today.Format(apigwUsageDay), Remaining: n, Used: apigwUsedOn(usagePlanId+"/"+keyId, today)}, true
 	}
 	if extended {
 		apigwUsageExtensions.Put(usagePlanId+"/"+keyId, ext)
