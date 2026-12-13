@@ -35,7 +35,12 @@ while read -r checksum published url extra; do
     modified=$(awk 'tolower($1) == "last-modified:" {$1=""; sub(/^ /, ""); sub(/\r$/, ""); value=$0} END {print value}' "$package_dir/headers")
     [ -n "$modified" ] || { echo 'Package publication date is missing' >&2; exit 1; }
     actual=$(date -u -D '%a, %d %b %Y %H:%M:%S GMT' -d "$modified" +%s)
-    [ "$actual" = "$published" ] || { echo 'Package publication date changed' >&2; exit 1; }
+    # Alpine's CDN edges report one file's Last-Modified up to minutes apart,
+    # so the live date must lie within a quarantine period of the recorded one
+    # and clear the quarantine itself; the checksum fixes the bytes.
+    drift=$((actual - published))
+    [ "${drift#-}" -lt 86400 ] || { echo 'Package publication date changed' >&2; exit 1; }
+    [ "$((now - actual))" -ge 86400 ] || { echo 'Package is inside the 24-hour quarantine' >&2; exit 1; }
     printf '%s  %s\n' "$checksum" "$file" | sha256sum -c -
 done < "$manifest"
 apk add --no-network "$package_dir"/*.apk

@@ -34,6 +34,12 @@ timeout --kill-after=5 240 docker run --pull never --rm --name "$name" --memory 
         exit 1
       }
     }
+    head -n 1 "$original" | awk "{\$2-=60; print}" > "$target"
+    sh "$installer" /tmp/rejected > /tmp/drift.log 2>&1 || {
+      echo "A publication time one minute from the CDN's, as Alpine's edges disagree, was refused:" >&2
+      cat /tmp/drift.log >&2
+      exit 1
+    }
     head -n 1 "$original" | awk -v now="$(date +%s)" "{\$2=now; print}" > "$target"
     reject quarantine "inside the 24-hour quarantine"
     head -n 1 "$original" | awk "{\$2=1; print}" > "$target"
@@ -42,5 +48,5 @@ timeout --kill-after=5 240 docker run --pull never --rm --name "$name" --memory 
     reject checksum FAILED
     : > "$target"
     reject empty "Empty runtime package manifest"
-    echo "Signed runtime packages installed; quarantine, timestamp, checksum and empty-manifest controls passed"
+    echo "Signed runtime packages installed; edge drift accepted; quarantine, timestamp, checksum and empty-manifest controls passed"
 SH

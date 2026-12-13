@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A runtime package's publication time may drift between CDN edges
+
+Alpine's CDN edges answer one file's `Last-Modified` up to a minute apart:
+`musl-1.2.6-r7` read 08:05:11 from most edges and 08:06:10 from one shield
+path, with identical bytes, and an exact comparison with the manifest failed
+CI's runtime package check on one request in twelve.
+`scripts/install-runtime-packages.sh` holds the live time within one
+quarantine period of the recorded one and holds both to the 24-hour
+quarantine; the checksum fixes the bytes. `scripts/test-runtime-packages.sh`
+installs a manifest whose time is a minute off and still refuses a forged one.
+
 ## Performance Insights stamps a sample with the engine's clock
 
 Each sampling query's first column is the engine's own clock at the moment

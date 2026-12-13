@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/Azure/go-amqp v1.7.0
 	github.com/containerd/errdefs v1.0.0
-	github.com/e6qu/sockerless-cloud/sim v0.0.0-20261212022622-beb410dad50a
+	github.com/e6qu/sockerless-cloud/sim v0.0.0-20261213130326-98a2d8fb6941
 	github.com/e6qu/sockerless-cloud/ui-auth v0.0.0-20261212020749-3ed3fb67fa7f
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/google/uuid v1.6.0
