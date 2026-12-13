@@ -2,6 +2,18 @@
 
 ## Next
 
+- **Replace the remaining synthetic behaviour.** Audit each row that reports
+  work the simulator did not do against the code first (some claims are
+  stale), then do the work: the EC2 operations BUG-3783 lists, the Google
+  Cloud ones BUG-3787 lists, the echoing control-plane state of BUG-3779,
+  the S3 Metadata tables of BUG-4074 and the settings BUG-4076, BUG-4077 and
+  BUG-4079 store without acting on.
+- **M6 of `PLAN.md`: the API gateway runner `sim/gateway`.** Vendor the
+  mapping template, Lambda proxy, API Management policy and
+  `x-google-backend` pages first, then serve the three gateways' data planes
+  on it and drive TestInvokeMethod and TestInvokeAuthorizer through it
+  (BUG-4125, BUG-3127, BUG-4127, BUG-4128); `sim/netpath` follows.
+
 - Scaleway deployed the Google Cloud Logging fix from v3.9.2 and verified its
   existing rows. Qualify the indexed CloudWatch metric writes with retained
   SQLite data under sustained NAT and signed API traffic before pinning the

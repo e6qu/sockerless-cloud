@@ -157,8 +157,10 @@ func TestEC2_CapacityReservationFleetLifecycle(t *testing.T) {
 	assert.Equal(t, fleetID, aws.ToString(cancel.SuccessfulFleetCancellations[0].CapacityReservationFleetId))
 }
 
-// TestEC2_FleetLifecycle expects CreateFleet to settle active with instances
-// backing the target capacity from a launch template.
+// TestEC2_FleetLifecycle expects CreateFleet to launch real instances of the
+// launch template's AMI and the override's instance type, each tagged with the
+// fleet, to scale out and back in on ModifyFleet, and to terminate them on
+// DeleteFleets.
 func TestEC2_FleetLifecycle(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
@@ -196,16 +198,35 @@ func TestEC2_FleetLifecycle(t *testing.T) {
 	assert.Equal(t, int32(2), aws.ToInt32(f.TargetCapacitySpecification.TotalTargetCapacity))
 	require.Len(t, f.Tags, 1)
 
-	insts, err := c.DescribeFleetInstances(ctx, &ec2.DescribeFleetInstancesInput{FleetId: aws.String(fleetID)})
-	require.NoError(t, err)
-	assert.Len(t, insts.ActiveInstances, 2)
+	assert.Equal(t, 2.0, aws.ToFloat64(f.FulfilledCapacity))
+	assert.Equal(t, types.FleetActivityStatusFulfilled, f.ActivityStatus)
+	require.Len(t, f.LaunchTemplateConfigs, 1)
+	assert.Equal(t, ltID, aws.ToString(f.LaunchTemplateConfigs[0].LaunchTemplateSpecification.LaunchTemplateId))
+	require.Len(t, f.LaunchTemplateConfigs[0].Overrides, 1)
+	assert.Equal(t, types.InstanceTypeT3Micro, f.LaunchTemplateConfigs[0].Overrides[0].InstanceType)
+
+	active := fleetActiveInstanceIDs(t, c, fleetID)
+	require.Len(t, active, 2)
+	for _, id := range active {
+		inst := describeOneInstance(t, c, id)
+		assert.Equal(t, ec2AmazonLinuxAMI(t), aws.ToString(inst.ImageId))
+		assert.Equal(t, types.InstanceTypeT3Micro, inst.InstanceType)
+		assert.Contains(t, inst.Tags, types.Tag{Key: aws.String("aws:ec2:fleet-id"), Value: aws.String(fleetID)})
+	}
+	waitForEC2InstanceRunning(t, c, active[0])
 
 	hist, err := c.DescribeFleetHistory(ctx, &ec2.DescribeFleetHistoryInput{
 		FleetId:   aws.String(fleetID),
 		StartTime: aws.Time(time.Now().Add(-time.Hour)),
 	})
 	require.NoError(t, err)
-	assert.NotEmpty(t, hist.HistoryRecords)
+	var launched []string
+	for _, rec := range hist.HistoryRecords {
+		if rec.EventType == types.FleetEventTypeInstanceChange && aws.ToString(rec.EventInformation.EventSubType) == "launched" {
+			launched = append(launched, aws.ToString(rec.EventInformation.InstanceId))
+		}
+	}
+	assert.ElementsMatch(t, active, launched)
 
 	_, err = c.ModifyFleet(ctx, &ec2.ModifyFleetInput{
 		FleetId: aws.String(fleetID),
@@ -214,6 +235,19 @@ func TestEC2_FleetLifecycle(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
+	assert.Len(t, fleetActiveInstanceIDs(t, c, fleetID), 3)
+
+	_, err = c.ModifyFleet(ctx, &ec2.ModifyFleetInput{
+		FleetId:                         aws.String(fleetID),
+		ExcessCapacityTerminationPolicy: types.FleetExcessCapacityTerminationPolicyTermination,
+		TargetCapacitySpecification: &types.TargetCapacitySpecificationRequest{
+			TotalTargetCapacity: aws.Int32(1),
+		},
+	})
+	require.NoError(t, err)
+	remaining := fleetActiveInstanceIDs(t, c, fleetID)
+	require.Len(t, remaining, 1)
+	assert.Equal(t, active[0], remaining[0])
 
 	del, err := c.DeleteFleets(ctx, &ec2.DeleteFleetsInput{
 		FleetIds:           []string{fleetID},
@@ -222,6 +256,80 @@ func TestEC2_FleetLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, del.SuccessfulFleetDeletions, 1)
 	assert.Equal(t, fleetID, aws.ToString(del.SuccessfulFleetDeletions[0].FleetId))
+	assert.NotEqual(t, types.InstanceStateNameRunning, describeOneInstance(t, c, remaining[0]).State.Name)
+}
+
+func fleetActiveInstanceIDs(t *testing.T, c *ec2.Client, fleetID string) []string {
+	t.Helper()
+	out, err := c.DescribeFleetInstances(ctx, &ec2.DescribeFleetInstancesInput{FleetId: aws.String(fleetID)})
+	require.NoError(t, err)
+	var ids []string
+	for _, inst := range out.ActiveInstances {
+		ids = append(ids, aws.ToString(inst.InstanceId))
+	}
+	return ids
+}
+
+// TestEC2_InstantFleetMovesPastARefusedOverride expects an instant fleet to
+// try its overrides in priority order, report the launch RunInstances refuses
+// (an arm64 instance type for an x86_64 AMI) in Errors, and launch the next
+// override into the subnet it names.
+func TestEC2_InstantFleetMovesPastARefusedOverride(t *testing.T) {
+	t.Parallel()
+	c := ec2Client()
+	ltID := createFleetLaunchTemplate(t, c, uniquename.New("instant-fleet-lt-sdk"))
+	vpc, err := c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.227.0.0/16")})
+	require.NoError(t, err)
+	subnet := createSubnetFor(t, c, vpc.Vpc.VpcId, "10.227.1.0/24")
+
+	created, err := c.CreateFleet(ctx, &ec2.CreateFleetInput{
+		Type: types.FleetTypeInstant,
+		TargetCapacitySpecification: &types.TargetCapacitySpecificationRequest{
+			TotalTargetCapacity:       aws.Int32(1),
+			DefaultTargetCapacityType: types.DefaultTargetCapacityTypeOnDemand,
+		},
+		LaunchTemplateConfigs: []types.FleetLaunchTemplateConfigRequest{{
+			LaunchTemplateSpecification: &types.FleetLaunchTemplateSpecificationRequest{
+				LaunchTemplateId: aws.String(ltID),
+				Version:          aws.String("$Latest"),
+			},
+			Overrides: []types.FleetLaunchTemplateOverridesRequest{
+				{InstanceType: types.InstanceTypeT3Small, SubnetId: subnet, Priority: aws.Float64(1)},
+				{InstanceType: types.InstanceTypeT4gMicro, SubnetId: subnet, Priority: aws.Float64(0)},
+			},
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, created.Errors, 1)
+	assert.Equal(t, "InvalidParameterValue", aws.ToString(created.Errors[0].ErrorCode))
+	assert.Equal(t, types.InstanceTypeT4gMicro, created.Errors[0].LaunchTemplateAndOverrides.Overrides.InstanceType)
+	require.Len(t, created.Instances, 1)
+	assert.Equal(t, types.InstanceLifecycleOnDemand, created.Instances[0].Lifecycle)
+	assert.Equal(t, types.InstanceTypeT3Small, created.Instances[0].InstanceType)
+	require.Len(t, created.Instances[0].InstanceIds, 1)
+	instanceID := created.Instances[0].InstanceIds[0]
+	t.Cleanup(func() {
+		_, err := c.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: []string{instanceID}})
+		assert.NoError(t, err)
+	})
+	inst := describeOneInstance(t, c, instanceID)
+	assert.Equal(t, aws.ToString(subnet), aws.ToString(inst.SubnetId))
+	assert.Equal(t, types.InstanceTypeT3Small, inst.InstanceType)
+
+	desc, err := c.DescribeFleets(ctx, &ec2.DescribeFleetsInput{FleetIds: []string{aws.ToString(created.FleetId)}})
+	require.NoError(t, err)
+	require.Len(t, desc.Fleets, 1)
+	require.Len(t, desc.Fleets[0].Instances, 1)
+	assert.Equal(t, []string{instanceID}, desc.Fleets[0].Instances[0].InstanceIds)
+	require.Len(t, desc.Fleets[0].Errors, 1)
+
+	_, err = c.ModifyFleet(ctx, &ec2.ModifyFleetInput{
+		FleetId:                     created.FleetId,
+		TargetCapacitySpecification: &types.TargetCapacitySpecificationRequest{TotalTargetCapacity: aws.Int32(2)},
+	})
+	var apiErr smithy.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, "UnsupportedOperation", apiErr.ErrorCode())
 }
 
 // TestEC2_SpotInstanceRequestLifecycle expects a request to settle
@@ -251,7 +359,17 @@ func TestEC2_SpotInstanceRequestLifecycle(t *testing.T) {
 	require.NotEmpty(t, sirID)
 	assert.Equal(t, types.SpotInstanceStateActive, sir.State)
 	assert.Equal(t, "0.0035", aws.ToString(sir.SpotPrice))
-	assert.NotEmpty(t, aws.ToString(sir.InstanceId))
+	instanceIDs := []string{aws.ToString(req.SpotInstanceRequests[0].InstanceId), aws.ToString(req.SpotInstanceRequests[1].InstanceId)}
+	t.Cleanup(func() {
+		_, err := c.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: instanceIDs})
+		assert.NoError(t, err)
+	})
+	inst := describeOneInstance(t, c, instanceIDs[0])
+	assert.Equal(t, ec2AmazonLinuxAMI(t), aws.ToString(inst.ImageId))
+	assert.Equal(t, types.InstanceTypeT3Micro, inst.InstanceType)
+	assert.Equal(t, types.InstanceLifecycleTypeSpot, inst.InstanceLifecycle)
+	assert.Equal(t, sirID, aws.ToString(inst.SpotInstanceRequestId))
+	assert.Equal(t, []types.Tag{{Key: aws.String("job"), Value: aws.String("build")}}, sir.Tags)
 
 	desc, err := c.DescribeSpotInstanceRequests(ctx, &ec2.DescribeSpotInstanceRequestsInput{
 		SpotInstanceRequestIds: []string{sirID},
@@ -268,12 +386,14 @@ func TestEC2_SpotInstanceRequestLifecycle(t *testing.T) {
 	assert.Equal(t, types.CancelSpotInstanceRequestStateCancelled, cancel.CancelledSpotInstanceRequests[0].State)
 }
 
-// TestEC2_SpotFleetLifecycle expects RequestSpotFleet to settle
-// active/fulfilled against its target.
+// TestEC2_SpotFleetLifecycle expects RequestSpotFleet to launch real Spot
+// Instances of its launch specification, tagged with the request, and to
+// launch more when ModifySpotFleetRequest raises the target.
 func TestEC2_SpotFleetLifecycle(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
 
+	start := time.Now().Add(-time.Second)
 	req, err := c.RequestSpotFleet(ctx, &ec2.RequestSpotFleetInput{
 		SpotFleetRequestConfig: &types.SpotFleetRequestConfigData{
 			IamFleetRole:   aws.String("arn:aws:iam::123456789012:role/spot-fleet"),
@@ -299,24 +419,41 @@ func TestEC2_SpotFleetLifecycle(t *testing.T) {
 	require.NotNil(t, cfg.SpotFleetRequestConfig)
 	assert.Equal(t, int32(2), aws.ToInt32(cfg.SpotFleetRequestConfig.TargetCapacity))
 
+	assert.Equal(t, 2.0, aws.ToFloat64(cfg.SpotFleetRequestConfig.FulfilledCapacity))
+
 	insts, err := c.DescribeSpotFleetInstances(ctx, &ec2.DescribeSpotFleetInstancesInput{
 		SpotFleetRequestId: aws.String(sfrID),
 	})
 	require.NoError(t, err)
-	assert.Len(t, insts.ActiveInstances, 2)
+	require.Len(t, insts.ActiveInstances, 2)
+	for _, active := range insts.ActiveInstances {
+		require.NotEmpty(t, aws.ToString(active.SpotInstanceRequestId))
+		inst := describeOneInstance(t, c, aws.ToString(active.InstanceId))
+		assert.Equal(t, ec2AmazonLinuxAMI(t), aws.ToString(inst.ImageId))
+		assert.Equal(t, types.InstanceLifecycleTypeSpot, inst.InstanceLifecycle)
+		assert.Equal(t, aws.ToString(active.SpotInstanceRequestId), aws.ToString(inst.SpotInstanceRequestId))
+		assert.Contains(t, inst.Tags, types.Tag{Key: aws.String("aws:ec2spot:fleet-request-id"), Value: aws.String(sfrID)})
+	}
 
 	hist, err := c.DescribeSpotFleetRequestHistory(ctx, &ec2.DescribeSpotFleetRequestHistoryInput{
 		SpotFleetRequestId: aws.String(sfrID),
-		StartTime:          aws.Time(time.Now()),
+		StartTime:          aws.Time(start),
 	})
 	require.NoError(t, err)
-	assert.NotEmpty(t, hist.HistoryRecords)
+	var subTypes []string
+	for _, rec := range hist.HistoryRecords {
+		subTypes = append(subTypes, string(rec.EventType)+"/"+aws.ToString(rec.EventInformation.EventSubType))
+	}
+	assert.Equal(t, []string{"fleetRequestChange/submitted", "fleetRequestChange/active", "instanceChange/launched", "instanceChange/launched"}, subTypes)
 
 	_, err = c.ModifySpotFleetRequest(ctx, &ec2.ModifySpotFleetRequestInput{
 		SpotFleetRequestId: aws.String(sfrID),
 		TargetCapacity:     aws.Int32(3),
 	})
 	require.NoError(t, err)
+	grown, err := c.DescribeSpotFleetInstances(ctx, &ec2.DescribeSpotFleetInstancesInput{SpotFleetRequestId: aws.String(sfrID)})
+	require.NoError(t, err)
+	assert.Len(t, grown.ActiveInstances, 3)
 
 	cancel, err := c.CancelSpotFleetRequests(ctx, &ec2.CancelSpotFleetRequestsInput{
 		SpotFleetRequestIds: []string{sfrID},
@@ -407,11 +544,30 @@ func TestEC2_ScheduledInstances(t *testing.T) {
 		InstanceCount:       aws.Int32(1),
 		LaunchSpecification: &types.ScheduledInstancesLaunchSpecification{
 			ImageId:      aws.String(ec2AmazonLinuxAMI(t)),
-			InstanceType: aws.String("t3.micro"),
+			InstanceType: desc.ScheduledInstanceSet[0].InstanceType,
 		},
 	})
 	require.NoError(t, err)
 	require.Len(t, run.InstanceIdSet, 1)
+	t.Cleanup(func() {
+		_, err := c.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: run.InstanceIdSet})
+		assert.NoError(t, err)
+	})
+	inst := describeOneInstance(t, c, run.InstanceIdSet[0])
+	assert.Equal(t, aws.ToString(desc.ScheduledInstanceSet[0].InstanceType), string(inst.InstanceType))
+	assert.Equal(t, aws.ToString(desc.ScheduledInstanceSet[0].AvailabilityZone), aws.ToString(inst.Placement.AvailabilityZone))
+	assert.Equal(t, ec2AmazonLinuxAMI(t), aws.ToString(inst.ImageId))
+
+	_, err = c.RunScheduledInstances(ctx, &ec2.RunScheduledInstancesInput{
+		ScheduledInstanceId: aws.String(sciID),
+		LaunchSpecification: &types.ScheduledInstancesLaunchSpecification{
+			ImageId:      aws.String(ec2AmazonLinuxAMI(t)),
+			InstanceType: aws.String("t3.micro"),
+		},
+	})
+	var apiErr smithy.APIError
+	require.ErrorAs(t, err, &apiErr)
+	assert.Equal(t, "InvalidParameterValue", apiErr.ErrorCode())
 }
 
 func TestEC2_HostReservations(t *testing.T) {

@@ -117,6 +117,8 @@ func TestEC2CLI_ConsoleOutput(t *testing.T) {
 	t.Parallel()
 	q := func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) }
 	inst := ec2LaunchInstanceCLI(t, q, "10.213")
+	// A screenshot captures a running instance.
+	runCLI(t, awsCLI("ec2", "wait", "instance-running", "--instance-ids", inst))
 
 	if v := q("ec2", "get-console-output", "--instance-id", inst,
 		"--query", "InstanceId", "--output", "text"); v != inst {
@@ -129,11 +131,6 @@ func TestEC2CLI_ConsoleOutput(t *testing.T) {
 	if v := q("ec2", "get-password-data", "--instance-id", inst,
 		"--query", "InstanceId", "--output", "text"); v != inst {
 		t.Fatalf("get-password-data: got %q, want %q", v, inst)
-	}
-	if v := q("ec2", "get-instance-tpm-ek-pub", "--instance-id", inst,
-		"--key-type", "rsa-2048", "--key-format", "der",
-		"--query", "InstanceId", "--output", "text"); v != inst {
-		t.Fatalf("get-instance-tpm-ek-pub: got %q, want %q", v, inst)
 	}
 	if v := q("ec2", "get-instance-uefi-data", "--instance-id", inst,
 		"--query", "InstanceId", "--output", "text"); v != inst {

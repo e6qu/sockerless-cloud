@@ -252,6 +252,13 @@ type EC2Instance struct {
 	CpuThreadsPerCore              int
 	RootVolumeSize                 int
 	RootVolumeType                 string
+	RootVolumeId                   string
+	// ReplacedRootVolumeIds are the root volumes a root volume replacement
+	// detached, whose snapshots can restore the root volume again.
+	ReplacedRootVolumeIds []string
+	// RootImage is the OCI image a root volume replacement booted from a
+	// captured snapshot instead of the AMI's.
+	RootImage string
 	// ShutdownBehavior is InstanceInitiatedShutdownBehavior: "stop" or
 	// "terminate".
 	ShutdownBehavior     string
@@ -272,6 +279,15 @@ type EC2Instance struct {
 	// DescribeInstances returns for stopped and terminated instances.
 	StateReasonCode    string
 	StateReasonMessage string
+	// BootMode is the AMI's boot mode parameter; CurrentInstanceBootMode is
+	// the mode the instance boots in, uefi or legacy-bios.
+	BootMode                string
+	CurrentInstanceBootMode string
+	// TpmSupport is "v2.0" for an instance with a NitroTPM.
+	TpmSupport string
+	// UefiData is the instance's non-volatile UEFI variable store, which
+	// persists across reboot and stop/start.
+	UefiData string
 }
 
 type EC2Placement struct {
@@ -353,10 +369,12 @@ type EC2Volume struct {
 	KmsKeyId           string
 	Encrypted          bool
 	MultiAttachEnabled bool
-	Tags               []EC2Tag
-	Attachments        []EC2VolumeAttachment
-	HostPath           string
-	DockerVolumeName   string
+	// FastRestored marks a volume a fast snapshot restore credit initialized.
+	FastRestored     bool
+	Tags             []EC2Tag
+	Attachments      []EC2VolumeAttachment
+	HostPath         string
+	DockerVolumeName string
 }
 
 type EC2VolumeModification struct {

@@ -103,6 +103,7 @@ func registerEC2InstanceExtras(r *AWSQueryRouter, srv *sim.Server) {
 	ec2ConversionTasks = sim.MakeStore[EC2ConversionTask](srv.DB(), "ec2_conversion_tasks")
 	ec2InstanceSqlHaStates = sim.MakeStore[EC2InstanceSqlHaState](srv.DB(), "ec2_instance_sqlha_states")
 	ec2InstanceAttributes = sim.MakeStore[EC2InstanceAttributes](srv.DB(), "ec2_instance_attributes")
+	ec2EndorsementKeys = sim.MakeStore[EC2EndorsementKeys](srv.DB(), "ec2_instance_endorsement_keys")
 
 	for action, h := range map[string]http.HandlerFunc{
 		"AssociateIamInstanceProfile":              handleAssociateIamInstanceProfile,
@@ -608,18 +609,6 @@ func handleGetConsoleOutput(w http.ResponseWriter, r *http.Request) {
 		ec2Xmlns(), sim.NewUUID(), instanceID, ec2NowRFC3339Milli(), output)
 }
 
-func handleGetConsoleScreenshot(w http.ResponseWriter, r *http.Request) {
-	instanceID := r.FormValue("InstanceId")
-	if _, ok := ec2RequireInstance(w, instanceID); !ok {
-		return
-	}
-	// A fixed 1x1 PNG, not a capture of the console.
-	imageData := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<GetConsoleScreenshotResponse %s><requestId>%s</requestId><instanceId>%s</instanceId><imageData>%s</imageData></GetConsoleScreenshotResponse>`,
-		ec2Xmlns(), sim.NewUUID(), instanceID, imageData)
-}
-
 func handleGetPasswordData(w http.ResponseWriter, r *http.Request) {
 	instanceID := r.FormValue("InstanceId")
 	if _, ok := ec2RequireInstance(w, instanceID); !ok {
@@ -629,38 +618,6 @@ func handleGetPasswordData(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<GetPasswordDataResponse %s><requestId>%s</requestId><instanceId>%s</instanceId><timestamp>%s</timestamp><passwordData></passwordData></GetPasswordDataResponse>`,
 		ec2Xmlns(), sim.NewUUID(), instanceID, ec2NowRFC3339Milli())
-}
-
-func handleGetInstanceTpmEkPub(w http.ResponseWriter, r *http.Request) {
-	instanceID := r.FormValue("InstanceId")
-	if _, ok := ec2RequireInstance(w, instanceID); !ok {
-		return
-	}
-	keyType := r.FormValue("KeyType")
-	if keyType == "" {
-		keyType = "rsa-2048"
-	}
-	keyFormat := r.FormValue("KeyFormat")
-	if keyFormat == "" {
-		keyFormat = "der"
-	}
-	// Derived from the instance ID, not a real TPM endorsement key.
-	keyValue := base64.StdEncoding.EncodeToString([]byte("tpm-ek-pub:" + instanceID))
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<GetInstanceTpmEkPubResponse %s><requestId>%s</requestId><instanceId>%s</instanceId><keyType>%s</keyType><keyFormat>%s</keyFormat><keyValue>%s</keyValue></GetInstanceTpmEkPubResponse>`,
-		ec2Xmlns(), sim.NewUUID(), instanceID, keyType, keyFormat, keyValue)
-}
-
-func handleGetInstanceUefiData(w http.ResponseWriter, r *http.Request) {
-	instanceID := r.FormValue("InstanceId")
-	if _, ok := ec2RequireInstance(w, instanceID); !ok {
-		return
-	}
-	// Derived from the instance ID, not a real UEFI variable store.
-	uefiData := base64.StdEncoding.EncodeToString([]byte("uefi-vars:" + instanceID))
-	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<GetInstanceUefiDataResponse %s><requestId>%s</requestId><instanceId>%s</instanceId><uefiData>%s</uefiData></GetInstanceUefiDataResponse>`,
-		ec2Xmlns(), sim.NewUUID(), instanceID, uefiData)
 }
 
 // The name avoids colliding with the image-management family's helper.

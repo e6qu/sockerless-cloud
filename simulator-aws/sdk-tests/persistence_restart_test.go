@@ -463,7 +463,7 @@ func TestAWSServiceStateSurvivesSimulatorRestart_SDK(t *testing.T) {
 		NatGateway: ec2types.VpcEncryptionControlExclusionStateInputEnable,
 	})
 	require.NoError(t, err)
-	persistentVpc, err := ec2API.CreateVpc(testCtx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.88.0.0/16")})
+	persistentVpc, err := ec2API.CreateVpc(testCtx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.240.0.0/16")})
 	require.NoError(t, err)
 	heldAddress, err := ec2API.AllocateAddress(testCtx, &ec2.AllocateAddressInput{Domain: ec2types.DomainTypeVpc})
 	require.NoError(t, err)

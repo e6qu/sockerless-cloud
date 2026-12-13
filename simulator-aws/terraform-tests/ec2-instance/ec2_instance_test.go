@@ -11,7 +11,8 @@ import (
 
 // TestEC2InstanceTerraform launches an instance from the published Amazon
 // Linux 2023 AMI the aws_ami data source selects, captures it with
-// aws_ami_from_instance and boots a second instance from the capture.
+// aws_ami_from_instance and boots a second instance from the capture. A third
+// instance boots UEFI with a NitroTPM from an aws_ami that asks for both.
 func TestEC2InstanceTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -32,6 +33,9 @@ func TestEC2InstanceTerraform(t *testing.T) {
 	assert.Equal(t, outputs["capacity_reservation_id"].Value, outputs["clone_capacity_reservation_id"].Value,
 		"the clone reads back the Capacity Reservation it targets")
 	assert.Equal(t, "stop", outputs["golden_shutdown_behavior"].Value)
+	assert.Equal(t, "uefi", outputs["nitrotpm_ami_boot_mode"].Value)
+	assert.Equal(t, "v2.0", outputs["nitrotpm_ami_tpm_support"].Value)
+	assert.Equal(t, "running", outputs["nitrotpm_state"].Value)
 	assert.NotEmpty(t, outputs["association_id"].Value, "the association targets the instance SSM Agent registered under its profile")
 	env.Terraform(t, "plan", "-detailed-exitcode")
 

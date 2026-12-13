@@ -3,6 +3,7 @@ package aws_cli_test
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // aws CLI 2.26.6 lacks copy-volumes, import-volume,
@@ -62,16 +63,37 @@ func TestEC2CLI_RecycleBinTasks(t *testing.T) {
 	inst := q("ec2", "run-instances", "--image-id", ec2AmazonLinuxAMI(t), "--instance-type", "t3.micro",
 		"--subnet-id", subnet, "--query", "Instances[0].InstanceId", "--output", "text")
 	terminateCLIInstanceOnCleanup(t, inst)
+	runCLI(t, awsCLI("ec2", "wait", "instance-running", "--instance-ids", inst))
+	rootQuery := "Reservations[0].Instances[0].BlockDeviceMappings[0].Ebs.VolumeId"
+	launchRoot := q("ec2", "describe-instances", "--instance-ids", inst, "--query", rootQuery, "--output", "text")
 
-	task := q("ec2", "create-replace-root-volume-task", "--instance-id", inst,
-		"--image-id", ec2UbuntuAMI(t), "--query", "ReplaceRootVolumeTask.ReplaceRootVolumeTaskId", "--output", "text")
+	ubuntu := ec2UbuntuAMI(t)
+	task := q("ec2", "create-replace-root-volume-task", "--instance-id", inst, "--image-id", ubuntu,
+		"--delete-replaced-root-volume", "--query", "ReplaceRootVolumeTask.ReplaceRootVolumeTaskId", "--output", "text")
 	if task == "" {
 		t.Fatal("create-replace-root-volume-task returned empty task id")
 	}
-	gotInst := q("ec2", "describe-replace-root-volume-tasks", "--replace-root-volume-task-ids", task,
-		"--query", "ReplaceRootVolumeTasks[0].InstanceId", "--output", "text")
-	if gotInst != inst {
-		t.Fatalf("describe-replace-root-volume-tasks: instance %q, want %q", gotInst, inst)
+	// The AWS CLI has no waiter for a root volume replacement task, so poll its state.
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(time.Second) {
+		state := q("ec2", "describe-replace-root-volume-tasks", "--filters", "Name=instance-id,Values="+inst,
+			"--query", "ReplaceRootVolumeTasks[0].TaskState", "--output", "text")
+		if state == "succeeded" {
+			break
+		}
+		if state == "failed" || state == "failed-detached" || time.Now().After(deadline) {
+			t.Fatalf("root volume replacement task %s is %s", task, state)
+		}
+	}
+	if got := q("ec2", "describe-instances", "--instance-ids", inst,
+		"--query", "Reservations[0].Instances[0].[ImageId,State.Name]", "--output", "text"); got != ubuntu+"\trunning" {
+		t.Fatalf("after the replacement the instance reports %q, want %q running", got, ubuntu)
+	}
+	if root := q("ec2", "describe-instances", "--instance-ids", inst, "--query", rootQuery, "--output", "text"); root == launchRoot {
+		t.Fatalf("the root volume is still %s", launchRoot)
+	}
+	if left := q("ec2", "describe-volumes", "--filters", "Name=volume-id,Values="+launchRoot,
+		"--query", "length(Volumes)", "--output", "text"); left != "0" {
+		t.Fatalf("the replaced root volume %s was kept: %s", launchRoot, left)
 	}
 }
 

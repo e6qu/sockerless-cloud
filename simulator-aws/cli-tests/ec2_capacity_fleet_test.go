@@ -101,10 +101,15 @@ func TestEC2CLI_Fleets(t *testing.T) {
 		t.Fatalf("describe-fleets: got %q, want 'active 2'", state)
 	}
 
-	ninst := q("ec2", "describe-fleet-instances", "--fleet-id", fleetID,
-		"--query", "length(ActiveInstances)", "--output", "text")
-	if ninst != "2" {
-		t.Fatalf("describe-fleet-instances active count: got %q, want 2", ninst)
+	active := strings.Fields(q("ec2", "describe-fleet-instances", "--fleet-id", fleetID,
+		"--query", "ActiveInstances[].InstanceId", "--output", "text"))
+	if len(active) != 2 {
+		t.Fatalf("describe-fleet-instances active instances: got %v, want 2", active)
+	}
+	launched := q("ec2", "describe-instances", "--instance-ids", active[0],
+		"--query", "Reservations[0].Instances[0].[ImageId,InstanceType,Tags[?Key=='aws:ec2:fleet-id'].Value|[0]]", "--output", "text")
+	if f := strings.Fields(launched); len(f) != 3 || f[0] != ec2AmazonLinuxAMI(t) || f[1] != "t3.micro" || f[2] != fleetID {
+		t.Fatalf("fleet instance: got %q, want '%s t3.micro %s'", launched, ec2AmazonLinuxAMI(t), fleetID)
 	}
 
 	nhist := q("ec2", "describe-fleet-history", "--fleet-id", fleetID, "--start-time", "2020-01-01T00:00:00Z",
@@ -115,6 +120,10 @@ func TestEC2CLI_Fleets(t *testing.T) {
 
 	runCLI(t, awsCLI("ec2", "modify-fleet", "--fleet-id", fleetID,
 		"--target-capacity-specification", "TotalTargetCapacity=3"))
+	if n := q("ec2", "describe-fleet-instances", "--fleet-id", fleetID,
+		"--query", "length(ActiveInstances)", "--output", "text"); n != "3" {
+		t.Fatalf("describe-fleet-instances after modify-fleet: got %q, want 3", n)
+	}
 
 	delState := q("ec2", "delete-fleets", "--fleet-ids", fleetID, "--terminate-instances",
 		"--query", "SuccessfulFleetDeletions[0].CurrentFleetState", "--output", "text")
@@ -140,6 +149,13 @@ func TestEC2CLI_Spot(t *testing.T) {
 		"--query", "SpotInstanceRequests[0].[State,SpotPrice]", "--output", "text")
 	if f := strings.Fields(sstate); len(f) != 2 || f[0] != "active" || f[1] != "0.0035" {
 		t.Fatalf("describe-spot-instance-requests: got %q, want 'active 0.0035'", sstate)
+	}
+	spotInstance := q("ec2", "describe-instances", "--filters", "Name=spot-instance-request-id,Values="+sirID,
+		"--query", "Reservations[0].Instances[0].[InstanceId,ImageId,InstanceLifecycle]", "--output", "text")
+	if f := strings.Fields(spotInstance); len(f) != 3 || f[1] != ec2AmazonLinuxAMI(t) || f[2] != "spot" {
+		t.Fatalf("spot request instance: got %q, want '<id> %s spot'", spotInstance, ec2AmazonLinuxAMI(t))
+	} else {
+		t.Cleanup(func() { runCLI(t, awsCLI("ec2", "terminate-instances", "--instance-ids", f[0])) })
 	}
 	cstate := q("ec2", "cancel-spot-instance-requests", "--spot-instance-request-ids", sirID,
 		"--query", "CancelledSpotInstanceRequests[0].State", "--output", "text")
@@ -169,6 +185,11 @@ func TestEC2CLI_Spot(t *testing.T) {
 		t.Fatalf("describe-spot-fleet-request-history records: got %q, want >0", nhist)
 	}
 	runCLI(t, awsCLI("ec2", "modify-spot-fleet-request", "--spot-fleet-request-id", sfrID, "--target-capacity", "3"))
+	spotFleetInstances := q("ec2", "describe-instances", "--filters", "Name=tag:aws:ec2spot:fleet-request-id,Values="+sfrID,
+		"Name=instance-state-name,Values=pending,running", "--query", "length(Reservations[].Instances[])", "--output", "text")
+	if spotFleetInstances != "3" {
+		t.Fatalf("instances tagged with the Spot Fleet request: got %q, want 3", spotFleetInstances)
+	}
 	fcancel := q("ec2", "cancel-spot-fleet-requests", "--spot-fleet-request-ids", sfrID, "--terminate-instances",
 		"--query", "SuccessfulFleetRequests[0].CurrentSpotFleetRequestState", "--output", "text")
 	if !strings.HasPrefix(fcancel, "cancelled") {
@@ -223,11 +244,18 @@ func TestEC2CLI_ScheduledAndHostReservations(t *testing.T) {
 	if descSci != sciID {
 		t.Fatalf("describe-scheduled-instances: got %q, want %q", descSci, sciID)
 	}
-	nrun := q("ec2", "run-scheduled-instances", "--scheduled-instance-id", sciID, "--instance-count", "1",
-		"--launch-specification", "{\"ImageId\":\""+ec2AmazonLinuxAMI(t)+"\",\"InstanceType\":\"t3.micro\"}",
-		"--query", "length(InstanceIdSet)", "--output", "text")
-	if nrun != "1" {
-		t.Fatalf("run-scheduled-instances instance count: got %q, want 1", nrun)
+	sciType := q("ec2", "describe-scheduled-instances", "--scheduled-instance-ids", sciID,
+		"--query", "ScheduledInstanceSet[0].InstanceType", "--output", "text")
+	scheduled := strings.Fields(q("ec2", "run-scheduled-instances", "--scheduled-instance-id", sciID, "--instance-count", "1",
+		"--launch-specification", "{\"ImageId\":\""+ec2AmazonLinuxAMI(t)+"\",\"InstanceType\":\""+sciType+"\"}",
+		"--query", "InstanceIdSet", "--output", "text"))
+	if len(scheduled) != 1 {
+		t.Fatalf("run-scheduled-instances instances: got %v, want 1", scheduled)
+	}
+	t.Cleanup(func() { runCLI(t, awsCLI("ec2", "terminate-instances", "--instance-ids", scheduled[0])) })
+	if got := q("ec2", "describe-instances", "--instance-ids", scheduled[0],
+		"--query", "Reservations[0].Instances[0].InstanceType", "--output", "text"); got != sciType {
+		t.Fatalf("scheduled instance type: got %q, want %q", got, sciType)
 	}
 
 	offeringID := q("ec2", "describe-host-reservation-offerings",

@@ -1,7 +1,12 @@
 package aws_sdk_test
 
 import (
+	"bytes"
+	"compress/zlib"
 	"encoding/base64"
+	"image"
+	_ "image/jpeg"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -184,8 +189,8 @@ func TestEC2_InstancePlacement(t *testing.T) {
 	assert.Equal(t, "instance-event-0abcd1234", aws.ToString(ev.Event.InstanceEventId))
 }
 
-// TestEC2_ConsoleOutput covers the console, TPM, UEFI, password-data and
-// instance-topology reads.
+// TestEC2_ConsoleOutput covers the console output, screenshot and UEFI
+// variable store of a running instance.
 func TestEC2_ConsoleOutput(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
@@ -201,24 +206,40 @@ func TestEC2_ConsoleOutput(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(decoded), "console-ready")
 
+	// The screenshot is a JPG of the console, no larger than 100 KB, with the
+	// console's text drawn on it.
 	shot, err := c.GetConsoleScreenshot(ctx, &ec2.GetConsoleScreenshotInput{InstanceId: aws.String(instID)})
 	require.NoError(t, err)
 	assert.Equal(t, instID, aws.ToString(shot.InstanceId))
-	assert.NotEmpty(t, aws.ToString(shot.ImageData))
-
-	tpm, err := c.GetInstanceTpmEkPub(ctx, &ec2.GetInstanceTpmEkPubInput{
-		InstanceId: aws.String(instID),
-		KeyType:    types.EkPubKeyTypeRsa2048,
-		KeyFormat:  types.EkPubKeyFormatDer,
-	})
+	raw, err := base64.StdEncoding.DecodeString(aws.ToString(shot.ImageData))
 	require.NoError(t, err)
-	assert.Equal(t, instID, aws.ToString(tpm.InstanceId))
-	assert.NotEmpty(t, aws.ToString(tpm.KeyValue))
+	assert.LessOrEqual(t, len(raw), 100*1024)
+	screen, format, err := image.Decode(bytes.NewReader(raw))
+	require.NoError(t, err)
+	assert.Equal(t, "jpeg", format)
+	lit := 0
+	bounds := screen.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if r, _, _, _ := screen.At(x, y).RGBA(); r > 0x8000 {
+				lit++
+			}
+		}
+	}
+	assert.Positive(t, lit, "the console's text lights pixels")
 
+	// The Amazon Linux 2023 AMI carries no UEFI data, so the instance's UEFI
+	// variable store starts empty.
 	uefi, err := c.GetInstanceUefiData(ctx, &ec2.GetInstanceUefiDataInput{InstanceId: aws.String(instID)})
 	require.NoError(t, err)
 	assert.Equal(t, instID, aws.ToString(uefi.InstanceId))
-	assert.NotEmpty(t, aws.ToString(uefi.UefiData))
+	store, err := base64.StdEncoding.DecodeString(aws.ToString(uefi.UefiData))
+	require.NoError(t, err)
+	zr, err := zlib.NewReader(bytes.NewReader(store))
+	require.NoError(t, err)
+	vars, err := io.ReadAll(zr)
+	require.NoError(t, err)
+	assert.Empty(t, vars)
 }
 
 // TestEC2_PasswordData expects empty password data for a Linux instance.
