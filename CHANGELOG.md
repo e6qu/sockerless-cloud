@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.11.0](https://github.com/e6qu/sockerless-cloud/compare/v3.10.0...v3.11.0) (2026-12-13)
+
+
+### Features
+
+* **aws:** EC2 boot modes, fleets through RunInstances, root volume replacement and fast snapshot restore ([#422](https://github.com/e6qu/sockerless-cloud/issues/422)) ([98a2d8f](https://github.com/e6qu/sockerless-cloud/commit/98a2d8fb69416bb4053a526a31f6c94bd5f66942))
+
 ## [3.10.0](https://github.com/e6qu/sockerless-cloud/compare/v3.9.3...v3.10.0) (2026-12-11)
 
 
