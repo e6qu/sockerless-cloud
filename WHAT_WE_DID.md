@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A restored node agent image loads behind the base images
+
+The `sim (azure sdk web-microvm)` job timed out after three minutes in a
+foreground `docker load` of the 32 MB node agent image: the base images were
+still loading in the background, and the engine serves one load at a time.
+`scripts/ci-engine-image.sh node-agent-image start <tarball>` now loads the
+restored image in its background job, after the base-image lock, before the
+build that finds it by its tag, so no foreground step waits on the engine.
+
 ## Amazon API Gateway REST APIs serve their stages on `sim/gateway`
 
 The three clouds' API gateways share one mechanism, so it lives in
