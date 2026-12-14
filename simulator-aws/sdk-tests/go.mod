@@ -54,7 +54,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.85.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
 	github.com/aws/aws-sdk-go-v2/service/wafv2 v1.90.0
-	github.com/aws/smithy-go v1.29.0
+	github.com/aws/smithy-go v1.30.0
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/e6qu/sockerless-cloud/testutil v0.1.0

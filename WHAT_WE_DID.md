@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## The specification refresh fits its job
+
+The scheduled `open the bump pull request` job ran out of its fifteen minutes
+before it re-vendored anything for 732 drifted rows, for three reasons:
+
+- `sources_row` spawned an `echo | tr` pipeline per `SOURCES.md` row for every
+  lookup, and the script looks each drifted row up twice, which kept the
+  step silent for three and a half minutes. One `awk` pass now finds the row.
+- `fetch-azure-doc.sh` cloned each MicrosoftDocs repository, blobless, to ask
+  `git log` for the page's last commit, which took eighty seconds per page.
+  It now asks `commits?path=…&sha=<branch>`, the query the freshness check
+  compares against, and downloads the page at that commit.
+- The job installed no pandoc, so every Google Cloud documentation page
+  failed to convert. It now installs pandoc with jq.
+
 ## A restored node agent image loads behind the base images
 
 The `sim (azure sdk web-microvm)` job timed out after three minutes in a

@@ -48,14 +48,10 @@ refreshed=0
 
 # sources_row prints the SOURCES.md row for a vendored file, or nothing.
 sources_row() {
-  local sources="$1" want="$2"
-  while IFS='|' read -r _ file rest; do
-    if [ "$(echo "$file" | tr -d ' `')" = "$want" ]; then
-      printf '%s|%s\n' "$file" "$rest"
-      return 0
-    fi
-  done < <(grep '^| `' "$sources" 2>/dev/null || true)
-  return 1
+  awk -v want="$2" 'index($0, "| `") == 1 {
+    split($0, f, "|"); k = f[2]; gsub(/[ `]/, "", k)
+    if (k == want) { print substr($0, 2); found = 1; exit }
+  } END { exit !found }' "$1" 2>/dev/null || return 1
 }
 
 field() { echo "$1" | cut -d'|' -f"$2" | tr -d ' `'; }
