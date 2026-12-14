@@ -90,8 +90,8 @@ github.com/docker/go-units v0.5.0 h1:69rxXcBk27SvSaaxTtLh/8llcHD8vYHT7WSdRZ/jvr4
 github.com/docker/go-units v0.5.0/go.mod h1:fgPhTUdO+D/Jk86RDLlptpiXQzgHJF7gydDDbaIK4Dk=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
-github.com/e6qu/sockerless-cloud/sim v0.0.0-20261213191542-05821cc0e27f h1:Kxz6keqh56fsXpMBnTae8yNRcRR2R1zI0yHdlNj4kLI=
-github.com/e6qu/sockerless-cloud/sim v0.0.0-20261213191542-05821cc0e27f/go.mod h1:mUVyp6Axf9Y1ENjqIV//D5TxqTh0n4QsVIxcLR1WRMM=
+github.com/e6qu/sockerless-cloud/sim v0.0.0-20261214094806-e95c66a80cb3 h1:z629e+pyre45oUxub58Fi7F2BgncLJX7+XBuIr99tYQ=
+github.com/e6qu/sockerless-cloud/sim v0.0.0-20261214094806-e95c66a80cb3/go.mod h1:mUVyp6Axf9Y1ENjqIV//D5TxqTh0n4QsVIxcLR1WRMM=
 github.com/e6qu/sockerless-cloud/ui-auth v0.0.0-20261212020749-3ed3fb67fa7f h1:yx5SikGbMsnp6VQVchu3MEv/FV5UFLgKYb49L3jtzXs=
 github.com/e6qu/sockerless-cloud/ui-auth v0.0.0-20261212020749-3ed3fb67fa7f/go.mod h1:qEKkv8JS4Y9gF5fZivA92dB+BFUcr9Xr+VAJAB4HoG4=
 github.com/emmansun/gmsm v0.45.5 h1:Y7sM6hcQgppGKNvWGHcGXPI0xKxU98ktxvPJ7h6XSRc=
