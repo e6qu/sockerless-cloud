@@ -1952,12 +1952,20 @@ jobs:
         # A document's `go test`, `go install` and `go run` fetch from the
         # module proxy, which resets streams under load; fetch the modules
         # through the retrying downloader first, so the document reads a warm
-        # cache.
+        # cache. A document can install another cloud's simulator than the
+        # job's, so the modules it names come from the document itself.
+        env:
+          DOC_TEST: ${{ matrix.run }}
         run: |
+          doc="${DOC_TEST#TestDocs/}"
+          doc="${doc%%.md*}.md"
+          named="$(grep -ohE 'go (install|run) github\.com/e6qu/sockerless-cloud/[A-Za-z0-9._/-]+@[A-Za-z0-9._-]+' "$doc" \
+            | sed -E 's#^go (install|run) (github\.com/e6qu/sockerless-cloud/[^/@]+)[^@]*@#\2@#' | sort -u || true)"
+          # shellcheck disable=SC2086
           for target in testutil/doctest simulator-${{ matrix.cloud }} simulator-${{ matrix.cloud }}/sdk-tests \
             simulator-${{ matrix.cloud }}/cli-tests simulator-${{ matrix.cloud }}/terraform-tests \
             github.com/e6qu/sockerless-cloud/simulator-${{ matrix.cloud }}@main \
-            github.com/e6qu/sockerless-cloud/testutil@main; do
+            github.com/e6qu/sockerless-cloud/testutil@main $named; do
             bash scripts/ci-go-mod-download.sh "$target"
           done
         timeout-minutes: 8

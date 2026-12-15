@@ -6320,3 +6320,8 @@ toolchain of about 250 MB into each fresh module cache on every commit.
 `scripts/check-repo-config-sane.sh` exists because a `git config` run without
 `-C` in a linked worktree wrote a test fixture's identity into the shared
 `.git/config`.
+A document job warms, through the retrying downloader, every repository module
+the document names in a `go install` or `go run`, not only its own cloud's: the
+README job installed `simulator-gcp@main` and `simulator-azure@main` from a
+cache warmed for Amazon Web Services alone, so one stream the checksum database
+reset failed the document.
