@@ -216,9 +216,17 @@ func TestMain(m *testing.M) {
 	tmpDir, _ = filepath.Abs("tmp")
 	os.MkdirAll(tmpDir, 0755)
 
+	gateway, gatewayErr := startHTTPSGateway(filepath.Join(tmpDir, "https-gateway"))
+	if gatewayErr != nil {
+		simCmd.Process.Kill()
+		log.Fatalf("Failed to start the HTTPS gateway: %v", gatewayErr)
+	}
+	suiteGateway = gateway
+
 	var tokenErr error
 	accessToken, tokenErr = activateBootstrapServiceAccount()
 	if tokenErr != nil {
+		suiteGateway.stop()
 		simCmd.Process.Kill()
 		log.Fatalf("Failed to sign gcloud in as the bootstrap service account: %v", tokenErr)
 	}
@@ -236,6 +244,7 @@ func TestMain(m *testing.M) {
 	// Create the project the suite addresses, as a user does before working in
 	// it; gcloud waits on the create operation.
 	if out, err := gcloudCLI("projects", "create", project, "--organization="+cliOrganizationID, "--format=json").CombinedOutput(); err != nil {
+		suiteGateway.stop()
 		simCmd.Process.Kill()
 		log.Fatalf("Failed to create project %s: %v\n%s", project, err, out)
 	}
@@ -243,6 +252,7 @@ func TestMain(m *testing.M) {
 	// Token Creator role, which no basic role carries, Owner included.
 	if out, err := gcloudCLI("organizations", "add-iam-policy-binding", cliOrganizationID,
 		"--member=serviceAccount:"+gcpbootstrap.Email, "--role=roles/iam.serviceAccountTokenCreator").CombinedOutput(); err != nil {
+		suiteGateway.stop()
 		simCmd.Process.Kill()
 		log.Fatalf("Failed to grant the bootstrap account the Service Account Token Creator role: %v\n%s", err, out)
 	}
@@ -262,6 +272,7 @@ func TestMain(m *testing.M) {
 			"vpcaccess.googleapis.com", "cloudscheduler.googleapis.com", "cloudtasks.googleapis.com"},
 	} {
 		if out, err := gcloudCLI(append([]string{"services", "enable"}, batch...)...).CombinedOutput(); err != nil {
+			suiteGateway.stop()
 			simCmd.Process.Kill()
 			log.Fatalf("Failed to enable the suite's services on %s: %v\n%s", project, err, out)
 		}
@@ -269,6 +280,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 
+	suiteGateway.stop()
 	simCmd.Process.Kill()
 	simCmd.Wait()
 	os.RemoveAll(tmpDir)
@@ -446,7 +458,14 @@ func gcloudCLI(args ...string) *exec.Cmd {
 		"CLOUDSDK_API_ENDPOINT_OVERRIDES_CLOUDRESOURCEMANAGER="+baseURL+"/",
 		"CLOUDSDK_API_ENDPOINT_OVERRIDES_CLOUDBILLING="+baseURL+"/",
 		"CLOUDSDK_API_ENDPOINT_OVERRIDES_IAM="+baseURL+"/",
-		"CLOUDSDK_API_ENDPOINT_OVERRIDES_IAMCREDENTIALS="+baseURL+"/",
+		// gcloud refuses an IAM Service Account Credentials override that is
+		// not https, so impersonation reaches the simulator through the
+		// gateway. gcloud's sessions trust the gateway's authority through
+		// core/custom_ca_certs_file; google-auth mints an impersonated ID
+		// token on a session of its own, which reads REQUESTS_CA_BUNDLE.
+		"CLOUDSDK_API_ENDPOINT_OVERRIDES_IAMCREDENTIALS="+suiteGateway.origin()+"/",
+		"CLOUDSDK_CORE_CUSTOM_CA_CERTS_FILE="+suiteGateway.authorityFile,
+		"REQUESTS_CA_BUNDLE="+suiteGateway.authorityFile,
 		"CLOUDSDK_API_ENDPOINT_OVERRIDES_PUBSUB="+baseURL+"/",
 		"CLOUDSDK_API_ENDPOINT_OVERRIDES_LOGGING="+baseURL+"/",
 		"CLOUDSDK_API_ENDPOINT_OVERRIDES_CLOUDFUNCTIONS="+baseURL+"/",

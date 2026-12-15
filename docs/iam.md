@@ -23,8 +23,8 @@ metadata, which [Instance metadata](instance-metadata.md) documents.
 Each cloud's section ends with examples you can run. `TestDocs` in
 `testutil/doctest` runs them as written, one part per cloud, and checks the
 output they say to expect. They need Go, Docker Engine, curl and jq; the AWS
-examples also need AWS CLI version 2, and the Google Cloud examples gcloud and
-openssl.
+examples also need AWS CLI version 2, and the Google Cloud examples gcloud,
+openssl and Caddy.
 
 Clone the repository. Each cloud's examples install that cloud's simulator
 from the clone, and the Google Cloud examples also run a command from it:
@@ -496,7 +496,7 @@ required parameter: assertion"), and any other `grant_type` gets
 
 #### Service Account Credentials API
 
-The IAM Service Account Credentials methods share IAM's path, `POST /v1/projects/{project}/serviceAccounts/{email}:{verb}`. Point gcloud's `api_endpoint_overrides/iamcredentials` at the simulator.
+The IAM Service Account Credentials methods share IAM's path, `POST /v1/projects/{project}/serviceAccounts/{email}:{verb}`. Point gcloud's `api_endpoint_overrides/iamcredentials` at the simulator through an HTTPS front: gcloud refuses a plain-HTTP override for this API.
 
 | Verb | Returns |
 |---|---|
@@ -838,11 +838,21 @@ curl -s -w '\nHTTP %{http_code}\n' -X POST \
   -H "$A" -H "$J" -d '{"scope":["https://www.googleapis.com/auth/cloud-platform"],"lifetime":"7200s"}'
 ```
 
-gcloud impersonates through the same API once it is pointed at the simulator:
+gcloud impersonates through the same API, but it accepts only an `https` IAM
+Service Account Credentials endpoint. Run the repository's HTTPS gateway in
+front of the simulator, from the clone, in another terminal:
+
+<!-- doctest: background id=caddy ready="added certificate to cache.*\"gcp\\.sockerless\\.localhost\"" -->
+```sh
+caddy run --config "$SOCKERLESS_SRC/make/https-gateway/Caddyfile" --adapter caddyfile
+```
+
+Then point gcloud at the gateway and trust the root Caddy issues from:
 
 <!-- doctest: run expect="(?m)^eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$" -->
 ```sh
-gcloud config set api_endpoint_overrides/iamcredentials "$S/"
+gcloud config set api_endpoint_overrides/iamcredentials https://gcp.sockerless.localhost:8443/
+gcloud config set core/custom_ca_certs_file "$HOME/.local/share/caddy/pki/authorities/local/root.crt"
 gcloud auth print-access-token --impersonate-service-account=reader@sockerless.iam.gserviceaccount.com
 ```
 
@@ -855,7 +865,9 @@ gcloud auth print-identity-token --audiences=https://hello-abc-uc.a.run.app \
   | cut -d. -f2 | tr '_-' '/+' | jq -R '@base64d | fromjson | {aud, email}'
 ```
 
-Then stop `simulator-gcp` with Ctrl-C.
+Then stop Caddy and `simulator-gcp` with Ctrl-C.
+
+<!-- doctest: stop id=caddy -->
 
 <!-- doctest: stop id=gcp -->
 

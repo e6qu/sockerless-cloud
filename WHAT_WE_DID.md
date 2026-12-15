@@ -20,6 +20,19 @@ before it re-vendored anything for 732 drifted rows, for three reasons:
 - The job installed no pandoc, so every Google Cloud documentation page
   failed to convert. It now installs pandoc with jq.
 
+## gcloud impersonates through the HTTPS gateway
+
+gcloud 596.0.0's google-auth refuses an IAM Service Account Credentials
+endpoint override that is not `https`, so every `--impersonate-service-account`
+command failed against the simulator's plain-HTTP origin. The gcloud suite's
+`TestMain` now runs the repository's HTTPS gateway once, shared with the
+Artifact Registry Docker test, and `gcloudCLI` names its `https://localhost`
+site for `iamcredentials`. gcloud's own sessions trust the gateway's root
+through `core/custom_ca_certs_file`; google-auth mints an impersonated ID
+token on a `requests` session of its own, which reads only
+`REQUESTS_CA_BUNDLE`, so the suite sets both. `docs/iam.md` runs its
+impersonation example through the same gateway.
+
 ## Azure Monitor pages come from Microsoft Learn
 
 Microsoft withdrew the public `MicrosoftDocs/azure-monitor-docs` mirror: its

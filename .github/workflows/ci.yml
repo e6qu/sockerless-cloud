@@ -660,9 +660,9 @@ jobs:
           hash -r
           az version
       - name: Install Caddy
-        # TestArtifactRegistryCLI_DockerLoginPushPull serves the Artifact
-        # Registry Docker data plane over TLS through the repository's HTTPS
-        # gateway, which is Caddy, because a container engine speaks TLS to a
+        # The gcloud suite's TestMain runs the repository's HTTPS gateway,
+        # which is Caddy: gcloud accepts only an https IAM Service Account
+        # Credentials override, and a container engine speaks TLS to a
         # registry.
         if: matrix.cloud == 'gcp' && matrix.suite == 'cli'
         uses: ./.github/actions/install-caddy
