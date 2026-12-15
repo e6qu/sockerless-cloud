@@ -20,6 +20,15 @@ before it re-vendored anything for 732 drifted rows, for three reasons:
 - The job installed no pandoc, so every Google Cloud documentation page
   failed to convert. It now installs pandoc with jq.
 
+## Azure Monitor pages come from Microsoft Learn
+
+Microsoft withdrew the public `MicrosoftDocs/azure-monitor-docs` mirror: its
+files answer 404 at every commit, and each Learn page's
+`original_content_git_url` now names the private `azure-monitor-docs-pr`.
+The six Azure Monitor pages the simulator cites are vendored from
+learn.microsoft.com with `fetch-azure-learn-page.sh`, pinned at the
+`git_commit_id` the page serves, which is the commit the mirror pinned.
+
 ## A restored node agent image loads behind the base images
 
 The `sim (azure sdk web-microvm)` job timed out after three minutes in a
