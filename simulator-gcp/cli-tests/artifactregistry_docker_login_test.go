@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/e6qu/sockerless-cloud/testutil/httpsgateway"
 	"github.com/e6qu/sockerless-cloud/testutil/registrytrust"
 	"github.com/e6qu/sockerless-cloud/testutil/scratchimage"
 	"github.com/stretchr/testify/assert"
@@ -98,7 +96,7 @@ func TestArtifactRegistryCLI_DockerLoginPushPull(t *testing.T) {
 	require.Equal(t, location+"-docker.pkg.dev/"+project+"/"+repoID, repository.RegistryURI,
 		"the control plane must name the repository under this location's Docker endpoint")
 
-	gateway := startArtifactRegistryGateway(t)
+	gateway := artifactRegistryGateway(t)
 	imagePath := project + "/" + repoID + "/app"
 	reference := gateway.coordinate + "/" + imagePath + ":v1"
 
@@ -203,60 +201,13 @@ func TestArtifactRegistryCLI_DockerLoginPushPull(t *testing.T) {
 	require.Error(t, err, "a pull with no credential must leave nothing behind")
 }
 
-// startArtifactRegistryGateway serves the running simulator's registry data
-// plane over TLS under this suite's Artifact Registry Docker endpoint name.
-func startArtifactRegistryGateway(t *testing.T) *arRegistryGateway {
+// artifactRegistryGateway names the suite's HTTPS gateway by this suite's
+// Artifact Registry Docker endpoint name.
+func artifactRegistryGateway(t *testing.T) *arRegistryGateway {
 	t.Helper()
-
-	caddyBinary := os.Getenv("CADDY")
-	if caddyBinary == "" {
-		caddyBinary = "caddy"
-	}
-	resolved, err := exec.LookPath(caddyBinary)
-	require.NoErrorf(t, err,
-		"the Artifact Registry Docker data plane is served over TLS by the repository's HTTPS gateway, which is Caddy; %q must be executable",
-		caddyBinary)
-
-	repoRoot, err := filepath.Abs("../..")
-	require.NoError(t, err)
-
-	_, simPort, err := net.SplitHostPort(strings.TrimPrefix(baseURL, "http://"))
-	require.NoError(t, err, "read the simulator's port out of %s", baseURL)
-
-	gatewayDir := t.TempDir()
-	gatewayPort, adminPort, err := httpsgateway.Hold()
-	require.NoError(t, err, "hold the HTTPS gateway's ports")
-	t.Cleanup(func() { httpsgateway.Release(gatewayPort, adminPort) })
-
-	gatewayProcess := exec.Command(resolved, "run",
-		"--config", filepath.Join(repoRoot, "make", "https-gateway", "Caddyfile"),
-		"--adapter", "caddyfile")
-	gatewayProcess.Env = append(os.Environ(),
-		"XDG_DATA_HOME="+filepath.Join(gatewayDir, "data"),
-		"XDG_CONFIG_HOME="+filepath.Join(gatewayDir, "config"),
-		"SOCKERLESS_AWS_SIM_PORT=1",
-		"SOCKERLESS_GCP_SIM_PORT="+simPort,
-		"SOCKERLESS_AZURE_SIM_PORT=1",
-		"SOCKERLESS_HTTPS_GATEWAY_DEFAULT_SIM_PORT="+simPort,
-	)
-	gatewayProcess.Stdout = os.Stdout
-	require.NoError(t, httpsgateway.Hand(gatewayProcess, gatewayPort, adminPort))
-	startErr := httpsgateway.Start(gatewayProcess, os.Stderr)
-	if gatewayProcess.Process != nil {
-		t.Cleanup(func() {
-			_ = gatewayProcess.Process.Kill()
-			_ = gatewayProcess.Wait()
-		})
-	}
-	require.NoError(t, startErr, "start the HTTPS gateway")
-
-	authorityFile := filepath.Join(gatewayDir, "data", "caddy", "pki", "authorities", "local", "root.crt")
-	authority, err := os.ReadFile(authorityFile)
-	require.NoError(t, err, "the HTTPS gateway must publish the authority it issues from")
-
 	gateway := &arRegistryGateway{
-		coordinate: fmt.Sprintf("%s-docker.%s:%d", location, arRegistryEndpointDomain, gatewayPort),
-		authority:  authority,
+		coordinate: fmt.Sprintf("%s-docker.%s:%d", location, arRegistryEndpointDomain, suiteGateway.port),
+		authority:  suiteGateway.authority,
 	}
 	gateway.requireRegistryChallenge(t)
 	return gateway

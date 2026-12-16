@@ -5,6 +5,106 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## The specification refresh fits its job
+
+The scheduled `open the bump pull request` job ran out of its fifteen minutes
+before it re-vendored anything for 732 drifted rows, for three reasons:
+
+- `sources_row` spawned an `echo | tr` pipeline per `SOURCES.md` row for every
+  lookup, and the script looks each drifted row up twice, which kept the
+  step silent for three and a half minutes. One `awk` pass now finds the row.
+- `fetch-azure-doc.sh` cloned each MicrosoftDocs repository, blobless, to ask
+  `git log` for the page's last commit, which took eighty seconds per page.
+  It now asks `commits?path=…&sha=<branch>`, the query the freshness check
+  compares against, and downloads the page at that commit.
+- The job installed no pandoc, so every Google Cloud documentation page
+  failed to convert. It now installs pandoc with jq.
+
+## gcloud impersonates through the HTTPS gateway
+
+gcloud 596.0.0's google-auth refuses an IAM Service Account Credentials
+endpoint override that is not `https`, so every `--impersonate-service-account`
+command failed against the simulator's plain-HTTP origin. The gcloud suite's
+`TestMain` now runs the repository's HTTPS gateway once, shared with the
+Artifact Registry Docker test, and `gcloudCLI` names its `https://localhost`
+site for `iamcredentials`. gcloud's own sessions trust the gateway's root
+through `core/custom_ca_certs_file`; google-auth mints an impersonated ID
+token on a `requests` session of its own, which reads only
+`REQUESTS_CA_BUNDLE`, so the suite sets both. `docs/iam.md` runs its
+impersonation example through the same gateway.
+
+## Azure Monitor pages come from Microsoft Learn
+
+Microsoft withdrew the public `MicrosoftDocs/azure-monitor-docs` mirror: its
+files answer 404 at every commit, and each Learn page's
+`original_content_git_url` now names the private `azure-monitor-docs-pr`.
+The six Azure Monitor pages the simulator cites are vendored from
+learn.microsoft.com with `fetch-azure-learn-page.sh`, pinned at the
+`git_commit_id` the page serves, which is the commit the mirror pinned.
+
+## A restored node agent image loads behind the base images
+
+The `sim (azure sdk web-microvm)` job timed out after three minutes in a
+foreground `docker load` of the 32 MB node agent image: the base images were
+still loading in the background, and the engine serves one load at a time.
+`scripts/ci-engine-image.sh node-agent-image start <tarball>` now loads the
+restored image in its background job, after the base-image lock, before the
+build that finds it by its tag, so no foreground step waits on the engine.
+
+## Amazon API Gateway REST APIs serve their stages on `sim/gateway`
+
+The three clouds' API gateways share one mechanism, so it lives in
+`sim/gateway`: a route table over `{name}`, `{name+}` and `{*name}` path
+templates that prefers a literal segment to a parameter and a parameter to a
+greedy capture, and an exact method to `ANY`; a pipeline of authorize,
+request, backend and response hooks over each cloud's own execution type, each
+stage timed by a trace; refusals that carry a gateway response kind and
+status; and HTTP backend calls that report a timeout apart from a failure.
+Each cloud keeps its vocabulary in its hooks. Amazon API Gateway's
+transformation language needed two more libraries: `sim/velocity`, an
+Apache Velocity 1.7 engine whose values behave as Java's (string `+`
+concatenates, `#set` of a null leaves the target alone, macro arguments
+pass by name, macros nest at most 20 deep), and `sim/jsonpath`, Goessner's
+JSONPath over objects that keep their member order, so `$input.json` writes
+a payload back as it arrived.
+
+A deployment freezes the API, resource IDs included, and a stage serves that
+snapshot; TestInvokeMethod runs the same pipeline over the API as defined
+now, on `test-invoke-stage`, skipping the method's authorization as the
+console's test does. API Gateway invokes a Lambda function, an authorizer's
+included, as `apigateway.amazonaws.com` with the method's `execute-api`
+ARN as the source, so the function's resource-based policy decides; an
+integration's `credentials` role or the caller's own identity
+(`arn:aws:iam::*:user/*`) replaces that. A usage plan meters each request
+an API key makes, per UTC day, and GetUsage and the quota read those counts;
+UpdateUsage's granted remainder replaces what the key had used that day.
+Throttles are token buckets holding the burst limit and refilling at the rate
+limit. The data plane's tests call the API's own
+`<api-id>.execute-api.<region>.amazonaws.com` host: the SDK suite resolves it
+to the simulator and the CLI and Terraform suites reach it through the
+simulator as their proxy, the one coordinate that differs.
+
+## The Dedicated Host capacity test runs alone
+
+`TestEC2_DedicatedHostCapacitySDK` launches an `m5.large` onto a Dedicated
+Host, and every instance, a host's included, runs on the one engine and
+needs its type's memory free there. Beside the parallel Amazon EC2 and Auto
+Scaling SDK tests on a 15 GB host, their instances left no room for its 8 GiB
+and the launch failed with `InsufficientInstanceCapacity`. The test is listed
+in `simulator-aws/sdk-tests/serial-tests.txt`, so Go runs it before any
+parallel test starts.
+
+## A runtime package's publication time may drift between CDN edges
+
+Alpine's CDN edges answer one file's `Last-Modified` up to a minute apart:
+`musl-1.2.6-r7` read 08:05:11 from most edges and 08:06:10 from one shield
+path, with identical bytes, and an exact comparison with the manifest failed
+CI's runtime package check on one request in twelve.
+`scripts/install-runtime-packages.sh` holds the live time within one
+quarantine period of the recorded one and holds both to the 24-hour
+quarantine; the checksum fixes the bytes. `scripts/test-runtime-packages.sh`
+installs a manifest whose time is a minute off and still refuses a forged one.
+
 ## Performance Insights stamps a sample with the engine's clock
 
 Each sampling query's first column is the engine's own clock at the moment
@@ -6220,3 +6320,8 @@ toolchain of about 250 MB into each fresh module cache on every commit.
 `scripts/check-repo-config-sane.sh` exists because a `git config` run without
 `-C` in a linked worktree wrote a test fixture's identity into the shared
 `.git/config`.
+A document job warms, through the retrying downloader, every repository module
+the document names in a `go install` or `go run`, not only its own cloud's: the
+README job installed `simulator-gcp@main` and `simulator-azure@main` from a
+cache warmed for Amazon Web Services alone, so one stream the checksum database
+reset failed the document.

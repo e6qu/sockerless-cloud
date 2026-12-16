@@ -39,15 +39,16 @@ mkdir -p "$DEST_DIR"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-GIT_LFS_SKIP_SMUDGE=1 git clone --quiet --filter=blob:none --no-checkout --single-branch --branch "$BRANCH" "https://github.com/$REPO" "$work/repo"
-SHA="$(git -C "$work/repo" log -1 --format=%H -- "$UPSTREAM_PATH")"
-if [ -z "$SHA" ]; then
+# Ask GitHub the question the freshness check asks: a clone of a MicrosoftDocs
+# repository walks a history of hundreds of thousands of commits.
+SHA="$(gh api "repos/$REPO/commits?path=$UPSTREAM_PATH&sha=$BRANCH&per_page=1" --jq '.[0].sha')"
+if [ -z "$SHA" ] || [ "$SHA" = "null" ]; then
   echo "no upstream commit found for $UPSTREAM_PATH in $REPO" >&2
   exit 1
 fi
 
 echo "Fetching $REPO/$UPSTREAM_PATH @ ${SHA:0:12}"
-git -C "$work/repo" show "$SHA:$UPSTREAM_PATH" > "$work/page.md"
+curl -fsSL -o "$work/page.md" "https://raw.githubusercontent.com/$REPO/$SHA/$UPSTREAM_PATH"
 # A Learn page opens with a YAML metadata block, then its title; a KEDA page
 # opens with TOML front matter that carries its title.
 if ! grep -q '^# ' "$work/page.md" && ! { head -1 "$work/page.md" | grep -q '^+++$' && grep -q '^title = ' "$work/page.md"; }; then

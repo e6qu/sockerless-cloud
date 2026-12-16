@@ -76,6 +76,7 @@ func registerAPIGatewayComplete(srv *sim.Server) {
 	apigwV1VpcLinks = sim.MakeStore[APIGWv1VpcLink](srv.DB(), "apigw_v1_vpclinks")
 	apigwAccessAssocs = sim.MakeStore[APIGWDomainNameAccessAssociation](srv.DB(), "apigw_access_associations")
 	apigwUsageExtensions = sim.MakeStore[APIGWUsageExtension](srv.DB(), "apigw_usage_extensions")
+	apigwUsageCounts = sim.MakeStore[APIGWUsageCount](srv.DB(), "apigw_usage_counts")
 
 	mux := srv
 	const src = "apigateway.amazonaws.com"
@@ -508,57 +509,6 @@ func handleAPIGWFlushStageAuthorizersCache(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
-}
-
-func handleAPIGWTestInvokeMethod(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	resourceId := sim.PathParam(r, "resourceId")
-	httpMethod := sim.PathParam(r, "httpMethod")
-	m, ok := apigwMethods.Get(apigwMethodKey(apiId, resourceId, httpMethod))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Method identifier specified")
-		return
-	}
-	var req struct {
-		PathWithQueryString string            `json:"pathWithQueryString"`
-		Body                string            `json:"body"`
-		Headers             map[string]string `json:"headers"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	now := time.Now().UTC().Format("Mon Jan 02 15:04:05 UTC 2006")
-	log := fmt.Sprintf("Execution log for request test-invoke-request\n%s : Starting execution for request: test-invoke-request\n%s : HTTP Method: %s, Resource Path: %s\n%s : Method completed with status: 200\n",
-		now, now, m.HttpMethod, req.PathWithQueryString, now)
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"status":  200,
-		"body":    req.Body,
-		"headers": map[string]string{"Content-Type": "application/json"},
-		"log":     log,
-		"latency": 42,
-	})
-}
-
-func handleAPIGWTestInvokeAuthorizer(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "restApiId")
-	authorizerId := sim.PathParam(r, "authorizerId")
-	a, ok := apigwAuthorizers.Get(apiId + "/" + authorizerId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Authorizer identifier specified")
-		return
-	}
-	now := time.Now().UTC().Format("Mon Jan 02 15:04:05 UTC 2006")
-	log := fmt.Sprintf("Execution log for authorizer %s\n%s : Authorizer result: allow\n", a.Id, now)
-	sim.WriteJSON(w, http.StatusOK, map[string]any{
-		"clientStatus":  200,
-		"log":           log,
-		"latency":       17,
-		"principalId":   "test-principal",
-		"policy":        `{"Version":"2012-10-17","Statement":[{"Action":"execute-api:Invoke","Effect":"Allow","Resource":"*"}]}`,
-		"authorization": map[string][]string{},
-		"claims":        map[string]string{},
-	})
 }
 
 func handleAPIGWCreateDomainNameAccessAssociation(w http.ResponseWriter, r *http.Request) {

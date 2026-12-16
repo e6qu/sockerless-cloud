@@ -590,16 +590,15 @@ jobs:
         with:
           path: ~/.cache/sockerless/node-agent.tar
           key: node-agent-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sim/nodeagent/**', 'sim/go.mod', 'sim/go.sum', 'sim/enginebuild.go') }}
-      - name: Load the restored node agent image
-        if: matrix.placement && steps.node-agent-cache.outputs.cache-hit == 'true'
-        run: docker load --input ~/.cache/sockerless/node-agent.tar
-        timeout-minutes: 3
       - name: Start the node agent image build
         # The simulator starts the agent before it listens, and the harness
         # gives it two minutes to listen; a cold build of the agent image
-        # takes longer than that, so it builds while the job does other work.
+        # takes longer than that, so it builds while the job does other work,
+        # after loading the restored image the build then finds by its tag.
         if: matrix.placement
-        run: bash scripts/ci-engine-image.sh node-agent-image start
+        run: >-
+          bash scripts/ci-engine-image.sh node-agent-image start
+          ${{ steps.node-agent-cache.outputs.cache-hit == 'true' && '"$HOME/.cache/sockerless/node-agent.tar"' || '' }}
         timeout-minutes: 3
       # The Cloud Firestore emulator is a Java program, and the component
       # refuses anything below a Java 21 runtime, which the runner's default
@@ -661,9 +660,9 @@ jobs:
           hash -r
           az version
       - name: Install Caddy
-        # TestArtifactRegistryCLI_DockerLoginPushPull serves the Artifact
-        # Registry Docker data plane over TLS through the repository's HTTPS
-        # gateway, which is Caddy, because a container engine speaks TLS to a
+        # The gcloud suite's TestMain runs the repository's HTTPS gateway,
+        # which is Caddy: gcloud accepts only an https IAM Service Account
+        # Credentials override, and a container engine speaks TLS to a
         # registry.
         if: matrix.cloud == 'gcp' && matrix.suite == 'cli'
         uses: ./.github/actions/install-caddy
@@ -949,16 +948,15 @@ jobs:
         with:
           path: ~/.cache/sockerless/node-agent.tar
           key: node-agent-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sim/nodeagent/**', 'sim/go.mod', 'sim/go.sum', 'sim/enginebuild.go') }}
-      - name: Load the restored node agent image
-        if: matrix.placement && steps.node-agent-cache.outputs.cache-hit == 'true'
-        run: docker load --input ~/.cache/sockerless/node-agent.tar
-        timeout-minutes: 3
       - name: Start the node agent image build
         # The simulator starts the agent before it listens, and the harness
         # gives it two minutes to listen; a cold build of the agent image
-        # takes longer than that, so it builds while the job does other work.
+        # takes longer than that, so it builds while the job does other work,
+        # after loading the restored image the build then finds by its tag.
         if: matrix.placement
-        run: bash scripts/ci-engine-image.sh node-agent-image start
+        run: >-
+          bash scripts/ci-engine-image.sh node-agent-image start
+          ${{ steps.node-agent-cache.outputs.cache-hit == 'true' && '"$HOME/.cache/sockerless/node-agent.tar"' || '' }}
         timeout-minutes: 3
       # Download modules and compile the unit-test binaries in their own
       # budgeted step, so the timed test run below isn't eaten by a cold
@@ -1495,6 +1493,10 @@ jobs:
             cloud: aws
             tf_packages: "./api-gateway-domain-name"
             timeout_minutes: 12
+          - suite: aws Amazon API Gateway execute-api
+            cloud: aws
+            tf_packages: "./api-gateway-execute"
+            timeout_minutes: 12
           - suite: aws Amazon API Gateway stage
             cloud: aws
             tf_packages: "./api-gateway-stage"
@@ -1950,12 +1952,20 @@ jobs:
         # A document's `go test`, `go install` and `go run` fetch from the
         # module proxy, which resets streams under load; fetch the modules
         # through the retrying downloader first, so the document reads a warm
-        # cache.
+        # cache. A document can install another cloud's simulator than the
+        # job's, so the modules it names come from the document itself.
+        env:
+          DOC_TEST: ${{ matrix.run }}
         run: |
+          doc="${DOC_TEST#TestDocs/}"
+          doc="${doc%%.md*}.md"
+          named="$(grep -ohE 'go (install|run) github\.com/e6qu/sockerless-cloud/[A-Za-z0-9._/-]+@[A-Za-z0-9._-]+' "$doc" \
+            | sed -E 's#^go (install|run) (github\.com/e6qu/sockerless-cloud/[^/@]+)[^@]*@#\2@#' | sort -u || true)"
+          # shellcheck disable=SC2086
           for target in testutil/doctest simulator-${{ matrix.cloud }} simulator-${{ matrix.cloud }}/sdk-tests \
             simulator-${{ matrix.cloud }}/cli-tests simulator-${{ matrix.cloud }}/terraform-tests \
             github.com/e6qu/sockerless-cloud/simulator-${{ matrix.cloud }}@main \
-            github.com/e6qu/sockerless-cloud/testutil@main; do
+            github.com/e6qu/sockerless-cloud/testutil@main $named; do
             bash scripts/ci-go-mod-download.sh "$target"
           done
         timeout-minutes: 8

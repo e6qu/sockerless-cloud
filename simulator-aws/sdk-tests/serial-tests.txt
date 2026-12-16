@@ -5,6 +5,7 @@ TestACMEmailValidationAndResendUseRealSMTP	listens on port 25, the one SMTP port
 TestACM_AccountConfiguration	changes an account-wide setting other tests read
 TestAPIGateway_AccountAndMisc	changes an account-wide setting other tests read
 TestEC2_AllowedImagesSettingsSDK	changes a service-wide setting other tests read
+TestEC2_DedicatedHostCapacitySDK	launches an m5.large, whose 8 GiB the parallel tests' instances leave no room for on the one engine
 TestEC2_DefaultCreditSpecificationSDK	changes an account-wide setting other tests read
 TestEC2_EbsEncryptionByDefaultSDK	changes a service-wide setting other tests read
 TestEC2_ImageBlockPublicAccessSDK	changes a service-wide setting other tests read

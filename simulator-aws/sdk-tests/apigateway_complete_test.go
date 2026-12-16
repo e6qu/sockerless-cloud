@@ -138,28 +138,6 @@ func TestAPIGateway_UpdateLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	_, err = c.FlushStageAuthorizersCache(ctx, &apigateway.FlushStageAuthorizersCacheInput{RestApiId: aws.String(apiId), StageName: aws.String("prod")})
 	require.NoError(t, err)
-
-	ti, err := c.TestInvokeMethod(ctx, &apigateway.TestInvokeMethodInput{
-		RestApiId: aws.String(apiId), ResourceId: aws.String(resId), HttpMethod: aws.String("GET"),
-		PathWithQueryString: aws.String("/gadgets"),
-	})
-	require.NoError(t, err)
-	assert.Equal(t, int32(200), ti.Status)
-	assert.NotEmpty(t, aws.ToString(ti.Log))
-
-	authz, err := c.CreateAuthorizer(ctx, &apigateway.CreateAuthorizerInput{
-		RestApiId: aws.String(apiId), Name: aws.String("authz"),
-		Type: apigwtypes.AuthorizerTypeToken, IdentitySource: aws.String("method.request.header.Authorization"),
-		AuthorizerUri: aws.String("arn:aws:apigateway:us-east-1:lambda:path/x"),
-	})
-	require.NoError(t, err)
-	ta, err := c.TestInvokeAuthorizer(ctx, &apigateway.TestInvokeAuthorizerInput{
-		RestApiId: aws.String(apiId), AuthorizerId: authz.Id,
-		Headers: map[string]string{"Authorization": "tok"},
-	})
-	require.NoError(t, err)
-	assert.Equal(t, int32(200), ta.ClientStatus)
-	assert.Equal(t, "test-principal", aws.ToString(ta.PrincipalId))
 }
 
 func TestAPIGateway_ImportAndTag(t *testing.T) {

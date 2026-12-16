@@ -80,10 +80,18 @@ func asxSetupGroup(t *testing.T, asg *autoscaling.Client, lcName, groupName stri
 	for _, member := range groupsOut.AutoScalingGroups[0].Instances {
 		memberIDs = append(memberIDs, aws.ToString(member.InstanceId))
 	}
-	require.NoError(t, ec2.NewInstanceRunningWaiter(ec2c, func(o *ec2.InstanceRunningWaiterOptions) {
+	if err := ec2.NewInstanceRunningWaiter(ec2c, func(o *ec2.InstanceRunningWaiterOptions) {
 		o.MinDelay = waiterMinDelay
 		o.MaxDelay = waiterMaxDelay
-	}).Wait(ctx, &ec2.DescribeInstancesInput{InstanceIds: memberIDs}, 5*time.Minute))
+	}).Wait(ctx, &ec2.DescribeInstancesInput{InstanceIds: memberIDs}, 5*time.Minute); err != nil {
+		activities, describeErr := asg.DescribeScalingActivities(ctx, &autoscaling.DescribeScalingActivitiesInput{AutoScalingGroupName: aws.String(groupName)})
+		require.NoError(t, describeErr)
+		var outcomes []string
+		for _, a := range activities.Activities {
+			outcomes = append(outcomes, fmt.Sprintf("%s %s: %s", a.StatusCode, aws.ToString(a.Description), aws.ToString(a.StatusMessage)))
+		}
+		require.NoError(t, err, "the group's activities: %v", outcomes)
+	}
 	return memberIDs[0]
 }
 

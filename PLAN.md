@@ -284,36 +284,36 @@ yet at all, behind surfaces whose answers are canned or absent. Each item
 names what it unifies and which open bugs it closes; each consumer keeps its
 SDK, CLI and Terraform tests.
 
-1. **API gateway runner `sim/gateway`** (high value, high effort). None of the
-   three API gateways serves its data plane: nothing answers at Amazon API
-   Gateway's `execute-api` hosts (BUG-3127), at Azure API Management's
-   `gatewayUrl` (BUG-4127) or at a Google Cloud API Gateway gateway's
-   `defaultHostname` (BUG-4128), and API Gateway's TestInvokeMethod and
-   TestInvokeAuthorizer answer canned results (BUG-4125). The library holds
-   the mechanism the three share:
-   - a host-routed front end on `lbplane.HostRouter`, one host per API stage,
-     service or gateway;
-   - a route table that matches a method and a path against templates, with
-     greedy `{proxy+}` captures, and reports the captured parameters;
-   - an invocation pipeline — authorize, transform the request, call the
-     backend, select and transform the response — whose stages are hooks, so
-     each cloud keeps its own vocabulary;
-   - backend calls over HTTP, or through `sim.Server.Call` as the service
-     principal for a backend that is a service of the same simulator (a
-     Lambda function, an Azure Functions app, a Cloud Run service);
-   - a trace of each stage with its measured duration, which TestInvokeMethod
-     reports as its log and `latency`.
-
-   Each cloud keeps its wire shapes and its transformation language: AWS its
-   Velocity Template Language mapping templates (`$input`, `$util`,
-   `$context`, `$stageVariables`), selection patterns, parameter mappings,
-   the Lambda proxy payload formats 1.0 and 2.0 and its TOKEN and REQUEST
-   authorizers; Azure the API Management policy pipeline (`inbound`,
-   `backend`, `outbound`, `on-error`) and its policy expressions; Google
-   Cloud the `x-google-backend` extension with its path translation and the
-   ID token it mints. The work starts by vendoring the mapping template,
-   Lambda proxy, policy and `x-google-backend` reference pages it serves.
-   *Closes:* BUG-4125, BUG-3127, BUG-4127, BUG-4128.
+1. **API gateway runner `sim/gateway`** (high value, high effort). The
+   library landed with its first consumer. `sim/gateway` holds a route table
+   that matches a method and a path against `{name}`, `{name+}` and `{*name}`
+   templates (a literal over a parameter over a greedy capture, an exact
+   method over `ANY`); an invocation pipeline whose authorize, request,
+   backend and response stages are hooks over the cloud's own execution
+   type; a trace that times each stage; refusals that carry a gateway
+   response kind and status; and HTTP backend calls that tell a timeout from
+   a failure and strip hop-by-hop headers. `sim/velocity` is an Apache
+   Velocity 1.7 engine and `sim/jsonpath` a Goessner JSONPath evaluator over
+   ordered objects. Amazon API Gateway's REST APIs serve their `execute-api`
+   hosts on it — MOCK, HTTP, HTTP_PROXY, AWS and AWS_PROXY integrations,
+   Velocity mapping templates with `$input`, `$util`, `$context` and
+   `$stageVariables`, selection patterns, parameter mappings, overrides,
+   gateway responses, IAM, Lambda TOKEN and REQUEST and Amazon Cognito
+   authorizers, resource policies, API keys with usage plan quotas, throttles
+   and metering — and TestInvokeMethod and TestInvokeAuthorizer run the same
+   pipeline. What remains:
+   - Azure API Management's `gatewayUrl` (BUG-4127): match operations by URL
+     template, run the `inbound`, `backend`, `outbound` and `on-error` policy
+     sections with their policy expressions, call the backend; vendor the
+     policy reference pages first.
+   - Google Cloud API Gateway's gateway host (BUG-4128): route by the API
+     config's OpenAPI paths and call the `x-google-backend` address, with its
+     path translation and the ID token it mints; vendor the extension's page
+     first.
+   - Amazon API Gateway's HTTP and WebSocket APIs, custom domain names and
+     VPC links (BUG-3127), and the REST data plane's stage throttles,
+     caching, body validation, content handling, logs and metrics
+     (BUG-4138, BUG-4139).
 2. **Network path analysis `sim/netpath`** (high, medium). Amazon EC2
    Reachability Analyzer and Network Insights (`ec2_reachability.go`) match
    security group and network ACL rules with a copy of their own, while

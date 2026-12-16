@@ -119,7 +119,7 @@ jobs:
           fi
       - name: Install fetch tools
         if: ${{ steps.gate.outputs.refresh == 'yes' }}
-        run: bash scripts/ci-apt-install.sh jq
+        run: bash scripts/ci-apt-install.sh jq pandoc
       - name: Install Go for the specification-derived tables
         if: ${{ steps.gate.outputs.refresh == 'yes' }}
         uses: ./.github/actions/install-go
