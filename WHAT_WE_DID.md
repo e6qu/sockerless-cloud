@@ -73,6 +73,12 @@ token on a `requests` session of its own, which reads only
 `REQUESTS_CA_BUNDLE`, so the suite sets both. `docs/iam.md` runs its
 impersonation example through the same gateway.
 
+gcloud 596.0.1's `auth login --cred-file` refuses an external-account file
+whose `token_url` leaves googleapis.com unless the file names its
+`universe_domain`. `gcloud iam workforce-pools create-cred-config` writes
+`"universe_domain": "googleapis.com"` into every file it makes, so the
+workforce login test's file now carries it too.
+
 ## Azure Monitor pages come from Microsoft Learn
 
 Microsoft withdrew the public `MicrosoftDocs/azure-monitor-docs` mirror: its
