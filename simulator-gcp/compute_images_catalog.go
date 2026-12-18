@@ -59,14 +59,14 @@ var gcpPublicImages = []gcpPublicImage{
 		Description:  "Canonical, Ubuntu, 24.04 LTS, amd64 noble image built on 2025-10-01",
 		Architecture: "X86_64", DiskSizeGb: 10,
 		Licenses: []string{"projects/ubuntu-os-cloud/global/licenses/ubuntu-2404-lts-amd64"},
-		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391", Architecture: "linux/amd64"},
+		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18", Architecture: "linux/amd64"},
 	},
 	{
 		Project: "ubuntu-os-cloud", Name: "ubuntu-2404-noble-arm64-v20251001", Family: "ubuntu-2404-lts-arm64",
 		Description:  "Canonical, Ubuntu, 24.04 LTS, arm64 noble image built on 2025-10-01",
 		Architecture: "ARM64", DiskSizeGb: 10,
 		Licenses: []string{"projects/ubuntu-os-cloud/global/licenses/ubuntu-2404-lts-arm64"},
-		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391", Architecture: "linux/arm64"},
+		Image:    vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18", Architecture: "linux/arm64"},
 	},
 }
 
