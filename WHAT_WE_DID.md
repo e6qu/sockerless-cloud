@@ -82,6 +82,13 @@ The six Azure Monitor pages the simulator cites are vendored from
 learn.microsoft.com with `fetch-azure-learn-page.sh`, pinned at the
 `git_commit_id` the page serves, which is the commit the mirror pinned.
 
+`MicrosoftDocs/azure-compute-docs` went the same way, and its two IMDS pages
+(instance metadata and Linux Scheduled Events) moved to Learn too. Learn's
+Scheduled Events page had moved on to a later commit that adds the preview
+`SpotRebalanceRecommendation` event, which the simulator does not issue
+(BUG-4146); the event types, notice periods and version gates it implements
+are unchanged.
+
 ## A restored node agent image loads behind the base images
 
 The `sim (azure sdk web-microvm)` job timed out after three minutes in a
