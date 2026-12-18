@@ -113,14 +113,5 @@ func gateResourcePolicies(name string) []IAMPolicy {
 			policies = append(policies, policy)
 		}
 	}
-	if apigwIamPolicies != nil && len(segments) == 6 && segments[4] == "gateways" {
-		if stored, ok := apigwIamPolicies.Get(apigwIamPolicyKey(segments[1], segments[3], segments[5])); ok {
-			policy := IAMPolicy{}
-			for _, b := range stored.Bindings {
-				policy.Bindings = append(policy.Bindings, IAMBinding(b))
-			}
-			policies = append(policies, policy)
-		}
-	}
 	return policies
 }

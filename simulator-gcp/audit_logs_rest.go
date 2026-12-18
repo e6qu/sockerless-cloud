@@ -8,7 +8,6 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/audit"
-	"github.com/e6qu/sockerless-cloud/sim/lbplane"
 	"google.golang.org/grpc/codes"
 )
 
@@ -45,8 +44,7 @@ func auditLogMiddleware(next http.Handler) http.Handler {
 }
 
 func auditResolveCall(r *http.Request) (audit.Capture, bool) {
-	hostname := lbplane.Hostname(r.Host)
-	if isCloudRunHost(r.Host) || strings.HasSuffix(hostname, cloudFunctionsDomain) {
+	if isGoogleWorkloadHost(r.Host) {
 		return audit.Capture{}, false
 	}
 	// A call to a host that names a service is that service's, whichever

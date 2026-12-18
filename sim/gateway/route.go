@@ -20,7 +20,8 @@ const AnyMethod = "ANY"
 type segmentKind int
 
 const (
-	greedySegment segmentKind = iota
+	anySegments segmentKind = iota
+	greedySegment
 	paramSegment
 	literalSegment
 )
@@ -39,11 +40,17 @@ type Route[T any] struct {
 }
 
 // Table matches requests against the routes added to it. Templates are
-// slash-separated paths whose segments are literals, `{name}` for one
-// segment, or `{name+}` (Amazon API Gateway) or `{*name}` (Azure API
-// Management) for the rest of the path, at least one segment of it.
+// slash-separated paths whose segments are literals; `{name}` or
+// `{name=*}` (Google's path templates) for one segment; `{name+}` (Amazon
+// API Gateway) or `{*name}` (Azure API Management) for the rest of the
+// path, at least one segment of it; or `{name=**}` (Google) for the rest of
+// the path, which may be empty.
 type Table[T any] struct {
-	routes []Route[T]
+	// KeepSlashes matches a path's slashes as written, as the Envoy routes
+	// Google's gateways generate do: adjacent slashes are not merged, so an
+	// empty segment matches no parameter, and one trailing slash is admitted.
+	KeepSlashes bool
+	routes      []Route[T]
 }
 
 // Add puts a route in the table. It refuses a template whose greedy segment
@@ -68,6 +75,10 @@ func parseTemplate(template string) ([]segment, error) {
 		name := part[1 : len(part)-1]
 		kind := paramSegment
 		switch {
+		case strings.HasSuffix(name, "=**"):
+			name, kind = strings.TrimSuffix(name, "=**"), anySegments
+		case strings.HasSuffix(name, "=*"):
+			name = strings.TrimSuffix(name, "=*")
 		case strings.HasSuffix(name, "+"):
 			name, kind = strings.TrimSuffix(name, "+"), greedySegment
 		case strings.HasPrefix(name, "*"):
@@ -76,7 +87,7 @@ func parseTemplate(template string) ([]segment, error) {
 		if name == "" {
 			return nil, fmt.Errorf("path template %q names an empty parameter", template)
 		}
-		if kind == greedySegment && i != len(parts)-1 {
+		if (kind == greedySegment || kind == anySegments) && i != len(parts)-1 {
 			return nil, fmt.Errorf("path template %q has a greedy parameter before its last segment", template)
 		}
 		segments = append(segments, segment{kind: kind, value: name})
@@ -94,10 +105,11 @@ func splitPath(path string) []string {
 }
 
 // Match is the route a request reached and the parameters its template
-// captured, decoded.
+// captured, decoded in Params and as the path escaped them in RawParams.
 type Match[T any] struct {
-	Route  Route[T]
-	Params map[string]string
+	Route     Route[T]
+	Params    map[string]string
+	RawParams map[string]string
 }
 
 // Match finds the route for method on the escaped path. Among the templates
@@ -108,11 +120,21 @@ type Match[T any] struct {
 func (t *Table[T]) Match(method, escapedPath string) (match Match[T], ok, pathMatched bool) {
 	method = strings.ToUpper(method)
 	parts := splitPath(escapedPath)
+	var trimmed []string
+	if t.KeepSlashes {
+		parts = strings.Split(strings.TrimPrefix(escapedPath, "/"), "/")
+		if last := len(parts) - 1; parts[last] == "" {
+			trimmed = parts[:last]
+		}
+	}
 	var best *Route[T]
 	var bestParams map[string]string
 	for i := range t.routes {
 		route := &t.routes[i]
 		params, matched := matchSegments(route.segments, parts)
+		if !matched && trimmed != nil {
+			params, matched = matchSegments(route.segments, trimmed)
+		}
 		if !matched {
 			continue
 		}
@@ -127,7 +149,11 @@ func (t *Table[T]) Match(method, escapedPath string) (match Match[T], ok, pathMa
 	if best == nil {
 		return Match[T]{}, false, pathMatched
 	}
-	return Match[T]{Route: *best, Params: bestParams}, true, true
+	decoded := make(map[string]string, len(bestParams))
+	for name, raw := range bestParams {
+		decoded[name] = unescape(raw)
+	}
+	return Match[T]{Route: *best, Params: decoded, RawParams: bestParams}, true, true
 }
 
 func moreSpecific[T any](a, b *Route[T], method string) bool {
@@ -142,18 +168,15 @@ func moreSpecific[T any](a, b *Route[T], method string) bool {
 	return a.Method == method && b.Method != method
 }
 
+// matchSegments captures each parameter as the path escapes it.
 func matchSegments(segments []segment, parts []string) (map[string]string, bool) {
 	params := map[string]string{}
 	for i, s := range segments {
-		if s.kind == greedySegment {
-			if i >= len(parts) {
+		if s.kind == greedySegment || s.kind == anySegments {
+			if i >= len(parts) || (s.kind == greedySegment && parts[i] == "") {
 				return nil, false
 			}
-			rest := make([]string, 0, len(parts)-i)
-			for _, part := range parts[i:] {
-				rest = append(rest, unescape(part))
-			}
-			params[s.value] = strings.Join(rest, "/")
+			params[s.value] = strings.Join(parts[i:], "/")
 			return params, true
 		}
 		if i >= len(parts) {
@@ -168,7 +191,7 @@ func matchSegments(segments []segment, parts []string) (map[string]string, bool)
 			if parts[i] == "" {
 				return nil, false
 			}
-			params[s.value] = unescape(parts[i])
+			params[s.value] = parts[i]
 		}
 	}
 	return params, len(segments) == len(parts)
@@ -197,7 +220,8 @@ func Expand(template string, params map[string]string) string {
 			break
 		}
 		raw := template[i+1 : i+end]
-		name, greedy := strings.TrimSuffix(strings.TrimPrefix(raw, "*"), "+"), strings.HasSuffix(raw, "+") || strings.HasPrefix(raw, "*")
+		greedy := strings.HasSuffix(raw, "+") || strings.HasPrefix(raw, "*") || strings.HasSuffix(raw, "=**")
+		name := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(raw, "*"), "+"), "=**"), "=*")
 		value, ok := params[name]
 		switch {
 		case !ok:

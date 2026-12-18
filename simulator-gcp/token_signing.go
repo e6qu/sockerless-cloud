@@ -430,9 +430,10 @@ func publishesAPIMethod(mux *http.ServeMux, r *http.Request) bool {
 func isAuthExempt(r *http.Request) bool {
 	p := r.URL.Path
 	switch {
-	case isCloudRunHost(r.Host):
-		// A run.app request is for a Cloud Run workload, whose front end
-		// authenticates the invoker itself.
+	case isGoogleWorkloadHost(r.Host):
+		// A request for a workload's host (a Cloud Run service, a function, an
+		// API Gateway gateway) reaches a front end that authenticates the
+		// caller itself.
 		return true
 	case p == "/health":
 		return true

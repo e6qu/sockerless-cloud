@@ -38,8 +38,16 @@ func cloudRunServiceURI(project, location, serviceID string) string {
 // on run.app, so a request for a host under it is always for a workload.
 const cloudRunDomain = ".run.app"
 
-func isCloudRunHost(host string) bool {
-	return strings.HasSuffix(lbplane.Hostname(host), cloudRunDomain)
+// isGoogleWorkloadHost reports a host under a domain Google serves workloads
+// on rather than APIs: Cloud Run's, Cloud Functions' and API Gateway's.
+func isGoogleWorkloadHost(host string) bool {
+	hostname := lbplane.Hostname(host)
+	for _, domain := range []string{cloudRunDomain, cloudFunctionsDomain, apigwGatewayDomain} {
+		if strings.HasSuffix(hostname, domain) {
+			return true
+		}
+	}
+	return false
 }
 
 var cloudRunServicesByHost sim.GenerationIndex[ServiceV2]
@@ -94,7 +102,12 @@ func cloudRunInstanceByHost(host string) (InstanceV2, bool) {
 // headers and body, to the service's ingress container, which is started if no
 // instance is running, and the container's answer comes back untouched. A
 // Cloud Run instance's urls reach its running ingress container the same way.
+// googleNetwork serves what Google reaches inside its own network: the
+// front end of the workloads it hosts.
+var googleNetwork http.Handler
+
 func registerCloudRunFrontEnd(srv *sim.Server) {
+	googleNetwork = srv
 	srv.WrapHandler(lbplane.HostRouter{
 		Domains: []string{cloudRunDomain},
 		Route: func(_ *http.Request, hostname string) (http.Handler, bool) {
@@ -390,11 +403,11 @@ func cloudRunVerifyIDToken(token string, invoked cloudRunInvoked) (cloudRunIDTok
 	return cloudRunIDTokenClaims{}, false
 }
 
-// postToCloudRunService delivers a push to a service this simulator serves.
-// Google delivers from inside its own network, where run.app resolves to the
-// front end, so the request reaches the service's front end directly rather
-// than through this host's resolver.
-func postToCloudRunService(ctx context.Context, svc ServiceV2, req delivery.Request, classify delivery.Classifier) delivery.Outcome {
+// postInsideGoogle delivers a request Google sends from inside its own
+// network, where the hosts of its workloads resolve to its front end, so the
+// request reaches the front end directly rather than through this host's
+// resolver.
+func postInsideGoogle(ctx context.Context, req delivery.Request, classify delivery.Classifier) delivery.Outcome {
 	if req.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, req.Timeout)
@@ -413,7 +426,7 @@ func postToCloudRunService(ctx context.Context, svc ServiceV2, req delivery.Requ
 		httpReq.Header[name] = append([]string(nil), values...)
 	}
 	recorder := httptest.NewRecorder()
-	serveCloudRunService(recorder, httpReq, svc)
+	googleNetwork.ServeHTTP(recorder, httpReq)
 	resp := recorder.Result()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
@@ -430,13 +443,11 @@ func postToCloudRunService(ctx context.Context, svc ServiceV2, req delivery.Requ
 	}
 }
 
-// deliverPush posts a push delivery, reaching a Cloud Run service this
-// simulator serves at its front end.
+// deliverPush posts a push delivery, reaching a workload Google serves
+// inside its own network.
 func deliverPush(ctx context.Context, req delivery.Request, classify delivery.Classifier) delivery.Outcome {
-	if parsed, err := url.Parse(req.URL); err == nil && isCloudRunHost(parsed.Host) {
-		if svc, ok := cloudRunServiceByHost(parsed.Host); ok {
-			return postToCloudRunService(ctx, svc, req, classify)
-		}
+	if parsed, err := url.Parse(req.URL); err == nil && isGoogleWorkloadHost(parsed.Host) {
+		return postInsideGoogle(ctx, req, classify)
 	}
 	return delivery.Post(ctx, req, classify)
 }

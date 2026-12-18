@@ -301,15 +301,17 @@ SDK, CLI and Terraform tests.
    gateway responses, IAM, Lambda TOKEN and REQUEST and Amazon Cognito
    authorizers, resource policies, API keys with usage plan quotas, throttles
    and metering — and TestInvokeMethod and TestInvokeAuthorizer run the same
-   pipeline. What remains:
+   pipeline. Google Cloud API Gateway's gateway hosts serve on it too:
+   routing by the API config's OpenAPI paths with Google's path templates,
+   ESPv2's local replies, JWT and API key checks, and `x-google-backend`
+   calls with path translation, deadlines and the ID token the gateway
+   mints. What remains:
    - Azure API Management's `gatewayUrl` (BUG-4127): match operations by URL
      template, run the `inbound`, `backend`, `outbound` and `on-error` policy
      sections with their policy expressions, call the backend; vendor the
      policy reference pages first.
-   - Google Cloud API Gateway's gateway host (BUG-4128): route by the API
-     config's OpenAPI paths and call the `x-google-backend` address, with its
-     path translation and the ID token it mints; vendor the extension's page
-     first.
+   - Google Cloud API Gateway's API keys, quotas, CORS and gRPC configs
+     (BUG-4142).
    - Amazon API Gateway's HTTP and WebSocket APIs, custom domain names and
      VPC links (BUG-3127), and the REST data plane's stage throttles,
      caching, body validation, content handling, logs and metrics

@@ -134,7 +134,9 @@ check_repo_pinned() {
     repo="$(echo "$repo" | tr -d ' \`')"
     srcpath="$(echo "$srcpath" | tr -d ' \`')"
     pin="$(echo "$pin" | tr -d ' \`')"
-    case "$pin" in revision* | modified* | sha256* | commit*) continue ;; esac
+    # Every other pin kind (a Discovery revision, a page's date, a digest, a
+    # Learn page's commit) has its own check.
+    [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || continue
     # `path` is the API's parameter name, and it carries the whole comparison:
     # the query ignores an unknown key and answers with the branch tip, so every
     # row drifts against a commit that never touched it and no refresh converges.
@@ -402,6 +404,9 @@ check_gcp() {
       check_gcp_capture "$sources" "$file" "$pin" "$capture_dir"
       continue ;;
     esac
+    # A source file vendored from a GitHub repository, which check_repo_pinned
+    # compares with the repository's newest commit of it.
+    [[ "$pin" =~ ^[0-9a-f]{40}$ ]] && continue
     revisions=()
     newest_file=""
     newest_revision=""
@@ -463,7 +468,10 @@ for cloud in $CLOUDS; do
       check_repo_pinned "$ROOT/specs/cloud-api/azure/SOURCES.md"
       check_azure_learn_pages "$ROOT/specs/cloud-api/azure/SOURCES.md"
       ;;
-    gcp) check_gcp ;;
+    gcp)
+      check_gcp
+      check_repo_pinned "$ROOT/specs/cloud-api/gcp/SOURCES.md"
+      ;;
     *)
       echo "unknown cloud: $cloud" >&2
       exit 2

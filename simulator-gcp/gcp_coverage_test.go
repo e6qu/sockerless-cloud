@@ -29,6 +29,7 @@ import (
 // green floors; a changed total forces serving them or recording why not.
 var gcpDeclaredMethodTotals = map[string]int{
 	"apigateway-v1":           60,
+	"apigateway-v1beta":       60,
 	"artifactregistry-v1":     149,
 	"bigquery-v2":             96,
 	"bigtableadmin-v2":        164,
@@ -125,6 +126,7 @@ var gcpMethodFloor = map[string]int{
 	"cloudfunctions-v2": 42,
 	"pubsub-v1":         92,
 	"apigateway-v1":     60,
+	"apigateway-v1beta": 60,
 	"iamcredentials-v1": 14,
 	"vpcaccess-v1":      16,
 	// Cloud Scheduler: getCmekConfig and updateCmekConfig answer a declared 501:

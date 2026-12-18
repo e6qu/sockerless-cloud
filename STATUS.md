@@ -139,9 +139,17 @@ Shared mechanisms, one package each:
   integration type, the IAM, Lambda and Amazon Cognito authorizers, resource
   policies, gateway responses and usage plan keys, quotas, throttles and
   metering run there, and TestInvokeMethod and TestInvokeAuthorizer run the
-  same pipeline over the API as currently defined.
+  same pipeline over the API as currently defined. Google Cloud API Gateway
+  serves each gateway at its `<gateway>-<hash>.<region code>.gateway.dev`
+  host on the same table, with Google's `{name=**}` templates and slashes
+  kept as sent: it routes by the API config's OpenAPI 2.0 or 3.0 paths,
+  answers ESPv2's 404 and 405 replies, verifies JWTs against the
+  provider's JWKS, refuses API keys, and calls the `x-google-backend`
+  address with its path translation, deadline and an ID token for the
+  config's service account, reaching Cloud Run and Cloud Run functions
+  inside Google's network.
 - **`lbplane`**: `HostRouter` fronts Cloud Run services and instances, Cloud
-  Run functions, Container Apps ingress, App Service sites and slots, AWS
+  Run functions, Google Cloud API Gateway's gateways, Container Apps ingress, App Service sites and slots, AWS
   Lambda function URLs and Amazon API Gateway's `execute-api` hosts. Those and Amplify Hosting compute, Elastic Load
   Balancing, Application Gateway, Azure Load Balancer and the Google Cloud
   load balancers forward through `Serve`. Route 53 health checks probe

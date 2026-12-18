@@ -189,3 +189,61 @@ func TestCallHTTPTellsATimeoutFromAFailure(t *testing.T) {
 		t.Fatalf("oversized answer: %v, want a failure", err)
 	}
 }
+
+// The cases are the regular expressions api-gateway-path-templating.md.gz and
+// espv2-httppattern-util.go.gz give: `*` is [^/]+, `**` is .*, and every
+// template admits one optional trailing slash.
+func TestKeepSlashesMatchesAsGoogleTemplatesDo(t *testing.T) {
+	table := Table[string]{KeepSlashes: true}
+	for _, r := range []struct{ method, template, target string }{
+		{"GET", "/", "root"},
+		{"GET", "/shelves", "list"},
+		{"GET", "/shelves/{shelf}/books/{book=*}", "book"},
+		{"GET", "/files/{path=**}", "files"},
+	} {
+		if err := table.Add(r.method, r.template, r.target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		path, want string
+		raw        map[string]string
+	}{
+		{"/", "root", map[string]string{}},
+		{"/shelves", "list", map[string]string{}},
+		{"/shelves/", "list", map[string]string{}},
+		{"/shelves//", "", nil},
+		{"/shelves/s1/books/b%2F2", "book", map[string]string{"shelf": "s1", "book": "b%2F2"}},
+		{"/shelves/s1/books/b2/", "book", map[string]string{"shelf": "s1", "book": "b2"}},
+		{"/shelves//books/b2", "", nil},
+		{"/files", "", nil},
+		{"/files/", "files", map[string]string{"path": ""}},
+		{"/files/a//b/", "files", map[string]string{"path": "a//b/"}},
+	} {
+		m, ok, _ := table.Match("GET", c.path)
+		if c.want == "" {
+			if ok {
+				t.Errorf("GET %s matched %q, want no route", c.path, m.Route.Target)
+			}
+			continue
+		}
+		if !ok || m.Route.Target != c.want {
+			t.Errorf("GET %s matched %q (ok=%v), want %q", c.path, m.Route.Target, ok, c.want)
+			continue
+		}
+		for k, v := range c.raw {
+			if m.RawParams[k] != v {
+				t.Errorf("GET %s captured %s=%q as written, want %q", c.path, k, m.RawParams[k], v)
+			}
+		}
+	}
+	if m, _, _ := table.Match("GET", "/shelves/s1/books/b%2F2"); m.Params["book"] != "b/2" {
+		t.Errorf("decoded book = %q, want b/2", m.Params["book"])
+	}
+	if err := table.Add("GET", "/files/{path=**}/tail", "x"); err == nil {
+		t.Error("a `**` parameter before the last segment was accepted")
+	}
+	if got := Expand("/files/{path=**}/{name=*}", map[string]string{"path": "a/b c", "name": "n"}); got != "/files/a/b%20c/n" {
+		t.Errorf("Expand = %q", got)
+	}
+}
