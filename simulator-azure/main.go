@@ -223,6 +223,7 @@ func buildSimulatorWithUI(cfg sim.Config, includeUI bool) (*sim.Server, error) {
 	registerLogicApps(srv)
 	registerContainerInstances(srv)
 	registerAPIM(srv)
+	registerAPIMGateway(srv)
 	registerAuthorization(srv)
 	registerContainerAppEnvironment(srv)
 	registerAppServicePlan(srv)

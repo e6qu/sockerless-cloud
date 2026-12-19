@@ -54,15 +54,17 @@ func registerAPIMMore(srv *sim.Server) {
 	srv.HandleFunc("HEAD "+base+"/{name}/products/{product}/apis/{api}", apimChildHead)
 	srv.HandleFunc("HEAD "+base+"/{name}/products/{product}/groups/{group}", apimChildHead)
 
+	apimRegisterPolicies(srv, base+"/{name}/policies", "Microsoft.ApiManagement/service/policies")
+
 	srv.HandleFunc("PATCH "+base+"/{name}/apis/{api}", handleAPIMPatchChildStore(apimApisStore))
 	srv.HandleFunc("PATCH "+base+"/{name}/apis/{api}/operations/{op}", handleAPIMPatchChildStore(apimOperationsStore))
 
 	apimRegisterChild(srv, base+"/{name}/apis/{api}/schemas", "{schema}", "Microsoft.ApiManagement/service/apis/schemas", false, "contentType", "document")
-	apimRegisterChild(srv, base+"/{name}/apis/{api}/policies", "{policy}", "Microsoft.ApiManagement/service/apis/policies", false, "value")
+	apimRegisterPolicies(srv, base+"/{name}/apis/{api}/policies", "Microsoft.ApiManagement/service/apis/policies")
 	apimRegisterChild(srv, base+"/{name}/apis/{api}/diagnostics", "{diag}", "Microsoft.ApiManagement/service/apis/diagnostics", true, "loggerId")
 	apimRegisterChild(srv, base+"/{name}/apis/{api}/releases", "{release}", "Microsoft.ApiManagement/service/apis/releases", true)
 	apimRegisterChild(srv, base+"/{name}/apis/{api}/tags", "{tag}", "Microsoft.ApiManagement/service/apis/tags", false)
-	apimRegisterChild(srv, base+"/{name}/apis/{api}/operations/{op}/policies", "{policy}", "Microsoft.ApiManagement/service/apis/operations/policies", false, "value")
+	apimRegisterPolicies(srv, base+"/{name}/apis/{api}/operations/{op}/policies", "Microsoft.ApiManagement/service/apis/operations/policies")
 	apimRegisterChild(srv, base+"/{name}/apis/{api}/operations/{op}/tags", "{tag}", "Microsoft.ApiManagement/service/apis/operations/tags", false)
 
 	srv.HandleFunc("GET "+base+"/{name}/apis/{api}/revisions", handleAPIMListApiRevisions)
@@ -83,7 +85,7 @@ func registerAPIMMore(srv *sim.Server) {
 	apimRegisterChild(srv, base+"/{name}/products/{product}/wikis", "default", "Microsoft.ApiManagement/service/products/wikis", true)
 
 	srv.HandleFunc("PATCH "+base+"/{name}/products/{product}", handleAPIMPatchChildStore(apimProductsStore))
-	apimRegisterChild(srv, base+"/{name}/products/{product}/policies", "{policy}", "Microsoft.ApiManagement/service/products/policies", false, "value")
+	apimRegisterPolicies(srv, base+"/{name}/products/{product}/policies", "Microsoft.ApiManagement/service/products/policies")
 	apimRegisterChild(srv, base+"/{name}/products/{product}/tags", "{tag}", "Microsoft.ApiManagement/service/products/tags", false)
 
 	srv.HandleFunc("GET "+base+"/{name}/products/{product}/apis", handleAPIMListProductApis)
@@ -722,6 +724,7 @@ func handleAPIMPatchSubscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apimMergeProps(&s.Properties, req.Properties)
+	apimTakeSubscriptionKeys(id, s.Properties)
 	apimSubscriptions.Put(id, s)
 	sim.WriteJSON(w, http.StatusOK, s)
 }
@@ -741,6 +744,14 @@ func handleAPIMRegenerateSubKey(w http.ResponseWriter, r *http.Request) {
 		slot = "apim-subscription-secondary"
 	}
 	azureBumpKeyGen(id, slot, "")
+	if secret, ok := apimSubscriptionSecrets.Get(id); ok {
+		if slot == "apim-subscription-primary" {
+			secret.PrimaryKey = ""
+		} else {
+			secret.SecondaryKey = ""
+		}
+		apimSubscriptionSecrets.Put(id, secret)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

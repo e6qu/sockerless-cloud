@@ -95,7 +95,7 @@ func TestAzureAPIM_MoreOperations(t *testing.T) {
 	assert.Contains(t, string(gotSchema), `"document"`)
 	assert.Contains(t, string(mustStatus("GET", api+"/schemas", "", http.StatusOK)), "schema1")
 
-	mustStatus("PUT", api+"/policies/policy", `{"properties":{"format":"xml","value":"<policies/>"}}`, http.StatusOK)
+	mustStatus("PUT", api+"/policies/policy", `{"properties":{"format":"xml","value":"<policies/>"}}`, http.StatusCreated)
 	mustStatus("GET", api+"/policies/policy", "", http.StatusOK)
 	mustStatus("GET", api+"/policies", "", http.StatusOK)
 
@@ -119,7 +119,7 @@ func TestAzureAPIM_MoreOperations(t *testing.T) {
 	resp = armReq(t, "HEAD", op, "")
 	resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	mustStatus("PUT", op+"/policies/policy", `{"properties":{"format":"xml","value":"<policies/>"}}`, http.StatusOK)
+	mustStatus("PUT", op+"/policies/policy", `{"properties":{"format":"xml","value":"<policies/>"}}`, http.StatusCreated)
 	mustStatus("GET", op+"/policies", "", http.StatusOK)
 	mustStatus("PUT", op+"/tags/optag", `{"properties":{"displayName":"optag"}}`, http.StatusOK)
 	mustStatus("GET", op+"/tags", "", http.StatusOK)
@@ -131,7 +131,7 @@ func TestAzureAPIM_MoreOperations(t *testing.T) {
 	resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 
-	mustStatus("PUT", product+"/policies/policy", `{"properties":{"format":"xml","value":"<policies/>"}}`, http.StatusOK)
+	mustStatus("PUT", product+"/policies/policy", `{"properties":{"format":"xml","value":"<policies/>"}}`, http.StatusCreated)
 	mustStatus("GET", product+"/policies", "", http.StatusOK)
 	mustStatus("PUT", product+"/tags/ptag", `{"properties":{"displayName":"ptag"}}`, http.StatusOK)
 	mustStatus("GET", product+"/tags", "", http.StatusOK)

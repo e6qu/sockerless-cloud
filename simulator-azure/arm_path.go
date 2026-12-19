@@ -74,5 +74,32 @@ func azureNormalizeRequestPath(r *http.Request) {
 			path = path[:i] + strings.Join(segs, "/")
 		}
 	}
-	r.URL.Path = path
+	r.URL.Path = apimCurrentRevisionPath(path)
+}
+
+// apimCurrentRevisionPath addresses an API Management API named
+// "<api>;rev=<n>" as the API itself when n is its current revision, or when
+// the API does not exist yet: only a non-current revision's identifier keeps
+// the suffix (ApiContract in the vendored apimanagement definition).
+func apimCurrentRevisionPath(path string) string {
+	const marker = "/providers/Microsoft.ApiManagement/service/"
+	i := strings.Index(path, marker)
+	if i < 0 {
+		return path
+	}
+	segs := strings.Split(path[i+len(marker):], "/")
+	if len(segs) < 3 || segs[1] != "apis" {
+		return path
+	}
+	base, rev, ok := strings.Cut(segs[2], ";rev=")
+	if !ok {
+		return path
+	}
+	if a, exists := apimApis.Get(path[:i+len(marker)] + segs[0] + "/apis/" + base); exists {
+		if current, _ := a.Properties["apiRevision"].(string); current != rev {
+			return path
+		}
+	}
+	segs[2] = base
+	return path[:i+len(marker)] + strings.Join(segs, "/")
 }

@@ -245,7 +245,7 @@ host name of its own. The Caddy gateway in
 [`make/https-gateway/Caddyfile`](../make/https-gateway/Caddyfile) terminates
 TLS for `azure.sockerless.localhost:8443` and each data plane's wildcard under
 it (`*.blob.`, `*.file.`, `*.queue.`, `*.table.`, `*.vault.`, `*.servicebus.`,
-`*.eventgrid.`, `*.documents.`, `*.azurecr.`, `*.scm.`), and forwards to the
+`*.eventgrid.`, `*.documents.`, `*.azurecr.`, `*.azure-api.`, `*.scm.`), and forwards to the
 simulator at `SOCKERLESS_AZURE_SIM_PORT` (default 4568).
 
 Stop the TLS simulator with Ctrl-C. In a terminal of its own, start the
