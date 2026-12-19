@@ -787,36 +787,6 @@ func handleAPIGWv2DeleteRoutingRule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleAPIGWv2UpdateApi(w http.ResponseWriter, r *http.Request) {
-	apiID := sim.PathParam(r, "apiId")
-	api, ok := apigwv2Apis.Get(apiID)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	var req struct {
-		ApiKeySelectionExpression *string `json:"apiKeySelectionExpression"`
-		Name                      *string `json:"name"`
-		Description               *string `json:"description"`
-		RouteSelectionExpression  *string `json:"routeSelectionExpression"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.Name != nil {
-		api.Name = *req.Name
-	}
-	if req.ApiKeySelectionExpression != nil {
-		api.ApiKeySelectionExpression = *req.ApiKeySelectionExpression
-	}
-	if req.RouteSelectionExpression != nil {
-		api.RouteKey = *req.RouteSelectionExpression
-	}
-	apigwv2Apis.Put(apiID, api)
-	sim.WriteJSON(w, http.StatusOK, api)
-}
-
 func handleAPIGWv2ResetAuthorizersCache(w http.ResponseWriter, r *http.Request) {
 	apiID := sim.PathParam(r, "apiId")
 	stageName := sim.PathParam(r, "stageName")
@@ -825,6 +795,6 @@ func handleAPIGWv2ResetAuthorizersCache(w http.ResponseWriter, r *http.Request) 
 			"Invalid Stage identifier specified %s", stageName)
 		return
 	}
-	// ResetAuthorizersCache has no output: 204.
+	apigwv2ResetAuthorizerCache(apiID)
 	w.WriteHeader(http.StatusNoContent)
 }

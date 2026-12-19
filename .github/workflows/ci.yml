@@ -1495,7 +1495,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon API Gateway execute-api
             cloud: aws
-            tf_packages: "./api-gateway-execute"
+            tf_packages: "./api-gateway-execute ./apigatewayv2-execute"
             timeout_minutes: 12
           - suite: aws Amazon API Gateway stage
             cloud: aws

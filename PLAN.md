@@ -309,14 +309,20 @@ SDK, CLI and Terraform tests.
    matched by path and protocol, operations by URL template, subscription
    keys at product, API and all-access scope, and the global, product, API
    and operation policies run section by section with `<base/>`, named
-   values and a C# policy expression interpreter. What remains:
+   values and a C# policy expression interpreter. Amazon API Gateway's HTTP
+   APIs serve their stages on it too — route priority, deployments and
+   automatic deployment, HTTP and Lambda proxy integrations in payload
+   formats 1.0 and 2.0, first-class AWS service integrations, parameter
+   mapping, CORS, route throttles and JWT, Lambda and IAM authorizers. What
+   remains:
    - Azure API Management's other policies and the rest of C# (BUG-4148).
    - Google Cloud API Gateway's API keys, quotas, CORS and gRPC configs
      (BUG-4142).
-   - Amazon API Gateway's HTTP and WebSocket APIs, custom domain names and
-     VPC links (BUG-3127), and the REST data plane's stage throttles,
-     caching, body validation, content handling, logs and metrics
-     (BUG-4138, BUG-4139).
+   - Amazon API Gateway's WebSocket APIs, custom domain names and VPC links
+     (BUG-3127), the REST data plane's stage throttles, caching, body
+     validation, content handling, logs and metrics (BUG-4138, BUG-4139),
+     and the HTTP data plane's logs, metrics, account throttle and OpenAPI
+     import (BUG-4151, BUG-4152).
 2. **Network path analysis `sim/netpath`** (high, medium). Amazon EC2
    Reachability Analyzer and Network Insights (`ec2_reachability.go`) match
    security group and network ACL rules with a copy of their own, while

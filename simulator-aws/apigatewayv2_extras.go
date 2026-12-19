@@ -393,6 +393,7 @@ func handleAPIGWv2ReimportApi(w http.ResponseWriter, r *http.Request) {
 		api.Tags = existing.Tags
 	}
 	apigwv2Apis.Put(api.ApiId, api)
+	apigwv2Changed(api.ApiId)
 	sim.WriteJSON(w, http.StatusCreated, api)
 }
 
@@ -418,6 +419,9 @@ func apigwv2APIFromOpenAPI(r *http.Request, apiId string) (APIGWv2Api, error) {
 		ProtocolType: "HTTP",
 		ApiEndpoint:  "https://" + apiId + ".execute-api." + awsRegion() + ".amazonaws.com",
 		CreatedDate:  apigwv2Now(),
+
+		ApiKeySelectionExpression: "$request.header.x-api-key",
+		RouteSelectionExpression:  apigwv2HTTPRouteSelection,
 	}, nil
 }
 
@@ -433,48 +437,6 @@ func handleAPIGWv2ExportApi(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(doc)
-}
-
-func handleAPIGWv2DeleteAccessLogSettings(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	stageName := sim.PathParam(r, "stageName")
-	if _, ok := apigwv2Stages.Get(apigwv2StoreKey(apiId, stageName)); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Stage identifier specified %s", stageName)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2DeleteCorsConfiguration(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	if _, ok := apigwv2Apis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2DeleteRouteRequestParameter(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	routeId := sim.PathParam(r, "routeId")
-	if _, ok := apigwv2Routes.Get(apigwv2StoreKey(apiId, routeId)); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Route identifier specified %s", routeId)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2DeleteRouteSettings(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	stageName := sim.PathParam(r, "stageName")
-	if _, ok := apigwv2Stages.Get(apigwv2StoreKey(apiId, stageName)); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Stage identifier specified %s", stageName)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // apigwv2ListChildren lists an API's children of the parent the path names, refusing a parent the API lacks.

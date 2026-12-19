@@ -19,7 +19,8 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim/lbplane"
 )
 
-// Amazon API Gateway's execute-api data plane for REST APIs. A stage is
+// Amazon API Gateway's execute-api data plane for REST APIs; HTTP APIs share
+// the host and apigwv2ServeExecuteAPI serves them. A REST API stage is
 // served at https://<api-id>.execute-api.<region>.amazonaws.com/<stage>/,
 // from the definition its deployment froze: the request is routed to a
 // method, authorized, mapped into the integration request, sent to the
@@ -44,11 +45,13 @@ func registerAPIGatewayExecuteAPI(srv *sim.Server) {
 			if !ok {
 				return nil, false
 			}
-			api, ok := apigwRestApis.Get(apiID)
-			if !ok {
-				return nil, false
+			if api, ok := apigwRestApis.Get(apiID); ok {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeExecuteAPI(w, r, api, hostname) }), true
 			}
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeExecuteAPI(w, r, api, hostname) }), true
+			if api, ok := apigwv2Apis.Get(apiID); ok && api.ProtocolType == "HTTP" {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwv2ServeExecuteAPI(w, r, hostname) }), true
+			}
+			return nil, false
 		},
 	}.Wrap)
 }

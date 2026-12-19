@@ -9,12 +9,12 @@
   the S3 Metadata tables of BUG-4074 and the settings BUG-4076, BUG-4077 and
   BUG-4079 store without acting on.
 - **M6 of `PLAN.md`: the rest of the API gateway runner.** `sim/gateway`
-  serves Amazon API Gateway's REST APIs, Google Cloud API Gateway's
-  gateways and Azure API Management's `gatewayUrl`. Serve Amazon API
-  Gateway's HTTP APIs (BUG-3127) on it next, then the REST stage features
-  BUG-4138 lists, Google Cloud API Gateway's API keys, quotas, CORS and gRPC
-  configs (BUG-4142) and API Management's other policies (BUG-4148);
-  `sim/netpath` follows.
+  serves Amazon API Gateway's REST and HTTP APIs, Google Cloud API
+  Gateway's gateways and Azure API Management's `gatewayUrl`. Serve the
+  REST stage features BUG-4138 lists next, then Google Cloud API Gateway's
+  API keys, quotas, CORS and gRPC configs (BUG-4142), API Management's
+  other policies (BUG-4148) and Amazon API Gateway's WebSocket APIs and
+  custom domain names (BUG-3127); `sim/netpath` follows.
 
 - Scaleway deployed the Google Cloud Logging fix from v3.9.2 and verified its
   existing rows. Qualify the indexed CloudWatch metric writes with retained

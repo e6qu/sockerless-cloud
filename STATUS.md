@@ -154,7 +154,14 @@ Shared mechanisms, one package each:
   product, API and operation policies' `inbound`, `backend`, `outbound` and
   `on-error` sections with `<base/>`, named values and C# policy
   expressions; fourteen policies ran and the rest were refused at save
-  (BUG-4148).
+  (BUG-4148). Amazon API Gateway's HTTP APIs served their stages on the
+  same table: an explicit stage or `$default`, exact routes over greedy
+  `{proxy+}` ones over the `$default` route, each stage frozen at its
+  deployment and redeployed on every change when `autoDeploy` was on;
+  HTTP proxy and Lambda proxy integrations in payload formats 1.0 and 2.0,
+  the first-class Amazon EventBridge, Amazon SQS, Amazon Kinesis and AWS
+  Step Functions subtypes, request and response parameter mapping, CORS,
+  route throttles, and JWT, Lambda and IAM authorization.
 - **`lbplane`**: `HostRouter` fronts Cloud Run services and instances, Cloud
   Run functions, Google Cloud API Gateway's gateways, Azure API Management's gateways, Container Apps ingress, App Service sites and slots, AWS
   Lambda function URLs and Amazon API Gateway's `execute-api` hosts. Those and Amplify Hosting compute, Elastic Load

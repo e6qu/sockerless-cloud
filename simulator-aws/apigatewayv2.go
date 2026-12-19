@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"net/http"
 	"time"
 
@@ -10,56 +9,119 @@ import (
 
 // Amazon API Gateway HTTP and WebSocket APIs speak restJson1 under /v2/.
 
+type APIGWv2Cors struct {
+	AllowCredentials bool     `json:"allowCredentials,omitempty"`
+	AllowHeaders     []string `json:"allowHeaders,omitempty"`
+	AllowMethods     []string `json:"allowMethods,omitempty"`
+	AllowOrigins     []string `json:"allowOrigins,omitempty"`
+	ExposeHeaders    []string `json:"exposeHeaders,omitempty"`
+	MaxAge           *int     `json:"maxAge,omitempty"`
+}
+
 type APIGWv2Api struct {
+	ApiEndpoint               string            `json:"apiEndpoint,omitempty"`
+	ApiGatewayManaged         bool              `json:"apiGatewayManaged,omitempty"`
 	ApiId                     string            `json:"apiId"`
 	ApiKeySelectionExpression string            `json:"apiKeySelectionExpression,omitempty"`
+	CorsConfiguration         *APIGWv2Cors      `json:"corsConfiguration,omitempty"`
+	CreatedDate               string            `json:"createdDate"`
+	Description               string            `json:"description,omitempty"`
+	DisableSchemaValidation   bool              `json:"disableSchemaValidation,omitempty"`
+	DisableExecuteApiEndpoint bool              `json:"disableExecuteApiEndpoint"`
+	IpAddressType             string            `json:"ipAddressType,omitempty"`
 	Name                      string            `json:"name"`
 	ProtocolType              string            `json:"protocolType"`
-	RouteKey                  string            `json:"routeSelectionExpression"`
-	ApiEndpoint               string            `json:"apiEndpoint,omitempty"` // external: the execute-api invoke host, which the simulator does not serve
-	CreatedDate               string            `json:"createdDate"`
+	RouteSelectionExpression  string            `json:"routeSelectionExpression"`
 	Tags                      map[string]string `json:"tags,omitempty"`
+	Version                   string            `json:"version,omitempty"`
 }
 
 // ApiId holds the parent for cascade delete and per-API filtering; the store
 // persists it and no response carries it.
 type APIGWv2Route struct {
-	RouteId           string `json:"routeId"`
-	ApiId             string `json:"-"`
-	RouteKey          string `json:"routeKey"`
-	Target            string `json:"target,omitempty"`
-	AuthorizationType string `json:"authorizationType,omitempty"`
-	ApiKeyRequired    bool   `json:"apiKeyRequired,omitempty"`
-	OperationName     string `json:"operationName,omitempty"`
+	ApiId                            string                            `json:"-"`
+	ApiGatewayManaged                bool                              `json:"apiGatewayManaged,omitempty"`
+	ApiKeyRequired                   bool                              `json:"apiKeyRequired"`
+	AuthorizationScopes              []string                          `json:"authorizationScopes,omitempty"`
+	AuthorizationType                string                            `json:"authorizationType,omitempty"`
+	AuthorizerId                     string                            `json:"authorizerId,omitempty"`
+	ModelSelectionExpression         string                            `json:"modelSelectionExpression,omitempty"`
+	OperationName                    string                            `json:"operationName,omitempty"`
+	RequestModels                    map[string]string                 `json:"requestModels,omitempty"`
+	RequestParameters                map[string]APIGWv2ParamConstraint `json:"requestParameters,omitempty"`
+	RouteId                          string                            `json:"routeId"`
+	RouteKey                         string                            `json:"routeKey"`
+	RouteResponseSelectionExpression string                            `json:"routeResponseSelectionExpression,omitempty"`
+	Target                           string                            `json:"target,omitempty"`
+}
+
+type APIGWv2TLSConfig struct {
+	ServerNameToVerify string `json:"serverNameToVerify,omitempty"`
 }
 
 type APIGWv2Integration struct {
-	IntegrationId        string `json:"integrationId"`
-	ApiId                string `json:"-"`
-	ConnectionType       string `json:"connectionType,omitempty"`
-	IntegrationType      string `json:"integrationType"`
-	IntegrationUri       string `json:"integrationUri,omitempty"`
-	IntegrationMethod    string `json:"integrationMethod,omitempty"`
-	PayloadFormatVersion string `json:"payloadFormatVersion,omitempty"`
-	TimeoutInMillis      int    `json:"timeoutInMillis,omitempty"`
+	ApiId                                  string                       `json:"-"`
+	ApiGatewayManaged                      bool                         `json:"apiGatewayManaged,omitempty"`
+	ConnectionId                           string                       `json:"connectionId,omitempty"`
+	ConnectionType                         string                       `json:"connectionType,omitempty"`
+	ContentHandlingStrategy                string                       `json:"contentHandlingStrategy,omitempty"`
+	CredentialsArn                         string                       `json:"credentialsArn,omitempty"`
+	Description                            string                       `json:"description,omitempty"`
+	IntegrationId                          string                       `json:"integrationId"`
+	IntegrationMethod                      string                       `json:"integrationMethod,omitempty"`
+	IntegrationResponseSelectionExpression string                       `json:"integrationResponseSelectionExpression,omitempty"`
+	IntegrationSubtype                     string                       `json:"integrationSubtype,omitempty"`
+	IntegrationType                        string                       `json:"integrationType"`
+	IntegrationUri                         string                       `json:"integrationUri,omitempty"`
+	PassthroughBehavior                    string                       `json:"passthroughBehavior,omitempty"`
+	PayloadFormatVersion                   string                       `json:"payloadFormatVersion,omitempty"`
+	RequestParameters                      map[string]string            `json:"requestParameters,omitempty"`
+	RequestTemplates                       map[string]string            `json:"requestTemplates,omitempty"`
+	ResponseParameters                     map[string]map[string]string `json:"responseParameters,omitempty"`
+	TemplateSelectionExpression            string                       `json:"templateSelectionExpression,omitempty"`
+	TimeoutInMillis                        int                          `json:"timeoutInMillis,omitempty"`
+	TlsConfig                              *APIGWv2TLSConfig            `json:"tlsConfig,omitempty"`
+}
+
+type APIGWv2AccessLogSettings struct {
+	DestinationArn string `json:"destinationArn,omitempty"`
+	Format         string `json:"format,omitempty"`
+}
+
+type APIGWv2RouteSettings struct {
+	DataTraceEnabled       bool     `json:"dataTraceEnabled,omitempty"`
+	DetailedMetricsEnabled bool     `json:"detailedMetricsEnabled,omitempty"`
+	LoggingLevel           string   `json:"loggingLevel,omitempty"`
+	ThrottlingBurstLimit   *int     `json:"throttlingBurstLimit,omitempty"`
+	ThrottlingRateLimit    *float64 `json:"throttlingRateLimit,omitempty"`
 }
 
 type APIGWv2Stage struct {
-	StageName    string            `json:"stageName"`
-	ApiId        string            `json:"-"`
-	Description  string            `json:"description,omitempty"`
-	DeploymentId string            `json:"deploymentId,omitempty"`
-	AutoDeploy   bool              `json:"autoDeploy"`
-	CreatedDate  string            `json:"createdDate"`
-	Tags         map[string]string `json:"tags,omitempty"`
+	AccessLogSettings           *APIGWv2AccessLogSettings       `json:"accessLogSettings,omitempty"`
+	ApiId                       string                          `json:"-"`
+	ApiGatewayManaged           bool                            `json:"apiGatewayManaged,omitempty"`
+	AutoDeploy                  bool                            `json:"autoDeploy"`
+	ClientCertificateId         string                          `json:"clientCertificateId,omitempty"`
+	CreatedDate                 string                          `json:"createdDate"`
+	DefaultRouteSettings        *APIGWv2RouteSettings           `json:"defaultRouteSettings,omitempty"`
+	DeploymentId                string                          `json:"deploymentId,omitempty"`
+	Description                 string                          `json:"description,omitempty"`
+	LastDeploymentStatusMessage string                          `json:"lastDeploymentStatusMessage,omitempty"`
+	LastUpdatedDate             string                          `json:"lastUpdatedDate,omitempty"`
+	RouteSettings               map[string]APIGWv2RouteSettings `json:"routeSettings,omitempty"`
+	StageName                   string                          `json:"stageName"`
+	StageVariables              map[string]string               `json:"stageVariables,omitempty"`
+	Tags                        map[string]string               `json:"tags,omitempty"`
 }
 
 type APIGWv2Deployment struct {
-	DeploymentId     string `json:"deploymentId"`
-	ApiId            string `json:"-"`
-	Description      string `json:"description,omitempty"`
-	DeploymentStatus string `json:"deploymentStatus"`
-	CreatedDate      string `json:"createdDate"`
+	ApiId                   string `json:"-"`
+	AutoDeployed            bool   `json:"autoDeployed"`
+	CreatedDate             string `json:"createdDate"`
+	DeploymentId            string `json:"deploymentId"`
+	DeploymentStatus        string `json:"deploymentStatus"`
+	DeploymentStatusMessage string `json:"deploymentStatusMessage,omitempty"`
+	Description             string `json:"description,omitempty"`
 }
 
 // restJson1 serializes v2 members in lowerCamelCase (the Smithy jsonName
@@ -147,6 +209,7 @@ var (
 	apigwv2Models       sim.Store[APIGWv2Model]
 	apigwv2ApiMappings  sim.Store[APIGWv2ApiMapping]
 	apigwv2VpcLinks     sim.Store[APIGWv2VpcLink]
+	apigwv2DeployedApis sim.Store[apigwv2DeployedApi]
 )
 
 func registerAPIGatewayV2(srv *sim.Server) {
@@ -159,6 +222,7 @@ func registerAPIGatewayV2(srv *sim.Server) {
 	apigwv2Models = sim.MakeStore[APIGWv2Model](srv.DB(), "apigwv2_models")
 	apigwv2ApiMappings = sim.MakeStore[APIGWv2ApiMapping](srv.DB(), "apigwv2_apimappings")
 	apigwv2VpcLinks = sim.MakeStore[APIGWv2VpcLink](srv.DB(), "apigwv2_vpclinks")
+	apigwv2DeployedApis = sim.MakeStore[apigwv2DeployedApi](srv.DB(), "apigwv2_deployed_apis")
 
 	mux := srv
 	apiResource := cloudTrailRESTResource("AWS::ApiGatewayV2::Api", "apiId")
@@ -217,475 +281,6 @@ func registerAPIGatewayV2(srv *sim.Server) {
 	registerAPIGatewayV2Complete(srv)
 }
 
-func apigwv2StoreKey(apiId, resource string) string { return apiId + "/" + resource }
-
-func handleAPIGWv2CreateApi(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ApiKeySelectionExpression string            `json:"ApiKeySelectionExpression"`
-		Name                      string            `json:"Name"`
-		ProtocolType              string            `json:"ProtocolType"`
-		RouteSelectionExpression  string            `json:"RouteSelectionExpression"`
-		Tags                      map[string]string `json:"Tags"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", "Invalid request body", http.StatusBadRequest)
-		return
-	}
-	if req.ApiKeySelectionExpression == "" {
-		req.ApiKeySelectionExpression = "$request.header.x-api-key"
-	}
-	if req.RouteSelectionExpression == "" {
-		if req.ProtocolType == "WEBSOCKET" {
-			AWSError(w, "BadRequestException", "RouteSelectionExpression is required for a WebSocket API", http.StatusBadRequest)
-			return
-		}
-		// The model documents this as the HTTP API default.
-		req.RouteSelectionExpression = "${request.method} ${request.path}"
-	}
-	apiID := apigwRandomLower(10)
-	api := APIGWv2Api{
-		ApiId:                     apiID,
-		ApiKeySelectionExpression: req.ApiKeySelectionExpression,
-		Name:                      req.Name,
-		ProtocolType:              req.ProtocolType,
-		RouteKey:                  req.RouteSelectionExpression,
-		ApiEndpoint:               fmt.Sprintf("https://%s.execute-api.%s.amazonaws.com", apiID, awsRegion()),
-		CreatedDate:               time.Now().UTC().Format(time.RFC3339),
-		Tags:                      req.Tags,
-	}
-	apigwv2Apis.Put(api.ApiId, api)
-	sim.WriteJSON(w, http.StatusCreated, api)
-}
-
-func handleAPIGWv2ListApis(w http.ResponseWriter, r *http.Request) {
-	all := apigwv2Apis.List()
-	if all == nil {
-		all = []APIGWv2Api{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": all})
-}
-
-func handleAPIGWv2GetApi(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	api, ok := apigwv2Apis.Get(apiId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, api)
-}
-
-func handleAPIGWv2DeleteApi(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	if !apigwv2Apis.Delete(apiId) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	for _, rt := range apigwv2Routes.List() {
-		if rt.ApiId == apiId {
-			apigwv2Routes.Delete(apigwv2StoreKey(apiId, rt.RouteId))
-		}
-	}
-	for _, in := range apigwv2Integrations.List() {
-		if in.ApiId == apiId {
-			apigwv2Integrations.Delete(apigwv2StoreKey(apiId, in.IntegrationId))
-		}
-	}
-	for _, s := range apigwv2Stages.List() {
-		if s.ApiId == apiId {
-			apigwv2Stages.Delete(apigwv2StoreKey(apiId, s.StageName))
-		}
-	}
-	for _, d := range apigwv2Deployments.List() {
-		if d.ApiId == apiId {
-			apigwv2Deployments.Delete(apigwv2StoreKey(apiId, d.DeploymentId))
-		}
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2CreateRoute(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	if _, ok := apigwv2Apis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	var req struct {
-		RouteKey          string `json:"RouteKey"`
-		Target            string `json:"Target"`
-		AuthorizationType string `json:"AuthorizationType"`
-		ApiKeyRequired    bool   `json:"ApiKeyRequired"`
-		OperationName     string `json:"OperationName"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	route := APIGWv2Route{
-		RouteId:           apigwRandomLower(10),
-		ApiId:             apiId,
-		RouteKey:          req.RouteKey,
-		Target:            req.Target,
-		AuthorizationType: req.AuthorizationType,
-		ApiKeyRequired:    req.ApiKeyRequired,
-		OperationName:     req.OperationName,
-	}
-	apigwv2Routes.Put(apigwv2StoreKey(apiId, route.RouteId), route)
-	sim.WriteJSON(w, http.StatusCreated, route)
-}
-
-func handleAPIGWv2ListRoutes(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	var out []APIGWv2Route
-	for _, rt := range apigwv2Routes.List() {
-		if rt.ApiId == apiId {
-			out = append(out, rt)
-		}
-	}
-	if out == nil {
-		out = []APIGWv2Route{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
-}
-
-func handleAPIGWv2GetRoute(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	routeId := sim.PathParam(r, "routeId")
-	route, ok := apigwv2Routes.Get(apigwv2StoreKey(apiId, routeId))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Route identifier specified %s", routeId)
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, route)
-}
-
-func handleAPIGWv2UpdateRoute(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	routeId := sim.PathParam(r, "routeId")
-	route, ok := apigwv2Routes.Get(apigwv2StoreKey(apiId, routeId))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Route identifier specified %s", routeId)
-		return
-	}
-	// Pointer fields tell absent from empty, so an omitted field keeps its value.
-	var req struct {
-		RouteKey          *string `json:"RouteKey"`
-		Target            *string `json:"Target"`
-		AuthorizationType *string `json:"AuthorizationType"`
-		ApiKeyRequired    *bool   `json:"ApiKeyRequired"`
-		OperationName     *string `json:"OperationName"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.RouteKey != nil {
-		route.RouteKey = *req.RouteKey
-	}
-	if req.Target != nil {
-		route.Target = *req.Target
-	}
-	if req.AuthorizationType != nil {
-		route.AuthorizationType = *req.AuthorizationType
-	}
-	if req.ApiKeyRequired != nil {
-		route.ApiKeyRequired = *req.ApiKeyRequired
-	}
-	if req.OperationName != nil {
-		route.OperationName = *req.OperationName
-	}
-	apigwv2Routes.Put(apigwv2StoreKey(apiId, routeId), route)
-	sim.WriteJSON(w, http.StatusOK, route)
-}
-
-func handleAPIGWv2DeleteRoute(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	routeId := sim.PathParam(r, "routeId")
-	if !apigwv2Routes.Delete(apigwv2StoreKey(apiId, routeId)) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Route identifier specified %s", routeId)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2CreateIntegration(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	if _, ok := apigwv2Apis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	var req struct {
-		ConnectionType       string `json:"ConnectionType"`
-		IntegrationType      string `json:"IntegrationType"`
-		IntegrationUri       string `json:"IntegrationUri"`
-		IntegrationMethod    string `json:"IntegrationMethod"`
-		PayloadFormatVersion string `json:"PayloadFormatVersion"`
-		TimeoutInMillis      int    `json:"TimeoutInMillis"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.ConnectionType == "" {
-		req.ConnectionType = "INTERNET"
-	}
-	in := APIGWv2Integration{
-		IntegrationId:        apigwRandomLower(10),
-		ApiId:                apiId,
-		ConnectionType:       req.ConnectionType,
-		IntegrationType:      req.IntegrationType,
-		IntegrationUri:       req.IntegrationUri,
-		IntegrationMethod:    req.IntegrationMethod,
-		PayloadFormatVersion: req.PayloadFormatVersion,
-		TimeoutInMillis:      req.TimeoutInMillis,
-	}
-	apigwv2Integrations.Put(apigwv2StoreKey(apiId, in.IntegrationId), in)
-	sim.WriteJSON(w, http.StatusCreated, in)
-}
-
-func handleAPIGWv2UpdateIntegration(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	integrationId := sim.PathParam(r, "integrationId")
-	integration, ok := apigwv2Integrations.Get(apigwv2StoreKey(apiId, integrationId))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Integration identifier specified %s", integrationId)
-		return
-	}
-	var req struct {
-		ConnectionType       *string `json:"ConnectionType"`
-		IntegrationType      *string `json:"IntegrationType"`
-		IntegrationUri       *string `json:"IntegrationUri"`
-		IntegrationMethod    *string `json:"IntegrationMethod"`
-		PayloadFormatVersion *string `json:"PayloadFormatVersion"`
-		TimeoutInMillis      *int    `json:"TimeoutInMillis"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.ConnectionType != nil {
-		integration.ConnectionType = *req.ConnectionType
-	}
-	if req.IntegrationType != nil {
-		integration.IntegrationType = *req.IntegrationType
-	}
-	if req.IntegrationUri != nil {
-		integration.IntegrationUri = *req.IntegrationUri
-	}
-	if req.IntegrationMethod != nil {
-		integration.IntegrationMethod = *req.IntegrationMethod
-	}
-	if req.PayloadFormatVersion != nil {
-		integration.PayloadFormatVersion = *req.PayloadFormatVersion
-	}
-	if req.TimeoutInMillis != nil {
-		integration.TimeoutInMillis = *req.TimeoutInMillis
-	}
-	apigwv2Integrations.Put(apigwv2StoreKey(apiId, integrationId), integration)
-	sim.WriteJSON(w, http.StatusOK, integration)
-}
-
-func handleAPIGWv2ListIntegrations(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	var out []APIGWv2Integration
-	for _, in := range apigwv2Integrations.List() {
-		if in.ApiId == apiId {
-			out = append(out, in)
-		}
-	}
-	if out == nil {
-		out = []APIGWv2Integration{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
-}
-
-func handleAPIGWv2GetIntegration(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	integrationId := sim.PathParam(r, "integrationId")
-	in, ok := apigwv2Integrations.Get(apigwv2StoreKey(apiId, integrationId))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Integration identifier specified %s", integrationId)
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, in)
-}
-
-func handleAPIGWv2DeleteIntegration(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	integrationId := sim.PathParam(r, "integrationId")
-	if !apigwv2Integrations.Delete(apigwv2StoreKey(apiId, integrationId)) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Integration identifier specified %s", integrationId)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2CreateStage(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	if _, ok := apigwv2Apis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	var req struct {
-		StageName    string            `json:"StageName"`
-		Description  string            `json:"Description"`
-		DeploymentId string            `json:"DeploymentId"`
-		AutoDeploy   bool              `json:"AutoDeploy"`
-		Tags         map[string]string `json:"Tags"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	s := APIGWv2Stage{
-		StageName:    req.StageName,
-		ApiId:        apiId,
-		Description:  req.Description,
-		DeploymentId: req.DeploymentId,
-		AutoDeploy:   req.AutoDeploy,
-		CreatedDate:  time.Now().UTC().Format(time.RFC3339),
-		Tags:         req.Tags,
-	}
-	apigwv2Stages.Put(apigwv2StoreKey(apiId, s.StageName), s)
-	sim.WriteJSON(w, http.StatusCreated, s)
-}
-
-func handleAPIGWv2UpdateStage(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	stageName := sim.PathParam(r, "stageName")
-	stage, ok := apigwv2Stages.Get(apigwv2StoreKey(apiId, stageName))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Stage identifier specified %s", stageName)
-		return
-	}
-	var req struct {
-		Description  *string `json:"Description"`
-		DeploymentId *string `json:"DeploymentId"`
-		AutoDeploy   *bool   `json:"AutoDeploy"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.Description != nil {
-		stage.Description = *req.Description
-	}
-	if req.DeploymentId != nil {
-		stage.DeploymentId = *req.DeploymentId
-	}
-	if req.AutoDeploy != nil {
-		stage.AutoDeploy = *req.AutoDeploy
-	}
-	apigwv2Stages.Put(apigwv2StoreKey(apiId, stageName), stage)
-	sim.WriteJSON(w, http.StatusOK, stage)
-}
-
-func handleAPIGWv2ListStages(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	var out []APIGWv2Stage
-	for _, s := range apigwv2Stages.List() {
-		if s.ApiId == apiId {
-			out = append(out, s)
-		}
-	}
-	if out == nil {
-		out = []APIGWv2Stage{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
-}
-
-func handleAPIGWv2GetStage(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	stageName := sim.PathParam(r, "stageName")
-	stage, ok := apigwv2Stages.Get(apigwv2StoreKey(apiId, stageName))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Stage identifier specified %s", stageName)
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, stage)
-}
-
-func handleAPIGWv2DeleteStage(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	stageName := sim.PathParam(r, "stageName")
-	if !apigwv2Stages.Delete(apigwv2StoreKey(apiId, stageName)) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Stage identifier specified %s", stageName)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2CreateDeployment(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	if _, ok := apigwv2Apis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	var req struct {
-		Description string `json:"Description"`
-		StageName   string `json:"StageName"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	d := APIGWv2Deployment{
-		DeploymentId:     apigwRandomLower(10),
-		ApiId:            apiId,
-		Description:      req.Description,
-		DeploymentStatus: "DEPLOYED",
-		CreatedDate:      time.Now().UTC().Format(time.RFC3339),
-	}
-	apigwv2Deployments.Put(apigwv2StoreKey(apiId, d.DeploymentId), d)
-	sim.WriteJSON(w, http.StatusCreated, d)
-}
-
-func handleAPIGWv2ListDeployments(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	var out []APIGWv2Deployment
-	for _, d := range apigwv2Deployments.List() {
-		if d.ApiId == apiId {
-			out = append(out, d)
-		}
-	}
-	if out == nil {
-		out = []APIGWv2Deployment{}
-	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
-}
-
-func handleAPIGWv2GetDeployment(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	deploymentId := sim.PathParam(r, "deploymentId")
-	d, ok := apigwv2Deployments.Get(apigwv2StoreKey(apiId, deploymentId))
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Deployment identifier specified %s", deploymentId)
-		return
-	}
-	sim.WriteJSON(w, http.StatusOK, d)
-}
-
-func handleAPIGWv2DeleteDeployment(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	deploymentId := sim.PathParam(r, "deploymentId")
-	if !apigwv2Deployments.Delete(apigwv2StoreKey(apiId, deploymentId)) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Deployment identifier specified %s", deploymentId)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func handleAPIGWv2CreateAuthorizer(w http.ResponseWriter, r *http.Request) {
 	apiId := sim.PathParam(r, "apiId")
 	if _, ok := apigwv2Apis.Get(apiId); !ok {
@@ -722,7 +317,13 @@ func handleAPIGWv2CreateAuthorizer(w http.ResponseWriter, r *http.Request) {
 		IdentityValidationExpression:   req.IdentityValidationExpression,
 		JwtConfiguration:               req.JwtConfiguration,
 	}
+	api, _ := apigwv2Apis.Get(apiId)
+	if msg := apigwv2ValidateAuthorizer(api, a); msg != "" {
+		apigwv2BadRequest(w, "%s", msg)
+		return
+	}
 	apigwv2Authorizers.Put(apigwv2StoreKey(apiId, a.AuthorizerId), a)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusCreated, a)
 }
 
@@ -807,18 +408,32 @@ func handleAPIGWv2UpdateAuthorizer(w http.ResponseWriter, r *http.Request) {
 	if req.JwtConfiguration != nil {
 		a.JwtConfiguration = req.JwtConfiguration
 	}
+	api, _ := apigwv2Apis.Get(apiId)
+	if msg := apigwv2ValidateAuthorizer(api, a); msg != "" {
+		apigwv2BadRequest(w, "%s", msg)
+		return
+	}
 	apigwv2Authorizers.Put(apigwv2StoreKey(apiId, authorizerId), a)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusOK, a)
 }
 
 func handleAPIGWv2DeleteAuthorizer(w http.ResponseWriter, r *http.Request) {
 	apiId := sim.PathParam(r, "apiId")
 	authorizerId := sim.PathParam(r, "authorizerId")
-	if !apigwv2Authorizers.Delete(apigwv2StoreKey(apiId, authorizerId)) {
+	if _, ok := apigwv2Authorizers.Get(apigwv2StoreKey(apiId, authorizerId)); !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
 			"Invalid Authorizer identifier specified %s", authorizerId)
 		return
 	}
+	for _, rt := range apigwv2Routes.List() {
+		if rt.ApiId == apiId && rt.AuthorizerId == authorizerId {
+			apigwv2BadRequest(w, "Authorizer %s is attached to route %s; detach it first", authorizerId, rt.RouteId)
+			return
+		}
+	}
+	apigwv2Authorizers.Delete(apigwv2StoreKey(apiId, authorizerId))
+	apigwv2Changed(apiId)
 	w.WriteHeader(http.StatusNoContent)
 }
 

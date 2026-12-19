@@ -187,12 +187,16 @@ func TestAPIGatewayV2_ImportExportTagsTemplateSDK(t *testing.T) {
 	assert.Equal(t, "test", gt.Tags["env"])
 }
 
+// TestAPIGatewayV2_ConfigDeletesSDK sets an API's CORS configuration, a
+// route's request parameter and a stage's access log and route settings,
+// deletes each and reads it gone.
 func TestAPIGatewayV2_ConfigDeletesSDK(t *testing.T) {
 	t.Parallel()
 	c := apigwv2Client()
 	api, err := c.CreateApi(ctx, &apigatewayv2.CreateApiInput{
-		Name:         aws.String("cfg-api"),
-		ProtocolType: apigwv2types.ProtocolTypeHttp,
+		Name:              aws.String("cfg-api"),
+		ProtocolType:      apigwv2types.ProtocolTypeHttp,
+		CorsConfiguration: &apigwv2types.Cors{AllowOrigins: []string{"https://app.example.com"}},
 	})
 	require.NoError(t, err)
 	apiId := aws.ToString(api.ApiId)
@@ -200,18 +204,26 @@ func TestAPIGatewayV2_ConfigDeletesSDK(t *testing.T) {
 
 	route, err := c.CreateRoute(ctx, &apigatewayv2.CreateRouteInput{
 		ApiId: aws.String(apiId), RouteKey: aws.String("GET /pets"),
+		RequestParameters: map[string]apigwv2types.ParameterConstraints{"route.request.querystring.id": {Required: aws.Bool(true)}},
 	})
 	require.NoError(t, err)
 	routeId := aws.ToString(route.RouteId)
 
 	stage, err := c.CreateStage(ctx, &apigatewayv2.CreateStageInput{
 		ApiId: aws.String(apiId), StageName: aws.String("prod"),
+		AccessLogSettings: &apigwv2types.AccessLogSettings{
+			DestinationArn: aws.String("arn:aws:logs:us-east-1:123456789012:log-group:cfg-access"), Format: aws.String("$context.requestId"),
+		},
+		RouteSettings: map[string]apigwv2types.RouteSettings{"GET /pets": {ThrottlingBurstLimit: aws.Int32(5)}},
 	})
 	require.NoError(t, err)
 	stageName := aws.ToString(stage.StageName)
 
 	_, err = c.DeleteCorsConfiguration(ctx, &apigatewayv2.DeleteCorsConfigurationInput{ApiId: aws.String(apiId)})
 	require.NoError(t, err)
+	got, err := c.GetApi(ctx, &apigatewayv2.GetApiInput{ApiId: aws.String(apiId)})
+	require.NoError(t, err)
+	assert.Nil(t, got.CorsConfiguration)
 
 	_, err = c.DeleteAccessLogSettings(ctx, &apigatewayv2.DeleteAccessLogSettingsInput{
 		ApiId: aws.String(apiId), StageName: aws.String(stageName),
@@ -223,10 +235,23 @@ func TestAPIGatewayV2_ConfigDeletesSDK(t *testing.T) {
 		RequestParameterKey: aws.String("route.request.querystring.id"),
 	})
 	require.NoError(t, err)
+	gotRoute, err := c.GetRoute(ctx, &apigatewayv2.GetRouteInput{ApiId: aws.String(apiId), RouteId: aws.String(routeId)})
+	require.NoError(t, err)
+	assert.Empty(t, gotRoute.RequestParameters)
+	_, err = c.DeleteRouteRequestParameter(ctx, &apigatewayv2.DeleteRouteRequestParameterInput{
+		ApiId: aws.String(apiId), RouteId: aws.String(routeId),
+		RequestParameterKey: aws.String("route.request.querystring.id"),
+	})
+	var notFound *apigwv2types.NotFoundException
+	require.ErrorAs(t, err, &notFound, "the parameter is gone")
 
 	_, err = c.DeleteRouteSettings(ctx, &apigatewayv2.DeleteRouteSettingsInput{
 		ApiId: aws.String(apiId), StageName: aws.String(stageName),
 		RouteKey: aws.String("GET /pets"),
 	})
 	require.NoError(t, err)
+	gotStage, err := c.GetStage(ctx, &apigatewayv2.GetStageInput{ApiId: aws.String(apiId), StageName: aws.String(stageName)})
+	require.NoError(t, err)
+	assert.Nil(t, gotStage.AccessLogSettings)
+	assert.Empty(t, gotStage.RouteSettings)
 }

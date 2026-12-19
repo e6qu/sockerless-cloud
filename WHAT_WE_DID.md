@@ -5,6 +5,43 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Amazon API Gateway HTTP APIs serve their stages on `sim/gateway`
+
+An HTTP API's `apiEndpoint` answered nothing, and its control plane stored
+whatever it was sent. The `execute-api` host router now hands a request for
+an HTTP API to its own pipeline on `sim/gateway`, and the control plane
+checks what the vendored HTTP API pages require:
+
+- **A stage serves a deployment, not the live API.** CreateDeployment
+  freezes the API, its routes, integrations and authorizers into a
+  snapshot; a stage serves the snapshot its `deploymentId` names. A stage
+  with `autoDeploy` redeploys on every change to the API, so a test that
+  deletes a route sees an automatic stage stop serving it while a manually
+  deployed stage still does. The data plane reads only the snapshot and
+  keyed lookups, never a store scan.
+- **Validation follows the pages.** Route keys, authorization types against
+  the authorizer's type, scopes only with JWT, integration subtypes and
+  their required and allowed parameters, payload format versions, the
+  parameter mapping keys and reserved headers, stage variable names and
+  values, and the access log format's `$context.requestId` are all checked
+  at save. Quick create builds the managed integration, `$default` route
+  and `$default` stage, which the service then refuses to delete.
+- **Authorizers run as the troubleshooting pages show.** A JWT authorizer
+  discovers its issuer over OpenID Connect, or verifies an Amazon Cognito
+  user pool's tokens directly, and checks `aud` before `client_id`; a
+  Lambda authorizer is invoked as `apigateway.amazonaws.com` under the
+  function's resource policy and caches by identity source; IAM
+  authorization verifies the SigV4 signature and evaluates
+  `execute-api:Invoke` on the route's ARN.
+- **What no page fixes is filed, not guessed silently.** The reply bodies,
+  timeout status, preflight details and several payload 2.0 details have no
+  vendored source; BUG-4150 lists each one the simulator chose.
+
+The Terraform provider sends `$request.method $request.path` as an HTTP
+API's route selection expression, where the API Reference spells it
+`${request.method} ${request.path}`; the simulator accepts both, because
+refusing the provider's default broke every Terraform HTTP API.
+
 ## A list summary can require what its create leaves optional
 
 Amazon API Gateway's `PortalProductSummary` requires `description`, which
