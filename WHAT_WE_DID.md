@@ -5,6 +5,43 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Azure API Management serves its `gatewayUrl` on `sim/gateway`
+
+A service advertised `https://<service>.azure-api.<host>` and nothing
+answered there. The gateway now serves that host through `lbplane.HostRouter`
+and runs each request through the `sim/gateway` pipeline:
+
+- **Policies are sourced page by page.** The policy reference, the policy
+  expression page, the error-handling page and each implemented policy's
+  page are vendored under `specs/cloud-api/azure/apim-*`, with the policies
+  swagger. A document saves only when every element is a policy the
+  simulator runs, with the attributes its page allows; any other policy is
+  refused at PUT rather than stored and ignored, so a saved document never
+  claims behaviour the gateway lacks (BUG-4148). Saving returns 201 on
+  create, and GET renders either `xml` or `rawxml`.
+- **Scopes compose through `<base/>`.** Global, product, API and operation
+  documents run section by section, a missing section inherits its
+  parent's, and the global scope defaults to `forward-request` in
+  `backend`, as the policies page states. The product scope applies only to
+  a product subscription's key or an open product.
+- **Policy expressions run in an interpreter, not a translation.** A C#
+  subset — statements, LINQ-free expressions, the `context` object and the
+  .NET types the expression page lists — is parsed at save, so a document
+  with a syntax error or an unsupported construct is refused then, and runs
+  per request with .NET's exception names in `context.LastError`.
+- **A revision suffix names the current revision.** The definition says only
+  a non-current revision's identifier keeps `;rev=n`, and the azurerm
+  provider creates every API as `<api>;rev=1`; the simulator had stored that
+  as a second API, so its operations and policies, filed under `<api>`, hung
+  off an API that did not exist. The Azure path rewrite now addresses the
+  current revision, or an API not yet created, as the API itself.
+- **Explicit subscription keys stay secret.** A subscription created with
+  `primaryKey` or `secondaryKey` keeps them in their own store, returned by
+  listSecrets and never by GET, as the service does.
+- The HTTPS gateway's Caddyfile terminates `*.azure-api.azure.sockerless.localhost`
+  so Terraform's run reaches the gateway at the `gateway_url` it reads.
+  The gateway's own replies that no page fixes are recorded in BUG-4149.
+
 ## Google Cloud API Gateway serves its gateways on `sim/gateway`
 
 A gateway's `defaultHostname` was `<gateway>-<location>.example` and nothing

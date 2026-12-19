@@ -85,6 +85,7 @@ func registerAPIM(srv *sim.Server) {
 	apimBackends = sim.MakeStore[APIMBackend](srv.DB(), "apim_backends")
 	apimNamedValues = sim.MakeStore[APIMNamedValue](srv.DB(), "apim_named_values")
 	apimDeleted = sim.MakeStore[APIMService](srv.DB(), "apim_deleted_services")
+	apimSubscriptionSecrets = sim.MakeStore[APIMSubscriptionSecret](srv.DB(), "apim_subscription_secrets")
 
 	const base = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.ApiManagement/service"
 
@@ -644,8 +645,36 @@ func handleAPIMCreateSubscription(w http.ResponseWriter, r *http.Request) {
 	for k, v := range req.Properties {
 		s.Properties[k] = v
 	}
+	apimTakeSubscriptionKeys(id, s.Properties)
 	apimSubscriptions.Put(id, s)
 	sim.WriteJSON(w, http.StatusOK, s)
+}
+
+// APIMSubscriptionSecret holds the keys a caller set on a subscription.
+// SubscriptionContractProperties documents that GET never fills them, so
+// they live apart from the subscription's properties.
+type APIMSubscriptionSecret struct {
+	PrimaryKey   string `json:"primaryKey,omitempty"`
+	SecondaryKey string `json:"secondaryKey,omitempty"`
+}
+
+var apimSubscriptionSecrets sim.Store[APIMSubscriptionSecret]
+
+// apimTakeSubscriptionKeys moves the keys a create or update request
+// carries out of props.
+func apimTakeSubscriptionKeys(id string, props map[string]any) {
+	secret, _ := apimSubscriptionSecrets.Get(id)
+	if k, ok := props["primaryKey"].(string); ok && k != "" {
+		secret.PrimaryKey = k
+	}
+	if k, ok := props["secondaryKey"].(string); ok && k != "" {
+		secret.SecondaryKey = k
+	}
+	delete(props, "primaryKey")
+	delete(props, "secondaryKey")
+	if secret.PrimaryKey != "" || secret.SecondaryKey != "" {
+		apimSubscriptionSecrets.Put(id, secret)
+	}
 }
 
 func handleAPIMGetSubscription(w http.ResponseWriter, r *http.Request) {
@@ -683,16 +712,25 @@ func handleAPIMListSubscriptionSecrets(w http.ResponseWriter, r *http.Request) {
 }
 
 func apimSubscriptionKeysBody(id string) map[string]any {
-	return map[string]any{
+	secret, _ := apimSubscriptionSecrets.Get(id)
+	keys := map[string]any{
 		"primaryKey":   azureKeyMaterial32(id, "apim-subscription-primary"),
 		"secondaryKey": azureKeyMaterial32(id, "apim-subscription-secondary"),
 	}
+	if secret.PrimaryKey != "" {
+		keys["primaryKey"] = secret.PrimaryKey
+	}
+	if secret.SecondaryKey != "" {
+		keys["secondaryKey"] = secret.SecondaryKey
+	}
+	return keys
 }
 
 // apimDropSubscriptionKeyGens lets a later subscription with the same ID start
 // from fresh keys.
 func apimDropSubscriptionKeyGens(id string) {
 	azureDropKeyGens(id, "apim-subscription-primary", "apim-subscription-secondary")
+	apimSubscriptionSecrets.Delete(id)
 }
 
 func handleAPIMListSubscriptions(w http.ResponseWriter, r *http.Request) {

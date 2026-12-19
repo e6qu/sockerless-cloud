@@ -425,10 +425,10 @@ func simAdvertisedDataPlaneHost(host string) bool {
 			return true
 		}
 	}
-	// A Cosmos DB account's document endpoint is its own host — the coordinate
-	// ARM advertises and a client dials, and the one that tells the service
-	// whose keys sign the request.
-	return strings.Contains(host, ".documents.")
+	// A Cosmos DB account's document endpoint and an API Management service's
+	// gateway are their own hosts — the coordinates ARM advertises and a
+	// client dials.
+	return strings.Contains(host, ".documents.") || strings.Contains(host, ".azure-api.")
 }
 
 func mergeNoProxy(existing string, entries ...string) string {

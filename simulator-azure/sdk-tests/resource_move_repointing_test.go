@@ -44,9 +44,8 @@ func validateMoveExpectingFailure(t *testing.T, srcRG, dstRG, resourceID string)
 
 // TestAzureResources_MoveAPIManagementService: a subscription's keys derive
 // from its own resource ID, so a move that only re-homed records would
-// invalidate every Ocp-Apim-Subscription-Key a consumer holds. The simulator
-// serves no API Management gateway, so the check stops at the listSecrets
-// material, which is that header's value.
+// invalidate every Ocp-Apim-Subscription-Key a consumer holds, which is the
+// key listSecrets returns.
 func TestAzureResources_MoveAPIManagementService(t *testing.T) {
 	t.Parallel()
 	srcRG, dstRG := uniquename.New("apim-move-src-rg"), uniquename.New("apim-move-dst-rg")
