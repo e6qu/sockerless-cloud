@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.12.0](https://github.com/e6qu/sockerless-cloud/compare/v3.11.0...v3.12.0) (2026-12-19)
+
+
+### Features
+
+* **aws:** serve Amazon API Gateway REST stages on the sim/gateway runner ([#424](https://github.com/e6qu/sockerless-cloud/issues/424)) ([70e3017](https://github.com/e6qu/sockerless-cloud/commit/70e3017e81962d4b34933e1533edeab1c3f892b8))
+* **azure:** serve API Management's gatewayUrl on sim/gateway ([#427](https://github.com/e6qu/sockerless-cloud/issues/427)) ([1819712](https://github.com/e6qu/sockerless-cloud/commit/18197123267cfbafeb2109b096adf5d279477da3))
+* **gcp:** serve Google Cloud API Gateway's gateways on sim/gateway ([#426](https://github.com/e6qu/sockerless-cloud/issues/426)) ([f7c7c54](https://github.com/e6qu/sockerless-cloud/commit/f7c7c54338171b5849b29ee5cd3439bf72d14d44))
+
 ## [3.11.0](https://github.com/e6qu/sockerless-cloud/compare/v3.10.0...v3.11.0) (2026-12-13)
 
 
