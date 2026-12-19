@@ -297,12 +297,26 @@ func handleAPIGWv2CreatePortalProduct(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusCreated, p)
 }
 
+// apigwv2PortalProductSummary is PortalProductSummary, which requires the
+// description that a create may leave out.
+type apigwv2PortalProductSummary struct {
+	PortalProductId  string            `json:"portalProductId"`
+	PortalProductArn string            `json:"portalProductArn"`
+	DisplayName      string            `json:"displayName"`
+	Description      string            `json:"description"`
+	LastModified     string            `json:"lastModified"`
+	Tags             map[string]string `json:"tags,omitempty"`
+}
+
 func handleAPIGWv2ListPortalProducts(w http.ResponseWriter, r *http.Request) {
-	all := apigwv2PortalProducts.List()
-	if all == nil {
-		all = []APIGWv2PortalProduct{}
+	items := []apigwv2PortalProductSummary{}
+	for _, p := range apigwv2PortalProducts.List() {
+		items = append(items, apigwv2PortalProductSummary{
+			PortalProductId: p.PortalProductId, PortalProductArn: p.PortalProductArn,
+			DisplayName: p.DisplayName, Description: p.Description, LastModified: p.LastModified, Tags: p.Tags,
+		})
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": all})
+	sim.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func handleAPIGWv2GetPortalProduct(w http.ResponseWriter, r *http.Request) {

@@ -147,9 +147,16 @@ Shared mechanisms, one package each:
   provider's JWKS, refuses API keys, and calls the `x-google-backend`
   address with its path translation, deadline and an ID token for the
   config's service account, reaching Cloud Run and Cloud Run functions
-  inside Google's network.
+  inside Google's network. Azure API Management served each service's
+  `gatewayUrl` (`<service>.azure-api.<host>`) on the same table: it matched
+  an API by path and protocol and an operation by URL template, checked the
+  subscription key at product, API and all-access scope, and ran the global,
+  product, API and operation policies' `inbound`, `backend`, `outbound` and
+  `on-error` sections with `<base/>`, named values and C# policy
+  expressions; fourteen policies ran and the rest were refused at save
+  (BUG-4148).
 - **`lbplane`**: `HostRouter` fronts Cloud Run services and instances, Cloud
-  Run functions, Google Cloud API Gateway's gateways, Container Apps ingress, App Service sites and slots, AWS
+  Run functions, Google Cloud API Gateway's gateways, Azure API Management's gateways, Container Apps ingress, App Service sites and slots, AWS
   Lambda function URLs and Amazon API Gateway's `execute-api` hosts. Those and Amplify Hosting compute, Elastic Load
   Balancing, Application Gateway, Azure Load Balancer and the Google Cloud
   load balancers forward through `Serve`. Route 53 health checks probe

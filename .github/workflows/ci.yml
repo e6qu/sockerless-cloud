@@ -1637,6 +1637,11 @@ jobs:
             tf_timeout: 600s
             tf_run: TestTerraformFrontEndForwardedHeaders
             timeout_minutes: 12
+          - suite: azure API Management gateway
+            cloud: azure
+            tf_timeout: 600s
+            tf_run: TestTerraformAPIManagementGateway
+            timeout_minutes: 12
           - suite: azure tutorial
             cloud: azure
             tf_timeout: 600s

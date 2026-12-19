@@ -86,6 +86,7 @@ https://*.servicebus.azure.sockerless.localhost:{$SOCKERLESS_HTTPS_GATEWAY_PORT:
 https://*.eventgrid.azure.sockerless.localhost:{$SOCKERLESS_HTTPS_GATEWAY_PORT:8443},
 https://*.documents.azure.sockerless.localhost:{$SOCKERLESS_HTTPS_GATEWAY_PORT:8443},
 https://*.azurecr.azure.sockerless.localhost:{$SOCKERLESS_HTTPS_GATEWAY_PORT:8443},
+https://*.azure-api.azure.sockerless.localhost:{$SOCKERLESS_HTTPS_GATEWAY_PORT:8443},
 https://*.scm.azure.sockerless.localhost:{$SOCKERLESS_HTTPS_GATEWAY_PORT:8443} {
 	import listen-{$SOCKERLESS_HTTPS_GATEWAY_LISTEN:ports}
 	tls internal
