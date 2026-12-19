@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A list summary can require what its create leaves optional
+
+Amazon API Gateway's `PortalProductSummary` requires `description`, which
+CreatePortalProduct may omit, and ListPortalProducts had echoed the stored
+product, dropping the empty member. The spec violation check caught it only
+when a test that creates a product without a description happened to run
+before a list on the shared simulator. The list now answers each item in
+the summary shape, and a test lists such a product on its own.
+
 ## Azure API Management serves its `gatewayUrl` on `sim/gateway`
 
 A service advertised `https://<service>.azure-api.<host>` and nothing

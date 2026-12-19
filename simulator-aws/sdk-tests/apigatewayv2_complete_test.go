@@ -144,6 +144,32 @@ func TestAPIGatewayV2_PortalProductsSDK(t *testing.T) {
 	require.Error(t, err, "deleted portal product must 404")
 }
 
+// TestAPIGatewayV2_PortalProductSummaryCarriesDescriptionSDK lists a product
+// created without a description: PortalProductSummary requires the member,
+// so the list carries it empty.
+func TestAPIGatewayV2_PortalProductSummaryCarriesDescriptionSDK(t *testing.T) {
+	t.Parallel()
+	c := apigwv2Client()
+	create, err := c.CreatePortalProduct(ctx, &apigatewayv2.CreatePortalProductInput{DisplayName: aws.String("no-description")})
+	require.NoError(t, err)
+	productID := aws.ToString(create.PortalProductId)
+	t.Cleanup(func() {
+		_, _ = c.DeletePortalProduct(ctx, &apigatewayv2.DeletePortalProductInput{PortalProductId: aws.String(productID)})
+	})
+
+	list, err := c.ListPortalProducts(ctx, &apigatewayv2.ListPortalProductsInput{})
+	require.NoError(t, err)
+	for _, item := range list.Items {
+		if aws.ToString(item.PortalProductId) != productID {
+			continue
+		}
+		require.NotNil(t, item.Description, "PortalProductSummary requires description")
+		assert.Empty(t, aws.ToString(item.Description))
+		return
+	}
+	t.Fatalf("product %s missing from ListPortalProducts", productID)
+}
+
 func TestAPIGatewayV2_ProductPagesSDK(t *testing.T) {
 	t.Parallel()
 	c := apigwv2Client()
