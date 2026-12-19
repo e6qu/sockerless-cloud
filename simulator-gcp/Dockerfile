@@ -19,7 +19,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go work init . ../sim ../ui-auth && \
     CGO_ENABLED=0 go build -tags console -ldflags="-s -w" -o /simulator-gcp .
 
-FROM mirror.gcr.io/library/alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+FROM mirror.gcr.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 COPY scripts/install-runtime-packages.sh /tmp/install-runtime-packages.sh
 COPY scripts/runtime-apks /tmp/runtime-apks
 RUN sh /tmp/install-runtime-packages.sh /tmp/runtime-apks \

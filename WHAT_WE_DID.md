@@ -5,6 +5,46 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Google Cloud API Gateway serves its gateways on `sim/gateway`
+
+A gateway's `defaultHostname` was `<gateway>-<location>.example` and nothing
+answered there. Each gateway now takes a `<gateway>-<hash>.<region
+code>.gateway.dev` host, which `lbplane.HostRouter` serves, and its requests
+run the `sim/gateway` pipeline over the deployed API config:
+
+- **The engine is ESPv2.** API Gateway runs Google's Extensible Service Proxy
+  v2, so its behaviour is sourced from the ESPv2 code (vendored under
+  `specs/cloud-api/gcp/espv2-*`) and `jwt_verify_lib`'s status strings, beside
+  the API Gateway and Cloud Endpoints pages: the local replies' JSON shape and
+  wording, the 15-second default and 600-second maximum deadline, the
+  path translation rules, and how backend authentication moves the caller's
+  `Authorization` to `X-Forwarded-Authorization`. `refresh-drifted-specs.sh`
+  refreshes those GitHub-sourced rows and `check-spec-freshness.sh` checks
+  the commit they pin.
+- **Google's path templates differ from Amazon's.** `{name=**}` matches any
+  number of segments, `{name=*}` one, and ESPv2 keeps slashes as sent, so
+  `sim/gateway.Table` gained `KeepSlashes` and the `=*`/`=**` forms; a match
+  returns its parameters both as sent and decoded, since a CONSTANT_ADDRESS
+  backend receives them in the query.
+- **A gateway reaches Google's workloads inside Google's network.** A backend
+  on `run.app` or `cloudfunctions.net` is served through the simulator's own
+  handler chain, so Cloud Run checks the ID token the gateway minted for the
+  config's service account (or the Compute Engine default one) exactly as it
+  checks any caller's. Pub/Sub and Cloud Tasks pushes take the same path for
+  every workload host, where they used to reach only Cloud Run services.
+- **A config that cannot be served fails.** The create operation ends in an
+  error and the config stays `FAILED`, and a gateway refuses a config that is
+  not `ACTIVE`; the wording of both is the simulator's own (BUG-4143).
+- **The Terraform provider speaks v1beta.** `google-beta` calls
+  `apigateway.googleapis.com/v1beta/` and sends the backend account as
+  `gatewayConfig.backendConfig.googleServiceAccount`, which v1 does not
+  declare, so the suite's `/v1/` override had silently dropped it. The
+  simulator serves both versions over one store, each answering in its own
+  types and fields, and vendors the v1beta Discovery document. Both versions
+  now serve getIamPolicy on APIs and configs, which v1 had answered as a
+  missing API, and API Gateway's own locations, which v1 had answered with
+  Eventarc's.
+
 ## The specification refresh fits its job
 
 The scheduled `open the bump pull request` job ran out of its fifteen minutes
@@ -33,6 +73,12 @@ token on a `requests` session of its own, which reads only
 `REQUESTS_CA_BUNDLE`, so the suite sets both. `docs/iam.md` runs its
 impersonation example through the same gateway.
 
+gcloud 596.0.1's `auth login --cred-file` refuses an external-account file
+whose `token_url` leaves googleapis.com unless the file names its
+`universe_domain`. `gcloud iam workforce-pools create-cred-config` writes
+`"universe_domain": "googleapis.com"` into every file it makes, so the
+workforce login test's file now carries it too.
+
 ## Azure Monitor pages come from Microsoft Learn
 
 Microsoft withdrew the public `MicrosoftDocs/azure-monitor-docs` mirror: its
@@ -41,6 +87,13 @@ files answer 404 at every commit, and each Learn page's
 The six Azure Monitor pages the simulator cites are vendored from
 learn.microsoft.com with `fetch-azure-learn-page.sh`, pinned at the
 `git_commit_id` the page serves, which is the commit the mirror pinned.
+
+`MicrosoftDocs/azure-compute-docs` went the same way, and its two IMDS pages
+(instance metadata and Linux Scheduled Events) moved to Learn too. Learn's
+Scheduled Events page had moved on to a later commit that adds the preview
+`SpotRebalanceRecommendation` event, which the simulator does not issue
+(BUG-4146); the event types, notice periods and version gates it implements
+are unchanged.
 
 ## A restored node agent image loads behind the base images
 

@@ -3,34 +3,35 @@ module github.com/e6qu/sockerless-cloud/simulator-gcp
 go 1.26.3
 
 require (
-	cel.dev/cel-go v0.33.4
-	cloud.google.com/go/apigateway v1.17.1
-	cloud.google.com/go/artifactregistry v1.28.1
-	cloud.google.com/go/bigtable v1.60.0
-	cloud.google.com/go/cloudbuild v1.38.0
-	cloud.google.com/go/cloudquotas v1.14.1
-	cloud.google.com/go/cloudtasks v1.21.1
-	cloud.google.com/go/eventarc v1.27.1
-	cloud.google.com/go/firestore v1.29.2
-	cloud.google.com/go/functions v1.27.1
-	cloud.google.com/go/iam v1.15.1
-	cloud.google.com/go/kms v1.37.0
-	cloud.google.com/go/logging v1.21.1
-	cloud.google.com/go/longrunning v1.5.0
+	cel.dev/cel-go v0.33.5
+	cloud.google.com/go/apigateway v1.18.0
+	cloud.google.com/go/artifactregistry v1.29.0
+	cloud.google.com/go/bigtable v1.60.1
+	cloud.google.com/go/cloudbuild v1.39.0
+	cloud.google.com/go/cloudquotas v1.15.0
+	cloud.google.com/go/cloudtasks v1.22.0
+	cloud.google.com/go/eventarc v1.28.0
+	cloud.google.com/go/firestore v1.30.0
+	cloud.google.com/go/functions v1.28.0
+	cloud.google.com/go/iam v1.16.0
+	cloud.google.com/go/kms v1.38.0
+	cloud.google.com/go/logging v1.22.0
+	cloud.google.com/go/longrunning v1.6.0
 	cloud.google.com/go/pubsub v1.52.0
-	cloud.google.com/go/redis v1.29.0
-	cloud.google.com/go/resourcemanager v1.18.1
-	cloud.google.com/go/run v1.25.0
-	cloud.google.com/go/scheduler v1.18.1
-	cloud.google.com/go/secretmanager v1.25.0
-	cloud.google.com/go/serviceusage v1.16.1
+	cloud.google.com/go/redis v1.30.0
+	cloud.google.com/go/resourcemanager v1.19.0
+	cloud.google.com/go/run v1.26.0
+	cloud.google.com/go/scheduler v1.19.0
+	cloud.google.com/go/secretmanager v1.26.0
+	cloud.google.com/go/serviceusage v1.17.0
 	cloud.google.com/go/spanner v1.96.2
-	cloud.google.com/go/vpcaccess v1.16.1
+	cloud.google.com/go/vpcaccess v1.17.0
 	github.com/containerd/errdefs v1.0.0
 	github.com/dgryski/go-farm v0.0.0-20240924180020-3414d57e47da
 	github.com/distribution/reference v0.6.0
-	github.com/e6qu/sockerless-cloud/sim v0.0.0-20261214094806-e95c66a80cb3
+	github.com/e6qu/sockerless-cloud/sim v0.0.0-20261218161331-5b647b2e1907
 	github.com/e6qu/sockerless-cloud/ui-auth v0.0.0-20261212020749-3ed3fb67fa7f
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/hamba/avro/v2 v2.31.0
 	github.com/jackc/pgx/v5 v5.13.0
@@ -38,16 +39,16 @@ require (
 	github.com/miekg/dns v1.1.74
 	github.com/moby/moby/api v1.57.1
 	github.com/moby/moby/client v0.6.4
-	github.com/parquet-go/parquet-go v0.33.1
+	github.com/parquet-go/parquet-go v0.34.0
 	github.com/rs/zerolog v1.35.1
 	github.com/stretchr/testify v1.12.1
 	github.com/ulikunitz/xz v0.5.18
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.51.0
-	google.golang.org/genproto v0.0.0-20261208174415-ec42e8b014cb
-	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb
+	google.golang.org/genproto v0.0.0-20261214173527-5f09e1c32006
+	google.golang.org/genproto/googleapis/api v0.0.0-20261214173527-5f09e1c32006
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261214173527-5f09e1c32006
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
@@ -56,7 +57,7 @@ require (
 require (
 	cel.dev/expr v0.27.0 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
-	cloud.google.com/go/pubsub/v2 v2.9.0 // indirect
+	cloud.google.com/go/pubsub/v2 v2.10.0 // indirect
 	filippo.io/edwards25519 v1.2.0 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
@@ -70,15 +71,14 @@ require (
 	github.com/docker/go-connections v0.8.2 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/emmansun/gmsm v0.45.5 // indirect
+	github.com/emmansun/gmsm v0.45.6 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
-	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/golang/snappy v1.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
-	github.com/grpc-ecosystem/grpc-gateway/v2 v2.34.0 // indirect
+	github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
@@ -87,7 +87,7 @@ require (
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
 	github.com/modern-go/reflect2 v1.0.2 // indirect
-	github.com/ncruces/go-strftime v1.2.1 // indirect
+	github.com/ncruces/go-strftime v1.2.2 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
 	github.com/parquet-go/bitpack v1.1.1 // indirect
@@ -112,11 +112,12 @@ require (
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.opentelemetry.io/proto/otlp v1.12.0 // indirect
 	go.opentelemetry.io/proto/slim/otlp v1.12.0 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
+	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
-	modernc.org/libc v1.83.1 // indirect
+	modernc.org/libc v1.83.2 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.13.2 // indirect
 )

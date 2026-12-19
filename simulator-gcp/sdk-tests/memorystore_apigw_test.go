@@ -345,7 +345,8 @@ func TestAPIGateway_Lifecycle(t *testing.T) {
 	assert.Equal(t, "ACTIVE", api.State)
 
 	cfgOp, err := svc.Projects.Locations.Apis.Configs.Create(api.Name, &apigateway.ApigatewayApiConfig{
-		DisplayName: "v1",
+		DisplayName:      "v1",
+		OpenapiDocuments: apigwDocuments(apigwHealthDocument),
 	}).ApiConfigId("v1").Do()
 	require.NoError(t, err)
 	awaitAPIGatewayLRO(t, svc, cfgOp)

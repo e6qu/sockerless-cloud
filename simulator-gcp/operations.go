@@ -44,6 +44,10 @@ func registerOperations(srv *sim.Server) {
 	srv.HandleFunc("GET /v2/projects/{project}/locations/{location}/operations", handleLocationOperationsList("v2"))
 	srv.HandleFunc("DELETE /v1/projects/{project}/locations/{location}/operations/{operation}", handleLocationOperationDelete("v1"))
 	srv.HandleFunc("DELETE /v2/projects/{project}/locations/{location}/operations/{operation}", handleLocationOperationDelete("v2"))
+	srv.HandleFunc("GET /v1beta/projects/{project}/locations/{location}/operations", handleLocationOperationsList("v1beta"))
+	srv.HandleFunc("DELETE /v1beta/projects/{project}/locations/{location}/operations/{operation}", handleLocationOperationDelete("v1beta"))
+	srv.HandleFunc("GET /v1beta/projects/{project}/locations/{location}/operations/{operation}", handleLocationOperationGet("v1beta"))
+	srv.HandleFunc("POST /v1beta/projects/{project}/locations/{location}/operations/{opAction}", handleLocationOperationCancel("v1beta"))
 
 	// Cloud Build's regional build operations view the build record, so the
 	// location's builds are searched after the operation stores.
@@ -89,7 +93,7 @@ func registerOperations(srv *sim.Server) {
 // versions spell one collection of operation records.
 var gcpLocationOperationPackages = map[string]map[string][]string{
 	"v1": {
-		"apigateway":     {"google.cloud.apigateway.v1"},
+		"apigateway":     {"google.cloud.apigateway.v1", "google.cloud.apigateway.v1beta"},
 		"eventarc":       {"google.cloud.eventarc.v1"},
 		"redis":          {"google.cloud.redis.v1", "google.cloud.redis.cluster.v1"},
 		"run":            {"google.cloud.run.v1", "google.cloud.run.v2"},
@@ -101,6 +105,9 @@ var gcpLocationOperationPackages = map[string]map[string][]string{
 		"cloudtasks":     {"google.cloud.tasks.v2"},
 		"logging":        {"google.logging.v2"},
 		"run":            {"google.cloud.run.v1", "google.cloud.run.v2"},
+	},
+	"v1beta": {
+		"apigateway": {"google.cloud.apigateway.v1", "google.cloud.apigateway.v1beta"},
 	},
 }
 
@@ -160,6 +167,35 @@ func handleLocationOperationsList(version string) http.HandlerFunc {
 			resp["nextPageToken"] = next
 		}
 		sim.WriteJSON(w, http.StatusOK, resp)
+	}
+}
+
+// handleLocationOperationGet serves projects.locations.operations.get at
+// version over the operations its collection holds.
+func handleLocationOperationGet(version string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		name := gcpLocationOperationName(sim.PathParam(r, "project"), sim.PathParam(r, "location"), sim.PathParam(r, "operation"))
+		op, ok := gcpLookupOperation(name)
+		if !ok || !gcpLocationOperationOwned(r, version, op) {
+			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "operation %q not found", name)
+			return
+		}
+		sim.WriteJSON(w, http.StatusOK, op)
+	}
+}
+
+// handleLocationOperationCancel serves projects.locations.operations.cancel
+// at version over the operations its collection holds.
+func handleLocationOperationCancel(version string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		opID, verb := splitColonVerb(sim.PathParam(r, "opAction"))
+		name := gcpLocationOperationName(sim.PathParam(r, "project"), sim.PathParam(r, "location"), opID)
+		op, ok := gcpLookupOperation(name)
+		if verb != "cancel" || !ok || !gcpLocationOperationOwned(r, version, op) {
+			GCPErrorf(w, http.StatusNotFound, "NOT_FOUND", "operation %q not found", name)
+			return
+		}
+		handleGCPCancelOperation(w, name)
 	}
 }
 

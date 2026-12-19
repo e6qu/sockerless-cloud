@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
-	"github.com/e6qu/sockerless-cloud/sim/lbplane"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -97,8 +96,7 @@ func gateDecides(mux *http.ServeMux, r *http.Request) bool {
 	if isAuthExempt(r) || !publishesAPIMethod(mux, r) {
 		return false
 	}
-	hostname := lbplane.Hostname(r.Host)
-	return !isCloudRunHost(r.Host) && !strings.HasSuffix(hostname, cloudFunctionsDomain)
+	return !isGoogleWorkloadHost(r.Host)
 }
 
 // gateBodyLimit bounds the request body the gate reads for the fields a

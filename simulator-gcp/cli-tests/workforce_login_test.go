@@ -107,7 +107,11 @@ func TestWorkforceExternalAccountGcloudLogin(t *testing.T) {
 	if err := os.WriteFile(tokenPath, []byte(issuer.mintAssertion(t, subject, audience)), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// `gcloud iam workforce-pools create-cred-config` writes universe_domain
+	// into every file, and gcloud refuses a token_url off googleapis.com in a
+	// file that omits it.
 	credentials := map[string]any{
+		"universe_domain":    "googleapis.com",
 		"type":               "external_account",
 		"audience":           "//iam.googleapis.com/" + poolName + "/providers/idp",
 		"subject_token_type": "urn:ietf:params:oauth:token-type:id_token",

@@ -1199,6 +1199,10 @@ func handleEventarcUpdateGoogleChannelConfig(w http.ResponseWriter, r *http.Requ
 }
 
 func handleEventarcListLocations(w http.ResponseWriter, r *http.Request) {
+	if gcpServiceFromHost(r) == "apigateway" {
+		handleAPIGWListLocations(w, r)
+		return
+	}
 	project := sim.PathParam(r, "project")
 	locs := []map[string]any{}
 	for _, id := range []string{"us-central1", "us-east1", "europe-west1", "asia-east1"} {
@@ -1220,6 +1224,10 @@ func handleEventarcListLocations(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleEventarcGetLocation(w http.ResponseWriter, r *http.Request) {
+	if gcpServiceFromHost(r) == "apigateway" {
+		handleAPIGWGetLocation(w, r)
+		return
+	}
 	project := sim.PathParam(r, "project")
 	location := sim.PathParam(r, "location")
 	sim.WriteJSON(w, http.StatusOK, map[string]any{

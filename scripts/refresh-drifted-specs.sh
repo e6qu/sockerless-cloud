@@ -177,6 +177,12 @@ refresh_gcp() {
   fi
   host="$(field "$row" 2)"
   srcpath="$(field "$row" 3)"
+  case "$host" in
+  GoogleCloudPlatform/esp-v2* | google/jwt_verify_lib*)
+    echo "refresh github source $host $srcpath ($file)"
+    run bash "$ROOT/scripts/fetch-github-source.sh" gcp "$host" "$srcpath" "$file" "$(field "$row" 4)"
+    return ;;
+  esac
   # A documentation page, vendored as Markdown, refreshes from the live page:
   # the capture is the page as served, which the fetcher converts itself.
   case "$file" in

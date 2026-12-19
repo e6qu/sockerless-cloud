@@ -216,7 +216,7 @@ func TestIAMConditions_APIGatewayKeepsConditions(t *testing.T) {
 	require.NoError(t, err)
 	awaitAPIGatewayLRO(t, owner, apiOp)
 	apiName := "projects/test-project/locations/global/apis/" + apiID
-	configOp, err := owner.Projects.Locations.Apis.Configs.Create(apiName, &apigateway.ApigatewayApiConfig{DisplayName: "v1"}).ApiConfigId("v1").Do()
+	configOp, err := owner.Projects.Locations.Apis.Configs.Create(apiName, &apigateway.ApigatewayApiConfig{DisplayName: "v1", OpenapiDocuments: apigwDocuments(apigwHealthDocument)}).ApiConfigId("v1").Do()
 	require.NoError(t, err)
 	awaitAPIGatewayLRO(t, owner, configOp)
 	gatewayID := uniquename.New("cond-gw")

@@ -10,7 +10,7 @@ import (
 // and BUGS.md quote. A method that gains a sourced permission lowers the
 // ceiling; a refreshed Discovery document moves the total.
 const (
-	gateMethodTotal   = 2947
+	gateMethodTotal   = 2977
 	gateUnsourcedCeil = 380
 )
 

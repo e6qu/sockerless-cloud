@@ -80,7 +80,7 @@ provider "google-beta" {
   credentials           = var.credentials
   user_project_override = false
 
-  api_gateway_custom_endpoint = "${var.endpoint}/v1/"
+  api_gateway_custom_endpoint = "${var.endpoint}/v1beta/"
 }
 
 resource "google_compute_network" "main" {

@@ -22,9 +22,9 @@ type azureMarketplaceImage struct {
 
 var azureMarketplaceImages = []azureMarketplaceImage{
 	{Publisher: "Canonical", Offer: "ubuntu-24_04-lts", SKU: "server", Version: "24.04.202510170",
-		Image: vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391", Architecture: "linux/amd64"}},
+		Image: vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18", Architecture: "linux/amd64"}},
 	{Publisher: "Canonical", Offer: "ubuntu-24_04-lts", SKU: "server-arm64", Version: "24.04.202510170",
-		Image: vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391", Architecture: "linux/arm64"}},
+		Image: vminstance.Image{OCI: "mirror.gcr.io/library/ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18", Architecture: "linux/arm64"}},
 	{Publisher: "Debian", Offer: "debian-12", SKU: "12", Version: "0.20251017.2318",
 		Image: vminstance.Image{OCI: "mirror.gcr.io/library/debian:12@sha256:1d04200c2ece1d4d75a2a6f8e11ebce7d86a2ae28b34bb2c9cbb3ee9f4953e75", Architecture: "linux/amd64"}},
 	{Publisher: "Debian", Offer: "debian-12", SKU: "12-arm64", Version: "0.20251017.2318",
