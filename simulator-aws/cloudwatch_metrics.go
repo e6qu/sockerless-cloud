@@ -82,6 +82,7 @@ func registerCloudWatchMetrics(srv *sim.Server, startBackgroundEvaluator bool) {
 	cwAlarmMuteRules = sim.MakeStore[CWAlarmMuteRule](srv.DB(), "cw_alarm_mute_rules")
 	cwDashboards = sim.MakeStore[CWDashboard](srv.DB(), "cw_dashboards")
 	cwLogAlarms = sim.MakeStore[CWLogAlarm](srv.DB(), "cw_log_alarms")
+	cwMetricQueryDefinitions = sim.MakeStore[CWMetricQueryDefinition](srv.DB(), "cw_metric_query_definitions")
 
 	// Smithy RPCv2 CBOR routes by URL path.
 	cwCBOR(srv, "GetMetricData", handleCWGetMetricData)

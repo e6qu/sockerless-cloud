@@ -109,32 +109,46 @@ func s3ImplementedOps() map[string]bool {
 var serviceConformanceCatalog = map[string][]string{
 	// CloudWatch monitoring: all operations implemented.
 	"GraniteServiceVersion20100801": {},
-	// Organizations: all operations implemented.
-	"AWSOrganizationsV20161128": {},
-	// AWS Budgets: all operations implemented (budgets, notifications,
-	// subscribers, and the budget-action family).
-	"AWSBudgetServiceGateway": {},
+	// Organizations: every operation but the passcode resend.
+	"AWSOrganizationsV20161128": {"ResendOneTimePasscode"},
+	// AWS Budgets: budgets, notifications, subscribers and the budget-action
+	// family; not the spend reports.
+	"AWSBudgetServiceGateway": {"DescribeBudgetSpend", "DescribeBudgetSpendForPrincipal"},
 	// Service Quotas and Amazon RDS Performance Insights: all operations
 	// implemented.
 	"ServiceQuotasV20190624":       {},
 	"PerformanceInsightsv20180227": {},
-	// SSM: all operations implemented (Parameter Store + documents + maintenance
-	// windows + patch baselines/groups + service settings + resource data sync +
-	// associations + automation + run command + ops-items + sessions + activations +
-	// inventory + compliance + nodes + ops-metadata + resource policies).
-	"AmazonSSM": {},
+	// SSM: every operation but default host management.
+	"AmazonSSM": {"DeregisterDefaultHostManagementConfiguration", "RegisterDefaultHostManagementConfiguration"},
 	// Step Functions / Secrets Manager / Application Auto Scaling: all
 	// operations implemented (conformance-complete).
 	"AWSStepFunctions": {},
-	// AWS Certificate Manager: all certificate and RFC 8555 ACME control-plane
-	// operations are implemented.
-	"CertificateManager":      {},
-	"ACMPrivateCA":            {},
-	"Firehose_20150804":       {},
-	"secretsmanager":          {},
+	// AWS Certificate Manager and AWS Private CA: every operation but member
+	// certificates, inventory, replicas and associations.
+	"CertificateManager": {
+		"DeleteMemberCertificate", "DeleteMemberCertificateAuthority", "GetInventoryConfiguration",
+		"GetInventoryInsights", "ListInventoryFindings", "ListInventoryRelatedResources", "ListInventoryUsages",
+		"PutInventoryConfiguration", "RenewMemberCertificate", "RestoreMemberCertificateAuthority",
+		"RevokeMemberCertificate", "RevokeMemberIssuedCertificate", "SearchInventory",
+		"UpdateMemberCertificateAuthority", "UpdateMemberCertificateOptions",
+	},
+	"ACMPrivateCA": {
+		"BatchCreateCertificateAuthorityReplica", "CreateCertificateAuthorityAssociation",
+		"CreateCertificateAuthorityReplica", "DeleteCertificateAuthorityAssociation",
+		"ListCertificateAuthorityAssociations", "ListCertificateAuthorityReplicas",
+	},
+	"Firehose_20150804": {},
+	// Secrets Manager: every operation but cross-account replicas and policy
+	// listing.
+	"secretsmanager":          {"AssociateCrossAccountReplica", "DisassociateCrossAccountReplica", "ListResourcePolicies"},
 	"AnyScaleFrontendService": {},
-	// Kinesis: all operations implemented (SubscribeToShard streams over vnd.amazon.eventstream).
-	"Kinesis_20131202": {},
+	// Kinesis: every operation but queues; SubscribeToShard
+	// streams over vnd.amazon.eventstream.
+	"Kinesis_20131202": {
+		"AcknowledgeDeadLetterQueueRecords", "AcknowledgeQueueRecords", "CreateQueue", "DeleteQueue", "DescribeQueue",
+		"ListQueues", "ReceiveDeadLetterQueueRecords", "ReceiveQueueRecords", "RestoreDeadLetterQueueRecords",
+		"UpdateDeadLetterQueueRecordsVisibility", "UpdateQueue", "UpdateQueueRecordsVisibility",
+	},
 	// KMS: all operations implemented (real Go-stdlib crypto for Sign/Verify/MAC/
 	// data-key-pairs/ECDH; custom key stores; grants; multi-region keys).
 	"TrentService": {},
@@ -144,8 +158,9 @@ var serviceConformanceCatalog = map[string][]string{
 	// SNS / EventBridge / DynamoDB: all operations implemented.
 	"AmazonSimpleNotificationService": {},
 	"AWSEvents":                       {},
-	// Amazon DynamoDB: all operations implemented, vector search included.
-	"DynamoDB_20120810": {},
+	// Amazon DynamoDB: every operation, vector search included, but bulk
+	// operations.
+	"DynamoDB_20120810": {"CancelBulkOperation", "DescribeBulkOperation", "ListBulkOperations", "StartBulkPutItems"},
 	// ECS: all operations implemented.
 	"AmazonEC2ContainerServiceV20141113": {},
 }
@@ -170,6 +185,7 @@ var legacyQueryRegistrars = map[string]func(r *AWSQueryRouter, srv *sim.Server){
 		registerCloudWatchMetricStreamsQuery(r)
 		registerCloudWatchAnomalyInsightQuery(r)
 		registerCloudWatchMiscQuery(r)
+		registerCloudWatchMetricQueryDefinitionsQuery(r)
 		registerCloudWatchDashboardsQuery(r)
 	},
 }
@@ -477,10 +493,10 @@ func TestServiceConformance_Coverage(t *testing.T) {
 }
 
 // s3ConformanceMissing is S3's ratchet: the modelled operations the simulator
-// does not serve. Every operation the vendored S3 model declares is served, S3
-// Object Lambda and S3 Express One Zone included, so the list is empty;
-// TestServiceConformance_S3Ratchet locks it.
-var s3ConformanceMissing = []string{}
+// does not serve: every operation the vendored S3 model declares, S3 Object
+// Lambda and S3 Express One Zone included, but the bucket default storage class
+// and part reads. TestServiceConformance_S3Ratchet locks it.
+var s3ConformanceMissing = []string{"GetBucketDefaultStorageClass", "GetPart", "PutBucketDefaultStorageClass"}
 
 // TestServiceConformance_S3Ratchet locks S3's REST operation-coverage gap set,
 // measured by driving the request→operation-name composition over the method ×

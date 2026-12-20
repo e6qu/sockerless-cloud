@@ -118,6 +118,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	registerCloudWatchMetricStreamsJSON(awsRouter)
 	registerCloudWatchAnomalyInsightJSON(awsRouter)
 	registerCloudWatchMiscJSON(awsRouter)
+	registerCloudWatchMetricQueryDefinitionsJSON(awsRouter)
 	registerCloudWatchDashboardsJSON(awsRouter)
 	registerCloudMap(awsRouter, srv)
 	registerSecretsManager(awsRouter, srv)
@@ -173,6 +174,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	registerCloudWatchMetricStreamsQuery(queryRouter)
 	registerCloudWatchAnomalyInsightQuery(queryRouter)
 	registerCloudWatchMiscQuery(queryRouter)
+	registerCloudWatchMetricQueryDefinitionsQuery(queryRouter)
 	registerCloudWatchDashboardsQuery(queryRouter)
 	sfnAWSQueryRouter = queryRouter
 

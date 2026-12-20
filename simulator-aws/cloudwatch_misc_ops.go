@@ -209,7 +209,7 @@ func handleCWJSONGetAlarmMuteRule(w http.ResponseWriter, r *http.Request) {
 	}
 	mr, ok := cwAlarmMuteRules.Get(req.AlarmMuteRuleName)
 	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Alarm mute rule %s does not exist", req.AlarmMuteRuleName)
+		AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Alarm mute rule %s does not exist", req.AlarmMuteRuleName)
 		return
 	}
 	out := map[string]any{
@@ -287,6 +287,11 @@ func cwResourceTags(arn string) (map[string]string, func(map[string]string), boo
 	if mr, ok := cwAlarmMuteRuleByArn(arn); ok {
 		return mr.Tags, func(m map[string]string) { cwAlarmMuteRules.Update(mr.Name, func(x *CWAlarmMuteRule) { x.Tags = m }) }, true
 	}
+	if d, ok := cwMetricQueryDefinitionByArn(arn); ok {
+		return d.Tags, func(m map[string]string) {
+			cwMetricQueryDefinitions.Update(d.Id, func(x *CWMetricQueryDefinition) { x.Tags = m })
+		}, true
+	}
 	if ds, ok := cwResolveDataset(arn); ok && arn == ds.Arn {
 		return ds.Tags, func(m map[string]string) { cwUpdateDataset(arn, func(x *CWDataset) { x.Tags = m }) }, true
 	}
@@ -313,7 +318,7 @@ func handleCWJSONTagResource(w http.ResponseWriter, r *http.Request) {
 	}
 	current, setter, ok := cwResourceTags(req.ResourceARN)
 	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Unknown resource %s", req.ResourceARN)
+		AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Unknown resource %s", req.ResourceARN)
 		return
 	}
 	merged := map[string]string{}
@@ -338,7 +343,7 @@ func handleCWJSONUntagResource(w http.ResponseWriter, r *http.Request) {
 	}
 	current, setter, ok := cwResourceTags(req.ResourceARN)
 	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Unknown resource %s", req.ResourceARN)
+		AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Unknown resource %s", req.ResourceARN)
 		return
 	}
 	merged := map[string]string{}
@@ -362,7 +367,7 @@ func handleCWJSONListTagsForResource(w http.ResponseWriter, r *http.Request) {
 	}
 	current, _, ok := cwResourceTags(req.ResourceARN)
 	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Unknown resource %s", req.ResourceARN)
+		AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Unknown resource %s", req.ResourceARN)
 		return
 	}
 	tags := make([]cwTagKV, 0, len(current))
@@ -438,7 +443,7 @@ func handleCWCBORGetAlarmMuteRule(w http.ResponseWriter, r *http.Request) {
 	}
 	mr, ok := cwAlarmMuteRules.Get(req.AlarmMuteRuleName)
 	if !ok {
-		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Alarm mute rule %s does not exist", req.AlarmMuteRuleName)
+		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Alarm mute rule %s does not exist", req.AlarmMuteRuleName)
 		return
 	}
 	out := map[string]any{
@@ -600,7 +605,7 @@ func handleCWQueryPutAlarmMuteRule(w http.ResponseWriter, r *http.Request) {
 func handleCWQueryGetAlarmMuteRule(w http.ResponseWriter, r *http.Request) {
 	mr, ok := cwAlarmMuteRules.Get(r.FormValue("AlarmMuteRuleName"))
 	if !ok {
-		cwQueryError(w, "ResourceNotFoundException", "Alarm mute rule "+r.FormValue("AlarmMuteRuleName")+" does not exist")
+		cwQueryNotFound(w, "Alarm mute rule "+r.FormValue("AlarmMuteRuleName")+" does not exist")
 		return
 	}
 	var b []byte
@@ -655,7 +660,7 @@ func handleCWQueryTagResource(w http.ResponseWriter, r *http.Request) {
 	arn := r.FormValue("ResourceARN")
 	current, setter, ok := cwResourceTags(arn)
 	if !ok {
-		cwQueryError(w, "ResourceNotFoundException", "Unknown resource "+arn)
+		cwQueryNotFound(w, "Unknown resource "+arn)
 		return
 	}
 	merged := map[string]string{}
@@ -677,7 +682,7 @@ func handleCWQueryUntagResource(w http.ResponseWriter, r *http.Request) {
 	arn := r.FormValue("ResourceARN")
 	current, setter, ok := cwResourceTags(arn)
 	if !ok {
-		cwQueryError(w, "ResourceNotFoundException", "Unknown resource "+arn)
+		cwQueryNotFound(w, "Unknown resource "+arn)
 		return
 	}
 	merged := map[string]string{}
@@ -695,7 +700,7 @@ func handleCWQueryListTagsForResource(w http.ResponseWriter, r *http.Request) {
 	arn := r.FormValue("ResourceARN")
 	current, _, ok := cwResourceTags(arn)
 	if !ok {
-		cwQueryError(w, "ResourceNotFoundException", "Unknown resource "+arn)
+		cwQueryNotFound(w, "Unknown resource "+arn)
 		return
 	}
 	var b []byte

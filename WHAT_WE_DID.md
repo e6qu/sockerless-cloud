@@ -5,6 +5,48 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## The AWS Smithy models and Service Reference documents follow upstream again
+
+The freshness check had reported 34 vendored Smithy models and 29 Service
+Reference documents behind upstream on every pull request. Each was
+re-vendored at the commit that last touched it upstream, and the change
+brought what the new revisions declare:
+
+- **Amazon CloudWatch's metric data query definitions.** CloudWatch's model
+  admits no exemption, so `PutMetricDataQueryDefinition`,
+  `GetMetricDataQueryDefinition`, `ListMetricDataQueryDefinitions` and
+  `DeleteMetricDataQueryDefinition` are served over the query and JSON
+  protocols, and over Smithy RPC v2 CBOR through the bridge. A Put without
+  an `Id` creates a definition with a service-assigned one and applies its
+  tags; a Put with one replaces the path, expression and type in place and
+  keeps `CreatedAt`; a path another definition holds answers
+  `ConflictException` (409), an unknown `Id` `ResourceNotFoundException`
+  (404), and the 1,001st definition `LimitExceededException`. The list pages
+  in `Path` order with a token carrying the last path served, so a delete
+  between pages neither skips nor repeats a definition. The ARN is
+  `metric-query-definition/<Id>`, which the IAM gate derives from `Id`.
+  terraform-provider-aws 6.75.0 has no resource for it.
+- **CloudWatch's `ResourceNotFoundException` answers 404.** The model's
+  `awsQueryError` trait gives it 404, and the metric stream, alarm mute rule
+  and tagging handlers had answered 400 on every protocol.
+- **Condition keys.** `kms:PolicyName` comes from `PolicyName`, `default`
+  when the request names none, as the KMS model documents, and
+  `glue:ConnectionType` from `ConnectionInput.ConnectionType`. The keys the
+  new revisions declare for features the simulator does not serve, or whose
+  values no vendored page names, are classified in
+  `iamUnmodelledConditionKeys`; the `sts:RequestContext` keys, now declared
+  on `AssumeRole`, `SetSourceIdentity` and `TagSession` too, still need a
+  trusted context provider. `iam:DelegationRequestOwner`, now declared on
+  the delegation request actions, has no stored owner to report
+  (`delegation-owner-unrecorded`).
+- **The SSM supplement went away.** Upstream widened
+  `AutomationActionName` to `{3,40}`, which covers the 26-letter action name
+  the supplement had admitted.
+- **Operations not yet served** are exempted against a row per service
+  (BUG-4166 to BUG-4177, BUG-3889 for Amazon Cognito and BUG-3996 for AWS
+  Glue) and listed in the conformance ratchets, so each one still fails a
+  gate the day it is served without its exemption being removed.
+
 ## Azure Container Apps ingress answers at once when no replica is ready
 
 A request to a revision whose replicas had all failed their readiness probe
@@ -6402,9 +6444,9 @@ fails once the row closes or the operation is served.
   says "Document with name … does not exist.", the words terraform-provider-aws
   matches to see a deleted `aws_ssm_document` gone. The source is the vendored Automation
   actions reference and its per-action pages (`ssm-automation-*.md.gz`).
-  `specs/cloud-api/aws/ssm.supplement.json` widens `AutomationActionName`'s
-  pattern to the 26 letters `aws:waitForAwsResourceProperty` carries, which
-  the model's `{3,25}` refused.
+  `aws:waitForAwsResourceProperty` carries 26 letters, which the model's
+  `AutomationActionName` pattern `{3,25}` refused until upstream widened it
+  to `{3,40}`; a supplement had widened it until then.
 - **Amazon RDS global databases.** A DB cluster lives in the Region its
   request is signed for, as a DB instance does, so its ARN, endpoints and
   lookups name that Region. `CreateDBCluster` with `GlobalClusterIdentifier`

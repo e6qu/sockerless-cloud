@@ -466,7 +466,7 @@ func handleCWCBORListTagsForResource(w http.ResponseWriter, r *http.Request) {
 	}
 	current, _, ok := cwResourceTags(req.ResourceARN)
 	if !ok {
-		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Unknown resource %s", req.ResourceARN)
+		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Unknown resource %s", req.ResourceARN)
 		return
 	}
 	tags := make([]cwTagKV, 0, len(current))
@@ -492,7 +492,7 @@ func handleCWCBORTagResource(w http.ResponseWriter, r *http.Request) {
 	}
 	current, setter, ok := cwResourceTags(req.ResourceARN)
 	if !ok {
-		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Unknown resource %s", req.ResourceARN)
+		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Unknown resource %s", req.ResourceARN)
 		return
 	}
 	merged := map[string]string{}
@@ -522,7 +522,7 @@ func handleCWCBORUntagResource(w http.ResponseWriter, r *http.Request) {
 	}
 	current, setter, ok := cwResourceTags(req.ResourceARN)
 	if !ok {
-		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Unknown resource %s", req.ResourceARN)
+		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Unknown resource %s", req.ResourceARN)
 		return
 	}
 	merged := map[string]string{}

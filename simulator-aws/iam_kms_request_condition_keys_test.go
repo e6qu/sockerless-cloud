@@ -88,7 +88,9 @@ func TestKMSRequestConditionKeysReadTheRequestMembers(t *testing.T) {
 		want            map[string][]string
 	}{
 		{"PutKeyPolicy", `{"KeyId":"k","Policy":"{}","BypassPolicyLockoutSafetyCheck":true}`,
-			map[string][]string{"kms:BypassPolicyLockoutSafetyCheck": {"true"}}},
+			map[string][]string{"kms:BypassPolicyLockoutSafetyCheck": {"true"}, "kms:PolicyName": {"default"}}},
+		{"GetKeyPolicy", `{"KeyId":"k","PolicyName":"AWS_RAM"}`,
+			map[string][]string{"kms:PolicyName": {"AWS_RAM"}}},
 		{"GenerateDataKeyPair", `{"KeyId":"k","KeyPairSpec":"RSA_4096"}`,
 			map[string][]string{"kms:DataKeyPairSpec": {"RSA_4096"}}},
 		{"GenerateDataKeyPairWithoutPlaintext", `{"KeyId":"k","KeyPairSpec":"ECC_NIST_P384"}`,

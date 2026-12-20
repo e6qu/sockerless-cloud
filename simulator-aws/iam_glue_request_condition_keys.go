@@ -23,6 +23,16 @@ func iamPopulateGlueRequestConditionKeys(_ *http.Request, operation string, body
 	}
 	switch operation {
 	case "CreateJob", "UpdateJob", "CreateSession":
+	case "CreateConnection", "UpdateConnection":
+		var connection struct {
+			ConnectionInput struct {
+				ConnectionType string `json:"ConnectionType"`
+			} `json:"ConnectionInput"`
+		}
+		if iamDecodeJSONRequest(body, &connection) && connection.ConnectionInput.ConnectionType != "" {
+			iamSetConditionValues(ctx, "glue:ConnectionType", connection.ConnectionInput.ConnectionType)
+		}
+		return
 	default:
 		return
 	}

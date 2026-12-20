@@ -327,7 +327,7 @@ func handleCWJSONGetMetricStream(w http.ResponseWriter, r *http.Request) {
 	}
 	s, ok := cwMetricStreams.Get(req.Name)
 	if !ok {
-		AWSErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Metric stream %s does not exist", req.Name)
+		AWSErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Metric stream %s does not exist", req.Name)
 		return
 	}
 	out := map[string]any{
@@ -470,7 +470,7 @@ func handleCWCBORGetMetricStream(w http.ResponseWriter, r *http.Request) {
 	}
 	s, ok := cwMetricStreams.Get(req.Name)
 	if !ok {
-		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusBadRequest, "Metric stream %s does not exist", req.Name)
+		cwWriteCBORErrorf(w, "ResourceNotFoundException", http.StatusNotFound, "Metric stream %s does not exist", req.Name)
 		return
 	}
 	cwWriteCBOR(w, map[string]any{
@@ -603,7 +603,7 @@ func handleCWQueryPutMetricStream(w http.ResponseWriter, r *http.Request) {
 func handleCWQueryGetMetricStream(w http.ResponseWriter, r *http.Request) {
 	s, ok := cwMetricStreams.Get(r.FormValue("Name"))
 	if !ok {
-		cwQueryError(w, "ResourceNotFoundException", "Metric stream "+r.FormValue("Name")+" does not exist")
+		cwQueryNotFound(w, "Metric stream "+r.FormValue("Name")+" does not exist")
 		return
 	}
 	var b []byte

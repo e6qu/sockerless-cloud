@@ -372,6 +372,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "authorizerUri", WireName: "authorizerUri", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "identitySource", WireName: "identitySource", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "identityValidationExpression", WireName: "identityValidationExpression", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "jwtConfiguration", WireName: "jwtConfiguration", Location: "document", Target: "JwtConfigurationInput", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "name", WireName: "name", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "providerARNs", WireName: "providerARNs", Location: "document", Target: "ListOfARNs", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "restApiId", WireName: "restApiId", Location: "label", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
@@ -384,6 +385,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "id", WireName: "id", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "identitySource", WireName: "identitySource", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "identityValidationExpression", WireName: "identityValidationExpression", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "jwtConfiguration", WireName: "jwtConfiguration", Location: "document", Target: "JwtConfiguration", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "name", WireName: "name", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "providerARNs", WireName: "providerARNs", Location: "document", Target: "ListOfARNs", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "type", WireName: "type", Location: "document", Target: "AuthorizerType", TargetType: "enum", XMLName: "", Flattened: false},
@@ -780,6 +782,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "id", WireName: "id", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "identitySource", WireName: "identitySource", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "identityValidationExpression", WireName: "identityValidationExpression", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "jwtConfiguration", WireName: "jwtConfiguration", Location: "document", Target: "JwtConfiguration", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "name", WireName: "name", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "providerARNs", WireName: "providerARNs", Location: "document", Target: "ListOfARNs", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "type", WireName: "type", Location: "document", Target: "AuthorizerType", TargetType: "enum", XMLName: "", Flattened: false},
@@ -1491,6 +1494,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "id", WireName: "id", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "identitySource", WireName: "identitySource", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "identityValidationExpression", WireName: "identityValidationExpression", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "jwtConfiguration", WireName: "jwtConfiguration", Location: "document", Target: "JwtConfiguration", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "name", WireName: "name", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "providerARNs", WireName: "providerARNs", Location: "document", Target: "ListOfARNs", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "type", WireName: "type", Location: "document", Target: "AuthorizerType", TargetType: "enum", XMLName: "", Flattened: false},
@@ -3464,6 +3468,15 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Tags", WireName: "Tags", Location: "document", Target: "Tags", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "ThroughputMode", WireName: "ThroughputMode", Location: "document", Target: "ThroughputMode", TargetType: "enum", XMLName: "", Flattened: false},
 		}},
+		"createMountSession": {Method: "POST", URI: "/2015-02-01/file-systems/{FileSystemId}/mount-sessions", InputTarget: "CreateMountSessionRequest", Bindings: []sfnRESTBinding{
+			{Name: "FileSystemId", WireName: "FileSystemId", Location: "label", Target: "FileSystemId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "NetworkOrigin", WireName: "NetworkOrigin", Location: "document", Target: "NetworkOrigin", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "PreferredAvailabilityZoneId", WireName: "PreferredAvailabilityZoneId", Location: "document", Target: "AvailabilityZoneId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Endpoints", WireName: "Endpoints", Location: "document", Target: "MountSessionEndpoints", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "FileSystemId", WireName: "FileSystemId", Location: "document", Target: "FileSystemId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "PreferredAvailabilityZoneId", WireName: "PreferredAvailabilityZoneId", Location: "document", Target: "AvailabilityZoneId", TargetType: "string", XMLName: "", Flattened: false},
+		}},
 		"createMountTarget": {Method: "POST", URI: "/2015-02-01/mount-targets", InputTarget: "CreateMountTargetRequest", Bindings: []sfnRESTBinding{
 			{Name: "FileSystemId", WireName: "FileSystemId", Location: "document", Target: "FileSystemId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "IpAddress", WireName: "IpAddress", Location: "document", Target: "IpAddress", TargetType: "string", XMLName: "", Flattened: false},
@@ -3481,6 +3494,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "MountTargetId", WireName: "MountTargetId", Location: "document", Target: "MountTargetId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "NetworkInterfaceId", WireName: "NetworkInterfaceId", Location: "document", Target: "NetworkInterfaceId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "OwnerId", WireName: "OwnerId", Location: "document", Target: "AwsAccountId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StatusMessage", WireName: "StatusMessage", Location: "document", Target: "StatusMessage", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "SubnetId", WireName: "SubnetId", Location: "document", Target: "SubnetId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "VpcId", WireName: "VpcId", Location: "document", Target: "VpcId", TargetType: "string", XMLName: "", Flattened: false},
 		}},
@@ -3530,8 +3544,8 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
 		}},
 		"describeAccountPreferences": {Method: "GET", URI: "/2015-02-01/account-preferences", InputTarget: "DescribeAccountPreferencesRequest", Bindings: []sfnRESTBinding{
-			{Name: "MaxResults", WireName: "MaxResults", Location: "document", Target: "MaxResults", TargetType: "integer", XMLName: "", Flattened: false},
-			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MaxResults", WireName: "MaxResults", Location: "query", Target: "MaxResults", TargetType: "integer", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "query", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "ResourceIdPreference", WireName: "ResourceIdPreference", Location: "document", Target: "ResourceIdPreference", TargetType: "structure", XMLName: "", Flattened: false},
@@ -3674,7 +3688,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 	"lambda": {
 		"addLayerVersionPermission": {Method: "POST", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}/policy", InputTarget: "AddLayerVersionPermissionRequest", Bindings: []sfnRESTBinding{
 			{Name: "Action", WireName: "Action", Location: "document", Target: "LayerPermissionAllowedAction", TargetType: "string", XMLName: "", Flattened: false},
-			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "OrganizationId", WireName: "OrganizationId", Location: "document", Target: "OrganizationId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Principal", WireName: "Principal", Location: "document", Target: "LayerPermissionAllowedPrincipal", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "RevisionId", WireName: "RevisionId", Location: "query", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
@@ -3699,6 +3713,14 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "StatementId", WireName: "StatementId", Location: "document", Target: "StatementId", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "Statement", WireName: "Statement", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"cancelDurableExecutionJob": {Method: "POST", URI: "/2025-12-01/functions/{FunctionName}/durable-execution-jobs/cancel", InputTarget: "CancelDurableExecutionJobRequest", Bindings: []sfnRESTBinding{
+			{Name: "FunctionName", WireName: "FunctionName", Location: "label", Target: "NamespacedFunctionName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "JobId", WireName: "JobId", Location: "query", Target: "DurableExecutionJobId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "JobId", WireName: "JobId", Location: "document", Target: "DurableExecutionJobId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "JobStatus", WireName: "JobStatus", Location: "document", Target: "DurableExecutionJobStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "JobType", WireName: "JobType", Location: "document", Target: "DurableExecutionJobType", TargetType: "enum", XMLName: "", Flattened: false},
 		}},
 		"checkpointDurableExecution": {Method: "POST", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/checkpoint", InputTarget: "CheckpointDurableExecutionRequest", Bindings: []sfnRESTBinding{
 			{Name: "CheckpointToken", WireName: "CheckpointToken", Location: "document", Target: "CheckpointToken", TargetType: "string", XMLName: "", Flattened: false},
@@ -3809,6 +3831,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "UUID", WireName: "UUID", Location: "document", Target: "UUIDString", TargetType: "string", XMLName: "", Flattened: false},
 		}},
 		"createFunction": {Method: "POST", URI: "/2015-03-31/functions", InputTarget: "CreateFunctionRequest", Bindings: []sfnRESTBinding{
+			{Name: "AcceleratorConfig", WireName: "AcceleratorConfig", Location: "document", Target: "AcceleratorConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Architectures", WireName: "Architectures", Location: "document", Target: "ArchitecturesList", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "CapacityProviderConfig", WireName: "CapacityProviderConfig", Location: "document", Target: "CapacityProviderConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Code", WireName: "Code", Location: "document", Target: "FunctionCode", TargetType: "structure", XMLName: "", Flattened: false},
@@ -3831,6 +3854,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "PublishTo", WireName: "PublishTo", Location: "document", Target: "FunctionVersionLatestPublished", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "Role", WireName: "Role", Location: "document", Target: "RoleArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Runtime", WireName: "Runtime", Location: "document", Target: "Runtime", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "RuntimeConfig", WireName: "RuntimeConfig", Location: "document", Target: "FunctionRuntimeConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "SnapStart", WireName: "SnapStart", Location: "document", Target: "SnapStart", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Tags", WireName: "Tags", Location: "document", Target: "Tags", TargetType: "map", XMLName: "", Flattened: false},
 			{Name: "TenancyConfig", WireName: "TenancyConfig", Location: "document", Target: "TenancyConfig", TargetType: "structure", XMLName: "", Flattened: false},
@@ -3838,6 +3862,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "TracingConfig", WireName: "TracingConfig", Location: "document", Target: "TracingConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "VpcConfig", WireName: "VpcConfig", Location: "document", Target: "VpcConfig", TargetType: "structure", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
+			{Name: "AcceleratorConfig", WireName: "AcceleratorConfig", Location: "document", Target: "AcceleratorConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Architectures", WireName: "Architectures", Location: "document", Target: "ArchitecturesList", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "CapacityProviderConfig", WireName: "CapacityProviderConfig", Location: "document", Target: "CapacityProviderConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "CodeSha256", WireName: "CodeSha256", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
@@ -3866,6 +3891,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "RevisionId", WireName: "RevisionId", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Role", WireName: "Role", Location: "document", Target: "RoleArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Runtime", WireName: "Runtime", Location: "document", Target: "Runtime", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "RuntimeConfig", WireName: "RuntimeConfig", Location: "document", Target: "FunctionRuntimeConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "RuntimeVersionConfig", WireName: "RuntimeVersionConfig", Location: "document", Target: "RuntimeVersionConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "SigningJobArn", WireName: "SigningJobArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "SigningProfileVersionArn", WireName: "SigningProfileVersionArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
@@ -3893,6 +3919,22 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "FunctionUrl", WireName: "FunctionUrl", Location: "document", Target: "FunctionUrl", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "InvokeMode", WireName: "InvokeMode", Location: "document", Target: "InvokeMode", TargetType: "enum", XMLName: "", Flattened: false},
 		}},
+		"createLayer": {Method: "POST", URI: "/2018-10-31/layers", InputTarget: "CreateLayerRequest", Bindings: []sfnRESTBinding{
+			{Name: "Description", WireName: "Description", Location: "document", Target: "Description", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "document", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Tags", WireName: "Tags", Location: "document", Target: "Tags", TargetType: "map", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Description", WireName: "Description", Location: "document", Target: "Description", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastModified", WireName: "LastModified", Location: "document", Target: "Timestamp", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastUpdateStatus", WireName: "LastUpdateStatus", Location: "document", Target: "LastUpdateStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "LastUpdateStatusReason", WireName: "LastUpdateStatusReason", Location: "document", Target: "LastUpdateStatusReason", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastUpdateStatusReasonCode", WireName: "LastUpdateStatusReasonCode", Location: "document", Target: "LayerLastUpdateStatusReasonCode", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "LayerArn", WireName: "LayerArn", Location: "document", Target: "LayerArn", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "document", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "State", WireName: "State", Location: "document", Target: "LayerState", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "StateReason", WireName: "StateReason", Location: "document", Target: "StateReason", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StateReasonCode", WireName: "StateReasonCode", Location: "document", Target: "LayerStateReasonCode", TargetType: "enum", XMLName: "", Flattened: false},
+		}},
 		"deleteAlias": {Method: "DELETE", URI: "/2015-03-31/functions/{FunctionName}/aliases/{Name}", InputTarget: "DeleteAliasRequest", Bindings: []sfnRESTBinding{
 			{Name: "FunctionName", WireName: "FunctionName", Location: "label", Target: "FunctionName", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Name", WireName: "Name", Location: "label", Target: "Alias", TargetType: "string", XMLName: "", Flattened: false},
@@ -3905,6 +3947,11 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 		"deleteCodeSigningConfig": {Method: "DELETE", URI: "/2020-04-22/code-signing-configs/{CodeSigningConfigArn}", InputTarget: "DeleteCodeSigningConfigRequest", Bindings: []sfnRESTBinding{
 			{Name: "CodeSigningConfigArn", WireName: "CodeSigningConfigArn", Location: "label", Target: "CodeSigningConfigArn", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{}},
+		"deleteDurableExecution": {Method: "DELETE", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}", InputTarget: "DeleteDurableExecutionRequest", Bindings: []sfnRESTBinding{
+			{Name: "DurableExecutionArn", WireName: "DurableExecutionArn", Location: "label", Target: "DurableExecutionArn", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "DeletionRequestTimestamp", WireName: "DeletionRequestTimestamp", Location: "document", Target: "ExecutionTimestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+		}},
 		"deleteEventSourceMapping": {Method: "DELETE", URI: "/2015-03-31/event-source-mappings/{UUID}", InputTarget: "DeleteEventSourceMappingRequest", Bindings: []sfnRESTBinding{
 			{Name: "UUID", WireName: "UUID", Location: "label", Target: "UUIDString", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
@@ -3962,8 +4009,17 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "FunctionName", WireName: "FunctionName", Location: "label", Target: "FunctionUrlFunctionName", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Qualifier", WireName: "Qualifier", Location: "query", Target: "FunctionUrlQualifier", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{}},
+		"deleteLayer": {Method: "DELETE", URI: "/2018-10-31/layers/{LayerName}", InputTarget: "DeleteLayerRequest", Bindings: []sfnRESTBinding{
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Description", WireName: "Description", Location: "document", Target: "Description", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastModified", WireName: "LastModified", Location: "document", Target: "Timestamp", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerArn", WireName: "LayerArn", Location: "document", Target: "LayerArn", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "document", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "State", WireName: "State", Location: "document", Target: "LayerState", TargetType: "enum", XMLName: "", Flattened: false},
+		}},
 		"deleteLayerVersion": {Method: "DELETE", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}", InputTarget: "DeleteLayerVersionRequest", Bindings: []sfnRESTBinding{
-			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "VersionNumber", WireName: "VersionNumber", Location: "label", Target: "LayerVersionNumber", TargetType: "long", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{}},
 		"deleteProvisionedConcurrencyConfig": {Method: "DELETE", URI: "/2019-09-30/functions/{FunctionName}/provisioned-concurrency", InputTarget: "DeleteProvisionedConcurrencyConfigRequest", Bindings: []sfnRESTBinding{
@@ -4009,8 +4065,10 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "EndTimestamp", WireName: "EndTimestamp", Location: "document", Target: "ExecutionTimestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
 			{Name: "Error", WireName: "Error", Location: "document", Target: "ErrorObject", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "ExecutionDataIncluded", WireName: "ExecutionDataIncluded", Location: "document", Target: "ExecutionDataIncluded", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "ExpectedExecutionTimeoutTimestamp", WireName: "ExpectedExecutionTimeoutTimestamp", Location: "document", Target: "ExecutionTimestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
 			{Name: "FunctionArn", WireName: "FunctionArn", Location: "document", Target: "NameSpacedFunctionArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "InputPayload", WireName: "InputPayload", Location: "document", Target: "InputPayload", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "PauseDetails", WireName: "PauseDetails", Location: "document", Target: "PauseDetails", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Result", WireName: "Result", Location: "document", Target: "OutputPayload", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "StartTimestamp", WireName: "StartTimestamp", Location: "document", Target: "ExecutionTimestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
 			{Name: "Status", WireName: "Status", Location: "document", Target: "ExecutionStatus", TargetType: "enum", XMLName: "", Flattened: false},
@@ -4026,6 +4084,18 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "Events", WireName: "Events", Location: "document", Target: "Events", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "NextMarker", WireName: "NextMarker", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"getDurableExecutionJob": {Method: "GET", URI: "/2025-12-01/functions/{FunctionName}/durable-execution-jobs/job", InputTarget: "GetDurableExecutionJobRequest", Bindings: []sfnRESTBinding{
+			{Name: "FunctionName", WireName: "FunctionName", Location: "label", Target: "NamespacedFunctionName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "JobId", WireName: "JobId", Location: "query", Target: "DurableExecutionJobId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "EndTimestamp", WireName: "EndTimestamp", Location: "document", Target: "JobTimestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "FailureReason", WireName: "FailureReason", Location: "document", Target: "FailureReason", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "JobId", WireName: "JobId", Location: "document", Target: "DurableExecutionJobId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "JobStatus", WireName: "JobStatus", Location: "document", Target: "DurableExecutionJobStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "JobType", WireName: "JobType", Location: "document", Target: "DurableExecutionJobType", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "StartTimestamp", WireName: "StartTimestamp", Location: "document", Target: "JobTimestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "StopDurableExecutionsByFunctionDetails", WireName: "StopDurableExecutionsByFunctionDetails", Location: "document", Target: "StopDurableExecutionsByFunctionDetails", TargetType: "structure", XMLName: "", Flattened: false},
 		}},
 		"getDurableExecutionState": {Method: "GET", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/state", InputTarget: "GetDurableExecutionStateRequest", Bindings: []sfnRESTBinding{
 			{Name: "CheckpointToken", WireName: "CheckpointToken", Location: "query", Target: "CheckpointToken", TargetType: "string", XMLName: "", Flattened: false},
@@ -4098,6 +4168,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "FunctionName", WireName: "FunctionName", Location: "label", Target: "NamespacedFunctionName", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Qualifier", WireName: "Qualifier", Location: "query", Target: "NumericLatestPublishedOrAliasQualifier", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
+			{Name: "AcceleratorConfig", WireName: "AcceleratorConfig", Location: "document", Target: "AcceleratorConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Architectures", WireName: "Architectures", Location: "document", Target: "ArchitecturesList", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "CapacityProviderConfig", WireName: "CapacityProviderConfig", Location: "document", Target: "CapacityProviderConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "CodeSha256", WireName: "CodeSha256", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
@@ -4126,6 +4197,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "RevisionId", WireName: "RevisionId", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Role", WireName: "Role", Location: "document", Target: "RoleArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Runtime", WireName: "Runtime", Location: "document", Target: "Runtime", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "RuntimeConfig", WireName: "RuntimeConfig", Location: "document", Target: "FunctionRuntimeConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "RuntimeVersionConfig", WireName: "RuntimeVersionConfig", Location: "document", Target: "RuntimeVersionConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "SigningJobArn", WireName: "SigningJobArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "SigningProfileVersionArn", WireName: "SigningProfileVersionArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
@@ -4174,8 +4246,22 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "InvokeMode", WireName: "InvokeMode", Location: "document", Target: "InvokeMode", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "LastModifiedTime", WireName: "LastModifiedTime", Location: "document", Target: "Timestamp", TargetType: "string", XMLName: "", Flattened: false},
 		}},
+		"getLayer": {Method: "GET", URI: "/2018-10-31/layers/{LayerName}", InputTarget: "GetLayerRequest", Bindings: []sfnRESTBinding{
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Description", WireName: "Description", Location: "document", Target: "Description", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastModified", WireName: "LastModified", Location: "document", Target: "Timestamp", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastUpdateStatus", WireName: "LastUpdateStatus", Location: "document", Target: "LastUpdateStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "LastUpdateStatusReason", WireName: "LastUpdateStatusReason", Location: "document", Target: "LastUpdateStatusReason", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastUpdateStatusReasonCode", WireName: "LastUpdateStatusReasonCode", Location: "document", Target: "LayerLastUpdateStatusReasonCode", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "LayerArn", WireName: "LayerArn", Location: "document", Target: "LayerArn", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "document", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "State", WireName: "State", Location: "document", Target: "LayerState", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "StateReason", WireName: "StateReason", Location: "document", Target: "StateReason", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StateReasonCode", WireName: "StateReasonCode", Location: "document", Target: "LayerStateReasonCode", TargetType: "enum", XMLName: "", Flattened: false},
+		}},
 		"getLayerVersion": {Method: "GET", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}", InputTarget: "GetLayerVersionRequest", Bindings: []sfnRESTBinding{
-			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "VersionNumber", WireName: "VersionNumber", Location: "label", Target: "LayerVersionNumber", TargetType: "long", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "CompatibleArchitectures", WireName: "CompatibleArchitectures", Location: "document", Target: "CompatibleArchitectures", TargetType: "list", XMLName: "", Flattened: false},
@@ -4202,7 +4288,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Version", WireName: "Version", Location: "document", Target: "LayerVersionNumber", TargetType: "long", XMLName: "", Flattened: false},
 		}},
 		"getLayerVersionPolicy": {Method: "GET", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}/policy", InputTarget: "GetLayerVersionPolicyRequest", Bindings: []sfnRESTBinding{
-			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "VersionNumber", WireName: "VersionNumber", Location: "label", Target: "LayerVersionNumber", TargetType: "long", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "Policy", WireName: "Policy", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
@@ -4301,6 +4387,18 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "CodeSigningConfigs", WireName: "CodeSigningConfigs", Location: "document", Target: "CodeSigningConfigList", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "NextMarker", WireName: "NextMarker", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 		}},
+		"listDurableExecutionJobs": {Method: "GET", URI: "/2025-12-01/functions/{FunctionName}/durable-execution-jobs", InputTarget: "ListDurableExecutionJobsRequest", Bindings: []sfnRESTBinding{
+			{Name: "DryRun", WireName: "DryRun", Location: "query", Target: "Boolean", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "FunctionName", WireName: "FunctionName", Location: "label", Target: "NamespacedFunctionName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "JobStatuses", WireName: "JobStatuses", Location: "query", Target: "DurableExecutionJobStatusList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "JobType", WireName: "JobType", Location: "query", Target: "DurableExecutionJobType", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "Marker", WireName: "Marker", Location: "query", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MaxItems", WireName: "MaxItems", Location: "query", Target: "JobListMaxItems", TargetType: "integer", XMLName: "", Flattened: false},
+			{Name: "Qualifier", WireName: "Qualifier", Location: "query", Target: "NumericLatestPublishedOrAliasQualifier", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Jobs", WireName: "Jobs", Location: "document", Target: "DurableExecutionJobList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "NextMarker", WireName: "NextMarker", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+		}},
 		"listDurableExecutionsByFunction": {Method: "GET", URI: "/2025-12-01/functions/{FunctionName}/durable-executions", InputTarget: "ListDurableExecutionsByFunctionRequest", Bindings: []sfnRESTBinding{
 			{Name: "DurableExecutionName", WireName: "DurableExecutionName", Location: "query", Target: "DurableExecutionName", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "FunctionName", WireName: "FunctionName", Location: "label", Target: "NamespacedFunctionName", TargetType: "string", XMLName: "", Flattened: false},
@@ -4369,7 +4467,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 		"listLayerVersions": {Method: "GET", URI: "/2018-10-31/layers/{LayerName}/versions", InputTarget: "ListLayerVersionsRequest", Bindings: []sfnRESTBinding{
 			{Name: "CompatibleArchitecture", WireName: "CompatibleArchitecture", Location: "query", Target: "Architecture", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "CompatibleRuntime", WireName: "CompatibleRuntime", Location: "query", Target: "Runtime", TargetType: "enum", XMLName: "", Flattened: false},
-			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Marker", WireName: "Marker", Location: "query", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "MaxItems", WireName: "MaxItems", Location: "query", Target: "MaxLayerListItems", TargetType: "integer", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
@@ -4381,6 +4479,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "CompatibleRuntime", WireName: "CompatibleRuntime", Location: "query", Target: "Runtime", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "Marker", WireName: "Marker", Location: "query", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "MaxItems", WireName: "MaxItems", Location: "query", Target: "MaxLayerListItems", TargetType: "integer", XMLName: "", Flattened: false},
+			{Name: "States", WireName: "States", Location: "query", Target: "LayerStateFilters", TargetType: "list", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "Layers", WireName: "Layers", Location: "document", Target: "LayersList", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "NextMarker", WireName: "NextMarker", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
@@ -4406,12 +4505,18 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "NextMarker", WireName: "NextMarker", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Versions", WireName: "Versions", Location: "document", Target: "FunctionList", TargetType: "list", XMLName: "", Flattened: false},
 		}},
+		"pauseDurableExecution": {Method: "POST", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/pause", InputTarget: "PauseDurableExecutionRequest", Bindings: []sfnRESTBinding{
+			{Name: "ClientToken", WireName: "ClientToken", Location: "document", Target: "ClientToken", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "DurableExecutionArn", WireName: "DurableExecutionArn", Location: "label", Target: "DurableExecutionArn", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ExecutionTimeoutPaused", WireName: "ExecutionTimeoutPaused", Location: "document", Target: "ExecutionTimeoutPaused", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "Reason", WireName: "Reason", Location: "document", Target: "PauseReason", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
 		"publishLayerVersion": {Method: "POST", URI: "/2018-10-31/layers/{LayerName}/versions", InputTarget: "PublishLayerVersionRequest", Bindings: []sfnRESTBinding{
 			{Name: "CompatibleArchitectures", WireName: "CompatibleArchitectures", Location: "document", Target: "CompatibleArchitectures", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "CompatibleRuntimes", WireName: "CompatibleRuntimes", Location: "document", Target: "CompatibleRuntimes", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "Content", WireName: "Content", Location: "document", Target: "LayerVersionContentInput", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Description", WireName: "Description", Location: "document", Target: "Description", TargetType: "string", XMLName: "", Flattened: false},
-			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "LicenseInfo", WireName: "LicenseInfo", Location: "document", Target: "LicenseInfo", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "CompatibleArchitectures", WireName: "CompatibleArchitectures", Location: "document", Target: "CompatibleArchitectures", TargetType: "list", XMLName: "", Flattened: false},
@@ -4431,6 +4536,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "PublishTo", WireName: "PublishTo", Location: "document", Target: "FunctionVersionLatestPublished", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "RevisionId", WireName: "RevisionId", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
+			{Name: "AcceleratorConfig", WireName: "AcceleratorConfig", Location: "document", Target: "AcceleratorConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Architectures", WireName: "Architectures", Location: "document", Target: "ArchitecturesList", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "CapacityProviderConfig", WireName: "CapacityProviderConfig", Location: "document", Target: "CapacityProviderConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "CodeSha256", WireName: "CodeSha256", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
@@ -4459,6 +4565,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "RevisionId", WireName: "RevisionId", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Role", WireName: "Role", Location: "document", Target: "RoleArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Runtime", WireName: "Runtime", Location: "document", Target: "Runtime", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "RuntimeConfig", WireName: "RuntimeConfig", Location: "document", Target: "FunctionRuntimeConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "RuntimeVersionConfig", WireName: "RuntimeVersionConfig", Location: "document", Target: "RuntimeVersionConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "SigningJobArn", WireName: "SigningJobArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "SigningProfileVersionArn", WireName: "SigningProfileVersionArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
@@ -4542,7 +4649,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "UpdateRuntimeOn", WireName: "UpdateRuntimeOn", Location: "document", Target: "UpdateRuntimeOn", TargetType: "enum", XMLName: "", Flattened: false},
 		}},
 		"removeLayerVersionPermission": {Method: "DELETE", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}/policy/{StatementId}", InputTarget: "RemoveLayerVersionPermissionRequest", Bindings: []sfnRESTBinding{
-			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "RevisionId", WireName: "RevisionId", Location: "query", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "StatementId", WireName: "StatementId", Location: "label", Target: "StatementId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "VersionNumber", WireName: "VersionNumber", Location: "label", Target: "LayerVersionNumber", TargetType: "long", XMLName: "", Flattened: false},
@@ -4552,6 +4659,11 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Qualifier", WireName: "Qualifier", Location: "query", Target: "NumericLatestPublishedOrAliasQualifier", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "RevisionId", WireName: "RevisionId", Location: "query", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "StatementId", WireName: "StatementId", Location: "label", Target: "NamespacedStatementId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"resumeDurableExecution": {Method: "POST", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/resume", InputTarget: "ResumeDurableExecutionRequest", Bindings: []sfnRESTBinding{
+			{Name: "ClientToken", WireName: "ClientToken", Location: "document", Target: "ClientToken", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "DurableExecutionArn", WireName: "DurableExecutionArn", Location: "label", Target: "DurableExecutionArn", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Reason", WireName: "Reason", Location: "document", Target: "ResumeReason", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{}},
 		"sendDurableExecutionCallbackFailure": {Method: "POST", URI: "/2025-12-01/durable-execution-callbacks/{CallbackId}/fail", InputTarget: "SendDurableExecutionCallbackFailureRequest", Bindings: []sfnRESTBinding{
 			{Name: "CallbackId", WireName: "CallbackId", Location: "label", Target: "CallbackId", TargetType: "string", XMLName: "", Flattened: false},
@@ -4569,6 +4681,19 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Error", WireName: "Error", Location: "payload", Target: "ErrorObject", TargetType: "structure", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "StopTimestamp", WireName: "StopTimestamp", Location: "document", Target: "ExecutionTimestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+		}},
+		"stopDurableExecutionsByFunction": {Method: "POST", URI: "/2025-12-01/functions/{FunctionName}/durable-executions/stop", InputTarget: "StopDurableExecutionsByFunctionRequest", Bindings: []sfnRESTBinding{
+			{Name: "DryRun", WireName: "DryRun", Location: "document", Target: "Boolean", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "ExecutionStatuses", WireName: "ExecutionStatuses", Location: "document", Target: "StopDurableExecutionsByFunctionStatusFilterList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "FunctionName", WireName: "FunctionName", Location: "label", Target: "NamespacedFunctionName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Qualifier", WireName: "Qualifier", Location: "query", Target: "NumericLatestPublishedOrAliasQualifier", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StartedBefore", WireName: "StartedBefore", Location: "document", Target: "ExecutionTimestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "StopReason", WireName: "StopReason", Location: "document", Target: "StopReason", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "JobId", WireName: "JobId", Location: "document", Target: "DurableExecutionJobId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "JobStatus", WireName: "JobStatus", Location: "document", Target: "DurableExecutionJobStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "JobType", WireName: "JobType", Location: "document", Target: "DurableExecutionJobType", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "StartTimestamp", WireName: "StartTimestamp", Location: "document", Target: "JobTimestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
 		}},
 		"tagResource": {Method: "POST", URI: "/2017-03-31/tags/{Resource}", InputTarget: "TagResourceRequest", Bindings: []sfnRESTBinding{
 			{Name: "Resource", WireName: "Resource", Location: "label", Target: "TaggableResource", TargetType: "string", XMLName: "", Flattened: false},
@@ -4682,6 +4807,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "SourceKMSKeyArn", WireName: "SourceKMSKeyArn", Location: "document", Target: "KMSKeyArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "ZipFile", WireName: "ZipFile", Location: "document", Target: "Blob", TargetType: "blob", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
+			{Name: "AcceleratorConfig", WireName: "AcceleratorConfig", Location: "document", Target: "AcceleratorConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Architectures", WireName: "Architectures", Location: "document", Target: "ArchitecturesList", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "CapacityProviderConfig", WireName: "CapacityProviderConfig", Location: "document", Target: "CapacityProviderConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "CodeSha256", WireName: "CodeSha256", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
@@ -4710,6 +4836,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "RevisionId", WireName: "RevisionId", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Role", WireName: "Role", Location: "document", Target: "RoleArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Runtime", WireName: "Runtime", Location: "document", Target: "Runtime", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "RuntimeConfig", WireName: "RuntimeConfig", Location: "document", Target: "FunctionRuntimeConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "RuntimeVersionConfig", WireName: "RuntimeVersionConfig", Location: "document", Target: "RuntimeVersionConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "SigningJobArn", WireName: "SigningJobArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "SigningProfileVersionArn", WireName: "SigningProfileVersionArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
@@ -4724,6 +4851,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "VpcConfig", WireName: "VpcConfig", Location: "document", Target: "VpcConfigResponse", TargetType: "structure", XMLName: "", Flattened: false},
 		}},
 		"updateFunctionConfiguration": {Method: "PUT", URI: "/2015-03-31/functions/{FunctionName}/configuration", InputTarget: "UpdateFunctionConfigurationRequest", Bindings: []sfnRESTBinding{
+			{Name: "AcceleratorConfig", WireName: "AcceleratorConfig", Location: "document", Target: "AcceleratorConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "CapacityProviderConfig", WireName: "CapacityProviderConfig", Location: "document", Target: "CapacityProviderConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "DeadLetterConfig", WireName: "DeadLetterConfig", Location: "document", Target: "DeadLetterConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Description", WireName: "Description", Location: "document", Target: "Description", TargetType: "string", XMLName: "", Flattened: false},
@@ -4741,11 +4869,13 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "RevisionId", WireName: "RevisionId", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Role", WireName: "Role", Location: "document", Target: "RoleArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Runtime", WireName: "Runtime", Location: "document", Target: "Runtime", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "RuntimeConfig", WireName: "RuntimeConfig", Location: "document", Target: "FunctionRuntimeConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "SnapStart", WireName: "SnapStart", Location: "document", Target: "SnapStart", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Timeout", WireName: "Timeout", Location: "document", Target: "Timeout", TargetType: "integer", XMLName: "", Flattened: false},
 			{Name: "TracingConfig", WireName: "TracingConfig", Location: "document", Target: "TracingConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "VpcConfig", WireName: "VpcConfig", Location: "document", Target: "VpcConfig", TargetType: "structure", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
+			{Name: "AcceleratorConfig", WireName: "AcceleratorConfig", Location: "document", Target: "AcceleratorConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Architectures", WireName: "Architectures", Location: "document", Target: "ArchitecturesList", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "CapacityProviderConfig", WireName: "CapacityProviderConfig", Location: "document", Target: "CapacityProviderConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "CodeSha256", WireName: "CodeSha256", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
@@ -4774,6 +4904,7 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "RevisionId", WireName: "RevisionId", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Role", WireName: "Role", Location: "document", Target: "RoleArn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Runtime", WireName: "Runtime", Location: "document", Target: "Runtime", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "RuntimeConfig", WireName: "RuntimeConfig", Location: "document", Target: "FunctionRuntimeConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "RuntimeVersionConfig", WireName: "RuntimeVersionConfig", Location: "document", Target: "RuntimeVersionConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "SigningJobArn", WireName: "SigningJobArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "SigningProfileVersionArn", WireName: "SigningProfileVersionArn", Location: "document", Target: "Arn", TargetType: "string", XMLName: "", Flattened: false},
@@ -4814,6 +4945,21 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "FunctionUrl", WireName: "FunctionUrl", Location: "document", Target: "FunctionUrl", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "InvokeMode", WireName: "InvokeMode", Location: "document", Target: "InvokeMode", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "LastModifiedTime", WireName: "LastModifiedTime", Location: "document", Target: "Timestamp", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"updateLayer": {Method: "PUT", URI: "/2018-10-31/layers/{LayerName}", InputTarget: "UpdateLayerRequest", Bindings: []sfnRESTBinding{
+			{Name: "Description", WireName: "Description", Location: "document", Target: "Description", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "label", Target: "LayerNameOrArn", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Description", WireName: "Description", Location: "document", Target: "Description", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastModified", WireName: "LastModified", Location: "document", Target: "Timestamp", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastUpdateStatus", WireName: "LastUpdateStatus", Location: "document", Target: "LastUpdateStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "LastUpdateStatusReason", WireName: "LastUpdateStatusReason", Location: "document", Target: "LastUpdateStatusReason", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LastUpdateStatusReasonCode", WireName: "LastUpdateStatusReasonCode", Location: "document", Target: "LayerLastUpdateStatusReasonCode", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "LayerArn", WireName: "LayerArn", Location: "document", Target: "LayerArn", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "LayerName", WireName: "LayerName", Location: "document", Target: "LayerName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "State", WireName: "State", Location: "document", Target: "LayerState", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "StateReason", WireName: "StateReason", Location: "document", Target: "StateReason", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StateReasonCode", WireName: "StateReasonCode", Location: "document", Target: "LayerStateReasonCode", TargetType: "enum", XMLName: "", Flattened: false},
 		}},
 	},
 	"scheduler": {
@@ -5005,6 +5151,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Ipv6Enabled", WireName: "Ipv6Enabled", Location: "document", Target: "boolean", TargetType: "boolean", XMLName: "", Flattened: false},
 			{Name: "Name", WireName: "Name", Location: "document", Target: "string", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Tags", WireName: "Tags", Location: "document", Target: "Tags", TargetType: "structure", XMLName: "", Flattened: false},
+			{Name: "ViewerFallback", WireName: "ViewerFallback", Location: "document", Target: "ViewerFallback", TargetType: "structure", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "ConnectionGroup", WireName: "ConnectionGroup", Location: "payload", Target: "ConnectionGroup", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "ETag", WireName: "ETag", Location: "header", Target: "string", TargetType: "string", XMLName: "", Flattened: false},
@@ -5031,6 +5178,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Enabled", WireName: "Enabled", Location: "document", Target: "boolean", TargetType: "boolean", XMLName: "", Flattened: false},
 			{Name: "ManagedCertificateRequest", WireName: "ManagedCertificateRequest", Location: "document", Target: "ManagedCertificateRequest", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Name", WireName: "Name", Location: "document", Target: "string", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "OnDomainTakeover", WireName: "OnDomainTakeover", Location: "document", Target: "OnDomainTakeover", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "Parameters", WireName: "Parameters", Location: "document", Target: "Parameters", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "Tags", WireName: "Tags", Location: "document", Target: "Tags", TargetType: "structure", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
@@ -5885,6 +6033,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Id", WireName: "Id", Location: "label", Target: "string", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "IfMatch", WireName: "If-Match", Location: "header", Target: "string", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "Ipv6Enabled", WireName: "Ipv6Enabled", Location: "document", Target: "boolean", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "ViewerFallback", WireName: "ViewerFallback", Location: "document", Target: "ViewerFallback", TargetType: "structure", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "ConnectionGroup", WireName: "ConnectionGroup", Location: "payload", Target: "ConnectionGroup", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "ETag", WireName: "ETag", Location: "header", Target: "string", TargetType: "string", XMLName: "", Flattened: false},
@@ -5914,6 +6063,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Id", WireName: "Id", Location: "label", Target: "string", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "IfMatch", WireName: "If-Match", Location: "header", Target: "string", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "ManagedCertificateRequest", WireName: "ManagedCertificateRequest", Location: "document", Target: "ManagedCertificateRequest", TargetType: "structure", XMLName: "", Flattened: false},
+			{Name: "OnDomainTakeover", WireName: "OnDomainTakeover", Location: "document", Target: "OnDomainTakeover", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "Parameters", WireName: "Parameters", Location: "document", Target: "Parameters", TargetType: "list", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "DistributionTenant", WireName: "DistributionTenant", Location: "payload", Target: "DistributionTenant", TargetType: "structure", XMLName: "", Flattened: false},
@@ -6097,9 +6247,20 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "HealthCheck", WireName: "HealthCheck", Location: "document", Target: "HealthCheck", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Location", WireName: "Location", Location: "header", Target: "ResourceURI", TargetType: "string", XMLName: "", Flattened: false},
 		}},
+		"createHealthCheckSource": {Method: "POST", URI: "/2013-04-01/healthchecksource", InputTarget: "CreateHealthCheckSourceRequest", Bindings: []sfnRESTBinding{
+			{Name: "CallerReference", WireName: "CallerReference", Location: "document", Target: "HealthCheckNonce", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceConfig", WireName: "HealthCheckSourceConfig", Location: "document", Target: "HealthCheckSourceConfig", TargetType: "structure", XMLName: "", Flattened: false},
+			{Name: "Tags", WireName: "Tags", Location: "document", Target: "TagList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "HealthCheckSourceId", WireName: "HealthCheckSourceId", Location: "document", Target: "HealthCheckSourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceStatus", WireName: "HealthCheckSourceStatus", Location: "document", Target: "HealthCheckSourceStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "Location", WireName: "Location", Location: "header", Target: "ResourceURI", TargetType: "string", XMLName: "", Flattened: false},
+		}},
 		"createHostedZone": {Method: "POST", URI: "/2013-04-01/hostedzone", InputTarget: "CreateHostedZoneRequest", Bindings: []sfnRESTBinding{
 			{Name: "CallerReference", WireName: "CallerReference", Location: "document", Target: "Nonce", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChangeGuardrails", WireName: "ChangeGuardrails", Location: "document", Target: "ChangeGuardrails", TargetType: "list", XMLName: "", Flattened: false},
 			{Name: "DelegationSetId", WireName: "DelegationSetId", Location: "document", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "EnablePublicDNSFallback", WireName: "EnablePublicDNSFallback", Location: "document", Target: "PublicDNSFallbackEnabled", TargetType: "boolean", XMLName: "", Flattened: false},
 			{Name: "HostedZoneConfig", WireName: "HostedZoneConfig", Location: "document", Target: "HostedZoneConfig", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "Name", WireName: "Name", Location: "document", Target: "DNSName", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "VPC", WireName: "VPC", Location: "document", Target: "VPC", TargetType: "structure", XMLName: "", Flattened: false},
@@ -6128,6 +6289,10 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Location", WireName: "Location", Location: "header", Target: "ResourceURI", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "QueryLoggingConfig", WireName: "QueryLoggingConfig", Location: "document", Target: "QueryLoggingConfig", TargetType: "structure", XMLName: "", Flattened: false},
 		}},
+		"createResourceRecordSetProtections": {Method: "POST", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrsetprotection", InputTarget: "CreateResourceRecordSetProtectionsRequest", Bindings: []sfnRESTBinding{
+			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Protections", WireName: "Protections", Location: "document", Target: "ResourceRecordSetProtectionConfigBatch", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
 		"createReusableDelegationSet": {Method: "POST", URI: "/2013-04-01/delegationset", InputTarget: "CreateReusableDelegationSetRequest", Bindings: []sfnRESTBinding{
 			{Name: "CallerReference", WireName: "CallerReference", Location: "document", Target: "Nonce", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "document", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
@@ -6180,6 +6345,12 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 		"deleteHealthCheck": {Method: "DELETE", URI: "/2013-04-01/healthcheck/{HealthCheckId}", InputTarget: "DeleteHealthCheckRequest", Bindings: []sfnRESTBinding{
 			{Name: "HealthCheckId", WireName: "HealthCheckId", Location: "label", Target: "HealthCheckId", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{}},
+		"deleteHealthCheckSource": {Method: "DELETE", URI: "/2013-04-01/healthchecksource/{HealthCheckSourceId}", InputTarget: "DeleteHealthCheckSourceRequest", Bindings: []sfnRESTBinding{
+			{Name: "HealthCheckSourceId", WireName: "HealthCheckSourceId", Location: "label", Target: "HealthCheckSourceId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "HealthCheckSourceId", WireName: "HealthCheckSourceId", Location: "document", Target: "HealthCheckSourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceStatus", WireName: "HealthCheckSourceStatus", Location: "document", Target: "HealthCheckSourceStatus", TargetType: "enum", XMLName: "", Flattened: false},
+		}},
 		"deleteHostedZone": {Method: "DELETE", URI: "/2013-04-01/hostedzone/{Id}", InputTarget: "DeleteHostedZoneRequest", Bindings: []sfnRESTBinding{
 			{Name: "Id", WireName: "Id", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
@@ -6193,6 +6364,10 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 		}},
 		"deleteQueryLoggingConfig": {Method: "DELETE", URI: "/2013-04-01/queryloggingconfig/{Id}", InputTarget: "DeleteQueryLoggingConfigRequest", Bindings: []sfnRESTBinding{
 			{Name: "Id", WireName: "Id", Location: "label", Target: "QueryLoggingConfigId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"deleteResourceRecordSetProtections": {Method: "POST", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrsetprotection/delete", InputTarget: "DeleteResourceRecordSetProtectionsRequest", Bindings: []sfnRESTBinding{
+			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Protections", WireName: "Protections", Location: "document", Target: "ResourceRecordSetProtectionKeyBatch", TargetType: "list", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{}},
 		"deleteReusableDelegationSet": {Method: "DELETE", URI: "/2013-04-01/delegationset/{Id}", InputTarget: "DeleteReusableDelegationSetRequest", Bindings: []sfnRESTBinding{
 			{Name: "Id", WireName: "Id", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
@@ -6265,6 +6440,11 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "HealthCheckObservations", WireName: "HealthCheckObservations", Location: "document", Target: "HealthCheckObservations", TargetType: "list", XMLName: "", Flattened: false},
 		}},
+		"getHealthCheckSource": {Method: "GET", URI: "/2013-04-01/healthchecksource/{HealthCheckSourceId}", InputTarget: "GetHealthCheckSourceRequest", Bindings: []sfnRESTBinding{
+			{Name: "HealthCheckSourceId", WireName: "HealthCheckSourceId", Location: "label", Target: "HealthCheckSourceId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "HealthCheckSource", WireName: "HealthCheckSource", Location: "document", Target: "HealthCheckSource", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
 		"getHealthCheckStatus": {Method: "GET", URI: "/2013-04-01/healthcheck/{HealthCheckId}/status", InputTarget: "GetHealthCheckStatusRequest", Bindings: []sfnRESTBinding{
 			{Name: "HealthCheckId", WireName: "HealthCheckId", Location: "label", Target: "HealthCheckId", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
@@ -6276,6 +6456,13 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "DelegationSet", WireName: "DelegationSet", Location: "document", Target: "DelegationSet", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "HostedZone", WireName: "HostedZone", Location: "document", Target: "HostedZone", TargetType: "structure", XMLName: "", Flattened: false},
 			{Name: "VPCs", WireName: "VPCs", Location: "document", Target: "VPCs", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"getHostedZoneChangeBatch": {Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/changebatches/{ChangeId}", InputTarget: "GetHostedZoneChangeBatchRequest", Bindings: []sfnRESTBinding{
+			{Name: "ChangeId", WireName: "ChangeId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "ChangeBatch", WireName: "ChangeBatch", Location: "document", Target: "ChangeBatch", TargetType: "structure", XMLName: "", Flattened: false},
+			{Name: "ChangeBatchSummary", WireName: "ChangeBatchSummary", Location: "document", Target: "ChangeBatchSummary", TargetType: "structure", XMLName: "", Flattened: false},
 		}},
 		"getHostedZoneCount": {Method: "GET", URI: "/2013-04-01/hostedzonecount", InputTarget: "GetHostedZoneCountRequest", Bindings: []sfnRESTBinding{}, OutputBindings: []sfnRESTBinding{
 			{Name: "HostedZoneCount", WireName: "HostedZoneCount", Location: "document", Target: "HostedZoneCount", TargetType: "long", XMLName: "", Flattened: false},
@@ -6355,6 +6542,13 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "NextCountryCode", WireName: "NextCountryCode", Location: "document", Target: "GeoLocationCountryCode", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "NextSubdivisionCode", WireName: "NextSubdivisionCode", Location: "document", Target: "GeoLocationSubdivisionCode", TargetType: "string", XMLName: "", Flattened: false},
 		}},
+		"listHealthCheckSources": {Method: "GET", URI: "/2013-04-01/healthchecksource", InputTarget: "ListHealthCheckSourcesRequest", Bindings: []sfnRESTBinding{
+			{Name: "MaxResults", WireName: "maxresults", Location: "query", Target: "Integer", TargetType: "", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "nexttoken", Location: "query", Target: "PageMarker", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "HealthCheckSources", WireName: "HealthCheckSources", Location: "document", Target: "HealthCheckSources", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "PageMarker", TargetType: "string", XMLName: "", Flattened: false},
+		}},
 		"listHealthChecks": {Method: "GET", URI: "/2013-04-01/healthcheck", InputTarget: "ListHealthChecksRequest", Bindings: []sfnRESTBinding{
 			{Name: "Marker", WireName: "marker", Location: "query", Target: "PageMarker", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "MaxItems", WireName: "maxitems", Location: "query", Target: "Integer", TargetType: "", XMLName: "", Flattened: false},
@@ -6364,6 +6558,29 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Marker", WireName: "Marker", Location: "document", Target: "PageMarker", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "MaxItems", WireName: "MaxItems", Location: "document", Target: "Integer", TargetType: "", XMLName: "", Flattened: false},
 			{Name: "NextMarker", WireName: "NextMarker", Location: "document", Target: "PageMarker", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"listHealthChecksBySource": {Method: "GET", URI: "/2013-04-01/healthchecks/source/{HealthCheckSourceId}", InputTarget: "ListHealthChecksBySourceRequest", Bindings: []sfnRESTBinding{
+			{Name: "HealthCheckSourceId", WireName: "HealthCheckSourceId", Location: "label", Target: "HealthCheckSourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Marker", WireName: "marker", Location: "query", Target: "PageMarker", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MaxItems", WireName: "maxitems", Location: "query", Target: "Integer", TargetType: "", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "HealthChecks", WireName: "HealthChecks", Location: "document", Target: "HealthChecks", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "IsTruncated", WireName: "IsTruncated", Location: "document", Target: "PageTruncated", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "Marker", WireName: "Marker", Location: "document", Target: "PageMarker", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MaxItems", WireName: "MaxItems", Location: "document", Target: "Integer", TargetType: "", XMLName: "", Flattened: false},
+			{Name: "NextMarker", WireName: "NextMarker", Location: "document", Target: "PageMarker", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"listHostedZoneChangeBatches": {Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/changebatches", InputTarget: "ListHostedZoneChangeBatchesRequest", Bindings: []sfnRESTBinding{
+			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MaxResults", WireName: "maxresults", Location: "query", Target: "Integer", TargetType: "", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "nexttoken", Location: "query", Target: "PaginationToken", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "SortOrder", WireName: "sortorder", Location: "query", Target: "ChangeHistorySortOrder", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "StartAfterChangeId", WireName: "startafterchangeid", Location: "query", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "SubmittedAfter", WireName: "submittedafter", Location: "query", Target: "ChangeHistoryTimeBound", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "SubmittedBefore", WireName: "submittedbefore", Location: "query", Target: "ChangeHistoryTimeBound", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "ChangeBatchSummaries", WireName: "ChangeBatchSummaries", Location: "document", Target: "ChangeBatchSummaries", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "PaginationToken", TargetType: "string", XMLName: "", Flattened: false},
 		}},
 		"listHostedZones": {Method: "GET", URI: "/2013-04-01/hostedzone", InputTarget: "ListHostedZonesRequest", Bindings: []sfnRESTBinding{
 			{Name: "DelegationSetId", WireName: "delegationsetid", Location: "query", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
@@ -6407,6 +6624,29 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "PaginationToken", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "QueryLoggingConfigs", WireName: "QueryLoggingConfigs", Location: "document", Target: "QueryLoggingConfigs", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"listResourceRecordSetChanges": {Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrsetchanges", InputTarget: "ListResourceRecordSetChangesRequest", Bindings: []sfnRESTBinding{
+			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MaxResults", WireName: "maxresults", Location: "query", Target: "Integer", TargetType: "", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "nexttoken", Location: "query", Target: "PaginationToken", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "RecordName", WireName: "recordname", Location: "query", Target: "DNSName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "RecordType", WireName: "recordtype", Location: "query", Target: "RRType", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "SortOrder", WireName: "sortorder", Location: "query", Target: "ChangeHistorySortOrder", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "SubmittedAfter", WireName: "submittedafter", Location: "query", Target: "ChangeHistoryTimeBound", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "SubmittedBefore", WireName: "submittedbefore", Location: "query", Target: "ChangeHistoryTimeBound", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "PaginationToken", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ResourceRecordSetChanges", WireName: "ResourceRecordSetChanges", Location: "document", Target: "ResourceRecordSetChanges", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"listResourceRecordSetProtections": {Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrsetprotection", InputTarget: "ListResourceRecordSetProtectionsRequest", Bindings: []sfnRESTBinding{
+			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MaxResults", WireName: "maxresults", Location: "query", Target: "Integer", TargetType: "", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "nexttoken", Location: "query", Target: "PaginationToken", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StartRecordName", WireName: "name", Location: "query", Target: "DNSName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StartRecordType", WireName: "type", Location: "query", Target: "RRType", TargetType: "enum", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "PaginationToken", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ResourceRecordSetProtections", WireName: "ResourceRecordSetProtections", Location: "document", Target: "ResourceRecordSetProtections", TargetType: "list", XMLName: "", Flattened: false},
 		}},
 		"listResourceRecordSets": {Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrset", InputTarget: "ListResourceRecordSetsRequest", Bindings: []sfnRESTBinding{
 			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
@@ -6535,6 +6775,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "FailureThreshold", WireName: "FailureThreshold", Location: "document", Target: "FailureThreshold", TargetType: "integer", XMLName: "", Flattened: false},
 			{Name: "FullyQualifiedDomainName", WireName: "FullyQualifiedDomainName", Location: "document", Target: "FullyQualifiedDomainName", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "HealthCheckId", WireName: "HealthCheckId", Location: "label", Target: "HealthCheckId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceId", WireName: "HealthCheckSourceId", Location: "document", Target: "HealthCheckSourceId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "HealthCheckVersion", WireName: "HealthCheckVersion", Location: "document", Target: "HealthCheckVersion", TargetType: "long", XMLName: "", Flattened: false},
 			{Name: "HealthThreshold", WireName: "HealthThreshold", Location: "document", Target: "HealthThreshold", TargetType: "integer", XMLName: "", Flattened: false},
 			{Name: "IPAddress", WireName: "IPAddress", Location: "document", Target: "IPAddress", TargetType: "string", XMLName: "", Flattened: false},
@@ -6555,8 +6796,16 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "HostedZone", WireName: "HostedZone", Location: "document", Target: "HostedZone", TargetType: "structure", XMLName: "", Flattened: false},
 		}},
 		"updateHostedZoneFeatures": {Method: "POST", URI: "/2013-04-01/hostedzone/{HostedZoneId}/features", InputTarget: "UpdateHostedZoneFeaturesRequest", Bindings: []sfnRESTBinding{
+			{Name: "ChangeGuardrails", WireName: "ChangeGuardrails", Location: "document", Target: "ChangeGuardrails", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "DryRun", WireName: "DryRun", Location: "document", Target: "DryRun", TargetType: "boolean", XMLName: "", Flattened: false},
 			{Name: "EnableAcceleratedRecovery", WireName: "EnableAcceleratedRecovery", Location: "document", Target: "AcceleratedRecoveryEnabled", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "EnablePublicDNSFallback", WireName: "EnablePublicDNSFallback", Location: "document", Target: "PublicDNSFallbackEnabled", TargetType: "boolean", XMLName: "", Flattened: false},
 			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"updateHostedZoneTier": {Method: "POST", URI: "/2013-04-01/hostedzone/{HostedZoneId}/tier", InputTarget: "UpdateHostedZoneTierRequest", Bindings: []sfnRESTBinding{
+			{Name: "DryRun", WireName: "DryRun", Location: "document", Target: "DryRun", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "HostedZoneId", WireName: "HostedZoneId", Location: "label", Target: "ResourceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "HostedZoneTier", WireName: "HostedZoneTier", Location: "document", Target: "HostedZoneTier", TargetType: "enum", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{}},
 		"updateTrafficPolicyComment": {Method: "POST", URI: "/2013-04-01/trafficpolicy/{Id}/{Version}", InputTarget: "UpdateTrafficPolicyCommentRequest", Bindings: []sfnRESTBinding{
 			{Name: "Comment", WireName: "Comment", Location: "document", Target: "TrafficPolicyComment", TargetType: "string", XMLName: "", Flattened: false},
@@ -6584,6 +6833,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "UploadId", WireName: "uploadId", Location: "query", Target: "MultipartUploadId", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "RequestCharged", WireName: "x-amz-request-charged", Location: "header", Target: "RequestCharged", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "VersionId", WireName: "x-amz-version-id", Location: "header", Target: "ObjectVersionId", TargetType: "string", XMLName: "", Flattened: false},
 		}},
 		"completeMultipartUpload": {Method: "POST", URI: "/{Bucket}/{Key+}", InputTarget: "CompleteMultipartUploadRequest", Bindings: []sfnRESTBinding{
 			{Name: "Bucket", WireName: "Bucket", Location: "label", Target: "BucketName", TargetType: "string", XMLName: "", Flattened: false},
@@ -6773,6 +7023,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "SSEKMSKeyId", WireName: "x-amz-server-side-encryption-aws-kms-key-id", Location: "header", Target: "SSEKMSKeyId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "ServerSideEncryption", WireName: "x-amz-server-side-encryption", Location: "header", Target: "ServerSideEncryption", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "UploadId", WireName: "UploadId", Location: "document", Target: "MultipartUploadId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "VersionId", WireName: "x-amz-version-id", Location: "header", Target: "ObjectVersionId", TargetType: "string", XMLName: "", Flattened: false},
 		}},
 		"createSession": {Method: "GET", URI: "/{Bucket}?session", InputTarget: "CreateSessionRequest", Bindings: []sfnRESTBinding{
 			{Name: "Bucket", WireName: "Bucket", Location: "label", Target: "BucketName", TargetType: "string", XMLName: "", Flattened: false},
@@ -6938,6 +7189,12 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "ExpectedBucketOwner", WireName: "x-amz-expected-bucket-owner", Location: "header", Target: "AccountId", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{
 			{Name: "CORSRules", WireName: "CORSRules", Location: "document", Target: "CORSRules", TargetType: "list", XMLName: "CORSRule", Flattened: true},
+		}},
+		"getBucketDefaultStorageClass": {Method: "GET", URI: "/{Bucket}?default-storage-class", InputTarget: "GetBucketDefaultStorageClassRequest", Bindings: []sfnRESTBinding{
+			{Name: "Bucket", WireName: "Bucket", Location: "label", Target: "BucketName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ExpectedBucketOwner", WireName: "x-amz-expected-bucket-owner", Location: "header", Target: "AccountId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "DefaultStorageClassConfiguration", WireName: "DefaultStorageClassConfiguration", Location: "payload", Target: "DefaultStorageClassConfiguration", TargetType: "structure", XMLName: "", Flattened: false},
 		}},
 		"getBucketEncryption": {Method: "GET", URI: "/{Bucket}?encryption", InputTarget: "GetBucketEncryptionRequest", Bindings: []sfnRESTBinding{
 			{Name: "Bucket", WireName: "Bucket", Location: "label", Target: "BucketName", TargetType: "string", XMLName: "", Flattened: false},
@@ -7234,6 +7491,39 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "Body", WireName: "Body", Location: "payload", Target: "StreamingBlob", TargetType: "blob", XMLName: "", Flattened: false},
 			{Name: "RequestCharged", WireName: "x-amz-request-charged", Location: "header", Target: "RequestCharged", TargetType: "enum", XMLName: "", Flattened: false},
 		}},
+		"getPart": {Method: "GET", URI: "/{Bucket}/{Key+}?part", InputTarget: "GetPartRequest", Bindings: []sfnRESTBinding{
+			{Name: "Bucket", WireName: "Bucket", Location: "label", Target: "BucketName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumMode", WireName: "x-amz-checksum-mode", Location: "header", Target: "ChecksumMode", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "ExpectedBucketOwner", WireName: "x-amz-expected-bucket-owner", Location: "header", Target: "AccountId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Key", WireName: "Key", Location: "label", Target: "ObjectKey", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "PartNumber", WireName: "partNumber", Location: "query", Target: "PartNumber", TargetType: "integer", XMLName: "", Flattened: false},
+			{Name: "Range", WireName: "Range", Location: "header", Target: "Range", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "RequestPayer", WireName: "x-amz-request-payer", Location: "header", Target: "RequestPayer", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "UploadId", WireName: "uploadId", Location: "query", Target: "MultipartUploadId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "AcceptRanges", WireName: "accept-ranges", Location: "header", Target: "AcceptRanges", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Body", WireName: "Body", Location: "payload", Target: "StreamingBlob", TargetType: "blob", XMLName: "", Flattened: false},
+			{Name: "BucketKeyEnabled", WireName: "x-amz-server-side-encryption-bucket-key-enabled", Location: "header", Target: "BucketKeyEnabled", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "ChecksumCRC32", WireName: "x-amz-checksum-crc32", Location: "header", Target: "ChecksumCRC32", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumCRC32C", WireName: "x-amz-checksum-crc32c", Location: "header", Target: "ChecksumCRC32C", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumCRC64NVME", WireName: "x-amz-checksum-crc64nvme", Location: "header", Target: "ChecksumCRC64NVME", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumMD5", WireName: "x-amz-checksum-md5", Location: "header", Target: "ChecksumMD5", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumSHA1", WireName: "x-amz-checksum-sha1", Location: "header", Target: "ChecksumSHA1", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumSHA256", WireName: "x-amz-checksum-sha256", Location: "header", Target: "ChecksumSHA256", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumSHA512", WireName: "x-amz-checksum-sha512", Location: "header", Target: "ChecksumSHA512", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumXXHASH128", WireName: "x-amz-checksum-xxhash128", Location: "header", Target: "ChecksumXXHASH128", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumXXHASH3", WireName: "x-amz-checksum-xxhash3", Location: "header", Target: "ChecksumXXHASH3", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumXXHASH64", WireName: "x-amz-checksum-xxhash64", Location: "header", Target: "ChecksumXXHASH64", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ContentLength", WireName: "Content-Length", Location: "header", Target: "ContentLength", TargetType: "long", XMLName: "", Flattened: false},
+			{Name: "ContentRange", WireName: "Content-Range", Location: "header", Target: "ContentRange", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ETag", WireName: "ETag", Location: "header", Target: "ETag", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MultipartUploadStatus", WireName: "x-amz-multipart-upload-status", Location: "header", Target: "MultipartUploadStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "RequestCharged", WireName: "x-amz-request-charged", Location: "header", Target: "RequestCharged", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "SSEKMSKeyId", WireName: "x-amz-server-side-encryption-aws-kms-key-id", Location: "header", Target: "SSEKMSKeyId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ServerSideEncryption", WireName: "x-amz-server-side-encryption", Location: "header", Target: "ServerSideEncryption", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "StorageClass", WireName: "x-amz-storage-class", Location: "header", Target: "StorageClass", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "VersionId", WireName: "x-amz-version-id", Location: "header", Target: "ObjectVersionId", TargetType: "string", XMLName: "", Flattened: false},
+		}},
 		"getPublicAccessBlock": {Method: "GET", URI: "/{Bucket}?publicAccessBlock", InputTarget: "GetPublicAccessBlockRequest", Bindings: []sfnRESTBinding{
 			{Name: "Bucket", WireName: "Bucket", Location: "label", Target: "BucketName", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "ExpectedBucketOwner", WireName: "x-amz-expected-bucket-owner", Location: "header", Target: "AccountId", TargetType: "string", XMLName: "", Flattened: false},
@@ -7529,6 +7819,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "RequestCharged", WireName: "x-amz-request-charged", Location: "header", Target: "RequestCharged", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "StorageClass", WireName: "StorageClass", Location: "document", Target: "StorageClass", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "UploadId", WireName: "UploadId", Location: "document", Target: "MultipartUploadId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "VersionId", WireName: "x-amz-version-id", Location: "header", Target: "ObjectVersionId", TargetType: "string", XMLName: "", Flattened: false},
 		}},
 		"putBucketAbac": {Method: "PUT", URI: "/{Bucket}?abac", InputTarget: "PutBucketAbacRequest", Bindings: []sfnRESTBinding{
 			{Name: "AbacStatus", WireName: "AbacStatus", Location: "payload", Target: "AbacStatus", TargetType: "structure", XMLName: "AbacStatus", Flattened: false},
@@ -7567,6 +7858,13 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "CORSConfiguration", WireName: "CORSConfiguration", Location: "payload", Target: "CORSConfiguration", TargetType: "structure", XMLName: "CORSConfiguration", Flattened: false},
 			{Name: "ChecksumAlgorithm", WireName: "x-amz-sdk-checksum-algorithm", Location: "header", Target: "ChecksumAlgorithm", TargetType: "enum", XMLName: "", Flattened: false},
 			{Name: "ContentMD5", WireName: "Content-MD5", Location: "header", Target: "ContentMD5", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ExpectedBucketOwner", WireName: "x-amz-expected-bucket-owner", Location: "header", Target: "AccountId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"putBucketDefaultStorageClass": {Method: "PUT", URI: "/{Bucket}?default-storage-class", InputTarget: "PutBucketDefaultStorageClassRequest", Bindings: []sfnRESTBinding{
+			{Name: "Bucket", WireName: "Bucket", Location: "label", Target: "BucketName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ChecksumAlgorithm", WireName: "x-amz-sdk-checksum-algorithm", Location: "header", Target: "ChecksumAlgorithm", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "ContentMD5", WireName: "Content-MD5", Location: "header", Target: "ContentMD5", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "DefaultStorageClassConfiguration", WireName: "DefaultStorageClassConfiguration", Location: "payload", Target: "DefaultStorageClassConfiguration", TargetType: "structure", XMLName: "DefaultStorageClassConfiguration", Flattened: false},
 			{Name: "ExpectedBucketOwner", WireName: "x-amz-expected-bucket-owner", Location: "header", Target: "AccountId", TargetType: "string", XMLName: "", Flattened: false},
 		}, OutputBindings: []sfnRESTBinding{}},
 		"putBucketEncryption": {Method: "PUT", URI: "/{Bucket}?encryption", InputTarget: "PutBucketEncryptionRequest", Bindings: []sfnRESTBinding{
@@ -7972,6 +8270,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "SSECustomerKeyMD5", WireName: "x-amz-server-side-encryption-customer-key-MD5", Location: "header", Target: "SSECustomerKeyMD5", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "SSEKMSKeyId", WireName: "x-amz-server-side-encryption-aws-kms-key-id", Location: "header", Target: "SSEKMSKeyId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "ServerSideEncryption", WireName: "x-amz-server-side-encryption", Location: "header", Target: "ServerSideEncryption", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "VersionId", WireName: "x-amz-version-id", Location: "header", Target: "ObjectVersionId", TargetType: "string", XMLName: "", Flattened: false},
 		}},
 		"uploadPartCopy": {Method: "PUT", URI: "/{Bucket}/{Key+}?x-id=UploadPartCopy", InputTarget: "UploadPartCopyRequest", Bindings: []sfnRESTBinding{
 			{Name: "Bucket", WireName: "Bucket", Location: "label", Target: "BucketName", TargetType: "string", XMLName: "", Flattened: false},
@@ -8002,6 +8301,7 @@ var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "SSECustomerKeyMD5", WireName: "x-amz-server-side-encryption-customer-key-MD5", Location: "header", Target: "SSECustomerKeyMD5", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "SSEKMSKeyId", WireName: "x-amz-server-side-encryption-aws-kms-key-id", Location: "header", Target: "SSEKMSKeyId", TargetType: "string", XMLName: "", Flattened: false},
 			{Name: "ServerSideEncryption", WireName: "x-amz-server-side-encryption", Location: "header", Target: "ServerSideEncryption", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "VersionId", WireName: "x-amz-version-id", Location: "header", Target: "ObjectVersionId", TargetType: "string", XMLName: "", Flattened: false},
 		}},
 		"writeGetObjectResponse": {Method: "POST", URI: "/WriteGetObjectResponse", InputTarget: "WriteGetObjectResponseRequest", Bindings: []sfnRESTBinding{
 			{Name: "AcceptRanges", WireName: "x-amz-fwd-header-accept-ranges", Location: "header", Target: "AcceptRanges", TargetType: "string", XMLName: "", Flattened: false},
@@ -8354,6 +8654,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "RoutingEndpoint", Target: "string", XMLName: "", Flattened: false},
 			{Name: "Status", Target: "string", XMLName: "", Flattened: false},
 			{Name: "Tags", Target: "Tags", XMLName: "", Flattened: false},
+			{Name: "ViewerFallback", Target: "ViewerFallback", XMLName: "", Flattened: false},
 		}},
 		"ConnectionGroupAssociationFilter": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "AnycastIpListId", Target: "string", XMLName: "", Flattened: false},
@@ -8370,6 +8671,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Name", Target: "string", XMLName: "", Flattened: false},
 			{Name: "RoutingEndpoint", Target: "string", XMLName: "", Flattened: false},
 			{Name: "Status", Target: "string", XMLName: "", Flattened: false},
+			{Name: "ViewerFallback", Target: "ViewerFallback", XMLName: "", Flattened: false},
 		}},
 		"ConnectionGroupSummaryList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ConnectionGroupSummary", XMLName: "ConnectionGroupSummary", Flattened: false}},
 		"ConnectionMode": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
@@ -8493,6 +8795,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Ipv6Enabled", Target: "boolean", XMLName: "", Flattened: false},
 			{Name: "Name", Target: "string", XMLName: "", Flattened: false},
 			{Name: "Tags", Target: "Tags", XMLName: "", Flattened: false},
+			{Name: "ViewerFallback", Target: "ViewerFallback", XMLName: "", Flattened: false},
 		}},
 		"CreateConnectionGroupResult": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ConnectionGroup", Target: "ConnectionGroup", XMLName: "", Flattened: false},
@@ -8522,6 +8825,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Enabled", Target: "boolean", XMLName: "", Flattened: false},
 			{Name: "ManagedCertificateRequest", Target: "ManagedCertificateRequest", XMLName: "", Flattened: false},
 			{Name: "Name", Target: "string", XMLName: "", Flattened: false},
+			{Name: "OnDomainTakeover", Target: "OnDomainTakeover", XMLName: "", Flattened: false},
 			{Name: "Parameters", Target: "Parameters", XMLName: "", Flattened: false},
 			{Name: "Tags", Target: "Tags", XMLName: "", Flattened: false},
 		}},
@@ -8701,6 +9005,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "HTTPPort", Target: "integer", XMLName: "", Flattened: false},
 			{Name: "HTTPSPort", Target: "integer", XMLName: "", Flattened: false},
 			{Name: "IpAddressType", Target: "IpAddressType", XMLName: "", Flattened: false},
+			{Name: "OriginHttpVersion", Target: "OriginHttpVersion", XMLName: "", Flattened: false},
 			{Name: "OriginKeepaliveTimeout", Target: "integer", XMLName: "", Flattened: false},
 			{Name: "OriginMtlsConfig", Target: "OriginMtlsConfig", XMLName: "", Flattened: false},
 			{Name: "OriginProtocolPolicy", Target: "OriginProtocolPolicy", XMLName: "", Flattened: false},
@@ -9041,11 +9346,15 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"DomainConflictsList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "DomainConflict", XMLName: "DomainConflicts", Flattened: false}},
 		"DomainItem": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Domain", Target: "string", XMLName: "", Flattened: false},
+			{Name: "ServeOn", Target: "ServeOn", XMLName: "", Flattened: false},
 		}},
 		"DomainList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "DomainItem", XMLName: "", Flattened: false}},
 		"DomainResult": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Domain", Target: "string", XMLName: "", Flattened: false},
+			{Name: "ServeOn", Target: "ServeOn", XMLName: "", Flattened: false},
 			{Name: "Status", Target: "DomainStatus", XMLName: "", Flattened: false},
+			{Name: "StatusReason", Target: "string", XMLName: "", Flattened: false},
+			{Name: "StatusReasonCode", Target: "StatusReasonCode", XMLName: "", Flattened: false},
 		}},
 		"DomainResultList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "DomainResult", XMLName: "", Flattened: false}},
 		"DomainStatus": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
@@ -10183,6 +10492,10 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"NoSuchStreamingDistribution": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Message", Target: "string", XMLName: "", Flattened: false},
 		}},
+		"OnDomainTakeover": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Allow", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "Reject", Target: "Unit", XMLName: "", Flattened: false},
+		}},
 		"Origin": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ConnectionAttempts", Target: "integer", XMLName: "", Flattened: false},
 			{Name: "ConnectionTimeout", Target: "integer", XMLName: "", Flattened: false},
@@ -10277,6 +10590,10 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"OriginGroups": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Items", Target: "OriginGroupList", XMLName: "", Flattened: false},
 			{Name: "Quantity", Target: "integer", XMLName: "", Flattened: false},
+		}},
+		"OriginHttpVersion": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Http1_1", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "Http2", Target: "Unit", XMLName: "", Flattened: false},
 		}},
 		"OriginList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "Origin", XMLName: "Origin", Flattened: false}},
 		"OriginMtlsConfig": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
@@ -10671,7 +10988,11 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "static_ip", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "vip", Target: "Unit", XMLName: "", Flattened: false},
 		}},
-		"SamplingRate":        {Type: "double", XMLName: ""},
+		"SamplingRate": {Type: "double", XMLName: ""},
+		"ServeOn": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Any", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "AnycastIpListOnly", Target: "Unit", XMLName: "", Flattened: false},
+		}},
 		"ServerCertificateId": {Type: "string", XMLName: ""},
 		"SessionStickinessConfig": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "IdleTTL", Target: "integer", XMLName: "", Flattened: false},
@@ -10701,6 +11022,15 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"StatusCodes": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Items", Target: "StatusCodeList", XMLName: "", Flattened: false},
 			{Name: "Quantity", Target: "integer", XMLName: "", Flattened: false},
+		}},
+		"StatusReasonCode": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "DomainControlNotEstablished", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "HttpOnlyExpiredDistributionCertificate", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "HttpOnlyExpiredTenantCertificate", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "HttpOnlyNoCoveringCertificate", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "HttpsDistributionCertificate", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "HttpsTenantCertificate", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "NotEvaluated", Target: "Unit", XMLName: "", Flattened: false},
 		}},
 		"StreamingDistribution": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ARN", Target: "string", XMLName: "", Flattened: false},
@@ -11072,6 +11402,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Id", Target: "string", XMLName: "", Flattened: false},
 			{Name: "IfMatch", Target: "string", XMLName: "", Flattened: false},
 			{Name: "Ipv6Enabled", Target: "boolean", XMLName: "", Flattened: false},
+			{Name: "ViewerFallback", Target: "ViewerFallback", XMLName: "", Flattened: false},
 		}},
 		"UpdateConnectionGroupResult": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ConnectionGroup", Target: "ConnectionGroup", XMLName: "", Flattened: false},
@@ -11104,6 +11435,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Id", Target: "string", XMLName: "", Flattened: false},
 			{Name: "IfMatch", Target: "string", XMLName: "", Flattened: false},
 			{Name: "ManagedCertificateRequest", Target: "ManagedCertificateRequest", XMLName: "", Flattened: false},
+			{Name: "OnDomainTakeover", Target: "OnDomainTakeover", XMLName: "", Flattened: false},
 			{Name: "Parameters", Target: "Parameters", XMLName: "", Flattened: false},
 		}},
 		"UpdateDistributionTenantResult": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
@@ -11275,6 +11607,9 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "MinimumProtocolVersion", Target: "MinimumProtocolVersion", XMLName: "", Flattened: false},
 			{Name: "SSLSupportMethod", Target: "SSLSupportMethod", XMLName: "", Flattened: false},
 		}},
+		"ViewerFallback": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "DistributionId", Target: "string", XMLName: "", Flattened: false},
+		}},
 		"ViewerMtlsConfig": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Mode", Target: "ViewerMtlsMode", XMLName: "", Flattened: false},
 			{Name: "TrustStoreConfig", Target: "TrustStoreConfig", XMLName: "", Flattened: false},
@@ -11303,6 +11638,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "VpcOriginEndpointConfig", Target: "VpcOriginEndpointConfig", XMLName: "", Flattened: false},
 		}},
 		"VpcOriginConfig": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "OriginHttpVersion", Target: "OriginHttpVersion", XMLName: "", Flattened: false},
 			{Name: "OriginKeepaliveTimeout", Target: "integer", XMLName: "", Flattened: false},
 			{Name: "OriginReadTimeout", Target: "integer", XMLName: "", Flattened: false},
 			{Name: "OwnerAccountId", Target: "string", XMLName: "", Flattened: false},
@@ -11353,9 +11689,21 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"timestamp":                             {Type: "timestamp", XMLName: ""},
 	},
 	"route53": {
-		"ARN":                        {Type: "string", XMLName: ""},
-		"AWSAccountID":               {Type: "string", XMLName: ""},
-		"AWSRegion":                  {Type: "string", XMLName: ""},
+		"ARN":          {Type: "string", XMLName: ""},
+		"AWSAccountID": {Type: "string", XMLName: ""},
+		"AWSRegion":    {Type: "string", XMLName: ""},
+		"AZAffinity": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "LocationId", Target: "AZAffinityLocationId", XMLName: "", Flattened: false},
+			{Name: "LocationType", Target: "AZAffinityLocationType", XMLName: "", Flattened: false},
+		}},
+		"AZAffinityLocationId": {Type: "string", XMLName: ""},
+		"AZAffinityLocationType": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "AvailabilityZone", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "AvailabilityZoneGroup", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "Global", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "Partition", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "Region", Target: "Unit", XMLName: "", Flattened: false},
+		}},
 		"AcceleratedRecoveryEnabled": {Type: "boolean", XMLName: ""},
 		"AcceleratedRecoveryStatus": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "DISABLED", Target: "Unit", XMLName: "", Flattened: false},
@@ -11373,6 +11721,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		}},
 		"AccountLimitType": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "MAX_HEALTH_CHECKS_BY_OWNER", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "MAX_HEALTH_CHECK_SOURCES_BY_OWNER", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "MAX_HOSTED_ZONES_BY_OWNER", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "MAX_REUSABLE_DELEGATION_SETS_BY_OWNER", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "MAX_TRAFFIC_POLICIES_BY_OWNER", Target: "Unit", XMLName: "", Flattened: false},
@@ -11405,7 +11754,8 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"AssociateVPCWithHostedZoneResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ChangeInfo", Target: "ChangeInfo", XMLName: "", Flattened: false},
 		}},
-		"Bias": {Type: "integer", XMLName: ""},
+		"AvailabilityZoneId": {Type: "string", XMLName: ""},
+		"Bias":               {Type: "integer", XMLName: ""},
 		"Change": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Action", Target: "ChangeAction", XMLName: "", Flattened: false},
 			{Name: "ResourceRecordSet", Target: "ResourceRecordSet", XMLName: "", Flattened: false},
@@ -11419,6 +11769,16 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Changes", Target: "Changes", XMLName: "", Flattened: false},
 			{Name: "Comment", Target: "ResourceDescription", XMLName: "", Flattened: false},
 		}},
+		"ChangeBatchSummaries": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ChangeBatchSummary", XMLName: "ChangeBatchSummary", Flattened: false}},
+		"ChangeBatchSummary": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "ChangeCount", Target: "ChangeCount", XMLName: "", Flattened: false},
+			{Name: "ChangeId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "Comment", Target: "ResourceDescription", XMLName: "", Flattened: false},
+			{Name: "Operation", Target: "ChangeHistoryOperation", XMLName: "", Flattened: false},
+			{Name: "RequestId", Target: "ChangeRequestId", XMLName: "", Flattened: false},
+			{Name: "SubmittedAt", Target: "TimeStamp", XMLName: "", Flattened: false},
+			{Name: "SubmittedBy", Target: "ChangeSubmitter", XMLName: "", Flattened: false},
+		}},
 		"ChangeCidrCollectionRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Changes", Target: "CidrCollectionChanges", XMLName: "", Flattened: false},
 			{Name: "CollectionVersion", Target: "CollectionVersion", XMLName: "", Flattened: false},
@@ -11427,13 +11787,46 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"ChangeCidrCollectionResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Id", Target: "ChangeId", XMLName: "", Flattened: false},
 		}},
-		"ChangeId": {Type: "string", XMLName: ""},
+		"ChangeCount": {Type: "long", XMLName: ""},
+		"ChangeGuardrail": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Name", Target: "ChangeGuardrailName", XMLName: "", Flattened: false},
+			{Name: "Status", Target: "ChangeGuardrailStatus", XMLName: "", Flattened: false},
+		}},
+		"ChangeGuardrailName": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "ACTIVE_DELEGATION_CHECK", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "ACTIVE_RECORD_CHECK", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "ALIAS_TARGET_CHECK", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "NS_DELEGATION_AUTHORITY_CHECK", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "NS_FORMAT_CHECK", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "NS_OCCLUSION_CHECK", Target: "Unit", XMLName: "", Flattened: false},
+		}},
+		"ChangeGuardrailStatus": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "DISABLED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "ENABLED", Target: "Unit", XMLName: "", Flattened: false},
+		}},
+		"ChangeGuardrails": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ChangeGuardrail", XMLName: "ChangeGuardrail", Flattened: false}},
+		"ChangeHistoryFeature": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "RetentionStartsAt", Target: "TimeStamp", XMLName: "", Flattened: false},
+			{Name: "Status", Target: "FeatureEnablement", XMLName: "", Flattened: false},
+		}},
+		"ChangeHistoryOperation": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "ChangeResourceRecordSets", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "CreateHostedZone", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "DeleteHostedZone", Target: "Unit", XMLName: "", Flattened: false},
+		}},
+		"ChangeHistorySortOrder": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "ASCENDING", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "DESCENDING", Target: "Unit", XMLName: "", Flattened: false},
+		}},
+		"ChangeHistoryTimeBound": {Type: "string", XMLName: ""},
+		"ChangeId":               {Type: "string", XMLName: ""},
 		"ChangeInfo": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Comment", Target: "ResourceDescription", XMLName: "", Flattened: false},
 			{Name: "Id", Target: "ResourceId", XMLName: "", Flattened: false},
 			{Name: "Status", Target: "ChangeStatus", XMLName: "", Flattened: false},
 			{Name: "SubmittedAt", Target: "TimeStamp", XMLName: "", Flattened: false},
 		}},
+		"ChangeRequestId": {Type: "string", XMLName: ""},
 		"ChangeResourceRecordSetsRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ChangeBatch", Target: "ChangeBatch", XMLName: "", Flattened: false},
 			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
@@ -11445,6 +11838,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "INSYNC", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "PENDING", Target: "Unit", XMLName: "", Flattened: false},
 		}},
+		"ChangeSubmitter": {Type: "string", XMLName: ""},
 		"ChangeTagsForResourceRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "AddTags", Target: "TagList", XMLName: "", Flattened: false},
 			{Name: "RemoveTagKeys", Target: "TagKeyList", XMLName: "", Flattened: false},
@@ -11543,6 +11937,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "me_south_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "mx_central_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "sa_east_1", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "sa_west_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "us_east_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "us_east_2", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "us_gov_east_1", Target: "Unit", XMLName: "", Flattened: false},
@@ -11600,9 +11995,21 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "HealthCheck", Target: "HealthCheck", XMLName: "", Flattened: false},
 			{Name: "Location", Target: "ResourceURI", XMLName: "", Flattened: false},
 		}},
+		"CreateHealthCheckSourceRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "CallerReference", Target: "HealthCheckNonce", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceConfig", Target: "HealthCheckSourceConfig", XMLName: "", Flattened: false},
+			{Name: "Tags", Target: "TagList", XMLName: "", Flattened: false},
+		}},
+		"CreateHealthCheckSourceResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HealthCheckSourceId", Target: "HealthCheckSourceId", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceStatus", Target: "HealthCheckSourceStatus", XMLName: "", Flattened: false},
+			{Name: "Location", Target: "ResourceURI", XMLName: "", Flattened: false},
+		}},
 		"CreateHostedZoneRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "CallerReference", Target: "Nonce", XMLName: "", Flattened: false},
+			{Name: "ChangeGuardrails", Target: "ChangeGuardrails", XMLName: "", Flattened: false},
 			{Name: "DelegationSetId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "EnablePublicDNSFallback", Target: "PublicDNSFallbackEnabled", XMLName: "", Flattened: false},
 			{Name: "HostedZoneConfig", Target: "HostedZoneConfig", XMLName: "", Flattened: false},
 			{Name: "Name", Target: "DNSName", XMLName: "", Flattened: false},
 			{Name: "VPC", Target: "VPC", XMLName: "", Flattened: false},
@@ -11634,6 +12041,11 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Location", Target: "ResourceURI", XMLName: "", Flattened: false},
 			{Name: "QueryLoggingConfig", Target: "QueryLoggingConfig", XMLName: "", Flattened: false},
 		}},
+		"CreateResourceRecordSetProtectionsRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "Protections", Target: "ResourceRecordSetProtectionConfigBatch", XMLName: "", Flattened: false},
+		}},
+		"CreateResourceRecordSetProtectionsResponse": {Type: "structure", XMLName: ""},
 		"CreateReusableDelegationSetRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "CallerReference", Target: "Nonce", XMLName: "", Flattened: false},
 			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
@@ -11725,6 +12137,13 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "HealthCheckId", Target: "HealthCheckId", XMLName: "", Flattened: false},
 		}},
 		"DeleteHealthCheckResponse": {Type: "structure", XMLName: ""},
+		"DeleteHealthCheckSourceRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HealthCheckSourceId", Target: "HealthCheckSourceId", XMLName: "", Flattened: false},
+		}},
+		"DeleteHealthCheckSourceResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HealthCheckSourceId", Target: "HealthCheckSourceId", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceStatus", Target: "HealthCheckSourceStatus", XMLName: "", Flattened: false},
+		}},
 		"DeleteHostedZoneRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Id", Target: "ResourceId", XMLName: "", Flattened: false},
 		}},
@@ -11742,6 +12161,11 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Id", Target: "QueryLoggingConfigId", XMLName: "", Flattened: false},
 		}},
 		"DeleteQueryLoggingConfigResponse": {Type: "structure", XMLName: ""},
+		"DeleteResourceRecordSetProtectionsRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "Protections", Target: "ResourceRecordSetProtectionKeyBatch", XMLName: "", Flattened: false},
+		}},
+		"DeleteResourceRecordSetProtectionsResponse": {Type: "structure", XMLName: ""},
 		"DeleteReusableDelegationSetRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Id", Target: "ResourceId", XMLName: "", Flattened: false},
 		}},
@@ -11782,18 +12206,36 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"DisassociateVPCFromHostedZoneResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ChangeInfo", Target: "ChangeInfo", XMLName: "", Flattened: false},
 		}},
+		"DryRun": {Type: "boolean", XMLName: ""},
 		"EnableHostedZoneDNSSECRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
 		}},
 		"EnableHostedZoneDNSSECResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ChangeInfo", Target: "ChangeInfo", XMLName: "", Flattened: false},
 		}},
-		"EnableSNI":                {Type: "boolean", XMLName: ""},
-		"ErrorMessage":             {Type: "string", XMLName: ""},
-		"ErrorMessages":            {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ErrorMessage", XMLName: "Message", Flattened: false}},
-		"EvaluationPeriods":        {Type: "integer", XMLName: ""},
-		"FailureReason":            {Type: "string", XMLName: ""},
-		"FailureThreshold":         {Type: "integer", XMLName: ""},
+		"EnableSNI": {Type: "boolean", XMLName: ""},
+		"EndpointType": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "PRIVATE", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "PUBLIC", Target: "Unit", XMLName: "", Flattened: false},
+		}},
+		"ErrorMessage":      {Type: "string", XMLName: ""},
+		"ErrorMessages":     {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ErrorMessage", XMLName: "Message", Flattened: false}},
+		"EvaluationPeriods": {Type: "integer", XMLName: ""},
+		"FailureReason":     {Type: "string", XMLName: ""},
+		"FailureThreshold":  {Type: "integer", XMLName: ""},
+		"FeatureEnablement": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "DISABLED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "ENABLED", Target: "Unit", XMLName: "", Flattened: false},
+		}},
+		"FeatureNotEnabled": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
+		}},
+		"FeatureStatus": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "DISABLED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "DISABLING", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "ENABLED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "ENABLING", Target: "Unit", XMLName: "", Flattened: false},
+		}},
 		"FullyQualifiedDomainName": {Type: "string", XMLName: ""},
 		"GeoLocation": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ContinentCode", Target: "GeoLocationContinentCode", XMLName: "", Flattened: false},
@@ -11869,11 +12311,25 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"GetHealthCheckResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "HealthCheck", Target: "HealthCheck", XMLName: "", Flattened: false},
 		}},
+		"GetHealthCheckSourceRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HealthCheckSourceId", Target: "HealthCheckSourceId", XMLName: "", Flattened: false},
+		}},
+		"GetHealthCheckSourceResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HealthCheckSource", Target: "HealthCheckSource", XMLName: "", Flattened: false},
+		}},
 		"GetHealthCheckStatusRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "HealthCheckId", Target: "HealthCheckId", XMLName: "", Flattened: false},
 		}},
 		"GetHealthCheckStatusResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "HealthCheckObservations", Target: "HealthCheckObservations", XMLName: "", Flattened: false},
+		}},
+		"GetHostedZoneChangeBatchRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "ChangeId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
+		}},
+		"GetHostedZoneChangeBatchResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "ChangeBatch", Target: "ChangeBatch", XMLName: "", Flattened: false},
+			{Name: "ChangeBatchSummary", Target: "ChangeBatchSummary", XMLName: "", Flattened: false},
 		}},
 		"GetHostedZoneCountRequest": {Type: "structure", XMLName: ""},
 		"GetHostedZoneCountResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
@@ -11948,8 +12404,10 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "ChildHealthChecks", Target: "ChildHealthCheckList", XMLName: "", Flattened: false},
 			{Name: "Disabled", Target: "Disabled", XMLName: "", Flattened: false},
 			{Name: "EnableSNI", Target: "EnableSNI", XMLName: "", Flattened: false},
+			{Name: "EndpointType", Target: "EndpointType", XMLName: "", Flattened: false},
 			{Name: "FailureThreshold", Target: "FailureThreshold", XMLName: "", Flattened: false},
 			{Name: "FullyQualifiedDomainName", Target: "FullyQualifiedDomainName", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceId", Target: "HealthCheckSourceId", XMLName: "", Flattened: false},
 			{Name: "HealthThreshold", Target: "HealthThreshold", XMLName: "", Flattened: false},
 			{Name: "IPAddress", Target: "IPAddress", XMLName: "", Flattened: false},
 			{Name: "InsufficientDataHealthStatus", Target: "InsufficientDataHealthStatus", XMLName: "", Flattened: false},
@@ -11986,6 +12444,42 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "us_west_2", Target: "Unit", XMLName: "", Flattened: false},
 		}},
 		"HealthCheckRegionList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "HealthCheckRegion", XMLName: "Region", Flattened: false}},
+		"HealthCheckSource": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HealthCheckSourceConfig", Target: "HealthCheckSourceConfig", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceId", Target: "HealthCheckSourceId", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceStatus", Target: "HealthCheckSourceStatus", XMLName: "", Flattened: false},
+			{Name: "StatusReason", Target: "HealthCheckSourceStatusReason", XMLName: "", Flattened: false},
+			{Name: "StatusReasonCode", Target: "HealthCheckSourceStatusReasonCode", XMLName: "", Flattened: false},
+		}},
+		"HealthCheckSourceAlreadyExists": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
+		}},
+		"HealthCheckSourceConfig": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "SubnetConfigurationList", Target: "SubnetConfigurationList", XMLName: "", Flattened: false},
+			{Name: "VpcId", Target: "VPCId", XMLName: "", Flattened: false},
+		}},
+		"HealthCheckSourceId": {Type: "string", XMLName: ""},
+		"HealthCheckSourceStatus": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "CREATE_COMPLETED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "CREATE_FAILED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "CREATE_IN_PROGRESS", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "CREATE_PENDING", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "DELETE_COMPLETED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "DELETE_FAILED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "DELETE_IN_PROGRESS", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "DELETE_PENDING", Target: "Unit", XMLName: "", Flattened: false},
+		}},
+		"HealthCheckSourceStatusReason": {Type: "string", XMLName: ""},
+		"HealthCheckSourceStatusReasonCode": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "EC2_LIMIT_EXCEEDED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "INSUFFICIENT_SUBNET_IPS", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "INTERNAL_ERROR", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "INVALID_CONFIGURATION", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "INVALID_SECURITY_GROUP", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "INVALID_SUBNET", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "SLR_MISSING_OR_NOT_ASSUMABLE", Target: "Unit", XMLName: "", Flattened: false},
+		}},
+		"HealthCheckSources": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "HealthCheckSource", XMLName: "HealthCheckSource", Flattened: false}},
 		"HealthCheckType": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "CALCULATED", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "CLOUDWATCH_METRIC", Target: "Unit", XMLName: "", Flattened: false},
@@ -12016,6 +12510,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		}},
 		"HostedZoneConfig": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Comment", Target: "ResourceDescription", XMLName: "", Flattened: false},
+			{Name: "HostedZoneTier", Target: "HostedZoneTier", XMLName: "", Flattened: false},
 			{Name: "PrivateZone", Target: "IsPrivateZone", XMLName: "", Flattened: false},
 		}},
 		"HostedZoneCount": {Type: "long", XMLName: ""},
@@ -12024,7 +12519,10 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		}},
 		"HostedZoneFeatures": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "AcceleratedRecoveryStatus", Target: "AcceleratedRecoveryStatus", XMLName: "", Flattened: false},
+			{Name: "ChangeGuardrails", Target: "ChangeGuardrails", XMLName: "", Flattened: false},
+			{Name: "ChangeHistory", Target: "ChangeHistoryFeature", XMLName: "", Flattened: false},
 			{Name: "FailureReasons", Target: "HostedZoneFailureReasons", XMLName: "", Flattened: false},
+			{Name: "PublicDNSFallbackStatus", Target: "FeatureStatus", XMLName: "", Flattened: false},
 		}},
 		"HostedZoneLimit": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Type", Target: "HostedZoneLimitType", XMLName: "", Flattened: false},
@@ -12057,6 +12555,10 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
 			{Name: "Name", Target: "DNSName", XMLName: "", Flattened: false},
 			{Name: "Owner", Target: "HostedZoneOwner", XMLName: "", Flattened: false},
+		}},
+		"HostedZoneTier": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "ADVANCED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "STANDARD", Target: "Unit", XMLName: "", Flattened: false},
 		}},
 		"HostedZoneType": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "PRIVATE_HOSTED_ZONE", Target: "Unit", XMLName: "", Flattened: false},
@@ -12099,6 +12601,10 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		}},
 		"InvalidPaginationToken": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
+		}},
+		"InvalidResourceRecordSetProtectionBatch": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Errors", Target: "ProtectionErrors", XMLName: "", Flattened: false},
+			{Name: "Message", Target: "ErrorMessage", XMLName: "", Flattened: false},
 		}},
 		"InvalidSigningStatus": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
@@ -12195,6 +12701,26 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "NextCountryCode", Target: "GeoLocationCountryCode", XMLName: "", Flattened: false},
 			{Name: "NextSubdivisionCode", Target: "GeoLocationSubdivisionCode", XMLName: "", Flattened: false},
 		}},
+		"ListHealthCheckSourcesRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "MaxResults", Target: "Integer", XMLName: "", Flattened: false},
+			{Name: "NextToken", Target: "PageMarker", XMLName: "", Flattened: false},
+		}},
+		"ListHealthCheckSourcesResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HealthCheckSources", Target: "HealthCheckSources", XMLName: "", Flattened: false},
+			{Name: "NextToken", Target: "PageMarker", XMLName: "", Flattened: false},
+		}},
+		"ListHealthChecksBySourceRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HealthCheckSourceId", Target: "HealthCheckSourceId", XMLName: "", Flattened: false},
+			{Name: "Marker", Target: "PageMarker", XMLName: "", Flattened: false},
+			{Name: "MaxItems", Target: "Integer", XMLName: "", Flattened: false},
+		}},
+		"ListHealthChecksBySourceResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HealthChecks", Target: "HealthChecks", XMLName: "", Flattened: false},
+			{Name: "IsTruncated", Target: "PageTruncated", XMLName: "", Flattened: false},
+			{Name: "Marker", Target: "PageMarker", XMLName: "", Flattened: false},
+			{Name: "MaxItems", Target: "Integer", XMLName: "", Flattened: false},
+			{Name: "NextMarker", Target: "PageMarker", XMLName: "", Flattened: false},
+		}},
 		"ListHealthChecksRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Marker", Target: "PageMarker", XMLName: "", Flattened: false},
 			{Name: "MaxItems", Target: "Integer", XMLName: "", Flattened: false},
@@ -12205,6 +12731,19 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Marker", Target: "PageMarker", XMLName: "", Flattened: false},
 			{Name: "MaxItems", Target: "Integer", XMLName: "", Flattened: false},
 			{Name: "NextMarker", Target: "PageMarker", XMLName: "", Flattened: false},
+		}},
+		"ListHostedZoneChangeBatchesRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "MaxResults", Target: "Integer", XMLName: "", Flattened: false},
+			{Name: "NextToken", Target: "PaginationToken", XMLName: "", Flattened: false},
+			{Name: "SortOrder", Target: "ChangeHistorySortOrder", XMLName: "", Flattened: false},
+			{Name: "StartAfterChangeId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "SubmittedAfter", Target: "ChangeHistoryTimeBound", XMLName: "", Flattened: false},
+			{Name: "SubmittedBefore", Target: "ChangeHistoryTimeBound", XMLName: "", Flattened: false},
+		}},
+		"ListHostedZoneChangeBatchesResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "ChangeBatchSummaries", Target: "ChangeBatchSummaries", XMLName: "", Flattened: false},
+			{Name: "NextToken", Target: "PaginationToken", XMLName: "", Flattened: false},
 		}},
 		"ListHostedZonesByNameRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "DNSName", Target: "DNSName", XMLName: "", Flattened: false},
@@ -12252,6 +12791,31 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"ListQueryLoggingConfigsResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "NextToken", Target: "PaginationToken", XMLName: "", Flattened: false},
 			{Name: "QueryLoggingConfigs", Target: "QueryLoggingConfigs", XMLName: "", Flattened: false},
+		}},
+		"ListResourceRecordSetChangesRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "MaxResults", Target: "Integer", XMLName: "", Flattened: false},
+			{Name: "NextToken", Target: "PaginationToken", XMLName: "", Flattened: false},
+			{Name: "RecordName", Target: "DNSName", XMLName: "", Flattened: false},
+			{Name: "RecordType", Target: "RRType", XMLName: "", Flattened: false},
+			{Name: "SortOrder", Target: "ChangeHistorySortOrder", XMLName: "", Flattened: false},
+			{Name: "SubmittedAfter", Target: "ChangeHistoryTimeBound", XMLName: "", Flattened: false},
+			{Name: "SubmittedBefore", Target: "ChangeHistoryTimeBound", XMLName: "", Flattened: false},
+		}},
+		"ListResourceRecordSetChangesResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "NextToken", Target: "PaginationToken", XMLName: "", Flattened: false},
+			{Name: "ResourceRecordSetChanges", Target: "ResourceRecordSetChanges", XMLName: "", Flattened: false},
+		}},
+		"ListResourceRecordSetProtectionsRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "MaxResults", Target: "Integer", XMLName: "", Flattened: false},
+			{Name: "NextToken", Target: "PaginationToken", XMLName: "", Flattened: false},
+			{Name: "StartRecordName", Target: "DNSName", XMLName: "", Flattened: false},
+			{Name: "StartRecordType", Target: "RRType", XMLName: "", Flattened: false},
+		}},
+		"ListResourceRecordSetProtectionsResponse": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "NextToken", Target: "PaginationToken", XMLName: "", Flattened: false},
+			{Name: "ResourceRecordSetProtections", Target: "ResourceRecordSetProtections", XMLName: "", Flattened: false},
 		}},
 		"ListResourceRecordSetsRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
@@ -12399,6 +12963,9 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"NoSuchHealthCheck": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
 		}},
+		"NoSuchHealthCheckSource": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
+		}},
 		"NoSuchHostedZone": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
 		}},
@@ -12426,6 +12993,19 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"PriorRequestNotComplete": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
 		}},
+		"ProtectionAlreadyExists": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Errors", Target: "ProtectionErrors", XMLName: "", Flattened: false},
+			{Name: "Message", Target: "ErrorMessage", XMLName: "", Flattened: false},
+		}},
+		"ProtectionError": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Code", Target: "ProtectionErrorCode", XMLName: "", Flattened: false},
+			{Name: "Message", Target: "ErrorMessage", XMLName: "", Flattened: false},
+			{Name: "RecordName", Target: "DNSName", XMLName: "", Flattened: false},
+			{Name: "RecordType", Target: "RRType", XMLName: "", Flattened: false},
+		}},
+		"ProtectionErrorCode":      {Type: "string", XMLName: ""},
+		"ProtectionErrors":         {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ProtectionError", XMLName: "ProtectionError", Flattened: false}},
+		"PublicDNSFallbackEnabled": {Type: "boolean", XMLName: ""},
 		"PublicZoneVPCAssociation": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
 		}},
@@ -12476,6 +13056,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Value", Target: "RData", XMLName: "", Flattened: false},
 		}},
 		"ResourceRecordSet": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "AZAffinity", Target: "AZAffinity", XMLName: "", Flattened: false},
 			{Name: "AliasTarget", Target: "AliasTarget", XMLName: "", Flattened: false},
 			{Name: "CidrRoutingConfig", Target: "CidrRoutingConfig", XMLName: "", Flattened: false},
 			{Name: "Failover", Target: "ResourceRecordSetFailover", XMLName: "", Flattened: false},
@@ -12492,12 +13073,39 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Type", Target: "RRType", XMLName: "", Flattened: false},
 			{Name: "Weight", Target: "ResourceRecordSetWeight", XMLName: "", Flattened: false},
 		}},
+		"ResourceRecordSetChange": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Action", Target: "ChangeAction", XMLName: "", Flattened: false},
+			{Name: "ChangeId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "Operation", Target: "ChangeHistoryOperation", XMLName: "", Flattened: false},
+			{Name: "RequestId", Target: "ChangeRequestId", XMLName: "", Flattened: false},
+			{Name: "ResourceRecordSet", Target: "ResourceRecordSet", XMLName: "", Flattened: false},
+			{Name: "SubmittedAt", Target: "TimeStamp", XMLName: "", Flattened: false},
+			{Name: "SubmittedBy", Target: "ChangeSubmitter", XMLName: "", Flattened: false},
+		}},
+		"ResourceRecordSetChanges": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ResourceRecordSetChange", XMLName: "ResourceRecordSetChange", Flattened: false}},
 		"ResourceRecordSetFailover": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "PRIMARY", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "SECONDARY", Target: "Unit", XMLName: "", Flattened: false},
 		}},
 		"ResourceRecordSetIdentifier":       {Type: "string", XMLName: ""},
 		"ResourceRecordSetMultiValueAnswer": {Type: "boolean", XMLName: ""},
+		"ResourceRecordSetProtection": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Comment", Target: "ResourceDescription", XMLName: "", Flattened: false},
+			{Name: "RecordName", Target: "DNSName", XMLName: "", Flattened: false},
+			{Name: "RecordType", Target: "RRType", XMLName: "", Flattened: false},
+		}},
+		"ResourceRecordSetProtectionConfig": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Comment", Target: "ResourceDescription", XMLName: "", Flattened: false},
+			{Name: "RecordName", Target: "DNSName", XMLName: "", Flattened: false},
+			{Name: "RecordType", Target: "RRType", XMLName: "", Flattened: false},
+		}},
+		"ResourceRecordSetProtectionConfigBatch": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ResourceRecordSetProtectionConfig", XMLName: "ResourceRecordSetProtectionConfig", Flattened: false}},
+		"ResourceRecordSetProtectionKey": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "RecordName", Target: "DNSName", XMLName: "", Flattened: false},
+			{Name: "RecordType", Target: "RRType", XMLName: "", Flattened: false},
+		}},
+		"ResourceRecordSetProtectionKeyBatch": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ResourceRecordSetProtectionKey", XMLName: "ResourceRecordSetProtectionKey", Flattened: false}},
+		"ResourceRecordSetProtections":        {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "ResourceRecordSetProtection", XMLName: "ResourceRecordSetProtection", Flattened: false}},
 		"ResourceRecordSetRegion": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "af_south_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "ap_east_1", Target: "Unit", XMLName: "", Flattened: false},
@@ -12532,6 +13140,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "me_south_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "mx_central_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "sa_east_1", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "sa_west_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "us_east_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "us_east_2", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "us_gov_east_1", Target: "Unit", XMLName: "", Flattened: false},
@@ -12558,6 +13167,8 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		}},
 		"RoutingControlArn":       {Type: "string", XMLName: ""},
 		"SearchString":            {Type: "string", XMLName: ""},
+		"SecurityGroupId":         {Type: "string", XMLName: ""},
+		"SecurityGroupIdList":     {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "SecurityGroupId", XMLName: "SecurityGroupId", Flattened: false}},
 		"ServeSignature":          {Type: "string", XMLName: ""},
 		"ServicePrincipal":        {Type: "string", XMLName: ""},
 		"SigningKeyInteger":       {Type: "integer", XMLName: ""},
@@ -12578,8 +13189,15 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "CheckedTime", Target: "TimeStamp", XMLName: "", Flattened: false},
 			{Name: "Status", Target: "Status", XMLName: "", Flattened: false},
 		}},
-		"SubnetMask": {Type: "string", XMLName: ""},
-		"TTL":        {Type: "long", XMLName: ""},
+		"SubnetConfiguration": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "AvailabilityZoneId", Target: "AvailabilityZoneId", XMLName: "", Flattened: false},
+			{Name: "SecurityGroupIdList", Target: "SecurityGroupIdList", XMLName: "", Flattened: false},
+			{Name: "SubnetId", Target: "SubnetId", XMLName: "", Flattened: false},
+		}},
+		"SubnetConfigurationList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "SubnetConfiguration", XMLName: "SubnetConfiguration", Flattened: false}},
+		"SubnetId":                {Type: "string", XMLName: ""},
+		"SubnetMask":              {Type: "string", XMLName: ""},
+		"TTL":                     {Type: "long", XMLName: ""},
 		"Tag": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Key", Target: "TagKey", XMLName: "", Flattened: false},
 			{Name: "Value", Target: "TagValue", XMLName: "", Flattened: false},
@@ -12591,6 +13209,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"TagResourceIdList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "TagResourceId", XMLName: "ResourceId", Flattened: false}},
 		"TagResourceType": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "healthcheck", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "healthchecksource", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "hostedzone", Target: "Unit", XMLName: "", Flattened: false},
 		}},
 		"TagValue": {Type: "string", XMLName: ""},
@@ -12615,6 +13234,9 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
 		}},
 		"TimeStamp": {Type: "timestamp", XMLName: ""},
+		"TooManyHealthCheckSources": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
+		}},
 		"TooManyHealthChecks": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "message", Target: "ErrorMessage", XMLName: "", Flattened: false},
 		}},
@@ -12693,6 +13315,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "FailureThreshold", Target: "FailureThreshold", XMLName: "", Flattened: false},
 			{Name: "FullyQualifiedDomainName", Target: "FullyQualifiedDomainName", XMLName: "", Flattened: false},
 			{Name: "HealthCheckId", Target: "HealthCheckId", XMLName: "", Flattened: false},
+			{Name: "HealthCheckSourceId", Target: "HealthCheckSourceId", XMLName: "", Flattened: false},
 			{Name: "HealthCheckVersion", Target: "HealthCheckVersion", XMLName: "", Flattened: false},
 			{Name: "HealthThreshold", Target: "HealthThreshold", XMLName: "", Flattened: false},
 			{Name: "IPAddress", Target: "IPAddress", XMLName: "", Flattened: false},
@@ -12715,10 +13338,19 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "HostedZone", Target: "HostedZone", XMLName: "", Flattened: false},
 		}},
 		"UpdateHostedZoneFeaturesRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "ChangeGuardrails", Target: "ChangeGuardrails", XMLName: "", Flattened: false},
+			{Name: "DryRun", Target: "DryRun", XMLName: "", Flattened: false},
 			{Name: "EnableAcceleratedRecovery", Target: "AcceleratedRecoveryEnabled", XMLName: "", Flattened: false},
+			{Name: "EnablePublicDNSFallback", Target: "PublicDNSFallbackEnabled", XMLName: "", Flattened: false},
 			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
 		}},
 		"UpdateHostedZoneFeaturesResponse": {Type: "structure", XMLName: ""},
+		"UpdateHostedZoneTierRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "DryRun", Target: "DryRun", XMLName: "", Flattened: false},
+			{Name: "HostedZoneId", Target: "ResourceId", XMLName: "", Flattened: false},
+			{Name: "HostedZoneTier", Target: "HostedZoneTier", XMLName: "", Flattened: false},
+		}},
+		"UpdateHostedZoneTierResponse": {Type: "structure", XMLName: ""},
 		"UpdateTrafficPolicyCommentRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Comment", Target: "TrafficPolicyComment", XMLName: "", Flattened: false},
 			{Name: "Id", Target: "TrafficPolicyId", XMLName: "", Flattened: false},
@@ -12783,6 +13415,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "me_south_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "mx_central_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "sa_east_1", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "sa_west_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "us_east_1", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "us_east_2", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "us_gov_east_1", Target: "Unit", XMLName: "", Flattened: false},
@@ -12808,6 +13441,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		}},
 		"AbortMultipartUploadOutput": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "RequestCharged", Target: "RequestCharged", XMLName: "", Flattened: false},
+			{Name: "VersionId", Target: "ObjectVersionId", XMLName: "", Flattened: false},
 		}},
 		"AbortMultipartUploadRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Bucket", Target: "BucketName", XMLName: "", Flattened: false},
@@ -12938,6 +13572,10 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "private", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "public_read", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "public_read_write", Target: "Unit", XMLName: "", Flattened: false},
+		}},
+		"BucketDefaultStorageClass": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "INTELLIGENT_TIERING", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "STANDARD", Target: "Unit", XMLName: "", Flattened: false},
 		}},
 		"BucketInfo": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "DataRedundancy", Target: "DataRedundancy", XMLName: "", Flattened: false},
@@ -13330,6 +13968,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "SSEKMSKeyId", Target: "SSEKMSKeyId", XMLName: "", Flattened: false},
 			{Name: "ServerSideEncryption", Target: "ServerSideEncryption", XMLName: "", Flattened: false},
 			{Name: "UploadId", Target: "MultipartUploadId", XMLName: "", Flattened: false},
+			{Name: "VersionId", Target: "ObjectVersionId", XMLName: "", Flattened: false},
 		}},
 		"CreateMultipartUploadRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ACL", Target: "ObjectCannedACL", XMLName: "", Flattened: false},
@@ -13395,6 +14034,9 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "DefaultEventHold", Target: "EventHoldDuration", XMLName: "", Flattened: false},
 			{Name: "Mode", Target: "ObjectLockRetentionMode", XMLName: "", Flattened: false},
 			{Name: "Years", Target: "Years", XMLName: "", Flattened: false},
+		}},
+		"DefaultStorageClassConfiguration": {Type: "structure", XMLName: "DefaultStorageClassConfiguration", Members: []sfnRESTXMLMember{
+			{Name: "DefaultStorageClass", Target: "BucketDefaultStorageClass", XMLName: "", Flattened: false},
 		}},
 		"Delete": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Objects", Target: "ObjectIdentifierList", XMLName: "Object", Flattened: true},
@@ -13576,6 +14218,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		}},
 		"EncryptionConfiguration": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "ReplicaKmsKeyID", Target: "ReplicaKmsKeyID", XMLName: "", Flattened: false},
+			{Name: "UseSourceMultiRegionKey", Target: "UseSourceMultiRegionKey", XMLName: "", Flattened: false},
 		}},
 		"EncryptionType": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "NONE", Target: "Unit", XMLName: "", Flattened: false},
@@ -13607,6 +14250,10 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "s3_LifecycleExpiration_Delete", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "s3_LifecycleExpiration_DeleteMarkerCreated", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "s3_LifecycleTransition", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "s3_MultipartUpload_", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "s3_MultipartUpload_Aborted", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "s3_MultipartUpload_PartCopied", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "s3_MultipartUpload_PartUploaded", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "s3_ObjectAcl_Put", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "s3_ObjectAnnotation_", Target: "Unit", XMLName: "", Flattened: false},
 			{Name: "s3_ObjectAnnotation_Delete", Target: "Unit", XMLName: "", Flattened: false},
@@ -13717,6 +14364,13 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "CORSRules", Target: "CORSRules", XMLName: "CORSRule", Flattened: true},
 		}},
 		"GetBucketCorsRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Bucket", Target: "BucketName", XMLName: "", Flattened: false},
+			{Name: "ExpectedBucketOwner", Target: "AccountId", XMLName: "", Flattened: false},
+		}},
+		"GetBucketDefaultStorageClassOutput": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "DefaultStorageClassConfiguration", Target: "DefaultStorageClassConfiguration", XMLName: "", Flattened: false},
+		}},
+		"GetBucketDefaultStorageClassRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Bucket", Target: "BucketName", XMLName: "", Flattened: false},
 			{Name: "ExpectedBucketOwner", Target: "AccountId", XMLName: "", Flattened: false},
 		}},
@@ -14052,6 +14706,40 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "ExpectedBucketOwner", Target: "AccountId", XMLName: "", Flattened: false},
 			{Name: "Key", Target: "ObjectKey", XMLName: "", Flattened: false},
 			{Name: "RequestPayer", Target: "RequestPayer", XMLName: "", Flattened: false},
+		}},
+		"GetPartOutput": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "AcceptRanges", Target: "AcceptRanges", XMLName: "", Flattened: false},
+			{Name: "Body", Target: "StreamingBlob", XMLName: "", Flattened: false},
+			{Name: "BucketKeyEnabled", Target: "BucketKeyEnabled", XMLName: "", Flattened: false},
+			{Name: "ChecksumCRC32", Target: "ChecksumCRC32", XMLName: "", Flattened: false},
+			{Name: "ChecksumCRC32C", Target: "ChecksumCRC32C", XMLName: "", Flattened: false},
+			{Name: "ChecksumCRC64NVME", Target: "ChecksumCRC64NVME", XMLName: "", Flattened: false},
+			{Name: "ChecksumMD5", Target: "ChecksumMD5", XMLName: "", Flattened: false},
+			{Name: "ChecksumSHA1", Target: "ChecksumSHA1", XMLName: "", Flattened: false},
+			{Name: "ChecksumSHA256", Target: "ChecksumSHA256", XMLName: "", Flattened: false},
+			{Name: "ChecksumSHA512", Target: "ChecksumSHA512", XMLName: "", Flattened: false},
+			{Name: "ChecksumXXHASH128", Target: "ChecksumXXHASH128", XMLName: "", Flattened: false},
+			{Name: "ChecksumXXHASH3", Target: "ChecksumXXHASH3", XMLName: "", Flattened: false},
+			{Name: "ChecksumXXHASH64", Target: "ChecksumXXHASH64", XMLName: "", Flattened: false},
+			{Name: "ContentLength", Target: "ContentLength", XMLName: "", Flattened: false},
+			{Name: "ContentRange", Target: "ContentRange", XMLName: "", Flattened: false},
+			{Name: "ETag", Target: "ETag", XMLName: "", Flattened: false},
+			{Name: "MultipartUploadStatus", Target: "MultipartUploadStatus", XMLName: "", Flattened: false},
+			{Name: "RequestCharged", Target: "RequestCharged", XMLName: "", Flattened: false},
+			{Name: "SSEKMSKeyId", Target: "SSEKMSKeyId", XMLName: "", Flattened: false},
+			{Name: "ServerSideEncryption", Target: "ServerSideEncryption", XMLName: "", Flattened: false},
+			{Name: "StorageClass", Target: "StorageClass", XMLName: "", Flattened: false},
+			{Name: "VersionId", Target: "ObjectVersionId", XMLName: "", Flattened: false},
+		}},
+		"GetPartRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Bucket", Target: "BucketName", XMLName: "", Flattened: false},
+			{Name: "ChecksumMode", Target: "ChecksumMode", XMLName: "", Flattened: false},
+			{Name: "ExpectedBucketOwner", Target: "AccountId", XMLName: "", Flattened: false},
+			{Name: "Key", Target: "ObjectKey", XMLName: "", Flattened: false},
+			{Name: "PartNumber", Target: "PartNumber", XMLName: "", Flattened: false},
+			{Name: "Range", Target: "Range", XMLName: "", Flattened: false},
+			{Name: "RequestPayer", Target: "RequestPayer", XMLName: "", Flattened: false},
+			{Name: "UploadId", Target: "MultipartUploadId", XMLName: "", Flattened: false},
 		}},
 		"GetPublicAccessBlockOutput": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "PublicAccessBlockConfiguration", Target: "PublicAccessBlockConfiguration", XMLName: "", Flattened: false},
@@ -14590,6 +15278,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "RequestCharged", Target: "RequestCharged", XMLName: "", Flattened: false},
 			{Name: "StorageClass", Target: "StorageClass", XMLName: "", Flattened: false},
 			{Name: "UploadId", Target: "MultipartUploadId", XMLName: "", Flattened: false},
+			{Name: "VersionId", Target: "ObjectVersionId", XMLName: "", Flattened: false},
 		}},
 		"ListPartsRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Bucket", Target: "BucketName", XMLName: "", Flattened: false},
@@ -14708,9 +15397,14 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Owner", Target: "Owner", XMLName: "", Flattened: false},
 			{Name: "StorageClass", Target: "StorageClass", XMLName: "", Flattened: false},
 			{Name: "UploadId", Target: "MultipartUploadId", XMLName: "", Flattened: false},
+			{Name: "VersionId", Target: "ObjectVersionId", XMLName: "", Flattened: false},
 		}},
-		"MultipartUploadId":       {Type: "string", XMLName: ""},
-		"MultipartUploadList":     {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "MultipartUpload", XMLName: "", Flattened: false}},
+		"MultipartUploadId":   {Type: "string", XMLName: ""},
+		"MultipartUploadList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "MultipartUpload", XMLName: "", Flattened: false}},
+		"MultipartUploadStatus": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "COMPLETED", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "IN_PROGRESS", Target: "Unit", XMLName: "", Flattened: false},
+		}},
 		"NextKeyMarker":           {Type: "string", XMLName: ""},
 		"NextMarker":              {Type: "string", XMLName: ""},
 		"NextPartNumberMarker":    {Type: "string", XMLName: ""},
@@ -14720,6 +15414,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 		"NoSuchAnnotation":        {Type: "structure", XMLName: ""},
 		"NoSuchBucket":            {Type: "structure", XMLName: ""},
 		"NoSuchKey":               {Type: "structure", XMLName: ""},
+		"NoSuchPart":              {Type: "structure", XMLName: ""},
 		"NoSuchUpload":            {Type: "structure", XMLName: ""},
 		"NonEmptyKmsKeyArnString": {Type: "string", XMLName: ""},
 		"NoncurrentVersionExpiration": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
@@ -15010,6 +15705,13 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "CORSConfiguration", Target: "CORSConfiguration", XMLName: "CORSConfiguration", Flattened: false},
 			{Name: "ChecksumAlgorithm", Target: "ChecksumAlgorithm", XMLName: "", Flattened: false},
 			{Name: "ContentMD5", Target: "ContentMD5", XMLName: "", Flattened: false},
+			{Name: "ExpectedBucketOwner", Target: "AccountId", XMLName: "", Flattened: false},
+		}},
+		"PutBucketDefaultStorageClassRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Bucket", Target: "BucketName", XMLName: "", Flattened: false},
+			{Name: "ChecksumAlgorithm", Target: "ChecksumAlgorithm", XMLName: "", Flattened: false},
+			{Name: "ContentMD5", Target: "ContentMD5", XMLName: "", Flattened: false},
+			{Name: "DefaultStorageClassConfiguration", Target: "DefaultStorageClassConfiguration", XMLName: "DefaultStorageClassConfiguration", Flattened: false},
 			{Name: "ExpectedBucketOwner", Target: "AccountId", XMLName: "", Flattened: false},
 		}},
 		"PutBucketEncryptionRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
@@ -15377,6 +16079,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Role", Target: "Role", XMLName: "", Flattened: false},
 			{Name: "Rules", Target: "ReplicationRules", XMLName: "Rule", Flattened: true},
 		}},
+		"ReplicationPrefixList": {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "Prefix", XMLName: "Prefix", Flattened: false}},
 		"ReplicationRule": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "DeleteMarkerReplication", Target: "DeleteMarkerReplication", XMLName: "", Flattened: false},
 			{Name: "Destination", Target: "Destination", XMLName: "", Flattened: false},
@@ -15389,13 +16092,24 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "Status", Target: "ReplicationRuleStatus", XMLName: "", Flattened: false},
 		}},
 		"ReplicationRuleAndOperator": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Not", Target: "ReplicationRuleNotOperator", XMLName: "", Flattened: false},
 			{Name: "Prefix", Target: "Prefix", XMLName: "", Flattened: false},
 			{Name: "Tags", Target: "TagSet", XMLName: "Tag", Flattened: true},
 		}},
 		"ReplicationRuleFilter": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "And", Target: "ReplicationRuleAndOperator", XMLName: "", Flattened: false},
+			{Name: "Not", Target: "ReplicationRuleNotOperator", XMLName: "", Flattened: false},
 			{Name: "Prefix", Target: "Prefix", XMLName: "", Flattened: false},
 			{Name: "Tag", Target: "Tag", XMLName: "", Flattened: false},
+		}},
+		"ReplicationRuleNotOperator": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Or", Target: "ReplicationRuleOrOperator", XMLName: "", Flattened: false},
+			{Name: "Prefix", Target: "Prefix", XMLName: "", Flattened: false},
+			{Name: "Tag", Target: "Tag", XMLName: "", Flattened: false},
+		}},
+		"ReplicationRuleOrOperator": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Prefixes", Target: "ReplicationPrefixList", XMLName: "Prefix", Flattened: true},
+			{Name: "Tags", Target: "TagSet", XMLName: "Tag", Flattened: true},
 		}},
 		"ReplicationRuleStatus": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Disabled", Target: "Unit", XMLName: "", Flattened: false},
@@ -15761,6 +16475,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "SSECustomerKeyMD5", Target: "SSECustomerKeyMD5", XMLName: "", Flattened: false},
 			{Name: "SSEKMSKeyId", Target: "SSEKMSKeyId", XMLName: "", Flattened: false},
 			{Name: "ServerSideEncryption", Target: "ServerSideEncryption", XMLName: "", Flattened: false},
+			{Name: "VersionId", Target: "ObjectVersionId", XMLName: "", Flattened: false},
 		}},
 		"UploadPartCopyRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Bucket", Target: "BucketName", XMLName: "", Flattened: false},
@@ -15801,6 +16516,7 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "SSECustomerKeyMD5", Target: "SSECustomerKeyMD5", XMLName: "", Flattened: false},
 			{Name: "SSEKMSKeyId", Target: "SSEKMSKeyId", XMLName: "", Flattened: false},
 			{Name: "ServerSideEncryption", Target: "ServerSideEncryption", XMLName: "", Flattened: false},
+			{Name: "VersionId", Target: "ObjectVersionId", XMLName: "", Flattened: false},
 		}},
 		"UploadPartRequest": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
 			{Name: "Body", Target: "StreamingBlob", XMLName: "", Flattened: false},
@@ -15826,6 +16542,13 @@ var sfnAWSRESTXMLShapes = map[string]map[string]sfnRESTXMLShape{
 			{Name: "SSECustomerKey", Target: "SSECustomerKey", XMLName: "", Flattened: false},
 			{Name: "SSECustomerKeyMD5", Target: "SSECustomerKeyMD5", XMLName: "", Flattened: false},
 			{Name: "UploadId", Target: "MultipartUploadId", XMLName: "", Flattened: false},
+		}},
+		"UseSourceMultiRegionKey": {Type: "structure", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Status", Target: "UseSourceMultiRegionKeyStatus", XMLName: "", Flattened: false},
+		}},
+		"UseSourceMultiRegionKeyStatus": {Type: "enum", XMLName: "", Members: []sfnRESTXMLMember{
+			{Name: "Disabled", Target: "Unit", XMLName: "", Flattened: false},
+			{Name: "Enabled", Target: "Unit", XMLName: "", Flattened: false},
 		}},
 		"UserMetadata":    {Type: "list", XMLName: "", Member: sfnRESTXMLMember{Name: "member", Target: "MetadataEntry", XMLName: "MetadataEntry", Flattened: false}},
 		"Value":           {Type: "string", XMLName: ""},
@@ -16388,6 +17111,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 	"efs": {
 		{Method: "POST", URI: "/2015-02-01/access-points", Operation: "CreateAccessPoint"},
 		{Method: "POST", URI: "/2015-02-01/file-systems", Operation: "CreateFileSystem"},
+		{Method: "POST", URI: "/2015-02-01/file-systems/{FileSystemId}/mount-sessions", Operation: "CreateMountSession"},
 		{Method: "POST", URI: "/2015-02-01/mount-targets", Operation: "CreateMountTarget"},
 		{Method: "POST", URI: "/2015-02-01/file-systems/{SourceFileSystemId}/replication-configuration", Operation: "CreateReplicationConfiguration"},
 		{Method: "POST", URI: "/2015-02-01/create-tags/{FileSystemId}", Operation: "CreateTags"},
@@ -16421,6 +17145,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 	"lambda": {
 		{Method: "POST", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}/policy", Operation: "AddLayerVersionPermission"},
 		{Method: "POST", URI: "/2015-03-31/functions/{FunctionName}/policy", Operation: "AddPermission"},
+		{Method: "POST", URI: "/2025-12-01/functions/{FunctionName}/durable-execution-jobs/cancel", Operation: "CancelDurableExecutionJob"},
 		{Method: "POST", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/checkpoint", Operation: "CheckpointDurableExecution"},
 		{Method: "POST", URI: "/2015-03-31/functions/{FunctionName}/aliases", Operation: "CreateAlias"},
 		{Method: "POST", URI: "/2025-11-30/capacity-providers", Operation: "CreateCapacityProvider"},
@@ -16428,15 +17153,18 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "POST", URI: "/2015-03-31/event-source-mappings", Operation: "CreateEventSourceMapping"},
 		{Method: "POST", URI: "/2015-03-31/functions", Operation: "CreateFunction"},
 		{Method: "POST", URI: "/2021-10-31/functions/{FunctionName}/url", Operation: "CreateFunctionUrlConfig"},
+		{Method: "POST", URI: "/2018-10-31/layers", Operation: "CreateLayer"},
 		{Method: "DELETE", URI: "/2015-03-31/functions/{FunctionName}/aliases/{Name}", Operation: "DeleteAlias"},
 		{Method: "DELETE", URI: "/2025-11-30/capacity-providers/{CapacityProviderName}", Operation: "DeleteCapacityProvider"},
 		{Method: "DELETE", URI: "/2020-04-22/code-signing-configs/{CodeSigningConfigArn}", Operation: "DeleteCodeSigningConfig"},
+		{Method: "DELETE", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}", Operation: "DeleteDurableExecution"},
 		{Method: "DELETE", URI: "/2015-03-31/event-source-mappings/{UUID}", Operation: "DeleteEventSourceMapping"},
 		{Method: "DELETE", URI: "/2015-03-31/functions/{FunctionName}", Operation: "DeleteFunction"},
 		{Method: "DELETE", URI: "/2020-06-30/functions/{FunctionName}/code-signing-config", Operation: "DeleteFunctionCodeSigningConfig"},
 		{Method: "DELETE", URI: "/2017-10-31/functions/{FunctionName}/concurrency", Operation: "DeleteFunctionConcurrency"},
 		{Method: "DELETE", URI: "/2019-09-25/functions/{FunctionName}/event-invoke-config", Operation: "DeleteFunctionEventInvokeConfig"},
 		{Method: "DELETE", URI: "/2021-10-31/functions/{FunctionName}/url", Operation: "DeleteFunctionUrlConfig"},
+		{Method: "DELETE", URI: "/2018-10-31/layers/{LayerName}", Operation: "DeleteLayer"},
 		{Method: "DELETE", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}", Operation: "DeleteLayerVersion"},
 		{Method: "DELETE", URI: "/2019-09-30/functions/{FunctionName}/provisioned-concurrency", Operation: "DeleteProvisionedConcurrencyConfig"},
 		{Method: "DELETE", URI: "/2026-07-09/resource-policy/{ResourceArn}", Operation: "DeleteResourcePolicy"},
@@ -16446,6 +17174,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "GET", URI: "/2020-04-22/code-signing-configs/{CodeSigningConfigArn}", Operation: "GetCodeSigningConfig"},
 		{Method: "GET", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}", Operation: "GetDurableExecution"},
 		{Method: "GET", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/history", Operation: "GetDurableExecutionHistory"},
+		{Method: "GET", URI: "/2025-12-01/functions/{FunctionName}/durable-execution-jobs/job", Operation: "GetDurableExecutionJob"},
 		{Method: "GET", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/state", Operation: "GetDurableExecutionState"},
 		{Method: "GET", URI: "/2015-03-31/event-source-mappings/{UUID}", Operation: "GetEventSourceMapping"},
 		{Method: "GET", URI: "/2015-03-31/functions/{FunctionName}", Operation: "GetFunction"},
@@ -16456,6 +17185,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "GET", URI: "/2024-08-31/functions/{FunctionName}/recursion-config", Operation: "GetFunctionRecursionConfig"},
 		{Method: "GET", URI: "/2025-11-30/functions/{FunctionName}/function-scaling-config", Operation: "GetFunctionScalingConfig"},
 		{Method: "GET", URI: "/2021-10-31/functions/{FunctionName}/url", Operation: "GetFunctionUrlConfig"},
+		{Method: "GET", URI: "/2018-10-31/layers/{LayerName}", Operation: "GetLayer"},
 		{Method: "GET", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}", Operation: "GetLayerVersion"},
 		{Method: "GET", URI: "/2018-10-31/layers?find=LayerVersion", Operation: "GetLayerVersionByArn"},
 		{Method: "GET", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}/policy", Operation: "GetLayerVersionPolicy"},
@@ -16469,6 +17199,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "GET", URI: "/2015-03-31/functions/{FunctionName}/aliases", Operation: "ListAliases"},
 		{Method: "GET", URI: "/2025-11-30/capacity-providers", Operation: "ListCapacityProviders"},
 		{Method: "GET", URI: "/2020-04-22/code-signing-configs", Operation: "ListCodeSigningConfigs"},
+		{Method: "GET", URI: "/2025-12-01/functions/{FunctionName}/durable-execution-jobs", Operation: "ListDurableExecutionJobs"},
 		{Method: "GET", URI: "/2025-12-01/functions/{FunctionName}/durable-executions", Operation: "ListDurableExecutionsByFunction"},
 		{Method: "GET", URI: "/2015-03-31/event-source-mappings", Operation: "ListEventSourceMappings"},
 		{Method: "GET", URI: "/2019-09-25/functions/{FunctionName}/event-invoke-config/list", Operation: "ListFunctionEventInvokeConfigs"},
@@ -16481,6 +17212,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "GET", URI: "/2019-09-30/functions/{FunctionName}/provisioned-concurrency?List=ALL", Operation: "ListProvisionedConcurrencyConfigs"},
 		{Method: "GET", URI: "/2017-03-31/tags/{Resource}", Operation: "ListTags"},
 		{Method: "GET", URI: "/2015-03-31/functions/{FunctionName}/versions", Operation: "ListVersionsByFunction"},
+		{Method: "POST", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/pause", Operation: "PauseDurableExecution"},
 		{Method: "POST", URI: "/2018-10-31/layers/{LayerName}/versions", Operation: "PublishLayerVersion"},
 		{Method: "POST", URI: "/2015-03-31/functions/{FunctionName}/versions", Operation: "PublishVersion"},
 		{Method: "PUT", URI: "/2020-06-30/functions/{FunctionName}/code-signing-config", Operation: "PutFunctionCodeSigningConfig"},
@@ -16493,10 +17225,12 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "PUT", URI: "/2021-07-20/functions/{FunctionName}/runtime-management-config", Operation: "PutRuntimeManagementConfig"},
 		{Method: "DELETE", URI: "/2018-10-31/layers/{LayerName}/versions/{VersionNumber}/policy/{StatementId}", Operation: "RemoveLayerVersionPermission"},
 		{Method: "DELETE", URI: "/2015-03-31/functions/{FunctionName}/policy/{StatementId}", Operation: "RemovePermission"},
+		{Method: "POST", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/resume", Operation: "ResumeDurableExecution"},
 		{Method: "POST", URI: "/2025-12-01/durable-execution-callbacks/{CallbackId}/fail", Operation: "SendDurableExecutionCallbackFailure"},
 		{Method: "POST", URI: "/2025-12-01/durable-execution-callbacks/{CallbackId}/heartbeat", Operation: "SendDurableExecutionCallbackHeartbeat"},
 		{Method: "POST", URI: "/2025-12-01/durable-execution-callbacks/{CallbackId}/succeed", Operation: "SendDurableExecutionCallbackSuccess"},
 		{Method: "POST", URI: "/2025-12-01/durable-executions/{DurableExecutionArn}/stop", Operation: "StopDurableExecution"},
+		{Method: "POST", URI: "/2025-12-01/functions/{FunctionName}/durable-executions/stop", Operation: "StopDurableExecutionsByFunction"},
 		{Method: "POST", URI: "/2017-03-31/tags/{Resource}", Operation: "TagResource"},
 		{Method: "DELETE", URI: "/2017-03-31/tags/{Resource}", Operation: "UntagResource"},
 		{Method: "PUT", URI: "/2015-03-31/functions/{FunctionName}/aliases/{Name}", Operation: "UpdateAlias"},
@@ -16507,6 +17241,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "PUT", URI: "/2015-03-31/functions/{FunctionName}/configuration", Operation: "UpdateFunctionConfiguration"},
 		{Method: "POST", URI: "/2019-09-25/functions/{FunctionName}/event-invoke-config", Operation: "UpdateFunctionEventInvokeConfig"},
 		{Method: "PUT", URI: "/2021-10-31/functions/{FunctionName}/url", Operation: "UpdateFunctionUrlConfig"},
+		{Method: "PUT", URI: "/2018-10-31/layers/{LayerName}", Operation: "UpdateLayer"},
 	},
 	"route53": {
 		{Method: "POST", URI: "/2013-04-01/keysigningkey/{HostedZoneId}/{Name}/activate", Operation: "ActivateKeySigningKey"},
@@ -16516,9 +17251,11 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "POST", URI: "/2013-04-01/tags/{ResourceType}/{ResourceId}", Operation: "ChangeTagsForResource"},
 		{Method: "POST", URI: "/2013-04-01/cidrcollection", Operation: "CreateCidrCollection"},
 		{Method: "POST", URI: "/2013-04-01/healthcheck", Operation: "CreateHealthCheck"},
+		{Method: "POST", URI: "/2013-04-01/healthchecksource", Operation: "CreateHealthCheckSource"},
 		{Method: "POST", URI: "/2013-04-01/hostedzone", Operation: "CreateHostedZone"},
 		{Method: "POST", URI: "/2013-04-01/keysigningkey", Operation: "CreateKeySigningKey"},
 		{Method: "POST", URI: "/2013-04-01/queryloggingconfig", Operation: "CreateQueryLoggingConfig"},
+		{Method: "POST", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrsetprotection", Operation: "CreateResourceRecordSetProtections"},
 		{Method: "POST", URI: "/2013-04-01/delegationset", Operation: "CreateReusableDelegationSet"},
 		{Method: "POST", URI: "/2013-04-01/trafficpolicy", Operation: "CreateTrafficPolicy"},
 		{Method: "POST", URI: "/2013-04-01/trafficpolicyinstance", Operation: "CreateTrafficPolicyInstance"},
@@ -16527,9 +17264,11 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "POST", URI: "/2013-04-01/keysigningkey/{HostedZoneId}/{Name}/deactivate", Operation: "DeactivateKeySigningKey"},
 		{Method: "DELETE", URI: "/2013-04-01/cidrcollection/{Id}", Operation: "DeleteCidrCollection"},
 		{Method: "DELETE", URI: "/2013-04-01/healthcheck/{HealthCheckId}", Operation: "DeleteHealthCheck"},
+		{Method: "DELETE", URI: "/2013-04-01/healthchecksource/{HealthCheckSourceId}", Operation: "DeleteHealthCheckSource"},
 		{Method: "DELETE", URI: "/2013-04-01/hostedzone/{Id}", Operation: "DeleteHostedZone"},
 		{Method: "DELETE", URI: "/2013-04-01/keysigningkey/{HostedZoneId}/{Name}", Operation: "DeleteKeySigningKey"},
 		{Method: "DELETE", URI: "/2013-04-01/queryloggingconfig/{Id}", Operation: "DeleteQueryLoggingConfig"},
+		{Method: "POST", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrsetprotection/delete", Operation: "DeleteResourceRecordSetProtections"},
 		{Method: "DELETE", URI: "/2013-04-01/delegationset/{Id}", Operation: "DeleteReusableDelegationSet"},
 		{Method: "DELETE", URI: "/2013-04-01/trafficpolicy/{Id}/{Version}", Operation: "DeleteTrafficPolicy"},
 		{Method: "DELETE", URI: "/2013-04-01/trafficpolicyinstance/{Id}", Operation: "DeleteTrafficPolicyInstance"},
@@ -16545,8 +17284,10 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "GET", URI: "/2013-04-01/healthcheck/{HealthCheckId}", Operation: "GetHealthCheck"},
 		{Method: "GET", URI: "/2013-04-01/healthcheckcount", Operation: "GetHealthCheckCount"},
 		{Method: "GET", URI: "/2013-04-01/healthcheck/{HealthCheckId}/lastfailurereason", Operation: "GetHealthCheckLastFailureReason"},
+		{Method: "GET", URI: "/2013-04-01/healthchecksource/{HealthCheckSourceId}", Operation: "GetHealthCheckSource"},
 		{Method: "GET", URI: "/2013-04-01/healthcheck/{HealthCheckId}/status", Operation: "GetHealthCheckStatus"},
 		{Method: "GET", URI: "/2013-04-01/hostedzone/{Id}", Operation: "GetHostedZone"},
+		{Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/changebatches/{ChangeId}", Operation: "GetHostedZoneChangeBatch"},
 		{Method: "GET", URI: "/2013-04-01/hostedzonecount", Operation: "GetHostedZoneCount"},
 		{Method: "GET", URI: "/2013-04-01/hostedzonelimit/{HostedZoneId}/{Type}", Operation: "GetHostedZoneLimit"},
 		{Method: "GET", URI: "/2013-04-01/queryloggingconfig/{Id}", Operation: "GetQueryLoggingConfig"},
@@ -16559,11 +17300,16 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "GET", URI: "/2013-04-01/cidrcollection", Operation: "ListCidrCollections"},
 		{Method: "GET", URI: "/2013-04-01/cidrcollection/{CollectionId}", Operation: "ListCidrLocations"},
 		{Method: "GET", URI: "/2013-04-01/geolocations", Operation: "ListGeoLocations"},
+		{Method: "GET", URI: "/2013-04-01/healthchecksource", Operation: "ListHealthCheckSources"},
 		{Method: "GET", URI: "/2013-04-01/healthcheck", Operation: "ListHealthChecks"},
+		{Method: "GET", URI: "/2013-04-01/healthchecks/source/{HealthCheckSourceId}", Operation: "ListHealthChecksBySource"},
+		{Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/changebatches", Operation: "ListHostedZoneChangeBatches"},
 		{Method: "GET", URI: "/2013-04-01/hostedzone", Operation: "ListHostedZones"},
 		{Method: "GET", URI: "/2013-04-01/hostedzonesbyname", Operation: "ListHostedZonesByName"},
 		{Method: "GET", URI: "/2013-04-01/hostedzonesbyvpc", Operation: "ListHostedZonesByVPC"},
 		{Method: "GET", URI: "/2013-04-01/queryloggingconfig", Operation: "ListQueryLoggingConfigs"},
+		{Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrsetchanges", Operation: "ListResourceRecordSetChanges"},
+		{Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrsetprotection", Operation: "ListResourceRecordSetProtections"},
 		{Method: "GET", URI: "/2013-04-01/hostedzone/{HostedZoneId}/rrset", Operation: "ListResourceRecordSets"},
 		{Method: "GET", URI: "/2013-04-01/delegationset", Operation: "ListReusableDelegationSets"},
 		{Method: "GET", URI: "/2013-04-01/tags/{ResourceType}/{ResourceId}", Operation: "ListTagsForResource"},
@@ -16578,6 +17324,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "POST", URI: "/2013-04-01/healthcheck/{HealthCheckId}", Operation: "UpdateHealthCheck"},
 		{Method: "POST", URI: "/2013-04-01/hostedzone/{Id}", Operation: "UpdateHostedZoneComment"},
 		{Method: "POST", URI: "/2013-04-01/hostedzone/{HostedZoneId}/features", Operation: "UpdateHostedZoneFeatures"},
+		{Method: "POST", URI: "/2013-04-01/hostedzone/{HostedZoneId}/tier", Operation: "UpdateHostedZoneTier"},
 		{Method: "POST", URI: "/2013-04-01/trafficpolicy/{Id}/{Version}", Operation: "UpdateTrafficPolicyComment"},
 		{Method: "POST", URI: "/2013-04-01/trafficpolicyinstance/{Id}", Operation: "UpdateTrafficPolicyInstance"},
 	},
@@ -16615,6 +17362,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "GET", URI: "/{Bucket}?acl", Operation: "GetBucketAcl"},
 		{Method: "GET", URI: "/{Bucket}?analytics&x-id=GetBucketAnalyticsConfiguration", Operation: "GetBucketAnalyticsConfiguration"},
 		{Method: "GET", URI: "/{Bucket}?cors", Operation: "GetBucketCors"},
+		{Method: "GET", URI: "/{Bucket}?default-storage-class", Operation: "GetBucketDefaultStorageClass"},
 		{Method: "GET", URI: "/{Bucket}?encryption", Operation: "GetBucketEncryption"},
 		{Method: "GET", URI: "/{Bucket}?intelligent-tiering&x-id=GetBucketIntelligentTieringConfiguration", Operation: "GetBucketIntelligentTieringConfiguration"},
 		{Method: "GET", URI: "/{Bucket}?inventory&x-id=GetBucketInventoryConfiguration", Operation: "GetBucketInventoryConfiguration"},
@@ -16642,6 +17390,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "GET", URI: "/{Bucket}/{Key+}?retention", Operation: "GetObjectRetention"},
 		{Method: "GET", URI: "/{Bucket}/{Key+}?tagging", Operation: "GetObjectTagging"},
 		{Method: "GET", URI: "/{Bucket}/{Key+}?torrent", Operation: "GetObjectTorrent"},
+		{Method: "GET", URI: "/{Bucket}/{Key+}?part", Operation: "GetPart"},
 		{Method: "GET", URI: "/{Bucket}?publicAccessBlock", Operation: "GetPublicAccessBlock"},
 		{Method: "HEAD", URI: "/{Bucket}", Operation: "HeadBucket"},
 		{Method: "HEAD", URI: "/{Bucket}/{Key+}", Operation: "HeadObject"},
@@ -16662,6 +17411,7 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "PUT", URI: "/{Bucket}?acl", Operation: "PutBucketAcl"},
 		{Method: "PUT", URI: "/{Bucket}?analytics", Operation: "PutBucketAnalyticsConfiguration"},
 		{Method: "PUT", URI: "/{Bucket}?cors", Operation: "PutBucketCors"},
+		{Method: "PUT", URI: "/{Bucket}?default-storage-class", Operation: "PutBucketDefaultStorageClass"},
 		{Method: "PUT", URI: "/{Bucket}?encryption", Operation: "PutBucketEncryption"},
 		{Method: "PUT", URI: "/{Bucket}?intelligent-tiering", Operation: "PutBucketIntelligentTieringConfiguration"},
 		{Method: "PUT", URI: "/{Bucket}?inventory", Operation: "PutBucketInventoryConfiguration"},

@@ -250,3 +250,8 @@ func cwFormatFloat(f float64) string {
 func cwQueryError(w http.ResponseWriter, code, message string) {
 	awsWriteError(w, awsErrorEnvelope{Protocol: awsQuery, Namespace: cwQueryNamespace}, http.StatusBadRequest, code, message, "")
 }
+
+// The model's awsQueryError trait gives ResourceNotFoundException status 404.
+func cwQueryNotFound(w http.ResponseWriter, message string) {
+	awsWriteError(w, awsErrorEnvelope{Protocol: awsQuery, Namespace: cwQueryNamespace}, http.StatusNotFound, "ResourceNotFoundException", message, "")
+}

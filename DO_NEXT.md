@@ -2,10 +2,16 @@
 
 ## Next
 
-- **Re-vendor the 34 AWS Smithy models and 29 Service Reference documents
-  behind upstream (BUG-4163).** The freshness check reports them on every
-  pull request; the change has to bring the operations, condition keys and
-  supplement they add with it.
+- **Serve the operations the re-vendored AWS models added.** Amazon
+  CloudWatch's metric data query definitions landed with the re-vendor; the
+  rest wait on their rows: Amazon EC2 (BUG-4166), IAM and AWS STS workload
+  identity (BUG-4167), Amazon RDS cluster and data groups (BUG-4168), AWS
+  Certificate Manager and AWS Private CA (BUG-4169), AWS Lambda durable
+  executions and layers (BUG-4170), Kinesis Data Streams queues
+  (BUG-4171), Route 53 (BUG-4172), AWS WAF events (BUG-4173), DynamoDB bulk
+  operations (BUG-4174), Secrets Manager cross-account replicas (BUG-4175),
+  the S3 default storage class (BUG-4176), the five smaller ones of
+  BUG-4177, Amazon Cognito (BUG-3889) and AWS Glue (BUG-3996).
 - **Replace the remaining synthetic behaviour.** Audit each row that reports
   work the simulator did not do against the code first (some claims are
   stale), then do the work: the EC2 operations BUG-3783 lists, the Google
