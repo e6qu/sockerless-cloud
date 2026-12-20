@@ -70,6 +70,14 @@ API Gateway's single-segment route had shadowed Amplify's, so Amplify's
 tagging calls had answered with API Gateway's 404. The routes now dispatch on
 the service the request is signed for.
 
+The AWS AppConfig Smithy model types `DeploymentStrategy.Id` as the generic
+`Id`, whose pattern admits only generated identifiers, while the predefined
+strategies' identifiers are their names, such as `AppConfig.AllAtOnce`. The
+spec-shape ratchet had flagged every `ListDeploymentStrategies` answer. A
+supplement in `specs/cloud-api/aws/appconfig.supplement.json` now widens that
+pattern to the predefined form `StartDeployment`'s `DeploymentStrategyId`
+declares, and nothing else.
+
 ## An HTTP API stage logs and reports what it served
 
 A stage's `accessLogSettings` and `detailedMetricsEnabled` had saved and
