@@ -32,8 +32,9 @@ func apigwInvokeHost(t *testing.T, host, path string, header map[string]string) 
 	return apigwDo(t, request)
 }
 
-// TestAPIGateway_PrivateAPI creates interface VPC endpoints for execute-api
-// and a private REST API associated with one of them. The endpoint reports
+// TestAPIGateway_PrivateAPI creates interface VPC endpoints for execute-api,
+// which are Pending until their nodes serve, and a private REST API
+// associated with one of them. The endpoint reports
 // its Regional, zonal and private DNS names; the API deploys only once it
 // has a resource policy; and it answers on the endpoint's names with an
 // x-apigw-api-id header and on the Route 53 alias of its associated
@@ -64,6 +65,7 @@ func TestAPIGateway_PrivateAPI(t *testing.T) {
 		require.NoError(t, err)
 		id := aws.ToString(out.VpcEndpoint.VpcEndpointId)
 		t.Cleanup(func() { _, _ = e.DeleteVpcEndpoints(ctx, &ec2.DeleteVpcEndpointsInput{VpcEndpointIds: []string{id}}) })
+		waitVpcEndpointAvailable(t, e, id)
 		return *out.VpcEndpoint
 	}
 	associated := endpoint(true, subnets...)

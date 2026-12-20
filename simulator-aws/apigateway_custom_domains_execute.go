@@ -24,7 +24,12 @@ type apigwCustomTarget struct {
 
 func registerAPIGatewayCustomDomains(srv *sim.Server) {
 	srv.WrapHandler(lbplane.HostRouter{
-		Route: func(_ *http.Request, hostname string) (http.Handler, bool) {
+		Route: func(r *http.Request, hostname string) (http.Handler, bool) {
+			if ep, _, ok := ec2EndpointArrivedThrough(r); ok {
+				if d, ok := apigwPrivateDomainFor(ep, hostname); ok {
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServePrivateCustomDomain(w, r, d, ep, hostname) }), true
+				}
+			}
 			d, ok := apigwCustomDomainFor(hostname)
 			if !ok {
 				return nil, false

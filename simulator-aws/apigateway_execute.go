@@ -41,7 +41,10 @@ const apigwDefaultIntegrationTimeout = 29 * time.Second
 func registerAPIGatewayExecuteAPI(srv *sim.Server) {
 	srv.WrapHandler(lbplane.HostRouter{
 		Domains: []string{apigwExecuteDomain},
-		Route: func(_ *http.Request, hostname string) (http.Handler, bool) {
+		Route: func(r *http.Request, hostname string) (http.Handler, bool) {
+			if ep, _, ok := ec2EndpointArrivedThrough(r); ok {
+				return apigwRouteThroughEndpoint(ep, hostname)
+			}
 			if ep, ok := apigwVPCEndpointHost(hostname); ok {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeVPCEndpoint(w, r, ep, hostname) }), true
 			}
@@ -116,6 +119,10 @@ type apigwExecution struct {
 	// its VPC.
 	sourceVpce string
 	sourceVpc  string
+	// The caller's address in the VPC, for a request a node of the endpoint
+	// carried, and the private custom domain name that mapped the request.
+	vpcSourceIP  string
+	viaDomainArn string
 
 	// What authorization established.
 	identity           map[string]any

@@ -1556,7 +1556,7 @@ func ec2SetVpcEndpointConnState(w http.ResponseWriter, r *http.Request, op, newS
 				state := newState
 				endpoint, ok := ec2VpcEndpoints.Get(vpceID)
 				if ok && newState == "Available" {
-					state = ec2EndpointReadyState(endpoint.VpcEndpointType)
+					state = ec2EndpointReadyState(endpoint)
 				}
 				c.VpcEndpointState = state
 				ec2VpcEndpointConns.Put(c.VpcEndpointConnectionId, c)
@@ -1575,6 +1575,7 @@ func ec2SetVpcEndpointConnState(w http.ResponseWriter, r *http.Request, op, newS
 		}
 	}
 	elbv2RequestGatewayReconcile()
+	ec2RequestEndpointNodeReconcile()
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<%sResponse %s><requestId>%s</requestId>%s</%sResponse>`,
 		op, ec2Xmlns(), sim.NewUUID(), ec2UnsuccessfulItemsXML(unsuccessful), op)

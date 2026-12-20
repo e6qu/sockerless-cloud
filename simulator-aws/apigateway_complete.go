@@ -397,6 +397,9 @@ func apigwTagged(arn string, fn func(*map[string]string)) bool {
 	if len(parts) == 4 && parts[0] == "restapis" && parts[2] == "stages" {
 		return apigwTagsIn(apigwStages, apigwStageKey(parts[1], parts[3]), func(v *APIGWStage) *map[string]string { return &v.Tags }, fn)
 	}
+	if len(parts) == 5 && parts[0] == "domainnameaccessassociations" && parts[1] == "domainname" && parts[3] == "vpcesource" {
+		return apigwTagsIn(apigwAccessAssocs, arn, func(v *APIGWDomainNameAccessAssociation) *map[string]string { return &v.Tags }, fn)
+	}
 	if len(parts) != 2 {
 		return false
 	}
@@ -522,8 +525,26 @@ func handleAPIGWCreateDomainNameAccessAssociation(w http.ResponseWriter, r *http
 		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
 		return
 	}
+	if req.DomainNameArn == "" || req.AccessAssociationSource == "" || req.AccessAssociationSourceType == "" {
+		AWSError(w, "BadRequestException", "domainNameArn, accessAssociationSource and accessAssociationSourceType are required", http.StatusBadRequest)
+		return
+	}
+	if req.AccessAssociationSourceType != "VPCE" {
+		AWSErrorf(w, "BadRequestException", http.StatusBadRequest, "Invalid access association source type %s", req.AccessAssociationSourceType)
+		return
+	}
+	_, key, _ := strings.Cut(req.DomainNameArn, ":/domainnames/")
+	if d, ok := apigwV1DomainNames.Get(key); !ok || d.DomainNameId == "" || d.DomainNameArn != req.DomainNameArn {
+		AWSErrorf(w, "BadRequestException", http.StatusBadRequest, "Invalid private domain name ARN %s", req.DomainNameArn)
+		return
+	}
+	arn := apigwAccessAssocARN(key, req.AccessAssociationSource)
+	if _, exists := apigwAccessAssocs.Get(arn); exists {
+		AWSErrorf(w, "ConflictException", http.StatusConflict, "Domain name access association %s already exists", arn)
+		return
+	}
 	assoc := APIGWDomainNameAccessAssociation{
-		DomainNameAccessAssociationArn: apigwAccessAssocARN(apigwRandomLower(10)),
+		DomainNameAccessAssociationArn: arn,
 		DomainNameArn:                  req.DomainNameArn,
 		AccessAssociationSource:        req.AccessAssociationSource,
 		AccessAssociationSourceType:    req.AccessAssociationSourceType,
@@ -568,6 +589,8 @@ func apigwDomainNameARN(name string) string {
 	return awsARNOf("apigateway", awsRegion(), "", fmt.Sprintf("/domainnames/%s", name))
 }
 
-func apigwAccessAssocARN(id string) string {
-	return awsRegionalARN("apigateway", fmt.Sprintf("/domainnameaccessassociations/%s", id))
+// apigwAccessAssocARN names the association of the private domain name key
+// (<name>+<id>) with a VPC endpoint.
+func apigwAccessAssocARN(domainKey, vpceID string) string {
+	return awsRegionalARN("apigateway", fmt.Sprintf("/domainnameaccessassociations/domainname/%s/vpcesource/%s", domainKey, vpceID))
 }

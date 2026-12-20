@@ -5,6 +5,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 
@@ -104,8 +105,11 @@ func route53Catalog(q dnsserver.Query) dnsserver.View {
 	if v, ok := r53ResolverVPCs.Load(q.Network); ok {
 		vpcID, _ = v.(string)
 	}
-	resources := elbv2DNSRecords()
-	view := dnsserver.View{Names: append(append(workloadHostAliasRecords(), resources...), ec2ProvidedDNSRecords(vpcID)...)}
+	resources := slices.Concat(elbv2DNSRecords(), ec2EndpointDNSRecords())
+	view := dnsserver.View{
+		Names: slices.Concat(workloadHostAliasRecords(), resources, ec2ProvidedDNSRecords(vpcID)),
+		Zones: ec2EndpointPrivateDNSZones(vpcID),
+	}
 	querier := route53Querier{region: route53QuerierRegion(vpcID), addr: q.Remote}
 	zones := route53VisibleZones(vpcID)
 	for i := range zones {

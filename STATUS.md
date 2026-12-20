@@ -196,7 +196,13 @@ Shared mechanisms, one package each:
   that read `aws:SourceVpce` and `aws:SourceVpc`; such an API deployed only
   with a resource policy, its default endpoint refused every caller, and
   interface endpoints reported the Regional, zonal and private DNS names
-  PrivateLink documents (BUG-4161 and BUG-4162 list what remains). AWS AppConfig
+  PrivateLink documents. Each execute-api endpoint stood a node at each of
+  its network interfaces, so a workload in the VPC reached a private API on
+  the default name its private DNS answered, by `Host`, with
+  `aws:VpcSourceIp` in the policies, and reached private custom domain
+  names through domain name access associations under the domain's policy
+  and `execute-api:viaDomainArn` (BUG-4162 and BUG-4180 to BUG-4183 list
+  what remains). AWS AppConfig
   served applications, environments, configuration profiles over the hosted
   store, Amazon S3 objects and Parameter Store parameters, hosted versions,
   JSON Schema and AWS Lambda validators, the predefined and custom

@@ -186,7 +186,6 @@ func NewServer(cfg Config) (*Server, error) {
 		})
 	}
 	routed = AuthPassthroughMiddleware(cfg.Provider)(routed)
-	routed = SidecarTrust(routed)
 	// Outside the auth passthrough so the registry sees every request, and so a
 	// request that hangs is attributable while it is still hanging rather than
 	// reconstructed afterwards. See diagnostics.go.
@@ -300,7 +299,9 @@ func (s *Server) finalHandler() http.Handler {
 	s.handlerMu.Lock()
 	defer s.handlerMu.Unlock()
 	if s.handler == nil {
-		h := s.routed
+		// Outside every wrapper, so a host-addressed data plane sees which
+		// sidecar carried a request and the caller's address it names.
+		h := SidecarTrust(s.routed)
 		h = LoggingMiddleware(s.logger, s.config.Provider)(h)
 		h = RequestIDMiddleware(s.config.Provider)(h)
 		h = otelhttp.NewHandler(h, "sockerless-sim-"+s.config.Provider)

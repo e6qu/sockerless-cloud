@@ -141,6 +141,13 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 	}
 	if cfg.IpAddressType == "" {
 		cfg.IpAddressType = "ipv4"
+		if endpoint == "PRIVATE" {
+			cfg.IpAddressType = "dualstack"
+		}
+	}
+	if endpoint == "PRIVATE" && cfg.IpAddressType != "dualstack" {
+		AWSError(w, "BadRequestException", "Private domain names only support the dualstack IP address type", http.StatusBadRequest)
+		return
 	}
 	now := time.Now().Unix()
 	d := APIGWv1DomainName{
@@ -184,9 +191,9 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 		d.DistributionDomainName = "d" + apigwRandomLower(13) + ".cloudfront.net"
 		d.DistributionHostedZoneId = apigwEdgeHostedZone
 		d.DomainNameArn = apigwDomainNameARN(req.DomainName)
-	case "REGIONAL", "PRIVATE":
+	case "REGIONAL":
 		if req.RegionalCertificateArn == "" {
-			AWSError(w, "BadRequestException", "A "+strings.ToLower(endpoint)+" domain name requires regionalCertificateArn", http.StatusBadRequest)
+			AWSError(w, "BadRequestException", "A regional domain name requires regionalCertificateArn", http.StatusBadRequest)
 			return
 		}
 		if msg := apigwCheckCertificate(req.RegionalCertificateArn, awsRegion()); msg != "" {
@@ -195,20 +202,31 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 		}
 		d.RegionalCertificateArn = req.RegionalCertificateArn
 		d.RegionalCertificateName = req.RegionalCertificateName
-		if endpoint == "REGIONAL" {
-			d.RegionalDomainName = fmt.Sprintf("d-%s.execute-api.%s.amazonaws.com", apigwRandomLower(10), awsRegion())
-			d.RegionalHostedZoneId = apigwRegionalHostedZones[awsRegion()]
-			d.DomainNameArn = apigwDomainNameARN(req.DomainName)
-		} else {
-			if req.Policy == "" {
-				AWSError(w, "BadRequestException", "A private domain name requires a policy", http.StatusBadRequest)
-				return
-			}
-			d.DomainNameId = apigwRandomLower(10)
-			d.Policy = req.Policy
-			key = req.DomainName + "+" + d.DomainNameId
-			d.DomainNameArn = awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s", key))
+		d.RegionalDomainName = fmt.Sprintf("d-%s.execute-api.%s.amazonaws.com", apigwRandomLower(10), awsRegion())
+		d.RegionalHostedZoneId = apigwRegionalHostedZones[awsRegion()]
+		d.DomainNameArn = apigwDomainNameARN(req.DomainName)
+	case "PRIVATE":
+		// A private endpoint takes the certificate an edge-optimized one does,
+		// from the API's own Region.
+		if req.CertificateArn == "" {
+			AWSError(w, "BadRequestException", "A private domain name requires certificateArn", http.StatusBadRequest)
+			return
 		}
+		if msg := apigwCheckCertificate(req.CertificateArn, awsRegion()); msg != "" {
+			AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+			return
+		}
+		if req.Policy == "" {
+			AWSError(w, "BadRequestException", "A private domain name requires a policy", http.StatusBadRequest)
+			return
+		}
+		d.CertificateArn = req.CertificateArn
+		d.CertificateName = req.CertificateName
+		d.CertificateUploadDate = now
+		d.DomainNameId = apigwRandomLower(10)
+		d.Policy = req.Policy
+		key = req.DomainName + "+" + d.DomainNameId
+		d.DomainNameArn = awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s", key))
 	default:
 		AWSError(w, "BadRequestException", "Invalid endpoint type "+endpoint, http.StatusBadRequest)
 		return

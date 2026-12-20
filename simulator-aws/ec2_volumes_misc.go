@@ -886,6 +886,9 @@ func handleModifyVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 		ep.RouteTableIds = append(ep.RouteTableIds, ec2ParamList(r, "AddRouteTableId")...)
 		ep.SubnetIds = append(ep.SubnetIds, ec2ParamList(r, "AddSubnetId")...)
 		ep.NetworkInterfaceIds = append(ep.NetworkInterfaceIds, added...)
+		if len(added) > 0 && ep.State == "Available" {
+			ep.State = ec2EndpointReadyState(*ep)
+		}
 		if len(removed) > 0 {
 			var keep []string
 			for _, eniID := range ep.NetworkInterfaceIds {
@@ -909,6 +912,7 @@ func handleModifyVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 		}
 	})
 	elbv2RequestGatewayReconcile()
+	ec2RequestEndpointNodeReconcile()
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<ModifyVpcEndpointResponse %s><requestId>%s</requestId><return>true</return></ModifyVpcEndpointResponse>`,
 		ec2Xmlns(), sim.NewUUID())

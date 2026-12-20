@@ -99,6 +99,88 @@ resource "aws_api_gateway_stage" "prod" {
   stage_name    = "prod"
 }
 
+resource "aws_route53_zone" "public" {
+  name = "private-api.example.test"
+}
+
+resource "aws_acm_certificate" "orders" {
+  domain_name       = "orders.private-api.example.test"
+  validation_method = "DNS"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "aws_route53_record" "orders_validation" {
+  for_each = {
+    for dvo in aws_acm_certificate.orders.domain_validation_options : dvo.domain_name => {
+      name   = dvo.resource_record_name
+      type   = dvo.resource_record_type
+      record = dvo.resource_record_value
+    }
+  }
+
+  zone_id = aws_route53_zone.public.zone_id
+  name    = each.value.name
+  type    = each.value.type
+  ttl     = 60
+  records = [each.value.record]
+}
+
+resource "aws_acm_certificate_validation" "orders" {
+  certificate_arn         = aws_acm_certificate.orders.arn
+  validation_record_fqdns = [for r in aws_route53_record.orders_validation : r.fqdn]
+}
+
+resource "aws_api_gateway_domain_name" "orders" {
+  domain_name     = "orders.private-api.example.test"
+  certificate_arn = aws_acm_certificate_validation.orders.certificate_arn
+  endpoint_configuration {
+    types = ["PRIVATE"]
+  }
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = "execute-api:Invoke"
+        Resource  = ["execute-api:/*"]
+      },
+      {
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "execute-api:Invoke"
+        Resource  = ["execute-api:/*"]
+        Condition = { StringNotEquals = { "aws:SourceVpce" = aws_vpc_endpoint.execute_api.id } }
+      },
+    ]
+  })
+}
+
+resource "aws_api_gateway_base_path_mapping" "orders" {
+  api_id         = aws_api_gateway_rest_api.private.id
+  stage_name     = aws_api_gateway_stage.prod.stage_name
+  domain_name    = aws_api_gateway_domain_name.orders.domain_name
+  domain_name_id = aws_api_gateway_domain_name.orders.domain_name_id
+  base_path      = "v1"
+}
+
+resource "aws_api_gateway_domain_name_access_association" "orders" {
+  access_association_source      = aws_vpc_endpoint.execute_api.id
+  access_association_source_type = "VPCE"
+  domain_name_arn                = aws_api_gateway_domain_name.orders.arn
+}
+
+output "domain_name_arn" {
+  value = aws_api_gateway_domain_name.orders.arn
+}
+
+output "access_association_arn" {
+  value = aws_api_gateway_domain_name_access_association.orders.arn
+}
+
 output "api_id" {
   value = aws_api_gateway_rest_api.private.id
 }

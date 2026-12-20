@@ -83,17 +83,12 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	state := ec2EndpointReadyState(endpointType)
-	if endpointService != nil && endpointService.AcceptanceRequired {
-		state = "PendingAcceptance"
-	}
 
 	ep := EC2VpcEndpoint{
 		VpcEndpointId:     id,
 		VpcEndpointType:   endpointType,
 		VpcId:             vpcId,
 		ServiceName:       serviceName,
-		State:             state,
 		PolicyDocument:    r.FormValue("PolicyDocument"),
 		RouteTableIds:     routeTableIds,
 		SubnetIds:         subnetIds,
@@ -140,8 +135,14 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 		ep.DnsEntries = ec2EndpointDNSEntries(ep)
 	}
 
+	ep.State = ec2EndpointReadyState(ep)
+	if endpointService != nil && endpointService.AcceptanceRequired {
+		ep.State = "PendingAcceptance"
+	}
+	state := ep.State
 	ec2VpcEndpoints.Put(id, ep)
 	elbv2RequestGatewayReconcile()
+	ec2RequestEndpointNodeReconcile()
 	if endpointService != nil {
 		connectionID := ec2ID("vpce-conn")
 		ec2VpcEndpointConns.Put(connectionID, EC2VpcEndpointConnection{
@@ -198,6 +199,7 @@ func handleDeleteVpcEndpoints(w http.ResponseWriter, r *http.Request) {
 		}
 		ec2VpcEndpoints.Delete(id)
 		elbv2RequestGatewayReconcile()
+		ec2RequestEndpointNodeReconcile()
 		for _, connection := range ec2VpcEndpointConns.List() {
 			if connection.VpcEndpointId == id {
 				ec2VpcEndpointConns.Delete(connection.VpcEndpointConnectionId)

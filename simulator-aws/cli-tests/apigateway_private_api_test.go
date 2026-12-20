@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
@@ -15,11 +16,12 @@ import (
 )
 
 // TestAPIGatewayPrivateAPICLI creates an interface VPC endpoint for
-// execute-api with create-vpc-endpoint and a private REST API associated
-// with it with create-rest-api. create-deployment refuses the API until
-// update-rest-api attaches a resource policy; once deployed, the API answers
-// on its Route 53 alias and on the endpoint's Regional DNS name, and its
-// default endpoint refuses every caller.
+// execute-api with create-vpc-endpoint, waits for it to leave pending, and
+// creates a private REST API associated with it with create-rest-api.
+// create-deployment refuses the API until update-rest-api attaches a
+// resource policy; once deployed, the API answers on its Route 53 alias and
+// on the endpoint's Regional DNS name, and its default endpoint refuses
+// every caller.
 func TestAPIGatewayPrivateAPICLI(t *testing.T) {
 	t.Parallel()
 	q := func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) }
@@ -40,6 +42,18 @@ func TestAPIGatewayPrivateAPICLI(t *testing.T) {
 		"--subnet-ids", subnet, "--private-dns-enabled"))), &endpoint))
 	vpceID := endpoint.VpcEndpoint.VpcEndpointID
 	t.Cleanup(func() { runCLIIgnore(awsCLI("ec2", "delete-vpc-endpoints", "--vpc-endpoint-ids", vpceID)) })
+	// The endpoint is Pending until a node stands at its network interface;
+	// the CLI has no waiter for endpoints, so it polls the endpoint's State.
+	deadline := time.Now().Add(2 * time.Minute)
+	for {
+		state := q("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", vpceID, "--query", "VpcEndpoints[0].State", "--output", "text")
+		if strings.EqualFold(state, "available") {
+			break
+		}
+		require.True(t, strings.EqualFold(state, "pending"), "endpoint %s left pending for %s", vpceID, state)
+		require.True(t, time.Now().Before(deadline), "endpoint %s is still pending", vpceID)
+		time.Sleep(time.Second)
+	}
 	var names []string
 	for _, entry := range endpoint.VpcEndpoint.DNSEntries {
 		names = append(names, entry.DNSName)

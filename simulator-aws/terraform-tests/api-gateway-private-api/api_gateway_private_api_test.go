@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
@@ -16,7 +17,9 @@ import (
 // policy admitting only that endpoint. The deployed stage answers on the
 // API's Route 53 alias and on the endpoint's Regional DNS name, reporting
 // the endpoint in $context.identity.vpceId, and the API's default endpoint
-// refuses every caller.
+// refuses every caller. A private custom domain name maps the stage, and a
+// domain name access association with the endpoint, named by the two, lets
+// the endpoint invoke it.
 func TestAPIGatewayPrivateAPITerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -55,6 +58,11 @@ func TestAPIGatewayPrivateAPITerraform(t *testing.T) {
 	require.JSONEq(t, want, body)
 	status, body = get(apiID+".execute-api.us-east-1.amazonaws.com", nil)
 	require.Equal(t, http.StatusForbidden, status, body)
+
+	domainARN := outputs["domain_name_arn"].Value
+	require.Regexp(t, `^arn:aws:apigateway:us-east-1:\d{12}:/domainnames/orders\.private-api\.example\.test\+[a-z0-9]+$`, domainARN)
+	require.Equal(t, strings.Replace(domainARN, ":/domainnames/", ":/domainnameaccessassociations/domainname/", 1)+"/vpcesource/"+vpceID,
+		outputs["access_association_arn"].Value, "an access association is named by its domain name and its endpoint")
 
 	env.Terraform(t, "plan", "-detailed-exitcode")
 }

@@ -646,17 +646,6 @@ func elbv2EndpointSources(e elbv2GatewayNodeEndpoint) []string {
 	return sources
 }
 
-// ec2EndpointReadyState is the state an accepted endpoint of a type enters: a
-// Gateway Load Balancer endpoint is Pending until a node serves it, every
-// other type Available at once. An API-only simulator runs no node, so its
-// endpoints have no data plane to wait for.
-func ec2EndpointReadyState(endpointType string) string {
-	if endpointType == "GatewayLoadBalancer" && sim.DockerClient() != nil {
-		return "Pending"
-	}
-	return "Available"
-}
-
 // elbv2GatewayEndpointsServed makes the node's Pending endpoints Available: a
 // node asks again only after it has applied the state it held, so its links
 // and their rules are in place.

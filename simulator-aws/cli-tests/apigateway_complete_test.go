@@ -229,15 +229,35 @@ func TestAPIGatewayCompleteCLIUsageAndAccess(t *testing.T) {
 		t.Fatalf("removing /remaining: %s", out)
 	}
 
+	const domainName = "cli-access.example.com"
+	var domain struct {
+		ID  string `json:"domainNameId"`
+		Arn string `json:"domainNameArn"`
+	}
+	out = runCLI(t, awsCLI("apigateway", "create-domain-name", "--domain-name", domainName,
+		"--certificate-arn", importELBv2CertificateCLI(t, domainName),
+		"--endpoint-configuration", `{"types":["PRIVATE"]}`,
+		"--policy", `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"execute-api:Invoke","Resource":"execute-api:/*"}]}`))
+	require.NoError(t, json.Unmarshal([]byte(out), &domain))
+	t.Cleanup(func() {
+		runCLIIgnore(awsCLI("apigateway", "delete-domain-name", "--domain-name", domainName, "--domain-name-id", domain.ID))
+	})
 	var assoc struct {
-		Arn string `json:"domainNameAccessAssociationArn"`
+		Arn    string `json:"domainNameAccessAssociationArn"`
+		Source string `json:"accessAssociationSource"`
 	}
 	out = runCLI(t, awsCLI("apigateway", "create-domain-name-access-association",
-		"--domain-name-arn", "arn:aws:apigateway:us-east-1::/domainnames/cli.example.com",
-		"--access-association-source", "arn:aws:ec2:us-east-1:111122223333:vpc-endpoint/vpce-123",
+		"--domain-name-arn", domain.Arn,
+		"--access-association-source", "vpce-0123456789abcdef0",
 		"--access-association-source-type", "VPCE"))
 	require.NoError(t, json.Unmarshal([]byte(out), &assoc))
-	require.NotEmpty(t, assoc.Arn)
+	assert.Equal(t, strings.Replace(domain.Arn, ":/domainnames/", ":/domainnameaccessassociations/domainname/", 1)+"/vpcesource/vpce-0123456789abcdef0", assoc.Arn)
+	assert.Equal(t, "vpce-0123456789abcdef0", assoc.Source)
+	if out := runCLIExpectError(t, awsCLI("apigateway", "create-domain-name-access-association",
+		"--domain-name-arn", domain.Arn, "--access-association-source", "vpce-0123456789abcdef0",
+		"--access-association-source-type", "VPCE")); !strings.Contains(out, "ConflictException") {
+		t.Fatalf("associating an endpoint twice: %s", out)
+	}
 
 	out = runCLI(t, awsCLI("apigateway", "get-domain-name-access-associations"))
 	assert.Contains(t, out, assoc.Arn)
@@ -246,13 +266,13 @@ func TestAPIGatewayCompleteCLIUsageAndAccess(t *testing.T) {
 		Arn string `json:"domainNameAccessAssociationArn"`
 	}
 	out = runCLI(t, awsCLI("apigateway", "create-domain-name-access-association",
-		"--domain-name-arn", "arn:aws:apigateway:us-east-1::/domainnames/cli2.example.com",
-		"--access-association-source", "arn:aws:ec2:us-east-1:111122223333:vpc-endpoint/vpce-456",
+		"--domain-name-arn", domain.Arn,
+		"--access-association-source", "vpce-0fedcba9876543210",
 		"--access-association-source-type", "VPCE"))
 	require.NoError(t, json.Unmarshal([]byte(out), &assoc2))
 	runCLI(t, awsCLI("apigateway", "reject-domain-name-access-association",
 		"--domain-name-access-association-arn", assoc2.Arn,
-		"--domain-name-arn", "arn:aws:apigateway:us-east-1::/domainnames/cli2.example.com"))
+		"--domain-name-arn", domain.Arn))
 
 	runCLI(t, awsCLI("apigateway", "delete-domain-name-access-association",
 		"--domain-name-access-association-arn", assoc.Arn))

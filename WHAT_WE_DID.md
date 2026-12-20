@@ -5,6 +5,42 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Callers inside a VPC reach private APIs through endpoint nodes
+
+Private DNS reuses an API's default name, `<api-id>.execute-api.<region>.amazonaws.com`,
+so the `Host` of a request cannot say whether it came from inside a VPC. The
+simulator now places the caller instead of guessing: an interface endpoint
+for execute-api stands a node, a network sidecar in `endpoint` mode, at the
+address of each of its network interfaces on the VPC's engine network, and
+the node carries what callers send there to the simulator with a token
+registered for that endpoint and interface and the caller's address. The
+endpoint stays `pending` until every node serves, then turns `available`,
+so a client's waiter marks the moment the endpoint carries traffic.
+
+- **DNS.** Route 53 answers the endpoint's Regional and zonal names with
+  its interfaces' addresses, and, with private DNS on, gives the endpoint's
+  VPC a private zone for `execute-api.<region>.amazonaws.com` whose apex and
+  wildcard answer the same addresses. The names serve as alias targets too.
+- **Routing.** A request that arrives through a node reaches the private API
+  its `Host` names, the endpoint's own names, an alias of that same
+  endpoint, or a private custom domain name; a public API answers 403. It
+  carries `aws:VpcSourceIp`, the caller's address in the VPC, in place of
+  `aws:SourceIp`, as the condition key reference documents.
+- **Private custom domain names.** A PRIVATE domain name requires a
+  certificate and a policy, takes the dualstack address type, and answers
+  only through an endpoint a domain name access association names. The
+  endpoint's policy and the domain's policy are evaluated on the domain's
+  `execute-api` ARN, the domain's policy with `execute-api:/` expanded to
+  the account's prefix, and the request carries `execute-api:viaDomainArn`
+  into the API's own policy.
+- **Sidecar trust outermost.** The server's wrappers, which host the
+  `execute-api` host routers, had run outside `SidecarTrust` and never saw
+  which node carried a request; `SidecarTrust` now wraps the whole handler.
+
+`aws_api_gateway_domain_name` waits a fixed minute before its first status
+poll in terraform-provider-aws 6.75.0, whatever the simulator answers, so
+each Terraform test that creates one spends that minute (BUG-4184).
+
 ## The AWS Smithy models and Service Reference documents follow upstream again
 
 The freshness check had reported 34 vendored Smithy models and 29 Service
@@ -78,9 +114,7 @@ evaluated first, and the API's resource policy, which a private API must
 have before it deploys. Interface endpoints, which had reported one DNS name
 with the whole service name in it, report the Regional, zonal and private
 names PrivateLink documents and follow their subnets and private DNS
-setting. The simulator routes by `Host` and does not know which VPC a caller
-is in, so private DNS from inside a VPC, which reuses the default name,
-cannot be told from a caller outside it; BUG-4161 holds that.
+setting.
 
 A REST API's `policy` had read back as the JSON it was written as. API
 Gateway answers it with its quotes escaped once more inside the string,

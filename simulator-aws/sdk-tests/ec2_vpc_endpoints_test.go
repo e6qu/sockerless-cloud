@@ -17,7 +17,7 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
 
-	vpc, err := c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.90.0.0/16")})
+	vpc, err := c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.236.0.0/16")})
 	require.NoError(t, err)
 	vpcID := aws.ToString(vpc.Vpc.VpcId)
 
@@ -26,7 +26,7 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	rtID := aws.ToString(rt.RouteTable.RouteTableId)
 
 	sub, err := c.CreateSubnet(ctx, &ec2.CreateSubnetInput{
-		VpcId: aws.String(vpcID), CidrBlock: aws.String("10.90.1.0/24"),
+		VpcId: aws.String(vpcID), CidrBlock: aws.String("10.236.1.0/24"),
 	})
 	require.NoError(t, err)
 	subID := aws.ToString(sub.Subnet.SubnetId)
