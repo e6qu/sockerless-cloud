@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -130,11 +131,10 @@ func apigwv2LambdaPath(uri string) (string, error) {
 	return "", fmt.Errorf("%q is not a Lambda function ARN", uri)
 }
 
-func apigwv2IntegrationRequest(_ context.Context, x *apigwv2Execution) error {
+func apigwv2IntegrationRequest(ctx context.Context, x *apigwv2Execution) error {
 	in := x.integration
 	if in.ConnectionType == "VPC_LINK" {
-		x.logf("Execution failed: private integrations through a VPC link are not served")
-		return apigwv2InternalError(errors.New("private integrations through a VPC link are not served"))
+		return apigwv2PrivateRequest(ctx, x)
 	}
 	switch {
 	case in.IntegrationType == "HTTP_PROXY":
@@ -169,6 +169,66 @@ func apigwv2HTTPRequest(x *apigwv2Execution) error {
 		target.Path = strings.TrimSuffix(target.Path, "/") + x.path
 		target.RawPath = ""
 	}
+	apigwv2MapHTTPRequest(x, target)
+	return nil
+}
+
+// apigwv2PrivateRequest builds a private integration's request: "API Gateway
+// includes the stage portion of the API endpoint in the request to your
+// backend resources", over HTTP unless a tlsConfig names the server to verify.
+// The integration URI is a load balancer listener's ARN or an AWS Cloud Map
+// service's.
+func apigwv2PrivateRequest(ctx context.Context, x *apigwv2Execution) error {
+	in := x.integration
+	fail := func(err error) error {
+		x.logf("Execution failed: %v", err)
+		return apigwv2InternalError(err)
+	}
+	link, err := apigwAvailableVpcLinkV2(apigwExpandStageVariables(in.ConnectionId, x.stage.StageVariables))
+	if err != nil {
+		return fail(err)
+	}
+	route := apigwPrivateRoute{}
+	route.source, _ = apigwv2VpcLinkSource(link)
+	target := &url.URL{Scheme: "http", Path: x.path}
+	if x.stage.StageName != "$default" {
+		target.Path = "/" + x.stage.StageName + x.path
+	}
+	serverName := ""
+	if in.TlsConfig != nil && in.TlsConfig.ServerNameToVerify != "" {
+		target.Scheme, serverName = "https", in.TlsConfig.ServerNameToVerify
+	}
+	uri := apigwExpandStageVariables(in.IntegrationUri, x.stage.StageVariables)
+	if strings.HasPrefix(uri, "arn:aws:servicediscovery:") {
+		address, err := apigwCloudMapInstance(ctx, x.routeARN(), uri)
+		if err != nil {
+			return fail(err)
+		}
+		route.address, target.Host = address, address
+	} else {
+		lb, listener, err := apigwListenerFor(uri, 0)
+		if err != nil {
+			return fail(err)
+		}
+		route.lb, route.listener = lb, listener
+		target.Host = strings.TrimSuffix(lb.DNSName, ".")
+		if listener.Port != apigwURIPort(target) {
+			target.Host = net.JoinHostPort(target.Host, strconv.Itoa(listener.Port))
+		}
+	}
+	if serverName != "" {
+		target.Host = serverName
+	}
+	x.client = route.client(serverName, false)
+	apigwv2MapHTTPRequest(x, target)
+	return nil
+}
+
+// apigwv2MapHTTPRequest adds the client's query string and headers to an
+// HTTP integration's request, then applies the integration's request
+// parameter mapping.
+func apigwv2MapHTTPRequest(x *apigwv2Execution, target *url.URL) {
+	in := x.integration
 	query := url.Values{}
 	for k, v := range target.Query() {
 		query[k] = v
@@ -218,7 +278,6 @@ func apigwv2HTTPRequest(x *apigwv2Execution) error {
 	}
 	target.RawQuery = query.Encode()
 	x.endpoint = gateway.Request{Method: method, URL: target.String(), Header: header, Body: x.body}
-	return nil
 }
 
 var apigwv2HTTPClient = apigwIntegrationClient(false)
@@ -235,7 +294,11 @@ func apigwv2CallIntegration(ctx context.Context, x *apigwv2Execution) error {
 	timedOut := apigwv2Refusal(http.StatusServiceUnavailable, "Service Unavailable")
 	if in.IntegrationType == "HTTP_PROXY" {
 		x.logf("Sending request to %s", x.endpoint.URL)
-		resp, err := gateway.CallHTTP(ctx, apigwv2HTTPClient, x.endpoint, timeout, apigwv2MaxPayload)
+		client := apigwv2HTTPClient
+		if x.client != nil {
+			client = x.client
+		}
+		resp, err := gateway.CallHTTP(ctx, client, x.endpoint, timeout, apigwv2MaxPayload)
 		if err != nil {
 			var backendErr *gateway.BackendError
 			if errors.As(err, &backendErr) && backendErr.Timeout {

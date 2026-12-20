@@ -171,7 +171,15 @@ Shared mechanisms, one package each:
   the longest matching path, the empty mapping catching the rest, the
   matched path stripped, wildcard names, and a stage taken from the path
   when a base path mapping names none (BUG-4156 lists the details no page
-  fixes). AWS AppConfig
+  fixes). Private integrations reached their targets through VPC links: a
+  VPC link V2 provisioned a network interface in each of its subnets
+  through API Gateway's service-linked role before turning `AVAILABLE`, and
+  deleted them with the link; an HTTP API reached an Elastic Load Balancing
+  listener or an AWS Cloud Map service's healthy instances with the stage
+  in its path, and a REST API reached the load balancer a VPC link V2's
+  `integrationTarget` names, or a VPC link V1's Network Load Balancer, with
+  the integration URI's host as `Host` (BUG-4157 and BUG-4158 list what
+  remains). AWS AppConfig
   served applications, environments, configuration profiles over the hosted
   store, Amazon S3 objects and Parameter Store parameters, hosted versions,
   JSON Schema and AWS Lambda validators, the predefined and custom

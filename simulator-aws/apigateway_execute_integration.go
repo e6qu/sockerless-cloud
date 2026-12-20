@@ -288,7 +288,15 @@ func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 	case "HTTP", "HTTP_PROXY":
 		x.logf("Sending request to %s", x.endpoint.URL)
 		insecure := in.TlsConfig != nil && in.TlsConfig.InsecureSkipVerification
-		resp, err := gateway.CallHTTP(ctx, apigwIntegrationClients[insecure], x.endpoint, timeout, apigwMaxPayload)
+		client := apigwIntegrationClients[insecure]
+		if in.ConnectionType == "VPC_LINK" {
+			private, err := apigwPrivateRESTClient(x, in, insecure)
+			if err != nil {
+				return apigwConfigurationError(x, "%v", err)
+			}
+			client = private
+		}
+		resp, err := gateway.CallHTTP(ctx, client, x.endpoint, timeout, apigwMaxPayload)
 		if err != nil {
 			var backendErr *gateway.BackendError
 			if errors.As(err, &backendErr) && backendErr.Timeout {

@@ -3,6 +3,7 @@ package aws_cli_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -453,8 +454,10 @@ func TestAPIGatewayV2_DomainNamesMappingsVpcLinksCLI(t *testing.T) {
 		"--domain-name", domain, "--api-mapping-id", mapping.ApiMappingID)), `"v1"`)
 	assert.Contains(t, runCLI(t, awsCLI("apigatewayv2", "get-api-mappings", "--domain-name", domain)), mapping.ApiMappingID)
 
+	_, subnetID := mkVPCSubnet(t, func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) },
+		"10.107.0.0/16", "10.107.1.0/24")
 	vlOut := runCLI(t, awsCLI("apigatewayv2", "create-vpc-link",
-		"--name", "cli-vpclink", "--subnet-ids", "subnet-aaaa1111",
+		"--name", "cli-vpclink", "--subnet-ids", subnetID,
 	))
 	var vl struct {
 		VpcLinkID string `json:"VpcLinkId"`

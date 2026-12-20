@@ -519,9 +519,10 @@ func TestAPIGatewayV2_DomainNamesMappingsVpcLinks(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, mappings.Items, 1)
 
+	_, subnets := elbv2FidVPCSubnets(t, "10.105.0.0/16", "10.105.1.0/24")
 	vl, err := c.CreateVpcLink(ctx, &apigatewayv2.CreateVpcLinkInput{
 		Name:      aws.String("sdk-vpclink"),
-		SubnetIds: []string{"subnet-aaaa1111"},
+		SubnetIds: subnets,
 	})
 	require.NoError(t, err)
 	vlId := aws.ToString(vl.VpcLinkId)

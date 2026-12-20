@@ -66,6 +66,16 @@ func handleELBv2DataPlane(w http.ResponseWriter, r *http.Request, lb ELBv2LoadBa
 	elbv2ServeListener(w, r, listener)
 }
 
+// elbv2ServeLoadBalancerListener serves a request that reached the listener
+// from inside the VPC, as a private integration's does.
+func elbv2ServeLoadBalancerListener(w http.ResponseWriter, r *http.Request, lb ELBv2LoadBalancer, listener ELBv2Listener) {
+	if !wafAssociatedRequestAllowed(lb.Arn, r) {
+		http.Error(w, "AWS WAF blocked the request", http.StatusForbidden)
+		return
+	}
+	elbv2ServeListener(w, r, listener)
+}
+
 func elbv2ForwardToHealthyTarget(w http.ResponseWriter, r *http.Request, listener ELBv2Listener, actions []ELBv2Action) {
 	targetGroup, target, respond, ok := elbv2HealthyTargetForActions(r, actions)
 	if !ok {

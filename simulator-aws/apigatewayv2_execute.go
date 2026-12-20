@@ -63,7 +63,9 @@ type apigwv2Execution struct {
 	authorizerError string
 
 	// The integration's request and answer.
-	endpoint           gateway.Request
+	endpoint gateway.Request
+	// client carries a private integration's request through its VPC link.
+	client             *http.Client
 	integrationStatus  int
 	integrationError   string
 	integrationLatency int64

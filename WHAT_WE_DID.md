@@ -5,6 +5,27 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Private integrations travel through their VPC links
+
+A VPC link V2 had turned `AVAILABLE` at once without a subnet it named
+existing, and a private integration had answered 500 on an HTTP API and
+called its URI's host directly on a REST API. A link now starts `PENDING`,
+creates a requester-managed network interface in each subnet, tagged with
+its `VpcLinkId`, and turns `AVAILABLE`, or `FAILED` when a subnet or
+security group is missing; deleting it deletes the interfaces. A private
+integration never resolves its URI: the HTTP API reaches the listener its
+integration URI names, or asks AWS Cloud Map's `DiscoverInstances` for a
+healthy instance, with the stage in the path; the REST API reaches the
+listener on its URI's port of the load balancer `integrationTarget` names,
+or of a VPC link V1's Network Load Balancer, sending the URI's host as
+`Host`. An HTTP listener serves the request in process with the link's
+interface as the client, so the target's `X-Forwarded-For` names it. API
+Gateway's Cloud Map calls go through its service-linked role,
+AWSServiceRoleForAPIGateway, which now carries the APIGatewayServiceRolePolicy
+document the AWS Managed Policy Reference publishes: a service principal
+calling a service without a resource policy is refused, as it is in AWS, so
+a service that acts across services needs its real role and policy.
+
 ## Custom domain names route by their rules and mappings
 
 A custom domain name had stored its API mappings and routing rules without

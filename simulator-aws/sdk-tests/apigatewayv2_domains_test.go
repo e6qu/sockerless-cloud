@@ -141,7 +141,8 @@ func TestAPIGatewayV2_UpdatesAndTags(t *testing.T) {
 	assert.Equal(t, "an order", aws.ToString(upModel.Description))
 	assert.Equal(t, "Order", aws.ToString(upModel.Name), "UpdateModel keeps the members it does not name")
 
-	vl, err := c.CreateVpcLink(ctx, &apigatewayv2.CreateVpcLinkInput{Name: aws.String("sdk-v2-link"), SubnetIds: []string{"subnet-aaaa1111"}})
+	_, subnets := elbv2FidVPCSubnets(t, "10.106.0.0/16", "10.106.1.0/24")
+	vl, err := c.CreateVpcLink(ctx, &apigatewayv2.CreateVpcLinkInput{Name: aws.String("sdk-v2-link"), SubnetIds: subnets})
 	require.NoError(t, err)
 	t.Cleanup(func() { _, _ = c.DeleteVpcLink(ctx, &apigatewayv2.DeleteVpcLinkInput{VpcLinkId: vl.VpcLinkId}) })
 	upVl, err := c.UpdateVpcLink(ctx, &apigatewayv2.UpdateVpcLinkInput{VpcLinkId: vl.VpcLinkId, Name: aws.String("sdk-v2-link-renamed")})

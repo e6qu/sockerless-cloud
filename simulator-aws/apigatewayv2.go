@@ -189,14 +189,16 @@ type APIGWv2ApiMapping struct {
 }
 
 type APIGWv2VpcLink struct {
-	VpcLinkId        string            `json:"vpcLinkId"`
-	Name             string            `json:"name,omitempty"`
-	SecurityGroupIds []string          `json:"securityGroupIds"`
-	SubnetIds        []string          `json:"subnetIds,omitempty"`
-	Tags             map[string]string `json:"tags,omitempty"`
-	CreatedDate      string            `json:"createdDate,omitempty"`
-	VpcLinkStatus    string            `json:"vpcLinkStatus,omitempty"`
-	VpcLinkVersion   string            `json:"vpcLinkVersion,omitempty"`
+	VpcLinkId            string            `json:"vpcLinkId"`
+	Name                 string            `json:"name,omitempty"`
+	SecurityGroupIds     []string          `json:"securityGroupIds"`
+	SubnetIds            []string          `json:"subnetIds,omitempty"`
+	Tags                 map[string]string `json:"tags,omitempty"`
+	CreatedDate          string            `json:"createdDate,omitempty"`
+	VpcLinkStatus        string            `json:"vpcLinkStatus,omitempty"`
+	VpcLinkStatusMessage string            `json:"vpcLinkStatusMessage,omitempty"`
+	VpcLinkVersion       string            `json:"vpcLinkVersion,omitempty"`
+	NetworkInterfaceIds  []string          `json:"-"`
 }
 
 var (
@@ -520,10 +522,11 @@ func handleAPIGWv2CreateVpcLink(w http.ResponseWriter, r *http.Request) {
 		SubnetIds:        req.SubnetIds,
 		Tags:             req.Tags,
 		CreatedDate:      time.Now().UTC().Format(time.RFC3339),
-		VpcLinkStatus:    "AVAILABLE",
+		VpcLinkStatus:    "PENDING",
 		VpcLinkVersion:   "V2",
 	}
 	apigwv2VpcLinks.Put(v.VpcLinkId, v)
+	go apigwv2ProvisionVpcLink(v.VpcLinkId)
 	sim.WriteJSON(w, http.StatusCreated, v)
 }
 
@@ -545,9 +548,11 @@ func handleAPIGWv2GetVpcLink(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWv2DeleteVpcLink(w http.ResponseWriter, r *http.Request) {
-	if !apigwv2VpcLinks.Delete(sim.PathParam(r, "vpcLinkId")) {
+	v, ok := apigwv2VpcLinks.Get(sim.PathParam(r, "vpcLinkId"))
+	if !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid VPC link identifier specified")
 		return
 	}
+	apigwv2ReleaseVpcLink(v)
 	w.WriteHeader(http.StatusAccepted)
 }

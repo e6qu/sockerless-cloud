@@ -13,8 +13,8 @@
   Gateway's gateways and Azure API Management's `gatewayUrl`. Serve the
   REST stage features BUG-4138 lists next, then Google Cloud API Gateway's
   API keys, quotas, CORS and gRPC configs (BUG-4142), API Management's
-  other policies (BUG-4148) and Amazon API Gateway's VPC link integrations,
-  WebSocket APIs and private REST APIs (BUG-3127); `sim/netpath` follows. AWS AppConfig's
+  other policies (BUG-4148) and Amazon API Gateway's WebSocket APIs and
+  private REST APIs (BUG-3127); `sim/netpath` follows. AWS AppConfig's
   extensions and experiments are BUG-4154.
 
 - Scaleway deployed the Google Cloud Logging fix from v3.9.2 and verified its
