@@ -118,7 +118,10 @@ strategies' identifiers are their names, such as `AppConfig.AllAtOnce`. The
 spec-shape ratchet had flagged every `ListDeploymentStrategies` answer. A
 supplement in `specs/cloud-api/aws/appconfig.supplement.json` now widens that
 pattern to the predefined form `StartDeployment`'s `DeploymentStrategyId`
-declares, and nothing else.
+declares, and nothing else. The same supplement adds 204 to the success
+codes `GetConfiguration`'s trait declares, because the model's own
+`Configuration.Content` documentation says AppConfig answers 204 No Content
+when `ClientConfigurationVersion` already matches the current version.
 
 ## An HTTP API stage logs and reports what it served
 

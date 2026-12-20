@@ -27,6 +27,22 @@
         "replaces": "^[a-z0-9]{4,7}$",
         "with": "^(^[a-z0-9]{4,7}$|^AppConfig\\.[A-Za-z0-9]{9,40}$)$"
       }
+    },
+    "com.amazonaws.appconfig#GetConfiguration": {
+      "_evidence": [
+        "The model's own Configuration.Content documentation says that when",
+        "ClientConfigurationVersion matches the current configuration's version,",
+        "AppConfig returns a 204 No Content HTTP response code and Content is",
+        "empty. The operation's trait declares only 200, the code a client gets",
+        "when the configuration is new to it."
+      ],
+      "httpCode": {
+        "replaces": 200,
+        "with": [
+          200,
+          204
+        ]
+      }
     }
   }
 }
