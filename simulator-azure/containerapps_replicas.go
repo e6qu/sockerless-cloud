@@ -116,13 +116,31 @@ type acaReplicaContainer struct {
 	restarts    int
 	// ready means the startup probe passed and the readiness probe holds.
 	ready bool
+	// readied means the container has been ready since it last started.
+	readied bool
 }
 
 func (c *acaReplicaContainer) setReady(ready bool) {
 	c.mu.Lock()
 	c.ready = ready
+	c.readied = c.readied || ready
 	c.mu.Unlock()
 	acaReadinessChanged()
+}
+
+// starting reports whether a container of the replica is running and has not
+// yet been ready since it started: the ingress holds a request for it, while
+// a replica that has served and then fails its readiness probe gets none.
+func (r *acaReplica) starting() bool {
+	for _, c := range r.containers {
+		c.mu.Lock()
+		starting := !c.readied && !c.terminated
+		c.mu.Unlock()
+		if starting {
+			return true
+		}
+	}
+	return false
 }
 
 // The ingress sends a replica requests once every container is ready.
@@ -166,6 +184,7 @@ func (c *acaReplicaContainer) track(handle placement.Handle, resourceID, envID, 
 	c.containerID = handle.ID()
 	c.terminated = false
 	c.ready = false
+	c.readied = false
 	c.mu.Unlock()
 	c.log.reopen()
 	acaRecordSystemEvent(resourceID, envID, appName, revision, replica, "ContainerCreated", fmt.Sprintf("Created container '%s'", c.name))

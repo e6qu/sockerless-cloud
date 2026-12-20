@@ -5,6 +5,21 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Azure Container Apps ingress answers at once when no replica is ready
+
+A request to a revision whose replicas had all failed their readiness probe
+had waited for one to turn ready again, until the ingress's 240-second
+request timeout, and only then answered 502.
+`TestSDK_ContainerAppsProbes_ReadinessTakesAReplicaOutOfIngress` had taken
+244 seconds, and once pushed the Azure SDK shard past its 15-minute limit.
+The ingress now holds a request only for a replica still starting, one that
+has not been ready since its container last started, as when a request
+scales a revision from zero; with every replica started and none ready it
+answers 502 at once, as the Container Apps GPU tutorial's troubleshooting
+table gives for a container that is not ready. The test takes four seconds.
+The ingress reads whether a replica is starting before it picks one, so a
+replica turning ready between the two is picked rather than refused.
+
 ## Private APIs answer only through their VPC endpoints
 
 A private REST API had answered on its default endpoint like a public one.

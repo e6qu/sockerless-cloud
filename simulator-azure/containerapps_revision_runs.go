@@ -316,6 +316,15 @@ func stopACAAppReplicasAndWait(revisionID string) {
 	}
 }
 
+func (run *acaRevisionRun) starting() bool {
+	for _, r := range run.set.Replicas() {
+		if replica, ok := run.replica(r.ID); ok && replica.starting() {
+			return true
+		}
+	}
+	return false
+}
+
 func (run *acaRevisionRun) pick() (*workload.Group, bool) {
 	_, group, ok := run.set.Pick(func(r *replicas.Replica) bool {
 		replica, ok := run.replica(r.ID)
@@ -325,7 +334,9 @@ func (run *acaRevisionRun) pick() (*workload.Group, bool) {
 }
 
 // acaAcquireReplica returns the next ready replica or, for a revision the HTTP
-// rule scaled to zero, one it starts for the request.
+// rule scaled to zero, one it starts for the request. It waits only for a
+// replica still starting; with every replica started and none ready the
+// request has no upstream.
 func acaAcquireReplica(ctx context.Context, revisionID string) (*workload.Group, bool) {
 	run, ok := acaRevisionRunOf(revisionID)
 	if !ok {
@@ -333,11 +344,15 @@ func acaAcquireReplica(ctx context.Context, revisionID string) (*workload.Group,
 	}
 	run.scaler.record(time.Now())
 	for {
+		if err := run.scaler.activate(ctx); err != nil {
+			return nil, false
+		}
 		changed := acaReadinessChange()
+		starting := run.starting()
 		if group, ok := run.pick(); ok {
 			return group, true
 		}
-		if err := run.scaler.activate(ctx); err != nil || len(run.set.Replicas()) == 0 {
+		if !starting {
 			return nil, false
 		}
 		select {
