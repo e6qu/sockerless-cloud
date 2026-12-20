@@ -381,14 +381,19 @@ func startECSTaskContainers(ctx context.Context, taskID string, td ECSTaskDefini
 		if owner != nil {
 			return backend.PlaceMember(ctx, owner.ID(), cfg, sinks.For(cd.Name))
 		}
+		if networkMode == ecsNetworkModeAwsvpc {
+			// Neighbours admit the interface by its groups before the task sends.
+			if _, vpcID, ok := ecsTaskENIGroups(taskID); ok {
+				ec2ReapplyIngress(vpcID)
+			}
+		}
 		handle, err := metadata.place(ctx, backend, cfg, sinks.For(cd.Name))
 		if err != nil {
 			return nil, err
 		}
 		if networkMode == ecsNetworkModeAwsvpc {
 			processes.setMain(cd.Name)
-			// The interface now belongs to its groups, which neighbours' permissions
-			// expand over.
+			// The task's own namespace takes its groups' ingress.
 			if _, vpcID, ok := ecsTaskENIGroups(taskID); ok {
 				ec2ReapplyIngress(vpcID)
 			}

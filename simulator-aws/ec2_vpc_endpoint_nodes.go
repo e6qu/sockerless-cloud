@@ -130,6 +130,7 @@ func ec2RequestEndpointNodeReconcile() {
 // stores, so it starts once every slice is registered and only where
 // workloads run.
 func startEC2EndpointNodes(srv *sim.Server) {
+	registerEC2EndpointNodeState(srv)
 	srv.StartBackground("interface endpoint nodes", func(ctx context.Context) {
 		defer ec2StopEndpointNodes()
 		ec2RequestEndpointNodeReconcile()
@@ -271,6 +272,7 @@ func ec2StopEndpointNode(interfaceID string) {
 	// Cut the node off before it stops, so nothing it carries while it winds
 	// down reaches the service as the endpoint.
 	sim.UnregisterSidecarToken(node.token)
+	ec2EndpointIngressForget(interfaceID)
 	if node.handle != nil {
 		sim.StopContainer(node.handle.ContainerID, ec2EndpointNodeStopGrace)
 		node.handle.Cancel()

@@ -36,7 +36,8 @@ type InterfaceEndpointNodeSpec struct {
 
 // StartInterfaceEndpointNode runs a node and returns its handle once it
 // listens, or when ctx ends first; the container goes with the handle's
-// Cancel. The node holds no capability but binding the service's ports.
+// Cancel. The node holds no capability but binding the service's ports and
+// filtering what reaches its own namespace.
 func StartInterfaceEndpointNode(ctx context.Context, spec InterfaceEndpointNodeSpec, sink sim.LogSink) (*sim.ContainerHandle, error) {
 	if spec.Network == "" || !spec.Address.IsValid() || len(spec.Ports) == 0 || spec.HTTPUpstream == "" || spec.Token == "" {
 		return nil, errors.New("sidecar: an interface endpoint node needs a network, an address, ports, the HTTP upstream and a token")
@@ -76,7 +77,7 @@ func StartInterfaceEndpointNode(ctx context.Context, spec InterfaceEndpointNodeS
 		},
 		Sandbox: sim.SandboxProfile{
 			CapDrop:          []string{"ALL"},
-			CapAdd:           []string{"NET_BIND_SERVICE"},
+			CapAdd:           []string{"NET_BIND_SERVICE", "NET_ADMIN"},
 			NoNewPrivileges:  true,
 			DenyDockerSocket: true,
 			DenyHostNetwork:  true,

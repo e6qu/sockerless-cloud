@@ -1,0 +1,202 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/google/nftables"
+	"github.com/google/nftables/binaryutil"
+	"github.com/google/nftables/expr"
+
+	"github.com/e6qu/sockerless-cloud/sim/netrules"
+	"github.com/e6qu/sockerless-cloud/sim/sidecar/vpce"
+)
+
+const endpointIngressTable = "sockerless_vpce_ingress"
+
+// endpointStatePollWait outlasts the simulator's hold on an unchanged state.
+const endpointStatePollWait = (vpce.StateWaitSeconds + 10) * time.Second
+
+// endpointIngress follows the node's state from the simulator and holds the
+// security groups of the node's network interface in force in its namespace.
+type endpointIngress struct {
+	upstream *url.URL
+	token    string
+	client   *http.Client
+	program  func([][]netrules.PacketRule) error
+	version  string
+}
+
+func newEndpointIngress(upstream *url.URL, token string, program func([][]netrules.PacketRule) error) *endpointIngress {
+	return &endpointIngress{upstream: upstream, token: token, client: &http.Client{Timeout: endpointStatePollWait}, program: program}
+}
+
+// apply fetches the state once and programs it, so the node admits only what
+// its groups admit before it listens.
+func (e *endpointIngress) apply(ctx context.Context) error {
+	state, err := e.fetch(ctx)
+	if err != nil {
+		return err
+	}
+	if err := e.program(state.Ingress); err != nil {
+		return fmt.Errorf("program the network interface's security groups: %w", err)
+	}
+	e.version = state.Version
+	return nil
+}
+
+// follow applies each state the simulator answers with until ctx ends.
+func (e *endpointIngress) follow(ctx context.Context, out io.Writer) {
+	for ctx.Err() == nil {
+		held := e.version
+		if err := e.apply(ctx); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			fmt.Fprintf(out, "sidecar: endpoint state: %v\n", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Second):
+			}
+			continue
+		}
+		if e.version != held {
+			fmt.Fprintf(out, "sidecar: endpoint: security groups at state %s\n", e.version)
+		}
+	}
+}
+
+func (e *endpointIngress) fetch(ctx context.Context) (vpce.State, error) {
+	u := *e.upstream
+	u.Path = vpce.StatePath
+	u.RawQuery = url.Values{"version": {e.version}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return vpce.State{}, err
+	}
+	req.Header.Set(tokenHeader, e.token)
+	resp, err := e.client.Do(req)
+	if err != nil {
+		return vpce.State{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return vpce.State{}, fmt.Errorf("%s: %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+	var state vpce.State
+	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
+		return vpce.State{}, err
+	}
+	return state, nil
+}
+
+// programEndpointIngress replaces the node's input filter: return traffic of
+// connections the node opened and loopback always pass, and anything else
+// goes through each stage's chain in turn, where an accept returns it to the
+// next stage and nothing matched drops it. No stages admits everything.
+func programEndpointIngress(stages [][]netrules.PacketRule) error {
+	c, err := nftables.New()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.CloseLasting() }()
+	table := &nftables.Table{Family: nftables.TableFamilyIPv4, Name: endpointIngressTable}
+	c.AddTable(table)
+	c.DelTable(table)
+	if len(stages) == 0 {
+		return c.Flush()
+	}
+	table = c.AddTable(table)
+	for i, rules := range stages {
+		chain := c.AddChain(&nftables.Chain{Name: fmt.Sprintf("stage%d", i), Table: table})
+		for _, rule := range rules {
+			exprs, ok, err := endpointRuleExprs(rule)
+			if err != nil {
+				return err
+			}
+			if ok {
+				c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: exprs})
+			}
+		}
+		c.AddRule(&nftables.Rule{Table: table, Chain: chain, Exprs: []expr.Any{&expr.Verdict{Kind: expr.VerdictDrop}}})
+	}
+	accept := nftables.ChainPolicyAccept
+	input := c.AddChain(&nftables.Chain{
+		Name:     "input",
+		Table:    table,
+		Type:     nftables.ChainTypeFilter,
+		Hooknum:  nftables.ChainHookInput,
+		Priority: nftables.ChainPriorityFilter,
+		Policy:   &accept,
+	})
+	c.AddRule(&nftables.Rule{Table: table, Chain: input, Exprs: []expr.Any{
+		&expr.Ct{Register: 1, Key: expr.CtKeySTATE},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 4,
+			Mask: binaryutil.NativeEndian.PutUint32(expr.CtStateBitESTABLISHED | expr.CtStateBitRELATED),
+			Xor:  binaryutil.NativeEndian.PutUint32(0)},
+		&expr.Cmp{Op: expr.CmpOpNeq, Register: 1, Data: []byte{0, 0, 0, 0}},
+		&expr.Verdict{Kind: expr.VerdictAccept},
+	}})
+	c.AddRule(&nftables.Rule{Table: table, Chain: input, Exprs: []expr.Any{
+		&expr.Meta{Key: expr.MetaKeyIIFNAME, Register: 1},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: interfaceName("lo")},
+		&expr.Verdict{Kind: expr.VerdictAccept},
+	}})
+	for i := range stages {
+		c.AddRule(&nftables.Rule{Table: table, Chain: input, Exprs: []expr.Any{
+			&expr.Verdict{Kind: expr.VerdictJump, Chain: fmt.Sprintf("stage%d", i)},
+		}})
+	}
+	return c.Flush()
+}
+
+// endpointRuleExprs is one rule of a stage's chain, and false for a rule no
+// IPv4 packet can match: one whose source is an IPv6 prefix.
+func endpointRuleExprs(rule netrules.PacketRule) ([]expr.Any, bool, error) {
+	var exprs []expr.Any
+	if rule.SourceCIDR != "" {
+		prefix, err := netip.ParsePrefix(rule.SourceCIDR)
+		if err != nil {
+			return nil, false, fmt.Errorf("packet rule source %q: %w", rule.SourceCIDR, err)
+		}
+		if !prefix.Addr().Is4() {
+			return nil, false, nil
+		}
+		exprs = append(exprs, matchPrefix(12, prefix)...)
+	}
+	number, named, err := netrules.ProtocolNumber(rule.Protocol)
+	if err != nil {
+		return nil, false, err
+	}
+	if named {
+		exprs = append(exprs,
+			&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{number}})
+		if from, to, ok := netrules.Ports(rule); netrules.HasPorts(number) && ok {
+			exprs = append(exprs,
+				&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 2, Len: 2},
+				&expr.Cmp{Op: expr.CmpOpGte, Register: 1, Data: binaryutil.BigEndian.PutUint16(uint16(from))},
+				&expr.Cmp{Op: expr.CmpOpLte, Register: 1, Data: binaryutil.BigEndian.PutUint16(uint16(to))})
+		}
+	}
+	switch strings.ToLower(rule.Action) {
+	case "", "accept":
+		exprs = append(exprs, &expr.Verdict{Kind: expr.VerdictReturn})
+	case "drop":
+		exprs = append(exprs, &expr.Verdict{Kind: expr.VerdictDrop})
+	default:
+		return nil, false, fmt.Errorf("packet rule action %q is not accept or drop", rule.Action)
+	}
+	return exprs, true, nil
+}

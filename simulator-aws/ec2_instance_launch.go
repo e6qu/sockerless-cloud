@@ -63,6 +63,8 @@ func ec2MachineBooting(instanceID string) {
 	inst := ec2InstanceRecord(instanceID)
 	ec2MachineAddresses.Store(instanceID, inst.PrivateIpAddress)
 	imdsInstancesByIP.Store(inst.PrivateIpAddress, inst)
+	// Neighbours admit the machine by its groups before it runs.
+	ec2ReapplyIngress(inst.VpcId)
 }
 
 func ec2MachineDown(instanceID string) {

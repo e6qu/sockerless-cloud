@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/e6qu/sockerless-cloud/sim/netrules"
 )
 
 // endpointServingPrefix opens the line serveEndpoint prints once it listens;
@@ -26,6 +28,12 @@ const endpointServingPrefix = "sidecar: endpoint serving"
 // address, and the token that names the interface. SIDECAR_ENDPOINT_LISTEN
 // lists the addresses it listens on.
 func serveEndpoint(ctx context.Context, out io.Writer) error {
+	return serveEndpointWith(ctx, out, programEndpointIngress)
+}
+
+// serveEndpointWith serves with program holding the interface's security
+// groups in force.
+func serveEndpointWith(ctx context.Context, out io.Writer, program func([][]netrules.PacketRule) error) error {
 	listen := strings.Split(os.Getenv("SIDECAR_ENDPOINT_LISTEN"), ",")
 	upstream, err := url.Parse(os.Getenv("SIDECAR_HTTP_UPSTREAM"))
 	if err != nil || upstream.Scheme == "" || upstream.Host == "" {
@@ -34,6 +42,10 @@ func serveEndpoint(ctx context.Context, out io.Writer) error {
 	token := os.Getenv("SIDECAR_TOKEN")
 	if token == "" {
 		return errors.New("SIDECAR_TOKEN is empty")
+	}
+	ingress := newEndpointIngress(upstream, token, program)
+	if err := ingress.apply(ctx); err != nil {
+		return err
 	}
 	var listeners []net.Listener
 	defer func() {
@@ -66,6 +78,8 @@ func serveEndpoint(ctx context.Context, out io.Writer) error {
 		go func() { defer wg.Done(); _ = server.Serve(l) }()
 	}
 	fmt.Fprintf(out, "%s %s -> %s\n", endpointServingPrefix, strings.Join(bound, ","), upstream)
+	wg.Add(1)
+	go func() { defer wg.Done(); ingress.follow(ctx, out) }()
 	<-ctx.Done()
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

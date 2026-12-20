@@ -23,8 +23,8 @@
   Gateway's gateways and Azure API Management's `gatewayUrl`. Serve the
   REST stage features BUG-4138 lists next, then Google Cloud API Gateway's
   API keys, quotas, CORS and gRPC configs (BUG-4142), API Management's
-  other policies (BUG-4148), the interface endpoint transport, security
-  groups and IPv6 BUG-4180 to BUG-4182 list, and the WebSocket API
+  other policies (BUG-4148), the interface endpoint transport and IPv6
+  BUG-4181 and BUG-4182 list, and the WebSocket API
   features BUG-4160 lists; `sim/netpath` follows. AWS AppConfig's
   extensions and experiments are BUG-4154.
 

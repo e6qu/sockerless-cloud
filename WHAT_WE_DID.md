@@ -5,6 +5,35 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Interface endpoint nodes hold their security groups in force
+
+An endpoint node stood at its network interface whatever the interface's
+security groups admitted. The node now long-polls the simulator for the
+ingress stages of the interface's groups, as a Gateway Load Balancer node
+polls for its targets, and programs them as an nftables input filter in its
+own namespace, the one capability it gains: return traffic of what it opened
+and loopback pass, and anything else passes each stage or is dropped, so a
+caller the groups do not admit times out as it does against AWS. The node
+applies its first state before it serves, so an endpoint turns `available`
+only with its groups in force. A rule change, a group change on the
+interface, and a member arriving or leaving all answer the polls, and the
+call that made the change returns once every node of the VPC holds it. An
+Amazon ECS task and an EC2 instance reapply their VPC's groups before they
+start as well as once they run, so a neighbour admits them from their first
+packet.
+
+- **The VPC endpoint API.** An interface endpoint created without groups
+  joins the VPC's default group, and an endpoint of an AWS service created
+  without a policy holds the default full-access policy, as the PrivateLink
+  pages say. `ModifyVpcEndpoint` had ignored `AddSecurityGroupId`,
+  `RemoveSecurityGroupId`, `RemoveRouteTableId` and `ResetPolicy`; it now
+  moves the endpoint's and its interfaces' groups, removes route tables and
+  resets the policy to the default.
+- **Port 0.** A rule's `FromPort` of 0 had read as no port, so a group
+  admitting TCP 0-65535 admitted only port 65535 at a microVM guest's tap.
+  `netrules.Ports` reads 0 as the port it is, and only 0 to 0 as every
+  port, for the node and the node agent alike.
+
 ## Callers inside a VPC reach private APIs through endpoint nodes
 
 Private DNS reuses an API's default name, `<api-id>.execute-api.<region>.amazonaws.com`,

@@ -75,6 +75,10 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 	subnetIds := ec2ParamList(r, "SubnetId")
 	routeTableIds := ec2ParamList(r, "RouteTableId")
 	sgIds := ec2ParamList(r, "SecurityGroupId")
+	if endpointType == "Interface" && len(sgIds) == 0 {
+		// An interface endpoint named no group joins the VPC's default group.
+		sgIds = ec2DefaultSecurityGroupIDs(vpcId)
+	}
 	var endpointService *EC2VpcEndpointServiceConfiguration
 	for _, cfg := range ec2VpcEndpointServices.List() {
 		if cfg.ServiceName == serviceName {
@@ -89,7 +93,7 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 		VpcEndpointType:   endpointType,
 		VpcId:             vpcId,
 		ServiceName:       serviceName,
-		PolicyDocument:    r.FormValue("PolicyDocument"),
+		PolicyDocument:    ec2EndpointPolicyOrDefault(endpointType, serviceName, r.FormValue("PolicyDocument")),
 		RouteTableIds:     routeTableIds,
 		SubnetIds:         subnetIds,
 		SecurityGroupIds:  sgIds,
@@ -212,6 +216,21 @@ func handleDeleteVpcEndpoints(w http.ResponseWriter, r *http.Request) {
   <requestId>%s</requestId>
   <unsuccessful>%s</unsuccessful>
 </DeleteVpcEndpointsResponse>`, ec2Xmlns(), sim.NewUUID(), unsuccessful.String())
+}
+
+// ec2EndpointDefaultPolicy is the policy AWS attaches to an endpoint of an AWS
+// service created without one, which grants full access.
+const ec2EndpointDefaultPolicy = `{"Statement":[{"Effect":"Allow","Principal":"*","Action":"*","Resource":"*"}]}`
+
+// ec2EndpointPolicyOrDefault is the policy an endpoint holds: the one it was
+// given, else the default for a gateway or interface endpoint of an AWS
+// service. A Gateway Load Balancer endpoint and an endpoint of another
+// account's endpoint service take no policy.
+func ec2EndpointPolicyOrDefault(endpointType, serviceName, policy string) string {
+	if policy != "" || (endpointType != "Gateway" && endpointType != "Interface") || !strings.HasPrefix(serviceName, "com.amazonaws.") {
+		return policy
+	}
+	return ec2EndpointDefaultPolicy
 }
 
 // The xmlNames of ec2.smithy.json#VpcEndpoint.

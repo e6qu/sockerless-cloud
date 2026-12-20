@@ -59,7 +59,10 @@ func apigwMockAPI(t *testing.T, c *apigateway.Client, endpoint *apigwtypes.Endpo
 // name answers nothing through the endpoint. The API's resource policy
 // admits the caller by aws:VpcSourceIp and refuses any request that carries
 // aws:SourceIp, which a request through an endpoint never does; a policy
-// naming another range refuses the task.
+// naming another range refuses the task. The endpoint's network interfaces
+// admit only what their security groups do: the VPC's default group the
+// endpoint joins, then a group that admits nothing, which times the task
+// out, until a rule admits its subnet.
 func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 	t.Parallel()
 	e, c, ecsc, r53 := ec2Client(), apigwClient(), ecsClient(), r53Client()
@@ -197,6 +200,38 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 		expect(200, "http://"+domainName+"/v1"),
 		expect(200, fmt.Sprintf("-H 'Host: %s' http://%s/v1", domainName, regional)),
 	), "exit 10+n names the nth call that answered otherwise")
+
+	defaults, err := e.DescribeSecurityGroups(ctx, &ec2.DescribeSecurityGroupsInput{Filters: []ec2types.Filter{
+		{Name: aws.String("vpc-id"), Values: []string{vpcID}}, {Name: aws.String("group-name"), Values: []string{"default"}},
+	}})
+	require.NoError(t, err)
+	require.Len(t, defaults.SecurityGroups, 1)
+	require.Len(t, created.VpcEndpoint.Groups, 1, "an endpoint created without groups joins the VPC's default group")
+	require.Equal(t, aws.ToString(defaults.SecurityGroups[0].GroupId), aws.ToString(created.VpcEndpoint.Groups[0].GroupId))
+	closed, err := e.CreateSecurityGroup(ctx, &ec2.CreateSecurityGroupInput{
+		GroupName: aws.String(uniquename.New("vpce-closed")), Description: aws.String("admits nothing yet"), VpcId: aws.String(vpcID),
+	})
+	require.NoError(t, err)
+	_, err = e.ModifyVpcEndpoint(ctx, &ec2.ModifyVpcEndpointInput{
+		VpcEndpointId: aws.String(endpointID), AddSecurityGroupIds: []string{aws.ToString(closed.GroupId)},
+		RemoveSecurityGroupIds: []string{aws.ToString(defaults.SecurityGroups[0].GroupId)},
+	})
+	require.NoError(t, err)
+	described, err := e.DescribeVpcEndpoints(ctx, &ec2.DescribeVpcEndpointsInput{VpcEndpointIds: []string{endpointID}})
+	require.NoError(t, err)
+	require.Len(t, described.VpcEndpoints[0].Groups, 1)
+	require.Equal(t, aws.ToString(closed.GroupId), aws.ToString(described.VpcEndpoints[0].Groups[0].GroupId))
+	require.Equal(t, int32(0), run(`curl -s -o /dev/null --max-time 5 http://`+privateHost+`/prod; [ $? = 28 ]`),
+		"an endpoint whose groups admit nothing times the caller out")
+	_, err = e.AuthorizeSecurityGroupIngress(ctx, &ec2.AuthorizeSecurityGroupIngressInput{
+		GroupId: closed.GroupId,
+		IpPermissions: []ec2types.IpPermission{{
+			IpProtocol: aws.String("tcp"), FromPort: aws.Int32(0), ToPort: aws.Int32(65535),
+			IpRanges: []ec2types.IpRange{{CidrIp: aws.String("10.228.1.0/24")}},
+		}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int32(0), run(expect(200, "http://"+privateHost+"/prod")), "a rule admitting the task's subnet admits it")
 
 	_, err = c.UpdateRestApi(ctx, &apigateway.UpdateRestApiInput{
 		RestApiId:       aws.String(private),

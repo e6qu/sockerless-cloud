@@ -201,8 +201,10 @@ Shared mechanisms, one package each:
   the default name its private DNS answered, by `Host`, with
   `aws:VpcSourceIp` in the policies, and reached private custom domain
   names through domain name access associations under the domain's policy
-  and `execute-api:viaDomainArn` (BUG-4162 and BUG-4180 to BUG-4183 list
-  what remains). AWS AppConfig
+  and `execute-api:viaDomainArn`. A node admitted only what its network
+  interface's security groups admitted, and a group change reached it
+  before the call that made it returned (BUG-4162, BUG-4181 to BUG-4183
+  and BUG-4185 list what remains). AWS AppConfig
   served applications, environments, configuration profiles over the hosted
   store, Amazon S3 objects and Parameter Store parameters, hosted versions,
   JSON Schema and AWS Lambda validators, the predefined and custom

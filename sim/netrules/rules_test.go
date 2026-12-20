@@ -58,3 +58,39 @@ func TestFlattenByPriorityPutsDenyFirstAtEqualPriority(t *testing.T) {
 		t.Fatalf("order = %+v, want %+v", got, want)
 	}
 }
+
+func TestProtocolNumber(t *testing.T) {
+	for protocol, want := range map[string]struct {
+		number uint8
+		named  bool
+	}{"": {0, false}, "-1": {0, false}, "all": {0, false}, "tcp": {6, true}, "UDP": {17, true}, "icmp": {1, true}, "icmpv6": {58, true}, "50": {50, true}} {
+		number, named, err := ProtocolNumber(protocol)
+		if err != nil || number != want.number || named != want.named {
+			t.Errorf("ProtocolNumber(%q) = %d, %t, %v; want %d, %t", protocol, number, named, err, want.number, want.named)
+		}
+	}
+	for _, protocol := range []string{"bogus", "256", "-2"} {
+		if _, _, err := ProtocolNumber(protocol); err == nil {
+			t.Errorf("ProtocolNumber(%q) took an unknown protocol", protocol)
+		}
+	}
+}
+
+func TestPortsTakesZeroAsAPort(t *testing.T) {
+	for _, c := range []struct {
+		rule     PacketRule
+		from, to int
+		ok       bool
+	}{
+		{PacketRule{}, 0, 0, false},
+		{PacketRule{FromPort: 0, ToPort: 65535}, 0, 65535, true},
+		{PacketRule{FromPort: 443, ToPort: 443}, 443, 443, true},
+		{PacketRule{FromPort: 8000}, 8000, 8000, true},
+		{PacketRule{FromPort: -1, ToPort: -1}, 0, 0, false},
+	} {
+		from, to, ok := Ports(c.rule)
+		if from != c.from || to != c.to || ok != c.ok {
+			t.Errorf("Ports(%+v) = %d, %d, %t; want %d, %d, %t", c.rule, from, to, ok, c.from, c.to, c.ok)
+		}
+	}
+}

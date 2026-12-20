@@ -245,6 +245,40 @@ func TestEC2CLI_LaunchTemplateDnsEni(t *testing.T) {
 	if mod != "True" {
 		t.Fatalf("modify-vpc-endpoint: got %q, want True", mod)
 	}
+	if policy := q("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", ep, "--query", "VpcEndpoints[0].PolicyDocument", "--output", "text"); !strings.Contains(policy, `"Action":"*"`) {
+		t.Fatalf("an endpoint created without a policy holds the default full-access policy, got %q", policy)
+	}
+	runCLI(t, awsCLI("ec2", "modify-vpc-endpoint", "--vpc-endpoint-id", ep, "--remove-route-table-ids", rt,
+		"--policy-document", `{"Statement":[{"Effect":"Deny","Principal":"*","Action":"*","Resource":"*"}]}`))
+	runCLI(t, awsCLI("ec2", "modify-vpc-endpoint", "--vpc-endpoint-id", ep, "--reset-policy"))
+	if v := q("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", ep,
+		"--query", "[length(VpcEndpoints[0].RouteTableIds), contains(VpcEndpoints[0].PolicyDocument, '\"Effect\":\"Allow\"')]", "--output", "text"); v != "0\tTrue" {
+		t.Fatalf("remove-route-table-ids and reset-policy: got %q, want no route table and the default policy", v)
+	}
+
+	defaultGroup := q("ec2", "describe-security-groups", "--filters", "Name=vpc-id,Values="+vpc, "Name=group-name,Values=default",
+		"--query", "SecurityGroups[0].GroupId", "--output", "text")
+	other := q("ec2", "create-security-group", "--group-name", "vpce-cli-group", "--description", "endpoint", "--vpc-id", vpc,
+		"--query", "GroupId", "--output", "text")
+	iface := q("ec2", "create-vpc-endpoint", "--vpc-id", vpc, "--service-name", "com.amazonaws.us-east-1.sqs",
+		"--vpc-endpoint-type", "Interface", "--subnet-ids", subnet, "--query", "VpcEndpoint.VpcEndpointId", "--output", "text")
+	groups := func() string {
+		return q("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", iface, "--query", "VpcEndpoints[0].Groups[].GroupId", "--output", "text")
+	}
+	if v := groups(); v != defaultGroup {
+		t.Fatalf("an interface endpoint created without groups: got %q, want the VPC's default group %q", v, defaultGroup)
+	}
+	runCLI(t, awsCLI("ec2", "modify-vpc-endpoint", "--vpc-endpoint-id", iface,
+		"--add-security-group-ids", other, "--remove-security-group-ids", defaultGroup))
+	if v := groups(); v != other {
+		t.Fatalf("modify-vpc-endpoint security groups: got %q, want %q", v, other)
+	}
+	ifaceENI := q("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", iface, "--query", "VpcEndpoints[0].NetworkInterfaceIds[0]", "--output", "text")
+	if v := q("ec2", "describe-network-interfaces", "--network-interface-ids", ifaceENI,
+		"--query", "NetworkInterfaces[0].Groups[].GroupId", "--output", "text"); v != other {
+		t.Fatalf("the endpoint's network interface groups: got %q, want %q", v, other)
+	}
+	runCLI(t, awsCLI("ec2", "delete-vpc-endpoints", "--vpc-endpoint-ids", iface, ep))
 }
 
 func TestEC2CLI_Ipv6Credit(t *testing.T) {
