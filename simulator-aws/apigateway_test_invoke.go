@@ -46,6 +46,7 @@ func apigwTestInvokeExecution(api APIGWRestApi, pathWithQuery, body string, head
 		stageVars:   stageVars,
 		testInvoke:  true,
 		path:        path,
+		requestPath: "/" + apigwTestInvokeStage + path,
 		rawQuery:    rawQuery,
 		query:       query,
 		header:      header,

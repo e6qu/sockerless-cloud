@@ -534,7 +534,7 @@ func apigwv2Time(t time.Time) string { return t.Format("02/Jan/2006:15:04:05 -07
 func apigwv2HTTPContext(x *apigwv2Execution) map[string]any {
 	return map[string]any{
 		"method":    x.httpMethod,
-		"path":      x.rawPath,
+		"path":      x.requestPath,
 		"protocol":  "HTTP/1.1",
 		"sourceIp":  x.sourceIP,
 		"userAgent": x.header.Get("User-Agent"),
@@ -671,7 +671,7 @@ func apigwv2RequestContextV1(x *apigwv2Execution) map[string]any {
 		"extendedRequestId": x.requestID,
 		"httpMethod":        x.httpMethod,
 		"identity":          identity,
-		"path":              x.rawPath,
+		"path":              x.requestPath,
 		"protocol":          "HTTP/1.1",
 		"requestId":         x.requestID,
 		"requestTime":       apigwv2Time(x.requestTime),
@@ -687,7 +687,7 @@ func apigwv2EventV1(x *apigwv2Execution) map[string]any {
 	event := map[string]any{
 		"version":                         "1.0",
 		"resource":                        x.requestContextResource(),
-		"path":                            x.rawPath,
+		"path":                            x.requestPath,
 		"httpMethod":                      x.httpMethod,
 		"headers":                         headers,
 		"multiValueHeaders":               multiHeaders,

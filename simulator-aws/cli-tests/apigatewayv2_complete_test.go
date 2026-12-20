@@ -11,8 +11,8 @@ import (
 )
 
 // TestAPIGatewayV2CompleteCLI covers update-api, update-api-mapping and
-// reset-authorizers-cache. aws CLI 2.26.6 has no portal, portal-product,
-// product-page or routing-rule subcommands; the SDK suite covers those.
+// reset-authorizers-cache. The SDK suite covers portals, portal products and
+// product pages, and TestAPIGatewayCustomDomainCLI covers routing rules.
 func TestAPIGatewayV2CompleteCLI(t *testing.T) {
 	t.Parallel()
 	apiOut := runCLI(t, awsCLI("apigatewayv2", "create-api",

@@ -165,7 +165,13 @@ Shared mechanisms, one package each:
   route throttles and the account's throttle (shared with REST APIs), JWT,
   Lambda and IAM authorization, access logs to CloudWatch Logs and
   `AWS/ApiGateway` metrics, and OpenAPI 3.0 import and export that build
-  and write back routes, integrations, authorizers and CORS. AWS AppConfig
+  and write back routes, integrations, authorizers and CORS. Custom domain
+  names served both kinds of API on their own hosts: routing rules in
+  priority order on header globs and base paths, then the API mapping with
+  the longest matching path, the empty mapping catching the rest, the
+  matched path stripped, wildcard names, and a stage taken from the path
+  when a base path mapping names none (BUG-4156 lists the details no page
+  fixes). AWS AppConfig
   served applications, environments, configuration profiles over the hosted
   store, Amazon S3 objects and Parameter Store parameters, hosted versions,
   JSON Schema and AWS Lambda validators, the predefined and custom

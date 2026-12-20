@@ -305,6 +305,7 @@ func registerAPIGateway(srv *sim.Server) {
 	registerAPIGatewayExtras(srv)
 	registerAPIGatewayComplete(srv)
 	registerAPIGatewayExecuteAPI(srv)
+	registerAPIGatewayCustomDomains(srv)
 	registerAPIGatewayDomains(srv)
 	registerAPIGatewayV2Domains(srv)
 }

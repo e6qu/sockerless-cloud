@@ -319,8 +319,9 @@ SDK, CLI and Terraform tests.
    - Azure API Management's other policies and the rest of C# (BUG-4148).
    - Google Cloud API Gateway's API keys, quotas, CORS and gRPC configs
      (BUG-4142).
-   - Amazon API Gateway's WebSocket APIs, custom domain names and VPC links
-     (BUG-3127), the REST data plane's stage throttles, caching, body
+   - Amazon API Gateway's WebSocket APIs, private REST APIs and VPC links
+     (BUG-3127; custom domain names serve their routing rules and API
+     mappings), the REST data plane's stage throttles, caching, body
      validation, content handling, logs and metrics (BUG-4138, BUG-4139),
      and the HTTP data plane's forwarding headers and logging permissions
      (BUG-4151).

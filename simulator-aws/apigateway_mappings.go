@@ -87,6 +87,10 @@ func apigwCheckMapping(domainKey, apiID, stage, key, selfID string, multiLevel b
 			}
 		}
 	} else if _, isHTTPAPI := apigwv2Apis.Get(apiID); isHTTPAPI {
+		if d.RegionalDomainName == "" || d.SecurityPolicy != "TLS_1_2" {
+			return &apigwMappingError{"BadRequestException", http.StatusBadRequest,
+				"An HTTP API maps only to a Regional custom domain name with the TLS_1_2 security policy"}
+		}
 		if _, ok := apigwv2Stages.Get(apigwv2StoreKey(apiID, stage)); !ok {
 			return &apigwMappingError{"BadRequestException", http.StatusBadRequest, "Invalid stage identifier specified"}
 		}
@@ -119,6 +123,9 @@ func handleAPIGWCreateBasePathMapping(w http.ResponseWriter, r *http.Request) {
 	key := req.BasePath
 	if key == "(none)" {
 		key = ""
+	}
+	if req.Stage == "(none)" {
+		req.Stage = ""
 	}
 	if _, ok := apigwRestApis.Get(req.RestApiId); !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid REST API identifier specified")
@@ -175,6 +182,9 @@ func handleAPIGWUpdateBasePathMapping(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(op.Path, "/") {
 		case "stage":
 			m.Stage = op.Value
+			if m.Stage == "(none)" {
+				m.Stage = ""
+			}
 		case "restapiId", "restApiId":
 			m.ApiId = op.Value
 		case "basePath":

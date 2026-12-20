@@ -2,6 +2,8 @@ package apigatewaydomainname_test
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"regexp"
 	"testing"
 
@@ -12,8 +14,9 @@ import (
 // TestAPIGatewayDomainNameTerraform applies a Regional custom domain name on a
 // DNS-validated certificate, a Route 53 alias to it, a base path mapping onto
 // a REST API stage, an HTTP API custom domain name on the same certificate
-// with an API mapping, and a VPC link to a Network Load Balancer, then destroys
-// them.
+// with an API mapping, a routing rule, and a VPC link to a Network Load
+// Balancer; calls the REST API through the domain, by its base path mapping
+// and by the routing rule; then destroys them.
 func TestAPIGatewayDomainNameTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -31,6 +34,32 @@ func TestAPIGatewayDomainNameTerraform(t *testing.T) {
 	require.NotEmpty(t, outputs["vpc_link_id"].Value)
 	require.Regexp(t, regexp.MustCompile(`^d-[a-z0-9]{10}\.execute-api\.us-east-1\.amazonaws\.com$`), outputs["http_target_domain_name"].Value)
 	require.Equal(t, "Z1UJRXOUMOOFQ8", outputs["http_hosted_zone_id"].Value)
+
+	call := func(path string, header http.Header) (int, map[string]string) {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodGet, env.BaseURL+path, nil)
+		require.NoError(t, err)
+		request.Host = "api.example.test"
+		request.Header = header
+		response, err := http.DefaultClient.Do(request)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		var out map[string]string
+		if response.StatusCode == http.StatusOK {
+			require.NoError(t, json.Unmarshal(body, &out), string(body))
+		}
+		return response.StatusCode, out
+	}
+	status, mapped := call("/orders", http.Header{})
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, map[string]string{"path": "/orders", "domain": "api.example.test", "stage": "v1"}, mapped)
+	status, ruled := call("/tenant", http.Header{"X-Tenant": {"blue-team"}})
+	require.Equal(t, http.StatusOK, status)
+	require.Equal(t, "/tenant", ruled["path"])
+	status, _ = call("/tenant", http.Header{})
+	require.Equal(t, http.StatusForbidden, status, "without the header no rule matches and no mapping is /tenant")
 
 	env.Terraform(t, "plan", "-detailed-exitcode")
 	env.Terraform(t, "destroy", "-auto-approve")

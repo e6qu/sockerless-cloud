@@ -36,7 +36,8 @@ type apigwv2Execution struct {
 
 	// The request.
 	httpMethod  string
-	rawPath     string // the path the client sent, stage included
+	rawPath     string // a payload format 2.0 rawPath: the path within the endpoint or mapping
+	requestPath string // the path the client sent
 	path        string // the path without the stage, decoded
 	rawQuery    string
 	query       url.Values
@@ -48,7 +49,10 @@ type apigwv2Execution struct {
 	requestID   string
 	requestTime time.Time
 	began       time.Time
-	credential  string
+	// basePathMatched is the API mapping a custom domain name request
+	// matched.
+	basePathMatched string
+	credential      string
 
 	// What authorization established.
 	iam             *lambdaURLCaller
@@ -117,12 +121,12 @@ func apigwv2InternalError(err error) *gateway.Refusal {
 	return &gateway.Refusal{Status: http.StatusInternalServerError, Message: "Internal Server Error", Err: err}
 }
 
-func apigwv2ServeExecuteAPI(w http.ResponseWriter, r *http.Request, hostname string) {
-	apiID, _ := apigwExecuteAPIID(hostname)
+func apigwv2NewExecution(r *http.Request, hostname string) *apigwv2Execution {
 	x := &apigwv2Execution{
 		header:      r.Header.Clone(),
 		httpMethod:  r.Method,
 		rawPath:     r.URL.EscapedPath(),
+		requestPath: r.URL.EscapedPath(),
 		rawQuery:    r.URL.RawQuery,
 		query:       r.URL.Query(),
 		domainName:  hostname,
@@ -131,12 +135,18 @@ func apigwv2ServeExecuteAPI(w http.ResponseWriter, r *http.Request, hostname str
 		began:       time.Now(),
 		trace:       gateway.NewTrace(),
 	}
-	rec := &apigwv2Recorder{ResponseWriter: w}
-	defer apigwv2Observe(x, rec)
-	w = rec
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		x.sourceIP = host
 	}
+	return x
+}
+
+func apigwv2ServeExecuteAPI(w http.ResponseWriter, r *http.Request, hostname string) {
+	apiID, _ := apigwExecuteAPIID(hostname)
+	x := apigwv2NewExecution(r, hostname)
+	rec := &apigwv2Recorder{ResponseWriter: w}
+	defer apigwv2Observe(x, rec)
+	w = rec
 	escaped, ok := apigwv2SelectStage(x, apiID)
 	if !ok {
 		apigwv2WriteRefusal(w, x, apigwv2Refusal(http.StatusNotFound, "Not Found"))
@@ -146,6 +156,27 @@ func apigwv2ServeExecuteAPI(w http.ResponseWriter, r *http.Request, hostname str
 		apigwv2WriteRefusal(w, x, apigwv2Refusal(http.StatusForbidden, "Forbidden"))
 		return
 	}
+	apigwv2ServeSelected(w, r, x, escaped)
+}
+
+// apigwv2ServeCustomDomain serves a request a custom domain name mapped to
+// an HTTP API stage. A payload format 2.0 rawPath leaves the mapped base path
+// out; format 1.0's path keeps it.
+func apigwv2ServeCustomDomain(w http.ResponseWriter, r *http.Request, hostname string, t apigwCustomTarget) {
+	x := apigwv2NewExecution(r, hostname)
+	x.rawPath, x.basePathMatched = t.path, t.basePathMatched
+	rec := &apigwv2Recorder{ResponseWriter: w}
+	defer apigwv2Observe(x, rec)
+	w = rec
+	stage, ok := apigwv2Stages.Get(apigwv2StoreKey(t.apiID, t.stage))
+	if !ok || !apigwv2UseStage(x, t.apiID, stage, t.path) {
+		apigwv2WriteRefusal(w, x, apigwv2Refusal(http.StatusNotFound, "Not Found"))
+		return
+	}
+	apigwv2ServeSelected(w, r, x, t.path)
+}
+
+func apigwv2ServeSelected(w http.ResponseWriter, r *http.Request, x *apigwv2Execution, escaped string) {
 	body, err := io.ReadAll(io.LimitReader(r.Body, apigwv2MaxPayload+1))
 	if err != nil {
 		apigwv2WriteRefusal(w, x, apigwv2Refusal(http.StatusBadRequest, "Bad Request"))
@@ -212,20 +243,29 @@ func apigwv2SelectStage(x *apigwv2Execution, apiID string) (string, bool) {
 			escaped = "/"
 		}
 	}
-	if x.stage.DeploymentId == "" {
+	if !apigwv2UseStage(x, apiID, x.stage, escaped) {
 		return "", false
 	}
-	deployed, ok := apigwv2DeployedApis.Get(apigwv2StoreKey(apiID, x.stage.DeploymentId))
+	return escaped, true
+}
+
+// apigwv2UseStage points x at the deployment a stage serves and the decoded
+// path within it.
+func apigwv2UseStage(x *apigwv2Execution, apiID string, stage APIGWv2Stage, escaped string) bool {
+	if stage.DeploymentId == "" {
+		return false
+	}
+	deployed, ok := apigwv2DeployedApis.Get(apigwv2StoreKey(apiID, stage.DeploymentId))
 	if !ok {
-		return "", false
+		return false
 	}
-	x.deployed, x.deploymentID = deployed, x.stage.DeploymentId
+	x.stage, x.deployed, x.deploymentID = stage, deployed, stage.DeploymentId
 	decoded, err := url.PathUnescape(escaped)
 	if err != nil {
 		decoded = escaped
 	}
 	x.path = decoded
-	return escaped, true
+	return true
 }
 
 var apigwv2RouteTables sync.Map // deployment key → *gateway.Table[int]
@@ -503,7 +543,9 @@ func apigwv2ContextValue(x *apigwv2Execution, name string) (string, bool) {
 	case "httpMethod":
 		return x.httpMethod, true
 	case "path":
-		return x.rawPath, true
+		return x.requestPath, true
+	case "customDomain.basePathMatched":
+		return x.basePathMatched, x.basePathMatched != ""
 	case "protocol":
 		return "HTTP/1.1", true
 	case "requestTime":

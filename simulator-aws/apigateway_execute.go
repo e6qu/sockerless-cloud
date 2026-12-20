@@ -89,11 +89,17 @@ type apigwExecution struct {
 	body        []byte
 	pathParams  map[string]string
 	domainName  string
+	requestPath string // the path the client sent
 	sourceIP    string
 	requestID   string
 	extendedID  string
-	requestTime time.Time
-	credential  string // the access key that signed the request, if one did
+	// customDomain marks a request a custom domain name mapped; lowerHeaders
+	// marks one whose domain has multi-level mappings, which lowercase every
+	// header name.
+	customDomain bool
+	lowerHeaders bool
+	requestTime  time.Time
+	credential   string // the access key that signed the request, if one did
 
 	// What authorization established.
 	identity           map[string]any
@@ -125,7 +131,7 @@ func apigwExecuteARN(apiID, stage, method, path string) string {
 	return awsRegionalARN("execute-api", apiID+"/"+stage+"/"+method+"/"+strings.TrimPrefix(path, "/"))
 }
 
-func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestApi, hostname string) {
+func apigwNewExecution(r *http.Request, api APIGWRestApi, hostname string) *apigwExecution {
 	x := &apigwExecution{
 		api:         api,
 		header:      r.Header.Clone(),
@@ -133,6 +139,7 @@ func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestA
 		rawQuery:    r.URL.RawQuery,
 		query:       r.URL.Query(),
 		domainName:  hostname,
+		requestPath: r.URL.EscapedPath(),
 		requestID:   sim.NewUUID(),
 		extendedID:  apigwExtendedRequestID(),
 		requestTime: time.Now().UTC(),
@@ -141,13 +148,35 @@ func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestA
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		x.sourceIP = host
 	}
+	return x
+}
+
+func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestApi, hostname string) {
+	x := apigwNewExecution(r, api, hostname)
 	if api.DisableExecuteApiEndpoint {
 		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "ACCESS_DENIED", Status: http.StatusForbidden, Message: "Forbidden"})
 		return
 	}
-	escaped := r.URL.EscapedPath()
-	stage, rest, _ := strings.Cut(strings.TrimPrefix(escaped, "/"), "/")
-	stageName, _ := url.PathUnescape(stage)
+	apigwServeStage(w, r, x, "", r.URL.EscapedPath())
+}
+
+// apigwServeCustomDomainRest serves a request a custom domain name mapped to
+// a REST API stage; the default endpoint's switch does not apply to it.
+func apigwServeCustomDomainRest(w http.ResponseWriter, r *http.Request, api APIGWRestApi, hostname string, t apigwCustomTarget) {
+	x := apigwNewExecution(r, api, hostname)
+	x.customDomain, x.lowerHeaders = true, t.lowerHeaders
+	apigwServeStage(w, r, x, t.stage, t.path)
+}
+
+// apigwServeStage serves the escaped path within a stage; an empty stage
+// name means the path's first segment names the stage.
+func apigwServeStage(w http.ResponseWriter, r *http.Request, x *apigwExecution, stageName, escaped string) {
+	api := x.api
+	if stageName == "" {
+		stage, rest, _ := strings.Cut(strings.TrimPrefix(escaped, "/"), "/")
+		stageName, _ = url.PathUnescape(stage)
+		escaped = "/" + rest
+	}
 	st, ok := apigwStages.Get(apigwStageKey(api.Id, stageName))
 	if !ok || stageName == "" {
 		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "MISSING_AUTHENTICATION_TOKEN", Status: http.StatusForbidden, Message: "Forbidden"})
@@ -159,7 +188,7 @@ func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestA
 		return
 	}
 	x.stage, x.deploymentID, x.stageVars, x.deployed = stageName, st.DeploymentId, st.Variables, deployed
-	x.path = "/" + rest
+	x.path = escaped
 	body, err := io.ReadAll(io.LimitReader(r.Body, apigwMaxPayload+1))
 	if err != nil {
 		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "DEFAULT_4XX", Status: http.StatusBadRequest, Message: "Bad Request", Err: err})
@@ -489,7 +518,7 @@ func apigwContext(x *apigwExecution) map[string]any {
 		"extendedRequestId": x.extendedID,
 		"httpMethod":        x.httpMethod,
 		"identity":          identity,
-		"path":              "/" + x.stage + x.path,
+		"path":              x.requestPath,
 		"protocol":          "HTTP/1.1",
 		"requestId":         x.requestID,
 		"requestTime":       x.requestTime.Format("02/Jan/2006:15:04:05 -0700"),

@@ -383,7 +383,14 @@ func apigwProxyEvent(x *apigwExecution) map[string]any {
 	}
 	headers := map[string][]string{}
 	for k, v := range x.header {
+		if x.lowerHeaders {
+			k = strings.ToLower(k)
+		}
 		headers[k] = v
+	}
+	path := x.path
+	if x.customDomain {
+		path = x.requestPath
 	}
 	var pathParams, stageVars any
 	if len(x.pathParams) > 0 {
@@ -407,7 +414,7 @@ func apigwProxyEvent(x *apigwExecution) map[string]any {
 	}
 	return map[string]any{
 		"resource":                        x.resourcePath,
-		"path":                            x.path,
+		"path":                            path,
 		"httpMethod":                      x.httpMethod,
 		"headers":                         single(headers),
 		"multiValueHeaders":               multi(headers),

@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Custom domain names route by their rules and mappings
+
+A custom domain name had stored its API mappings and routing rules without
+serving a request. Its host now reaches the simulator's front end, as a DNS
+alias to the Regional domain name does, and the front end follows the
+developer guide: routing rules in priority order (header globs matched per
+header line, case-sensitive values, a base path condition that strips its
+path when asked), then the mapping with the longest matching path, then
+the empty mapping, and 403 when nothing matches. A domain with multi-level
+mappings matches a key as a prefix; one with single-level mappings matches
+whole segments, so `/ordersandmore` falls to the empty mapping. The stage
+is served as on the default endpoint, so `DisableExecuteApiEndpoint` closes
+only the default endpoint. A payload format 2.0 `rawPath` leaves the mapping
+out and format 1.0's `path` keeps it, as the Lambda integration page states.
+Routing rules now hold to the guide's restrictions; a rule on an
+`API_MAPPING_ONLY` domain, a shared priority or an unknown API is refused,
+and an HTTP API maps only to a Regional TLS 1.2 domain name. The front end
+meets every request into the simulator, so it reads domain names through a
+generation index rather than the store.
+
 ## AWS AppConfig serves the configuration an HTTP API integration asks for
 
 An HTTP API's `AppConfig-GetConfiguration` integration had answered 500,
