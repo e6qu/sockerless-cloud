@@ -161,7 +161,10 @@ Shared mechanisms, one package each:
   HTTP proxy and Lambda proxy integrations in payload formats 1.0 and 2.0,
   the first-class Amazon EventBridge, Amazon SQS, Amazon Kinesis and AWS
   Step Functions subtypes, request and response parameter mapping, CORS,
-  route throttles, and JWT, Lambda and IAM authorization.
+  route throttles and the account's throttle (shared with REST APIs), JWT,
+  Lambda and IAM authorization, access logs to CloudWatch Logs and
+  `AWS/ApiGateway` metrics, and OpenAPI 3.0 import and export that build
+  and write back routes, integrations, authorizers and CORS.
 - **`lbplane`**: `HostRouter` fronts Cloud Run services and instances, Cloud
   Run functions, Google Cloud API Gateway's gateways, Azure API Management's gateways, Container Apps ingress, App Service sites and slots, AWS
   Lambda function URLs and Amazon API Gateway's `execute-api` hosts. Those and Amplify Hosting compute, Elastic Load

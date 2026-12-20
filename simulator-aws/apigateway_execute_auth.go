@@ -488,6 +488,34 @@ func apigwMeter(x *apigwExecution, up APIGWUsagePlan, stage APIGWApiStage, keyID
 	return nil
 }
 
+// apigwAccountBurstRegions are the Regions whose account throttle bursts to
+// 1,250 requests rather than 5,000, per gr-quotas-apigateway; the burst has
+// no quota code and cannot be raised.
+var apigwAccountBurstRegions = map[string]bool{
+	"af-south-1": true, "ap-east-2": true, "ap-south-2": true, "ap-southeast-3": true, "ap-southeast-4": true,
+	"ap-southeast-5": true, "ap-southeast-6": true, "ap-southeast-7": true, "ca-west-1": true,
+	"eu-central-2": true, "eu-south-1": true, "eu-south-2": true, "il-central-1": true, "mx-central-1": true,
+}
+
+// apigwAccountAdmit spends a token of the account's throttle in the
+// Region, which every REST and HTTP API of the account shares: its rate is
+// the Throttle rate quota, L-8A5B8E43.
+func apigwAccountAdmit() bool {
+	return apigwAccountAdmitAt(time.Now())
+}
+
+func apigwAccountAdmitAt(now time.Time) bool {
+	region := awsRegion()
+	burst := 5000
+	if apigwAccountBurstRegions[region] {
+		burst = 1250
+	}
+	throttle := APIGWThrottleSettings{BurstLimit: burst, RateLimit: float64(sqRegionQuotaLimit(region, "apigateway", "L-8A5B8E43"))}
+	apigwUsageMu.Lock()
+	defer apigwUsageMu.Unlock()
+	return apigwTakeToken("account/"+awsAccountID()+"/"+region, &throttle, now)
+}
+
 // apigwBucket is a token bucket: it holds up to the burst limit and refills
 // at the rate limit, one token a request.
 type apigwBucket struct {

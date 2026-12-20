@@ -6,7 +6,10 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
@@ -88,4 +91,136 @@ func TestAPIGatewayV2ExecuteCLI(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `{"path":"/orders/6","query":"stage=live","tenant":""}`, body)
 	assert.Empty(t, header.Get("Access-Control-Allow-Origin"), "the automatic deployment carries the API without CORS")
+}
+
+// TestAPIGatewayV2ImportCLI imports an OpenAPI 3.0 definition from a file
+// with the aws CLI, calls the route it built, exports the API as YAML and
+// reimports a smaller definition over it.
+func TestAPIGatewayV2ImportCLI(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	backend := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"path": r.URL.Path})
+	})}
+	go func() { _ = backend.Serve(ln) }()
+	t.Cleanup(func() { _ = backend.Close() })
+	definition := func(path string) string {
+		return `{"openapi": "3.0.1", "info": {"title": "cli-import", "version": "1.0"},
+  "paths": {"` + path + `": {"get": {"x-amazon-apigateway-integration": {"type": "HTTP_PROXY", "httpMethod": "GET", "uri": "http://` + ln.Addr().String() + path + `", "payloadFormatVersion": "1.0"}}}}}`
+	}
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "api.json"), []byte(definition("/books")), 0o600))
+
+	var api struct {
+		APIID string `json:"ApiId"`
+		Name  string `json:"Name"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("apigatewayv2", "import-api", "--body", "file://"+filepath.Join(dir, "api.json")))), &api))
+	t.Cleanup(func() { runCLIIgnore(awsCLI("apigatewayv2", "delete-api", "--api-id", api.APIID)) })
+	assert.Equal(t, "cli-import", api.Name)
+	assert.Contains(t, runCLI(t, awsCLI("apigatewayv2", "get-routes", "--api-id", api.APIID)), `"RouteKey": "GET /books"`)
+	runCLI(t, awsCLI("apigatewayv2", "create-stage", "--api-id", api.APIID, "--stage-name", "$default", "--auto-deploy"))
+
+	proxy, err := url.Parse(baseURL)
+	require.NoError(t, err)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+	get := func(path string) (int, string) {
+		response, err := client.Get("http://" + api.APIID + ".execute-api.us-east-1.amazonaws.com" + path)
+		require.NoError(t, err)
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		return response.StatusCode, string(body)
+	}
+	status, body := get("/books")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, `{"path":"/books"}`, body)
+
+	exported := filepath.Join(dir, "exported.yaml")
+	runCLI(t, awsCLI("apigatewayv2", "export-api", "--api-id", api.APIID, "--output-type", "YAML", "--specification", "OAS30", exported))
+	written, err := os.ReadFile(exported)
+	require.NoError(t, err)
+	assert.Contains(t, string(written), "/books:")
+	assert.Contains(t, string(written), "x-amazon-apigateway-integration:")
+
+	runCLI(t, awsCLI("apigatewayv2", "reimport-api", "--api-id", api.APIID, "--body", definition("/authors")))
+	routes := runCLI(t, awsCLI("apigatewayv2", "get-routes", "--api-id", api.APIID))
+	assert.Contains(t, routes, `"RouteKey": "GET /authors"`)
+	assert.NotContains(t, routes, "/books")
+	status, body = get("/authors")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, `{"path":"/authors"}`, body)
+}
+
+// TestAPIGatewayV2AccessLogsCLI quick-creates an HTTP API with the aws CLI,
+// adds a stage that sends its access log to a log group (quick create's own
+// $default stage is managed by API Gateway and cannot be changed), calls
+// it, and reads the log line and the stage's Count metric back.
+func TestAPIGatewayV2AccessLogsCLI(t *testing.T) {
+	t.Parallel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	backend := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	})}
+	go func() { _ = backend.Serve(ln) }()
+	t.Cleanup(func() { _ = backend.Close() })
+
+	group := uniquename.New("cli-v2-access")
+	runCLI(t, awsCLI("logs", "create-log-group", "--log-group-name", group))
+	t.Cleanup(func() { runCLIIgnore(awsCLI("logs", "delete-log-group", "--log-group-name", group)) })
+	var groups struct {
+		LogGroups []struct {
+			Arn string `json:"arn"`
+		} `json:"logGroups"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("logs", "describe-log-groups", "--log-group-name-prefix", group))), &groups))
+	require.Len(t, groups.LogGroups, 1)
+
+	var api struct {
+		APIID string `json:"ApiId"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("apigatewayv2", "create-api", "--name", uniquename.New("cli-v2-access"),
+		"--protocol-type", "HTTP", "--target", "http://"+ln.Addr().String()))), &api))
+	t.Cleanup(func() { runCLIIgnore(awsCLI("apigatewayv2", "delete-api", "--api-id", api.APIID)) })
+	settings, err := json.Marshal(map[string]string{"DestinationArn": groups.LogGroups[0].Arn, "Format": "$context.requestId $context.status $context.routeKey"})
+	require.NoError(t, err)
+	runCLI(t, awsCLI("apigatewayv2", "create-stage", "--api-id", api.APIID, "--stage-name", "logged", "--auto-deploy", "--access-log-settings", string(settings)))
+
+	proxy, err := url.Parse(baseURL)
+	require.NoError(t, err)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+	began := time.Now().Add(-time.Minute).UTC()
+	response, err := client.Get("http://" + api.APIID + ".execute-api.us-east-1.amazonaws.com/logged/anything")
+	require.NoError(t, err)
+	_, err = io.Copy(io.Discard, response.Body)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusOK, response.StatusCode)
+
+	var events struct {
+		Events []struct {
+			Message string `json:"message"`
+		} `json:"events"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("logs", "filter-log-events", "--log-group-name", group))), &events))
+	require.Len(t, events.Events, 1)
+	assert.Equal(t, response.Header.Get("Apigw-Requestid")+" 200 $default", events.Events[0].Message)
+
+	var stats struct {
+		Datapoints []struct {
+			Sum float64 `json:"Sum"`
+		} `json:"Datapoints"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("cloudwatch", "get-metric-statistics", "--namespace", "AWS/ApiGateway",
+		"--metric-name", "Count", "--dimensions", "Name=ApiId,Value="+api.APIID, "Name=Stage,Value=logged",
+		"--start-time", began.Format(time.RFC3339), "--end-time", time.Now().Add(time.Minute).UTC().Format(time.RFC3339),
+		"--period", "60", "--statistics", "Sum"))), &stats))
+	total := 0.0
+	for _, point := range stats.Datapoints {
+		total += point.Sum
+	}
+	assert.Equal(t, 1.0, total)
 }

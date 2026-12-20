@@ -1,6 +1,7 @@
 package apigatewayv2execute_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -9,14 +10,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
+	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // TestAPIGatewayV2ExecuteTerraform applies an HTTP API whose HTTP proxy
 // integration maps a stage variable into the backend's query and a header
-// into the answer, under CORS and route throttling settings, then calls the
-// stage's invoke_url and destroys the stack.
+// into the answer, under CORS and route throttling settings, and an HTTP API
+// defined by an OpenAPI body; it calls both, reads the second's export and
+// destroys the stack, reading the first's access log lines and detailed
+// metrics on the way.
 func TestAPIGatewayV2ExecuteTerraform(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -72,6 +81,36 @@ func TestAPIGatewayV2ExecuteTerraform(t *testing.T) {
 	status, _, body = get("/nowhere", nil)
 	require.Equal(t, http.StatusNotFound, status, body)
 	require.JSONEq(t, `{"message":"Not Found"}`, body)
+
+	importedURL := strings.Replace(outputs["imported_endpoint"].Value, "https://", "http://", 1)
+	response, err := client.Get(importedURL + "/books/12")
+	require.NoError(t, err)
+	imported, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode, string(imported))
+	require.JSONEq(t, `{"path":"/books/12","query":""}`, string(imported), "the API's body defines its routes")
+	require.Contains(t, outputs["imported_export"].Value, `"/books/{id}"`)
+
+	ctx := context.Background()
+	creds := credentials.NewStaticCredentialsProvider("test", "test", "")
+	logs := cloudwatchlogs.New(cloudwatchlogs.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), Credentials: creds, HTTPClient: env.Client})
+	events, err := logs.FilterLogEvents(ctx, &cloudwatchlogs.FilterLogEventsInput{LogGroupName: aws.String("/tf/v2-access")})
+	require.NoError(t, err)
+	var lines []string
+	for _, event := range events.Events {
+		lines = append(lines, aws.ToString(event.Message))
+	}
+	require.Len(t, lines, 3, "the live stage logs each of its three requests: %v", lines)
+	assert.Contains(t, lines, `{"requestId":"`+header.Get("Apigw-Requestid")+`","routeKey":"GET /pets/{petId}","status":"200"}`)
+
+	metrics := cloudwatch.New(cloudwatch.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), Credentials: creds, HTTPClient: env.Client})
+	listed, err := metrics.ListMetrics(ctx, &cloudwatch.ListMetricsInput{
+		Namespace: aws.String("AWS/ApiGateway"), MetricName: aws.String("Count"),
+		Dimensions: []cwtypes.DimensionFilter{{Name: aws.String("Resource"), Value: aws.String("/pets/{petId}")}},
+	})
+	require.NoError(t, err)
+	require.Len(t, listed.Metrics, 1, "detailed metrics name the route's method and resource")
 
 	env.Terraform(t, "plan", "-detailed-exitcode", "-var", backendVar)
 	env.Terraform(t, "destroy", "-auto-approve", "-var", backendVar)

@@ -175,6 +175,10 @@ func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestA
 		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "MISSING_AUTHENTICATION_TOKEN", Status: http.StatusForbidden, Message: "Missing Authentication Token"})
 		return
 	}
+	if !apigwAccountAdmit() {
+		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "THROTTLED", Status: http.StatusTooManyRequests, Message: "Too Many Requests"})
+		return
+	}
 	x.resourcePath, x.pathParams = match.Route.Template, match.Params
 	x.method = deployed.Paths[x.resourcePath][match.Route.Method]
 	x.resourceID = deployed.ResourceIds[x.resourcePath]

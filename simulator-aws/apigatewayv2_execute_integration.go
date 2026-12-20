@@ -223,6 +223,7 @@ var apigwv2HTTPClient = apigwIntegrationClient(false)
 func apigwv2CallIntegration(ctx context.Context, x *apigwv2Execution) error {
 	in := x.integration
 	began := time.Now()
+	x.integrationCalled = true
 	defer func() {
 		x.integrationLatency = time.Since(began).Milliseconds()
 		x.logf("Integration latency: %d ms", x.integrationLatency)
@@ -266,6 +267,7 @@ func apigwv2CallIntegration(ctx context.Context, x *apigwv2Execution) error {
 		return timedOut
 	}
 	x.integrationStatus = status
+	x.awsRequestID = apigwv2AWSRequestID(header)
 	if err != nil || status >= 400 {
 		return apigwv2InternalError(fmt.Errorf("invoking the Lambda function failed: %s", apigwCallFailure(status, body, err)))
 	}
@@ -339,6 +341,7 @@ func apigwv2CallService(ctx context.Context, x *apigwv2Execution, timedOut error
 		out.Set("Content-Type", ct)
 	}
 	x.integrationStatus = status
+	x.awsRequestID = apigwv2AWSRequestID(header)
 	x.response = gateway.Response{Status: status, Header: out, Body: body}
 	return nil
 }
@@ -700,4 +703,13 @@ func (x *apigwv2Execution) requestContextResource() string {
 		return path
 	}
 	return x.route.RouteKey
+}
+
+// apigwv2AWSRequestID reads the request ID an AWS service answered with,
+// from its x-amzn-RequestId or x-amz-request-id header.
+func apigwv2AWSRequestID(header http.Header) string {
+	if id := header.Get("X-Amzn-Requestid"); id != "" {
+		return id
+	}
+	return header.Get("X-Amz-Request-Id")
 }

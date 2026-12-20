@@ -60,6 +60,10 @@ resource "aws_apigatewayv2_route" "signed" {
   authorization_type = "AWS_IAM"
 }
 
+resource "aws_cloudwatch_log_group" "access" {
+  name = "/tf/v2-access"
+}
+
 resource "aws_apigatewayv2_stage" "live" {
   api_id      = aws_apigatewayv2_api.pets.id
   name        = "live"
@@ -67,9 +71,18 @@ resource "aws_apigatewayv2_stage" "live" {
   stage_variables = {
     flavor = "mint"
   }
+  access_log_settings {
+    destination_arn = aws_cloudwatch_log_group.access.arn
+    format = jsonencode({
+      requestId = "$context.requestId"
+      routeKey  = "$context.routeKey"
+      status    = "$context.status"
+    })
+  }
   default_route_settings {
-    throttling_burst_limit = 50
-    throttling_rate_limit  = 100
+    detailed_metrics_enabled = true
+    throttling_burst_limit   = 50
+    throttling_rate_limit    = 100
   }
   route_settings {
     route_key              = aws_apigatewayv2_route.signed.route_key
@@ -80,4 +93,47 @@ resource "aws_apigatewayv2_stage" "live" {
 
 output "invoke_url" {
   value = aws_apigatewayv2_stage.live.invoke_url
+}
+
+resource "aws_apigatewayv2_api" "imported" {
+  name          = "tf-v2-imported"
+  protocol_type = "HTTP"
+  version       = "1.0"
+  body = jsonencode({
+    openapi = "3.0.1"
+    info    = { title = "tf-v2-imported", version = "1.0" }
+    paths = {
+      "/books/{id}" = {
+        get = {
+          "x-amazon-apigateway-integration" = {
+            type                 = "HTTP_PROXY"
+            httpMethod           = "GET"
+            uri                  = "${var.backend}/books/{id}"
+            payloadFormatVersion = "1.0"
+          }
+        }
+      }
+    }
+  })
+}
+
+resource "aws_apigatewayv2_stage" "imported" {
+  api_id      = aws_apigatewayv2_api.imported.id
+  name        = "$default"
+  auto_deploy = true
+}
+
+data "aws_apigatewayv2_export" "imported" {
+  api_id        = aws_apigatewayv2_api.imported.id
+  specification = "OAS30"
+  output_type   = "JSON"
+  depends_on    = [aws_apigatewayv2_stage.imported]
+}
+
+output "imported_endpoint" {
+  value = aws_apigatewayv2_api.imported.api_endpoint
+}
+
+output "imported_export" {
+  value = data.aws_apigatewayv2_export.imported.body
 }

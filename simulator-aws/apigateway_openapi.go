@@ -195,21 +195,27 @@ func apigwYAMLValue(n *yaml.Node) (any, error) {
 	return v, nil
 }
 
+// apigwOpenAPIJSON returns an OpenAPI document given in JSON or YAML as JSON.
+func apigwOpenAPIJSON(body []byte) ([]byte, error) {
+	if json.Valid(body) {
+		return body, nil
+	}
+	var node yaml.Node
+	if err := yaml.Unmarshal(body, &node); err != nil {
+		return nil, err
+	}
+	v, err := apigwYAMLValue(&node)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(v)
+}
+
 // apigwParseOpenAPI reads an OpenAPI document in JSON or YAML.
 func apigwParseOpenAPI(body []byte) (*oasDoc, error) {
-	raw := body
-	if !json.Valid(body) {
-		var node yaml.Node
-		if err := yaml.Unmarshal(body, &node); err != nil {
-			return nil, err
-		}
-		v, err := apigwYAMLValue(&node)
-		if err != nil {
-			return nil, err
-		}
-		if raw, err = json.Marshal(v); err != nil {
-			return nil, err
-		}
+	raw, err := apigwOpenAPIJSON(body)
+	if err != nil {
+		return nil, err
 	}
 	var doc oasDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -769,7 +775,7 @@ func apigwAllApiStores() []apigwPerApiStore {
 // API with its warnings, or BadRequestException listing what failed, with
 // every store as it was before.
 func apigwRunImport(w http.ResponseWriter, r *http.Request, api APIGWRestApi, body []byte, overwrite bool, status int) {
-	doc, err := apigwParseOpenAPI(body)
+	doc, err := apigwParseOpenAPI(apigwResolveAWSVariables(body))
 	if err != nil {
 		AWSError(w, "BadRequestException", "Invalid OpenAPI input: "+err.Error(), http.StatusBadRequest)
 		return

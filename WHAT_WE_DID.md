@@ -5,6 +5,53 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## An HTTP API stage logs and reports what it served
+
+A stage's `accessLogSettings` and `detailedMetricsEnabled` had saved and
+changed nothing. Every request a stage serves now writes one line in the
+stage's format to the destination log group, with the `$context` variables
+of `http-api-logging-variables` filled in from the request and its reply
+(`status`, `responseLength`, `responseLatency`, `error.message`,
+`integration.status` and the rest), and publishes the `Count`, `4xx`,
+`5xx`, `Latency`, `IntegrationLatency` and `DataProcessed` metrics of
+`http-api-metrics` under `ApiId` and `ApiId, Stage`, and under
+`ApiId, Method, Resource, Stage` with detailed metrics on. The recorder
+wraps the reply writer, so what is logged is what the client received; a
+413 writes neither, as `http-api-monitor` warns. A destination group that
+does not exist, or belongs to another account or Region, receives nothing.
+
+Every REST and HTTP API of an account also shares the account's throttle
+in the Region (the Throttle rate quota, L-8A5B8E43, and the fixed burst of
+`gr-quotas-apigateway`), so a raised quota raises it.
+
+CloudWatch's ListMetrics had read only `Namespace` and `MetricName`, so a
+`Dimensions` filter, `RecentlyActive` and `NextToken` changed nothing; the
+HTTP API's Terraform test asked for one route's metrics and got all seven.
+ListMetrics now applies all three, 500 metrics a page, over each protocol.
+
+## An HTTP API's OpenAPI import builds the API it describes
+
+ImportApi and ReimportApi had read only `info.title`, so an imported API
+served nothing. The import now follows the `http-api-open-api` page and the
+extension pages vendored beside it: paths become routes (`basepath`
+`ignore`, `prepend` or `split`, as for REST imports),
+`x-amazon-apigateway-integration` becomes an integration, shared through
+`components` and `$ref`, security schemes become IAM, JWT and Lambda
+authorizers, `x-amazon-apigateway-cors` the API's CORS configuration, and
+`${AWS::AccountId}`, `${AWS::Partition}` and `${AWS::Region}` resolve in
+both REST and HTTP imports. A Swagger 2.0 document and an operation with
+two security requirements are errors; a non-proxy integration is a warning
+that `failOnWarnings` turns into a refusal. An import with errors commits
+nothing, and a reimport replaces the routes, integrations and authorizers,
+so an automatic stage redeploys. ExportApi writes the deployed or live API
+back as OpenAPI 3.0 in JSON or YAML, which imports again to the same
+routes.
+
+The Terraform provider updates `name`, `description` and `version` from the
+body's `info` after it reimports, and its acceptance tests expect `version`
+from `info.version`; the simulator sets it the same way, so a
+configuration that omits `version` plans a change, as it does against AWS.
+
 ## Amazon API Gateway HTTP APIs serve their stages on `sim/gateway`
 
 An HTTP API's `apiEndpoint` answered nothing, and its control plane stored

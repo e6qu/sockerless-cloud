@@ -1,10 +1,11 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -122,39 +123,16 @@ func handleCWJSONGetMetricStatistics(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCWJSONListMetrics(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Namespace  string `json:"Namespace"`
-		MetricName string `json:"MetricName"`
-	}
+	var req cwListMetricsFilter
 	if err := sim.ReadJSON(r, &req); err != nil {
 		AWSError(w, "InvalidParameterValue", "invalid request body", http.StatusBadRequest)
 		return
 	}
-
-	type metricKey struct{ namespace, name, dims string }
-	seen := map[metricKey]CWMetricDatum{}
-	for _, series := range cwMetrics.List() {
-		for _, d := range series {
-			if req.Namespace != "" && d.Namespace != req.Namespace {
-				continue
-			}
-			if req.MetricName != "" && d.MetricName != req.MetricName {
-				continue
-			}
-			seen[metricKey{d.Namespace, d.MetricName, fmt.Sprintf("%v", d.Dimensions)}] = d
-		}
+	metrics, next, refusal := cwListMetrics(req)
+	if refusal != "" {
+		AWSError(w, "InvalidParameterValue", refusal, http.StatusBadRequest)
+		return
 	}
-	metrics := make([]CWMetricDatum, 0, len(seen))
-	for _, d := range seen {
-		metrics = append(metrics, d)
-	}
-	sort.Slice(metrics, func(i, j int) bool {
-		if metrics[i].Namespace != metrics[j].Namespace {
-			return metrics[i].Namespace < metrics[j].Namespace
-		}
-		return metrics[i].MetricName < metrics[j].MetricName
-	})
-
 	out := make([]map[string]any, 0, len(metrics))
 	for _, d := range metrics {
 		dims := make([]map[string]string, 0, len(d.Dimensions))
@@ -167,5 +145,75 @@ func handleCWJSONListMetrics(w http.ResponseWriter, r *http.Request) {
 			"Dimensions": dims,
 		})
 	}
-	sim.WriteJSON(w, http.StatusOK, map[string]any{"Metrics": out})
+	resp := map[string]any{"Metrics": out}
+	if next != "" {
+		resp["NextToken"] = next
+	}
+	sim.WriteJSON(w, http.StatusOK, resp)
+}
+
+type cwListMetricsFilter struct {
+	Namespace  string `json:"Namespace"`
+	MetricName string `json:"MetricName"`
+	Dimensions []struct {
+		Name  string `json:"Name"`
+		Value string `json:"Value"`
+	} `json:"Dimensions"`
+	RecentlyActive string `json:"RecentlyActive"`
+	NextToken      string `json:"NextToken"`
+}
+
+const cwListMetricsPage = 500
+
+// cwListMetrics lists the metrics the filter matches, in key order, a page
+// of 500 at a time: a dimension filter matches a metric that has the
+// dimension, with its value when the filter gives one, whatever other
+// dimensions it has, and PT3H keeps metrics with a datum in the last three
+// hours. A refusal is the InvalidParameterValue message.
+func cwListMetrics(f cwListMetricsFilter) (page []CWMetricDatum, next, refusal string) {
+	if f.RecentlyActive != "" && f.RecentlyActive != "PT3H" {
+		return nil, "", fmt.Sprintf("The value %s for parameter RecentlyActive is not valid.", f.RecentlyActive)
+	}
+	after := ""
+	if f.NextToken != "" {
+		decoded, err := base64.RawURLEncoding.DecodeString(f.NextToken)
+		if err != nil {
+			return nil, "", fmt.Sprintf("The value %s for parameter NextToken is not valid.", f.NextToken)
+		}
+		after = string(decoded)
+	}
+	activeSince := float64(time.Now().Add(-3 * time.Hour).Unix())
+	last := ""
+	for _, series := range cwMetrics.List() {
+		if len(series) == 0 {
+			continue
+		}
+		d := series[0]
+		key := metricsKey(d.Namespace, d.MetricName, d.Dimensions)
+		if key <= after || (f.Namespace != "" && d.Namespace != f.Namespace) || (f.MetricName != "" && d.MetricName != f.MetricName) {
+			continue
+		}
+		if !cwDimensionsMatch(d.Dimensions, f) {
+			continue
+		}
+		if f.RecentlyActive != "" && !slices.ContainsFunc(series, func(p CWMetricDatum) bool { return p.Timestamp >= activeSince }) {
+			continue
+		}
+		if len(page) == cwListMetricsPage {
+			return page, base64.RawURLEncoding.EncodeToString([]byte(last)), ""
+		}
+		page, last = append(page, d), key
+	}
+	return page, "", ""
+}
+
+func cwDimensionsMatch(dims []CWDimension, f cwListMetricsFilter) bool {
+	for _, want := range f.Dimensions {
+		if !slices.ContainsFunc(dims, func(d CWDimension) bool {
+			return d.Name == want.Name && (want.Value == "" || d.Value == want.Value)
+		}) {
+			return false
+		}
+	}
+	return true
 }

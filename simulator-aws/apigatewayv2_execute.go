@@ -47,6 +47,7 @@ type apigwv2Execution struct {
 	sourceIP    string
 	requestID   string
 	requestTime time.Time
+	began       time.Time
 	credential  string
 
 	// What authorization established.
@@ -62,7 +63,17 @@ type apigwv2Execution struct {
 	integrationStatus  int
 	integrationError   string
 	integrationLatency int64
-	response           gateway.Response
+	integrationCalled  bool
+	// awsRequestID is the request ID an AWS service integration answered with.
+	awsRequestID string
+	response     gateway.Response
+
+	// The reply.
+	status          int
+	responseLength  int64
+	responseLatency int64
+	errorMessage    string
+	errorType       string
 
 	trace *gateway.Trace
 }
@@ -117,8 +128,12 @@ func apigwv2ServeExecuteAPI(w http.ResponseWriter, r *http.Request, hostname str
 		domainName:  hostname,
 		requestID:   apigwv2RequestID(),
 		requestTime: time.Now().UTC(),
+		began:       time.Now(),
 		trace:       gateway.NewTrace(),
 	}
+	rec := &apigwv2Recorder{ResponseWriter: w}
+	defer apigwv2Observe(x, rec)
+	w = rec
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		x.sourceIP = host
 	}
@@ -149,7 +164,7 @@ func apigwv2ServeExecuteAPI(w http.ResponseWriter, r *http.Request, hostname str
 		apigwv2WriteRefusal(w, x, apigwv2Refusal(http.StatusNotFound, "Not Found"))
 		return
 	}
-	if !apigwv2Admit(x) {
+	if !apigwAccountAdmit() || !apigwv2Admit(x) {
 		apigwv2WriteRefusal(w, x, apigwv2Refusal(http.StatusTooManyRequests, "Too Many Requests"))
 		return
 	}
@@ -394,6 +409,7 @@ func apigwv2CORSHeaders(x *apigwv2Execution, header http.Header) {
 // complete with {"message": ...}.
 func apigwv2WriteRefusal(w http.ResponseWriter, x *apigwv2Execution, refusal *gateway.Refusal) {
 	x.logf("Execution failed: %s", refusal.Message)
+	x.errorMessage, x.errorType = refusal.Message, refusal.Kind
 	if refusal.Err != nil && x.integrationError == "" {
 		x.integrationError = refusal.Err.Error()
 	}
@@ -500,13 +516,34 @@ func apigwv2ContextValue(x *apigwv2Execution, name string) (string, bool) {
 		return x.stage.StageName, true
 	case "integrationErrorMessage", "integration.error":
 		return x.integrationError, x.integrationError != ""
-	case "integrationStatus", "integration.integrationStatus", "integration.status":
-		if x.integrationStatus == 0 {
+	case "integrationStatus", "integration.integrationStatus":
+		return apigwv2StatusString(x.integrationStatus)
+	case "integration.status":
+		return apigwv2StatusString(x.response.Status)
+	case "integrationLatency", "integration.latency":
+		if !x.integrationCalled {
 			return "", false
 		}
-		return strconv.Itoa(x.integrationStatus), true
-	case "integrationLatency", "integration.latency":
 		return strconv.FormatInt(x.integrationLatency, 10), true
+	case "integration.requestId", "awsEndpointRequestId":
+		return x.awsRequestID, x.awsRequestID != ""
+	case "status":
+		return apigwv2StatusString(x.status)
+	case "responseLength":
+		return strconv.FormatInt(x.responseLength, 10), true
+	case "responseLatency":
+		return strconv.FormatInt(x.responseLatency, 10), true
+	case "dataProcessed":
+		return strconv.FormatInt(x.dataProcessed(), 10), true
+	case "error.message":
+		return x.errorMessage, x.errorMessage != ""
+	case "error.messageString":
+		if x.errorMessage == "" {
+			return "", false
+		}
+		return strconv.Quote(x.errorMessage), true
+	case "error.responseType":
+		return x.errorType, x.errorType != ""
 	}
 	return "", false
 }
