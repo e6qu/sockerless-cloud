@@ -104,6 +104,14 @@ func apigwDefaultEndpoint(cfg *APIGWEndpointConfiguration) *APIGWEndpointConfigu
 
 // apigwDefaultRestApi fills the members API Gateway sets when a request
 // leaves them out.
+// apigwRestApiOut is the API as API Gateway answers it, its policy's quotes
+// and backslashes escaped once more inside the JSON string, which the
+// Terraform provider unquotes when it reads the policy back.
+func apigwRestApiOut(api APIGWRestApi) APIGWRestApi {
+	api.Policy = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(api.Policy)
+	return api
+}
+
 func apigwDefaultRestApi(api *APIGWRestApi) {
 	if api.ApiKeySource == "" {
 		api.ApiKeySource = "HEADER"
@@ -161,7 +169,7 @@ func handleAPIGWCreateRestApi(w http.ResponseWriter, r *http.Request) {
 		apigwPutDefaultModels(api.Id)
 	}
 	apigwRestApis.Put(api.Id, api)
-	sim.WriteJSON(w, http.StatusCreated, api)
+	sim.WriteJSON(w, http.StatusCreated, apigwRestApiOut(api))
 }
 
 // apigwCloneRestApi copies the source API's resources, methods, integrations,
@@ -378,7 +386,7 @@ func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apigwRestApis.Put(id, api)
-	sim.WriteJSON(w, http.StatusOK, api)
+	sim.WriteJSON(w, http.StatusOK, apigwRestApiOut(api))
 }
 
 // apigwPutDefaultModels creates the Empty and Error models API Gateway gives

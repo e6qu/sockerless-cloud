@@ -189,7 +189,14 @@ Shared mechanisms, one package each:
   connection, `$disconnect` reported the close, and API Gateway closed a
   connection idle for 10 minutes, open for 2 hours, or sent a binary frame
   or a frame or message over its limits (BUG-4159 and BUG-4160 list what
-  remains). AWS AppConfig
+  remains). Private REST APIs answered only through interface VPC
+  endpoints for execute-api, on the endpoint's Regional and zonal DNS names
+  with an `x-apigw-api-id` header and on the Route 53 alias of an
+  associated endpoint, under the endpoint's policy and a resource policy
+  that read `aws:SourceVpce` and `aws:SourceVpc`; such an API deployed only
+  with a resource policy, its default endpoint refused every caller, and
+  interface endpoints reported the Regional, zonal and private DNS names
+  PrivateLink documents (BUG-4161 and BUG-4162 list what remains). AWS AppConfig
   served applications, environments, configuration profiles over the hosted
   store, Amazon S3 objects and Parameter Store parameters, hosted versions,
   JSON Schema and AWS Lambda validators, the predefined and custom

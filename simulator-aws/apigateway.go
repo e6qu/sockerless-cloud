@@ -311,9 +311,9 @@ func registerAPIGateway(srv *sim.Server) {
 }
 
 func handleAPIGWListRestApis(w http.ResponseWriter, r *http.Request) {
-	all := apigwRestApis.List()
-	if all == nil {
-		all = []APIGWRestApi{}
+	all := []APIGWRestApi{}
+	for _, api := range apigwRestApis.List() {
+		all = append(all, apigwRestApiOut(api))
 	}
 	apigwWritePage(w, r, all, func(a APIGWRestApi) string { return a.Id })
 }
@@ -325,7 +325,7 @@ func handleAPIGWGetRestApi(w http.ResponseWriter, r *http.Request) {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
 		return
 	}
-	sim.WriteJSON(w, http.StatusOK, api)
+	sim.WriteJSON(w, http.StatusOK, apigwRestApiOut(api))
 }
 
 func handleAPIGWCreateResource(w http.ResponseWriter, r *http.Request) {
@@ -393,6 +393,10 @@ func handleAPIGWCreateDeployment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api, _ := apigwRestApis.Get(apiId)
+	if apigwPrivate(api) && strings.TrimSpace(api.Policy) == "" {
+		AWSError(w, "BadRequestException", "Private REST API doesn't have a resource policy attached to it", http.StatusBadRequest)
+		return
+	}
 	snap, refusal := apigwSnapshot(api)
 	if refusal != "" {
 		AWSError(w, "BadRequestException", refusal, http.StatusBadRequest)

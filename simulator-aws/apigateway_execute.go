@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,9 +42,15 @@ func registerAPIGatewayExecuteAPI(srv *sim.Server) {
 	srv.WrapHandler(lbplane.HostRouter{
 		Domains: []string{apigwExecuteDomain},
 		Route: func(_ *http.Request, hostname string) (http.Handler, bool) {
+			if ep, ok := apigwVPCEndpointHost(hostname); ok {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeVPCEndpoint(w, r, ep, hostname) }), true
+			}
 			apiID, ok := apigwExecuteAPIID(hostname)
 			if !ok {
 				return nil, false
+			}
+			if api, ep, ok := apigwPrivateAlias(apiID); ok {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServePrivate(w, r, api, ep, hostname) }), true
 			}
 			if api, ok := apigwRestApis.Get(apiID); ok {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeExecuteAPI(w, r, api, hostname) }), true
@@ -105,6 +112,10 @@ type apigwExecution struct {
 	lowerHeaders bool
 	requestTime  time.Time
 	credential   string // the access key that signed the request, if one did
+	// The interface VPC endpoint a private API's request came through, and
+	// its VPC.
+	sourceVpce string
+	sourceVpc  string
 
 	// What authorization established.
 	identity           map[string]any
@@ -158,7 +169,7 @@ func apigwNewExecution(r *http.Request, api APIGWRestApi, hostname string) *apig
 
 func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestApi, hostname string) {
 	x := apigwNewExecution(r, api, hostname)
-	if api.DisableExecuteApiEndpoint {
+	if api.DisableExecuteApiEndpoint || apigwPrivate(api) {
 		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "ACCESS_DENIED", Status: http.StatusForbidden, Message: "Forbidden"})
 		return
 	}
@@ -329,6 +340,11 @@ func apigwGatewayResponseFor(responses []APIGWGatewayResponse, responseType stri
 // not complete. The API's own gateway response for the type, or its
 // default for the status class, sets the status, adds headers and renders
 // the body; without one the body is {"message": ...}.
+// apigwIAMDenial matches the refusal of an IAM or resource policy
+// evaluation, whose default body names its member Message rather than
+// message.
+var apigwIAMDenial = regexp.MustCompile(`^User: \S+ is not authorized to perform: execute-api:Invoke on resource: `)
+
 func apigwWriteGatewayResponse(w http.ResponseWriter, x *apigwExecution, refusal *gateway.Refusal) {
 	status := refusal.Status
 	x.logf("Execution failed: %s", refusal.Message)
@@ -338,7 +354,11 @@ func apigwWriteGatewayResponse(w http.ResponseWriter, x *apigwExecution, refusal
 			header.Add(k, v)
 		}
 	}
-	body := fmt.Sprintf(`{"message":%s}`, apigwJSONString(refusal.Message))
+	key := "message"
+	if refusal.Kind == "ACCESS_DENIED" && apigwIAMDenial.MatchString(refusal.Message) {
+		key = "Message"
+	}
+	body := fmt.Sprintf(`{%q:%s}`, key, apigwJSONString(refusal.Message))
 	if refusal.Message == "" {
 		body = `{"message":null}`
 	}
@@ -508,6 +528,9 @@ func apigwContext(x *apigwExecution) map[string]any {
 	}
 	if x.apiKey != nil {
 		identity["apiKey"], identity["apiKeyId"] = x.apiKey.Value, x.apiKey.Id
+	}
+	if x.sourceVpce != "" {
+		identity["vpceId"], identity["vpcId"] = x.sourceVpce, x.sourceVpc
 	}
 	authorizer := map[string]any{}
 	for k, v := range x.authorizer {

@@ -901,6 +901,12 @@ func handleModifyVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 		if pd := r.FormValue("PolicyDocument"); pd != "" {
 			ep.PolicyDocument = pd
 		}
+		if v := r.FormValue("PrivateDnsEnabled"); v != "" {
+			ep.PrivateDnsEnabled = v == "true"
+		}
+		if ep.DnsLabel != "" {
+			ep.DnsEntries = ec2EndpointDNSEntries(*ep)
+		}
 	})
 	elbv2RequestGatewayReconcile()
 	w.Header().Set("Content-Type", "text/xml")

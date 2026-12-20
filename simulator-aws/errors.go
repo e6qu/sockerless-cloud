@@ -108,6 +108,7 @@ func awsRequestSigningName(r *http.Request) string {
 // under /v2/, Amazon S3 Control under /v20180820/.
 var awsModelPathPrefixes = map[string][]struct{ prefix, model string }{
 	"apigateway": {{"/v2/", "apigatewayv2"}, {"/", "api-gateway"}},
+	"appconfig":  {{"/configuration", "appconfigdata"}, {"/", "appconfig"}},
 	"s3":         {{"/v20180820/", "s3-control"}, {"/", "s3"}},
 }
 

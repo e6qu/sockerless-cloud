@@ -825,7 +825,7 @@ func apigwRunImport(w http.ResponseWriter, r *http.Request, api APIGWRestApi, bo
 	sort.Strings(im.warnings)
 	api.Warnings = im.warnings
 	apigwRestApis.Put(api.Id, api)
-	sim.WriteJSON(w, status, api)
+	sim.WriteJSON(w, status, apigwRestApiOut(api))
 }
 
 func handleAPIGWImportRestApi(w http.ResponseWriter, r *http.Request) {

@@ -5,6 +5,28 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Private APIs answer only through their VPC endpoints
+
+A private REST API had answered on its default endpoint like a public one.
+It now answers only on the names an interface VPC endpoint for execute-api
+gives it: the endpoint's Regional and zonal DNS names, with the API named in
+`x-apigw-api-id`, and the Route 53 alias `<api-id>-<vpce-id>` of an endpoint
+the API is associated with. The host names the endpoint, so the request
+carries `aws:SourceVpce` and `aws:SourceVpc` into the endpoint's policy,
+evaluated first, and the API's resource policy, which a private API must
+have before it deploys. Interface endpoints, which had reported one DNS name
+with the whole service name in it, report the Regional, zonal and private
+names PrivateLink documents and follow their subnets and private DNS
+setting. The simulator routes by `Host` and does not know which VPC a caller
+is in, so private DNS from inside a VPC, which reuses the default name,
+cannot be told from a caller outside it; BUG-4161 holds that.
+
+A REST API's `policy` had read back as the JSON it was written as. API
+Gateway answers it with its quotes escaped once more inside the string,
+which the Terraform provider unquotes before it compares the policy, so a
+Terraform-managed resource policy failed to apply until the simulator
+escaped it the same way.
+
 ## WebSocket APIs hold their connections open
 
 A WebSocket API's endpoint had answered nothing. The simulator now speaks RFC

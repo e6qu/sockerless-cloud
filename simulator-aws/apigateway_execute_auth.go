@@ -23,6 +23,11 @@ import (
 // validator's parameter check, in that order.
 
 func apigwAuthorize(ctx context.Context, r *http.Request, x *apigwExecution) error {
+	if x.sourceVpce != "" {
+		if err := apigwEndpointPolicy(r, x); err != nil {
+			return err
+		}
+	}
 	identityAllows := false
 	switch x.method.AuthorizationType {
 	case "AWS_IAM":
@@ -104,7 +109,7 @@ func apigwResourcePolicy(r *http.Request, x *apigwExecution, identityAllows bool
 		principal = arn
 	}
 	if strings.TrimSpace(x.api.Policy) == "" {
-		if x.method.AuthorizationType == "AWS_IAM" && !identityAllows {
+		if apigwPrivate(x.api) || x.method.AuthorizationType == "AWS_IAM" && !identityAllows {
 			return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s", principal, x.methodARN()))
 		}
 		return nil
@@ -113,7 +118,7 @@ func apigwResourcePolicy(r *http.Request, x *apigwExecution, identityAllows bool
 	if err != nil {
 		return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s", principal, x.methodARN()))
 	}
-	ctx := iamRequestConditionContext(r, x.credential, principal, "", "execute-api:Invoke")
+	ctx := apigwConditionContext(r, x, principal)
 	decision, _ := iamEvalDecisionForPrincipal([]iamPolicyDoc{doc}, "execute-api:Invoke", x.methodARN(), principal, ctx)
 	switch {
 	case decision == "explicitDeny":

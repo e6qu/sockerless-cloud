@@ -67,8 +67,8 @@ change:
    under Cloud Run, Cloud Run functions, Container Apps ingress, App Service
    and AWS Lambda function URLs; the three `frontend_forward.go` copies went.
    The container probe runner and the crash-loop back-off moved into
-   `sim/replicas` beside it (M3 item 4). BUG-3127 narrowed to API Gateway's
-   execute-api, which now has a front end to register on. BUG-3242 stayed
+   `sim/replicas` beside it (M3 item 4). API Gateway's execute-api gained a
+   front end to register on. BUG-3242 stayed
    open: the probe still runs from the simulator, not inside the instance's
    network namespace.
 3. **`sim/eventbus`.** Fan-out under Amazon EventBridge, Amazon SNS (every
@@ -319,9 +319,10 @@ SDK, CLI and Terraform tests.
    - Azure API Management's other policies and the rest of C# (BUG-4148).
    - Google Cloud API Gateway's API keys, quotas, CORS and gRPC configs
      (BUG-4142).
-   - Amazon API Gateway's private REST APIs (BUG-3127; WebSocket APIs,
-     custom domain names and private integrations are served), the
-     WebSocket API features BUG-4160 lists, the REST data plane's stage throttles, caching, body
+   - Amazon API Gateway's private API features BUG-4161 lists (private
+     REST APIs, WebSocket APIs, custom domain names and private
+     integrations are served), the WebSocket API features BUG-4160 lists,
+     the REST data plane's stage throttles, caching, body
      validation, content handling, logs and metrics (BUG-4138, BUG-4139),
      and the HTTP data plane's forwarding headers and logging permissions
      (BUG-4151).
