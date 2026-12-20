@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Re-vendor the 34 AWS Smithy models and 29 Service Reference documents
+  behind upstream (BUG-4163).** The freshness check reports them on every
+  pull request; the change has to bring the operations, condition keys and
+  supplement they add with it.
 - **Replace the remaining synthetic behaviour.** Audit each row that reports
   work the simulator did not do against the code first (some claims are
   stale), then do the work: the EC2 operations BUG-3783 lists, the Google
