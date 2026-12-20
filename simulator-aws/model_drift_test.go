@@ -29,6 +29,29 @@ import (
 // sweep; an entry citing "BUGS.md <id>" waits on that open row, which
 // TestScopedDriftExemptionsCiteOpenBugs holds.
 var modelScopedDriftExemptions = map[string]string{
+	// The AWS AppConfig slice serves no extensions and no experiments.
+	"appconfig.smithy.json.gz:CreateExperimentDefinition": "BUGS.md 4154",
+	"appconfig.smithy.json.gz:CreateExtension":            "BUGS.md 4154",
+	"appconfig.smithy.json.gz:CreateExtensionAssociation": "BUGS.md 4154",
+	"appconfig.smithy.json.gz:DeleteExperimentDefinition": "BUGS.md 4154",
+	"appconfig.smithy.json.gz:DeleteExtension":            "BUGS.md 4154",
+	"appconfig.smithy.json.gz:DeleteExtensionAssociation": "BUGS.md 4154",
+	"appconfig.smithy.json.gz:GetExperimentDefinition":    "BUGS.md 4154",
+	"appconfig.smithy.json.gz:GetExperimentRun":           "BUGS.md 4154",
+	"appconfig.smithy.json.gz:GetExtension":               "BUGS.md 4154",
+	"appconfig.smithy.json.gz:GetExtensionAssociation":    "BUGS.md 4154",
+	"appconfig.smithy.json.gz:ListExperimentDefinitions":  "BUGS.md 4154",
+	"appconfig.smithy.json.gz:ListExperimentRunEvents":    "BUGS.md 4154",
+	"appconfig.smithy.json.gz:ListExperimentRuns":         "BUGS.md 4154",
+	"appconfig.smithy.json.gz:ListExtensionAssociations":  "BUGS.md 4154",
+	"appconfig.smithy.json.gz:ListExtensions":             "BUGS.md 4154",
+	"appconfig.smithy.json.gz:StartExperimentRun":         "BUGS.md 4154",
+	"appconfig.smithy.json.gz:StopExperimentRun":          "BUGS.md 4154",
+	"appconfig.smithy.json.gz:UpdateExperimentDefinition": "BUGS.md 4154",
+	"appconfig.smithy.json.gz:UpdateExperimentRun":        "BUGS.md 4154",
+	"appconfig.smithy.json.gz:UpdateExtension":            "BUGS.md 4154",
+	"appconfig.smithy.json.gz:UpdateExtensionAssociation": "BUGS.md 4154",
+
 	"glue.smithy.json.gz:CreateDataQualityEvaluationConfig": "BUGS.md 3996",
 	"glue.smithy.json.gz:DeleteDataQualityEvaluationConfig": "BUGS.md 3996",
 	"glue.smithy.json.gz:GetDataQualityEvaluationConfig":    "BUGS.md 3996",

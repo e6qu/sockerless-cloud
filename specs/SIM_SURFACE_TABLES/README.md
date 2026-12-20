@@ -14,6 +14,8 @@ Re-run `bash scripts/seed-surface-tables.sh` after adding new `HandleFunc` regis
 - [`aws-amplify`](aws-amplify.md)
 - [`aws-apigateway`](aws-apigateway.md)
 - [`aws-apigatewayv2`](aws-apigatewayv2.md)
+- [`aws-appconfig`](aws-appconfig.md)
+- [`aws-appconfig_data`](aws-appconfig_data.md)
 - [`aws-application-autoscaling`](aws-application-autoscaling.md)
 - [`aws-autoscaling`](aws-autoscaling.md)
 - [`aws-batch`](aws-batch.md)

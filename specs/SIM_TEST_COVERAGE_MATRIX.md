@@ -16,6 +16,8 @@ Legend:
 | `aws-amplify` | direct | direct | direct | `simulator-aws/sdk-tests/amplify_test.go`; `simulator-aws/cli-tests/amplify_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-apigateway` | direct | direct | direct | `simulator-aws/sdk-tests/apigateway_test.go`; `simulator-aws/sdk-tests/apigateway_method_response_test.go`; `simulator-aws/cli-tests/apigateway_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-apigatewayv2` | direct | direct | direct | `simulator-aws/sdk-tests/apigatewayv2_deployment_test.go`; `simulator-aws/cli-tests/apigateway_test.go`; `simulator-aws/terraform-tests/main.tf` |
+| `aws-appconfig` | direct | direct | direct | `simulator-aws/sdk-tests/appconfig_test.go`; `simulator-aws/cli-tests/appconfig_test.go`; `simulator-aws/terraform-tests/appconfig/main.tf` |
+| `aws-appconfig_data` | direct | direct | not applicable | `simulator-aws/sdk-tests/appconfig_test.go`; `simulator-aws/cli-tests/appconfig_test.go`; the AWS provider has no resource or data source for AWS AppConfig Data, so `simulator-aws/terraform-tests/appconfig` reads what Terraform deployed through the SDK |
 | `aws-application-autoscaling` | direct | direct | direct | `simulator-aws/sdk-tests/application_autoscaling_test.go`; `simulator-aws/cli-tests/application_autoscaling_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-autoscaling` | direct | direct | direct | `simulator-aws/sdk-tests/autoscaling_cloudtrail_test.go`; `simulator-aws/cli-tests/autoscaling_cloudtrail_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-budgets` | direct | direct | direct | `simulator-aws/sdk-tests/budgets_test.go`; `simulator-aws/cli-tests/budgets_test.go`; `simulator-aws/terraform-tests/main.tf` |

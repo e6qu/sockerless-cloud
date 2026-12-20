@@ -314,8 +314,8 @@ SDK, CLI and Terraform tests.
    automatic deployment, HTTP and Lambda proxy integrations in payload
    formats 1.0 and 2.0, first-class AWS service integrations, parameter
    mapping, CORS, route and account throttles, JWT, Lambda and IAM
-   authorizers, access logs, metrics and OpenAPI import and export. What
-   remains:
+   authorizers, access logs, metrics and OpenAPI import and export; the
+   AWS AppConfig subtype calls the AWS AppConfig slice. What remains:
    - Azure API Management's other policies and the rest of C# (BUG-4148).
    - Google Cloud API Gateway's API keys, quotas, CORS and gRPC configs
      (BUG-4142).

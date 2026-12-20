@@ -6,6 +6,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.2
 	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.19
+	github.com/aws/aws-sdk-go-v2/service/appconfigdata v1.34.2
 	github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.67.2
 	github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.2
 	github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs v1.96.0

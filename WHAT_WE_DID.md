@@ -5,6 +5,30 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS AppConfig serves the configuration an HTTP API integration asks for
+
+An HTTP API's `AppConfig-GetConfiguration` integration had answered 500,
+because the simulator served no AWS AppConfig. The slice now follows the
+API Reference and the User Guide's deployment pages. A deployment reads its
+version from the hosted store, an S3 object version or a parameter version
+once, at start, and runs the profile's validators over it; its state and
+percentage follow from the clock and the strategy (linear steps of the
+growth factor, `G*(2^N)` for exponential growth, then the bake time), so
+nothing ticks in the background. A monitored alarm entering `ALARM` or
+`INSUFFICIENT_DATA` with its actions enabled rolls back the environment's
+deployment in progress, through the same hook that reconciles Amazon ECS
+services. A client receives the newest deployment that has reached it,
+passing over rolled-back and reverted ones, so a rollback restores the
+previous version. Feature flag data is checked against the type reference's
+schema, embedded from the vendored page, and reduced to the flags' values on
+the way out.
+
+Amazon API Gateway, AWS Amplify and AWS AppConfig all tag through
+`/tags/{resourceArn}` on their own hosts. On the simulator's single mux
+API Gateway's single-segment route had shadowed Amplify's, so Amplify's
+tagging calls had answered with API Gateway's 404. The routes now dispatch on
+the service the request is signed for.
+
 ## An HTTP API stage logs and reports what it served
 
 A stage's `accessLogSettings` and `detailedMetricsEnabled` had saved and

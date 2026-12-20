@@ -210,7 +210,7 @@ func registerAPIGatewayExtras(srv *sim.Server) {
 	mux.HandleFunc("GET /sdktypes/{id}", cloudTrailRecordedREST("GetSdkType", src, nil, handleAPIGWGetSdkType))
 
 	mux.HandleFunc("GET /usageplans/{usagePlanId}/usage", cloudTrailRecordedREST("GetUsage", src, nil, handleAPIGWGetUsage))
-	mux.HandleFunc("GET /tags/{resourceArn}", cloudTrailRecordedREST("GetTags", src, nil, handleAPIGWGetTags))
+	tagsRoute("apigateway", "GET", cloudTrailRecordedREST("GetTags", src, nil, handleAPIGWGetTags))
 }
 
 func handleAPIGWGenerateClientCertificate(w http.ResponseWriter, r *http.Request) {

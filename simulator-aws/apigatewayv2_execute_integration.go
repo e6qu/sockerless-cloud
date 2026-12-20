@@ -47,6 +47,9 @@ type apigwv2Subtype struct {
 	params                       map[string]apigwv2Param
 	// entry names the list member the parameters form one element of.
 	entry string
+	// rest builds the request of a REST-protocol action from its parameters,
+	// in place of a JSON target.
+	rest func(input map[string]any) (method, path string)
 }
 
 var apigwv2Subtypes = map[string]apigwv2Subtype{
@@ -70,7 +73,7 @@ var apigwv2Subtypes = map[string]apigwv2Subtype{
 	"SQS-PurgeQueue": {service: "sqs", target: "AmazonSQS.PurgeQueue", contentType: "application/x-amz-json-1.0", params: map[string]apigwv2Param{
 		"QueueUrl": {required: true}, "Region": {},
 	}},
-	"AppConfig-GetConfiguration": {service: "appconfig", params: map[string]apigwv2Param{
+	"AppConfig-GetConfiguration": {service: "appconfig", rest: apigwv2AppConfigGetConfiguration, params: map[string]apigwv2Param{
 		"Application": {required: true}, "Environment": {required: true}, "Configuration": {required: true},
 		"ClientId": {required: true}, "ClientConfigurationVersion": {}, "Region": {},
 	}},
@@ -318,11 +321,18 @@ func apigwv2CallService(ctx context.Context, x *apigwv2Execution, timedOut error
 	if spec.entry != "" {
 		input = map[string]any{spec.entry: []any{input}}
 	}
-	if spec.target == "" {
-		return apigwv2InternalError(fmt.Errorf("%s is not served", in.IntegrationSubtype))
+	var status int
+	var header http.Header
+	var body []byte
+	var err error
+	if spec.rest != nil {
+		method, path := spec.rest(input)
+		x.logf("Calling %s", in.IntegrationSubtype)
+		status, header, body, err = awsCall(ctx, apigwv2Actor(x), spec.service, method, path, nil, nil)
+	} else {
+		x.logf("Calling %s", spec.target)
+		status, header, body, err = awsCallJSON(ctx, apigwv2Actor(x), spec.service, spec.target, spec.contentType, input)
 	}
-	x.logf("Calling %s", spec.target)
-	status, header, body, err := awsCallJSON(ctx, apigwv2Actor(x), spec.service, spec.target, spec.contentType, input)
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		x.integrationError = "Integration timeout"
 		return timedOut
@@ -344,6 +354,16 @@ func apigwv2CallService(ctx context.Context, x *apigwv2Execution, timedOut error
 	x.awsRequestID = apigwv2AWSRequestID(header)
 	x.response = gateway.Response{Status: status, Header: out, Body: body}
 	return nil
+}
+
+func apigwv2AppConfigGetConfiguration(input map[string]any) (string, string) {
+	str := func(name string) string { v, _ := input[name].(string); return v }
+	query := url.Values{"client_id": {str("ClientId")}}
+	if v := str("ClientConfigurationVersion"); v != "" {
+		query.Set("client_configuration_version", v)
+	}
+	return http.MethodGet, "/applications/" + url.PathEscape(str("Application")) + "/environments/" + url.PathEscape(str("Environment")) +
+		"/configurations/" + url.PathEscape(str("Configuration")) + "?" + query.Encode()
 }
 
 func apigwv2ParamValue(kind apigwv2ParamKind, value string) (any, error) {

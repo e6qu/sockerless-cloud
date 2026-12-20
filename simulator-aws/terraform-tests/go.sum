@@ -14,6 +14,8 @@ github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 h1:FUzXHjsc4tzvrPRCoY
 github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19/go.mod h1:S94UR9WHx1p0gigea7Xh02I/0VLnCSNOnMqSJXtCOtM=
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19 h1:zcdMrup6257dWZ7NJJ3/a6e0M1uB4nAO/5dxLE18/zY=
 github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19/go.mod h1:K6c7OLSfgNbxGUsFdBXNFuzpWHiFeLSfJXLcxkDxXlA=
+github.com/aws/aws-sdk-go-v2/service/appconfigdata v1.34.2 h1:RlP82nJxhJPkyvYX5jZii5R8gskDR21EWRwf+SPrWrE=
+github.com/aws/aws-sdk-go-v2/service/appconfigdata v1.34.2/go.mod h1:b0vpJJVV7yFGjHA8HghNe3xU50pVKU50cP4hR9kMLxA=
 github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.67.2 h1:i1YZcMlnUszd5o/2TrBco4ozW/gAHGWVzP3BpfOfWR4=
 github.com/aws/aws-sdk-go-v2/service/cloudtrail v1.67.2/go.mod h1:377prlYNri/4LOsIbIugCeaEtejTpf/cZHd6je/ex4M=
 github.com/aws/aws-sdk-go-v2/service/cloudwatch v1.79.2 h1:J8xNmih6Hvwi3cgE2OCnilkweufEuDM82GSVgTDxdts=

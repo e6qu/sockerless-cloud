@@ -160,11 +160,20 @@ Shared mechanisms, one package each:
   deployment and redeployed on every change when `autoDeploy` was on;
   HTTP proxy and Lambda proxy integrations in payload formats 1.0 and 2.0,
   the first-class Amazon EventBridge, Amazon SQS, Amazon Kinesis and AWS
-  Step Functions subtypes, request and response parameter mapping, CORS,
+  Step Functions subtypes and the AWS AppConfig one, request and response
+  parameter mapping, CORS,
   route throttles and the account's throttle (shared with REST APIs), JWT,
   Lambda and IAM authorization, access logs to CloudWatch Logs and
   `AWS/ApiGateway` metrics, and OpenAPI 3.0 import and export that build
-  and write back routes, integrations, authorizers and CORS.
+  and write back routes, integrations, authorizers and CORS. AWS AppConfig
+  served applications, environments, configuration profiles over the hosted
+  store, Amazon S3 objects and Parameter Store parameters, hosted versions,
+  JSON Schema and AWS Lambda validators, the predefined and custom
+  deployment strategies, deployments that grow linearly or exponentially,
+  bake, roll back when a monitor's CloudWatch alarm fires and revert on
+  request, deletion protection, tags, and both the `appconfigdata` sessions
+  (with feature flags reduced to their values) and the legacy
+  `GetConfiguration`; extensions and experiments stayed unserved (BUG-4154).
 - **`lbplane`**: `HostRouter` fronts Cloud Run services and instances, Cloud
   Run functions, Google Cloud API Gateway's gateways, Azure API Management's gateways, Container Apps ingress, App Service sites and slots, AWS
   Lambda function URLs and Amazon API Gateway's `execute-api` hosts. Those and Amplify Hosting compute, Elastic Load

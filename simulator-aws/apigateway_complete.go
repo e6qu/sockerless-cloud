@@ -99,8 +99,8 @@ func registerAPIGatewayComplete(srv *sim.Server) {
 	mux.HandleFunc("PATCH /usageplans/{usagePlanId}/keys/{keyId}/usage", cloudTrailRecordedREST("UpdateUsage", src, nil, handleAPIGWUpdateUsage))
 
 	// Tagging answers 204 with no body.
-	mux.HandleFunc("PUT /tags/{resourceArn}", cloudTrailRecordedREST("TagResource", src, nil, handleAPIGWTagResource))
-	mux.HandleFunc("DELETE /tags/{resourceArn}", cloudTrailRecordedREST("UntagResource", src, nil, handleAPIGWUntagResource))
+	tagsRoute("apigateway", "PUT", cloudTrailRecordedREST("TagResource", src, nil, handleAPIGWTagResource))
+	tagsRoute("apigateway", "DELETE", cloudTrailRecordedREST("UntagResource", src, nil, handleAPIGWUntagResource))
 
 	// ImportRestApi and ImportApiKeys share CreateRestApi's and CreateApiKey's
 	// path, told apart only by ?mode=import, which ServeMux cannot route on;

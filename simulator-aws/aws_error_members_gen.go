@@ -72,6 +72,20 @@ var awsErrorMessageMembers = map[string]map[string]string{
 		"NotFoundException":        "message",
 		"TooManyRequestsException": "message",
 	},
+	"appconfig": {
+		"BadRequestException":           "Message",
+		"ConflictException":             "Message",
+		"InternalServerException":       "Message",
+		"PayloadTooLargeException":      "Message",
+		"ResourceNotFoundException":     "Message",
+		"ServiceQuotaExceededException": "Message",
+	},
+	"appconfigdata": {
+		"BadRequestException":       "Message",
+		"InternalServerException":   "Message",
+		"ResourceNotFoundException": "Message",
+		"ThrottlingException":       "Message",
+	},
 	"application-auto-scaling": {
 		"ConcurrentUpdateException":     "Message",
 		"FailedResourceAccessException": "Message",
@@ -1644,6 +1658,8 @@ var awsModelByServiceShape = map[string]string{
 	"Amplify":                              "amplify",
 	"BackplaneControlService":              "api-gateway",
 	"ApiGatewayV2":                         "apigatewayv2",
+	"AmazonAppConfig":                      "appconfig",
+	"AppConfigData":                        "appconfigdata",
 	"AnyScaleFrontendService":              "application-auto-scaling",
 	"AutoScaling_2011_01_01":               "auto-scaling",
 	"AWSBatchV20160810":                    "batch",
@@ -1693,6 +1709,7 @@ var awsModelByServiceShape = map[string]string{
 var awsModelsBySigningName = map[string][]string{
 	"amplify":              {"amplify"},
 	"apigateway":           {"api-gateway", "apigatewayv2"},
+	"appconfig":            {"appconfig", "appconfigdata"},
 	"autoscaling":          {"auto-scaling"},
 	"batch":                {"batch"},
 	"cloudfront":           {"cloudfront"},
