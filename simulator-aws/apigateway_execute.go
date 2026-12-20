@@ -48,8 +48,13 @@ func registerAPIGatewayExecuteAPI(srv *sim.Server) {
 			if api, ok := apigwRestApis.Get(apiID); ok {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeExecuteAPI(w, r, api, hostname) }), true
 			}
-			if api, ok := apigwv2Apis.Get(apiID); ok && api.ProtocolType == "HTTP" {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwv2ServeExecuteAPI(w, r, hostname) }), true
+			if api, ok := apigwv2Apis.Get(apiID); ok {
+				switch api.ProtocolType {
+				case "HTTP":
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwv2ServeExecuteAPI(w, r, hostname) }), true
+				case "WEBSOCKET":
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwv2ServeWebSocketAPI(w, r, hostname) }), true
+				}
 			}
 			return nil, false
 		},

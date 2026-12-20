@@ -11,6 +11,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/acmpca v1.60.2
 	github.com/aws/aws-sdk-go-v2/service/amplify v1.51.2
 	github.com/aws/aws-sdk-go-v2/service/apigateway v1.55.2
+	github.com/aws/aws-sdk-go-v2/service/apigatewaymanagementapi v1.43.2
 	github.com/aws/aws-sdk-go-v2/service/apigatewayv2 v1.48.2
 	github.com/aws/aws-sdk-go-v2/service/appconfig v1.56.2
 	github.com/aws/aws-sdk-go-v2/service/appconfigdata v1.34.2

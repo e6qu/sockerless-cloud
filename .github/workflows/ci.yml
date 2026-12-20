@@ -1489,9 +1489,9 @@ jobs:
             cloud: aws
             tf_packages: "./acm-validation ./acmpca-crl"
             timeout_minutes: 12
-          - suite: aws Amazon API Gateway custom domain name and private integration
+          - suite: aws Amazon API Gateway custom domain name, private integration and WebSocket API
             cloud: aws
-            tf_packages: "./api-gateway-domain-name ./api-gateway-private-integration"
+            tf_packages: "./api-gateway-domain-name ./api-gateway-private-integration ./api-gateway-websocket"
             timeout_minutes: 12
           - suite: aws Amazon API Gateway execute-api
             cloud: aws

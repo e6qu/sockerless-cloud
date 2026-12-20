@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## WebSocket APIs hold their connections open
+
+A WebSocket API's endpoint had answered nothing. The simulator now speaks RFC
+6455 itself rather than through a library, because API Gateway's limits sit
+on frames as well as messages: a frame over 32 KB closes the connection with
+1009 even when the message is small, which a library that hands over whole
+messages cannot see. The opening handshake waits on `$connect`, its
+authorization and its integration, whose `Sec-WebSocket-Protocol` header
+reaches the 101; a message's route comes from evaluating the route selection
+expression over the message, `$default` when nothing matches or the message
+is not JSON; and a route answers the client only through a `$default` route
+response, so a proxy integration without one stays one-way. Connections live
+in memory, because a TCP session does not outlive the process that holds it;
+`@connections` finds them by ID, and `$disconnect` runs once the TCP
+connection has closed, with the close code the client or the server sent.
+
+A deployment now freezes a WebSocket API's route and integration responses
+with its routes, and changing either redeploys a stage that deploys
+automatically, as changing a route does.
+
 ## Private integrations travel through their VPC links
 
 A VPC link V2 had turned `AVAILABLE` at once without a subnet it named

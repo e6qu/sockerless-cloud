@@ -179,6 +179,16 @@ Shared mechanisms, one package each:
   in its path, and a REST API reached the load balancer a VPC link V2's
   `integrationTarget` names, or a VPC link V1's Network Load Balancer, with
   the integration URI's host as `Host` (BUG-4157 and BUG-4158 list what
+  remains). WebSocket APIs served their stages on the `execute-api` host:
+  `$connect` authorized the opening handshake by IAM or a REQUEST Lambda
+  authorizer and its integration accepted or refused it, each text message
+  ran the route its route selection expression picked, or `$default`, a
+  route with a `$default` route response answered, AWS_PROXY, HTTP_PROXY,
+  HTTP, MOCK and AWS integrations ran with their mapping templates and
+  integration responses, `@connections` posted to, described and closed a
+  connection, `$disconnect` reported the close, and API Gateway closed a
+  connection idle for 10 minutes, open for 2 hours, or sent a binary frame
+  or a frame or message over its limits (BUG-4159 and BUG-4160 list what
   remains). AWS AppConfig
   served applications, environments, configuration profiles over the hosted
   store, Amazon S3 objects and Parameter Store parameters, hosted versions,

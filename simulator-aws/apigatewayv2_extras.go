@@ -121,6 +121,7 @@ func handleAPIGWv2CreateIntegrationResponse(w http.ResponseWriter, r *http.Reque
 		TemplateSelectionExpression: req.TemplateSelectionExpression,
 	}
 	apigwv2IntegrationResponses.Put(apigwv2IntegrationResponseKey(apiId, integrationId, ir.IntegrationResponseId), ir)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusCreated, ir)
 }
 
@@ -180,6 +181,7 @@ func handleAPIGWv2UpdateIntegrationResponse(w http.ResponseWriter, r *http.Reque
 		ir.TemplateSelectionExpression = *req.TemplateSelectionExpression
 	}
 	apigwv2IntegrationResponses.Put(key, ir)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusOK, ir)
 }
 
@@ -192,6 +194,7 @@ func handleAPIGWv2DeleteIntegrationResponse(w http.ResponseWriter, r *http.Reque
 			"Invalid IntegrationResponse identifier specified %s", responseId)
 		return
 	}
+	apigwv2Changed(apiId)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -227,6 +230,7 @@ func handleAPIGWv2CreateRouteResponse(w http.ResponseWriter, r *http.Request) {
 		ResponseParameters:       req.ResponseParameters,
 	}
 	apigwv2RouteResponses.Put(apigwv2RouteResponseKey(apiId, routeId, rr.RouteResponseId), rr)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusCreated, rr)
 }
 
@@ -281,6 +285,7 @@ func handleAPIGWv2UpdateRouteResponse(w http.ResponseWriter, r *http.Request) {
 		rr.ResponseParameters = req.ResponseParameters
 	}
 	apigwv2RouteResponses.Put(key, rr)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusOK, rr)
 }
 
@@ -293,6 +298,7 @@ func handleAPIGWv2DeleteRouteResponse(w http.ResponseWriter, r *http.Request) {
 			"Invalid RouteResponse identifier specified %s", responseId)
 		return
 	}
+	apigwv2Changed(apiId)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -43,6 +43,10 @@ type apigwv2DeployedApi struct {
 	Routes       []APIGWv2Route                `json:"routes"`
 	Integrations map[string]APIGWv2Integration `json:"integrations"`
 	Authorizers  map[string]APIGWv2Authorizer  `json:"authorizers"`
+	// A WebSocket API's route and integration responses, keyed by route and
+	// integration ID.
+	RouteResponses       map[string][]APIGWv2RouteResponse       `json:"routeResponses,omitempty"`
+	IntegrationResponses map[string][]APIGWv2IntegrationResponse `json:"integrationResponses,omitempty"`
 }
 
 func apigwv2Snapshot(api APIGWv2Api) apigwv2DeployedApi {
@@ -60,6 +64,19 @@ func apigwv2Snapshot(api APIGWv2Api) apigwv2DeployedApi {
 	for _, a := range apigwv2Authorizers.List() {
 		if a.ApiId == api.ApiId {
 			snap.Authorizers[a.AuthorizerId] = a
+		}
+	}
+	if api.ProtocolType == "WEBSOCKET" {
+		snap.RouteResponses, snap.IntegrationResponses = map[string][]APIGWv2RouteResponse{}, map[string][]APIGWv2IntegrationResponse{}
+		for _, rr := range apigwv2RouteResponses.List() {
+			if rr.ApiId == api.ApiId {
+				snap.RouteResponses[rr.RouteId] = append(snap.RouteResponses[rr.RouteId], rr)
+			}
+		}
+		for _, ir := range apigwv2IntegrationResponses.List() {
+			if ir.ApiId == api.ApiId {
+				snap.IntegrationResponses[ir.IntegrationId] = append(snap.IntegrationResponses[ir.IntegrationId], ir)
+			}
 		}
 	}
 	return snap
