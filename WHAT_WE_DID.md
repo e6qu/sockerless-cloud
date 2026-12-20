@@ -18,7 +18,11 @@ scales a revision from zero; with every replica started and none ready it
 answers 502 at once, as the Container Apps GPU tutorial's troubleshooting
 table gives for a container that is not ready. The test takes four seconds.
 The ingress reads whether a replica is starting before it picks one, so a
-replica turning ready between the two is picked rather than refused.
+replica turning ready between the two is picked rather than refused, and a
+start still in flight counts as a starting replica: `sim/replicas`' `Set`
+reports its starts through `Starting`, so a request that arrives while
+another request's replica scales the revision from zero waits for that
+replica instead of answering 502.
 
 ## Private APIs answer only through their VPC endpoints
 

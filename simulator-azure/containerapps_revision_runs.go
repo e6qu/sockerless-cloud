@@ -317,6 +317,9 @@ func stopACAAppReplicasAndWait(revisionID string) {
 }
 
 func (run *acaRevisionRun) starting() bool {
+	if run.set.Starting() > 0 {
+		return true
+	}
 	for _, r := range run.set.Replicas() {
 		if replica, ok := run.replica(r.ID); ok && replica.starting() {
 			return true
