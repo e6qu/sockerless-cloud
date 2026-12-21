@@ -19,6 +19,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/xray"
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
 	"github.com/stretchr/testify/require"
 )
@@ -138,6 +140,15 @@ func TestAPIGatewayExecuteTerraform(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(payload, &echoed), string(payload))
 	require.Regexp(t, `^arn:aws:iam::\d{12}:`, echoed.Caller)
+
+	traces := xray.New(xray.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint),
+		Credentials: credentials.NewStaticCredentialsProvider("test", "test", ""), HTTPClient: env.Client})
+	summaries, err := traces.GetTraceSummaries(context.Background(), &xray.GetTraceSummariesInput{
+		StartTime: aws.Time(time.Now().Add(-time.Minute)), EndTime: aws.Time(time.Now().Add(time.Minute)),
+		FilterExpression: aws.String(`service(id(name: "tf-execute-echo", type: "AWS::Lambda::Function"))`),
+	})
+	require.NoError(t, err)
+	require.Len(t, summaries.TraceSummaries, 1, "the function's Active tracing samples the stage's undecided request")
 
 	env.Terraform(t, "plan", "-detailed-exitcode")
 	env.Terraform(t, "destroy", "-auto-approve")

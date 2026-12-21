@@ -125,6 +125,19 @@ resource "aws_iam_role" "function" {
   })
 }
 
+resource "aws_iam_role_policy" "function_tracing" {
+  name = "tracing"
+  role = aws_iam_role.function.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["xray:PutTraceSegments", "xray:PutTelemetryRecords"]
+      Resource = "*"
+    }]
+  })
+}
+
 # The function grants API Gateway nothing: the caller's own credentials
 # invoke it.
 resource "aws_lambda_function" "echo" {
@@ -134,6 +147,11 @@ resource "aws_lambda_function" "echo" {
   image_uri     = "123456789012.dkr.ecr.us-east-1.amazonaws.com/sockerless-lambda-runtime-handler:aws-terraform"
   architectures = [var.lambda_architecture]
   timeout       = 30
+
+  tracing_config {
+    mode = "Active"
+  }
+  depends_on = [aws_iam_role_policy.function_tracing]
 }
 
 resource "aws_api_gateway_resource" "whoami" {

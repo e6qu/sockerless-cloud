@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A function's trace segments go to X-Ray as its execution role
+
+`services-xray` says a function with `Active` tracing needs
+`xray:PutTraceSegments` on its execution role, so Lambda sent the
+`AWS::Lambda` and `AWS::Lambda::Function` segments through
+`PutTraceSegments` as that role rather than writing them into the trace
+store directly, as API Gateway's stage does: a role without the permission
+records no trace, as on AWS. Lambda's sampling is its own fixed rate, not
+the account's sampling rules, because the page says a function cannot
+configure it, and `PassThrough` records nothing even for a sampled
+request. The test function forwards its runtime's trace header on its own
+outgoing call, so a test reads the header the runtime received from what
+the function sent, as an instrumented function would propagate it.
+
 ## An AWS authored extension's ID is not the model's generated form
 
 AWS AppConfig's model gives every `Id` the pattern `^[a-z0-9]{4,7}$`, yet

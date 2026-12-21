@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,8 +15,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/apigateway"
 	apigwtypes "github.com/aws/aws-sdk-go-v2/service/apigateway/types"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
+	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/aws/aws-sdk-go-v2/service/xray"
 	xraytypes "github.com/aws/aws-sdk-go-v2/service/xray/types"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -427,4 +431,122 @@ func TestXRay_APIGatewayStageTracing(t *testing.T) {
 	require.NotNil(t, joined)
 	assert.Equal(t, parent, joined["parent_id"])
 	assert.Nil(t, joined["aws"].(map[string]any)["xray"], "no rule made the decision")
+	for _, s := range traces.Traces[0].Segments {
+		assert.NotContains(t, aws.ToString(s.Document), `"origin":"AWS::Lambda`,
+			"a PassThrough function records nothing, even for a sampled request")
+	}
+}
+
+// TestXRay_LambdaActiveTracing covers a function with Active tracing: it
+// joins a sampled caller's trace with its AWS::Lambda and
+// AWS::Lambda::Function segments, hands its code the function segment as
+// parent, records nothing for a caller that decided not to sample, and
+// samples a request that carries no decision.
+func TestXRay_LambdaActiveTracing(t *testing.T) {
+	t.Parallel()
+	headers := make(chan string, 4)
+	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	require.NoError(t, err)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers <- r.Header.Get("X-Amzn-Trace-Id")
+		_, _ = io.WriteString(w, `{"ok": true}`)
+	})}
+	go func() { _ = server.Serve(ln) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	lc := lambdaClient()
+	name := uniquename.New("traced-fn")
+	created, err := lc.CreateFunction(ctx, &lambda.CreateFunctionInput{
+		FunctionName:  aws.String(name),
+		Role:          aws.String(lambdaRole(t, "xray:PutTraceSegments", "xray:PutTelemetryRecords")),
+		PackageType:   lambdatypes.PackageTypeImage,
+		Code:          &lambdatypes.FunctionCode{ImageUri: aws.String(lambdaHandlerImageName)},
+		Architectures: nativeLambdaArchitectures(),
+		Timeout:       aws.Int32(30),
+		TracingConfig: &lambdatypes.TracingConfig{Mode: lambdatypes.TracingModeActive},
+		Environment: &lambdatypes.Environment{Variables: map[string]string{
+			"INVOCATION_CALLBACK_URL": fmt.Sprintf("http://host.docker.internal:%d/invoke", ln.Addr().(*net.TCPAddr).Port),
+		}},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = lc.DeleteFunction(ctx, &lambda.DeleteFunctionInput{FunctionName: aws.String(name)}) })
+	require.NoError(t, lambda.NewFunctionActiveV2Waiter(lc, func(o *lambda.FunctionActiveV2WaiterOptions) {
+		o.MinDelay, o.MaxDelay = waiterMinDelay, waiterMaxDelay
+	}).Wait(ctx, &lambda.GetFunctionInput{FunctionName: aws.String(name)}, 2*time.Minute))
+	assert.Equal(t, lambdatypes.TracingModeActive, created.TracingConfig.Mode)
+
+	fieldsOf := func(header string) map[string]string {
+		fields := map[string]string{}
+		for _, field := range strings.Split(header, ";") {
+			k, v, _ := strings.Cut(field, "=")
+			fields[k] = v
+		}
+		return fields
+	}
+	invoke := func(traceHeader string) map[string]string {
+		t.Helper()
+		var options []func(*lambda.Options)
+		if traceHeader != "" {
+			options = append(options, func(o *lambda.Options) {
+				o.APIOptions = append(o.APIOptions, smithyhttp.SetHeaderValue("X-Amzn-Trace-Id", traceHeader))
+			})
+		}
+		out, err := lc.Invoke(ctx, &lambda.InvokeInput{FunctionName: aws.String(name), Payload: []byte(`{}`)}, options...)
+		require.NoError(t, err)
+		require.Nil(t, out.FunctionError, string(out.Payload))
+		return fieldsOf(<-headers)
+	}
+	segmentsOf := func(traceID string) map[string]map[string]any {
+		t.Helper()
+		traces, err := xrayClient().BatchGetTraces(ctx, &xray.BatchGetTracesInput{TraceIds: []string{traceID}})
+		require.NoError(t, err)
+		byOrigin := map[string]map[string]any{}
+		for _, trace := range traces.Traces {
+			for _, s := range trace.Segments {
+				var doc map[string]any
+				require.NoError(t, json.Unmarshal([]byte(aws.ToString(s.Document)), &doc))
+				origin, _ := doc["origin"].(string)
+				byOrigin[origin] = doc
+			}
+		}
+		return byOrigin
+	}
+
+	root := fmt.Sprintf("1-%08x-%024x", time.Now().Unix(), time.Now().UnixNano())
+	caller := xraySegmentID(1)
+	runtime := invoke("Root=" + root + ";Parent=" + caller + ";Sampled=1")
+	assert.Equal(t, root, runtime["Root"], "the function joins the caller's trace")
+	assert.Equal(t, "1", runtime["Sampled"])
+	segments := segmentsOf(root)
+	service, function := segments["AWS::Lambda"], segments["AWS::Lambda::Function"]
+	require.NotNil(t, service, "%v", segments)
+	require.NotNil(t, function, "%v", segments)
+	assert.Equal(t, name, service["name"])
+	assert.Equal(t, name, function["name"])
+	assert.Equal(t, caller, service["parent_id"], "the service segment hangs under the caller's")
+	assert.Equal(t, service["id"], function["parent_id"])
+	assert.Equal(t, function["id"], runtime["Parent"], "the function's code records under the function segment")
+	subs, _ := function["subsegments"].([]any)
+	require.Len(t, subs, 1, "the first invocation initialises the environment")
+	assert.Equal(t, "Init", subs[0].(map[string]any)["name"])
+
+	declined := fmt.Sprintf("1-%08x-%024x", time.Now().Unix(), time.Now().UnixNano()+1)
+	runtime = invoke("Root=" + declined + ";Parent=" + caller + ";Sampled=0")
+	assert.Equal(t, "0", runtime["Sampled"])
+	assert.Empty(t, segmentsOf(declined), "the caller's decision not to sample wins")
+
+	runtime = invoke("")
+	assert.Regexp(t, `^1-[0-9a-f]{8}-[0-9a-f]{24}$`, runtime["Root"])
+	assert.Equal(t, "1", runtime["Sampled"], "the second's first undecided request takes the reservoir")
+	segments = segmentsOf(runtime["Root"])
+	require.NotNil(t, segments["AWS::Lambda"])
+	assert.NotContains(t, segments["AWS::Lambda"], "parent_id", "a request without a caller starts the trace")
+	assert.NotContains(t, segments["AWS::Lambda::Function"], "subsegments", "a warm environment has no Init")
+
+	summaries, err := xrayClient().GetTraceSummaries(ctx, &xray.GetTraceSummariesInput{
+		StartTime: aws.Time(time.Now().Add(-time.Minute)), EndTime: aws.Time(time.Now().Add(time.Minute)),
+		FilterExpression: aws.String(`service(id(name: "` + name + `", type: "AWS::Lambda::Function"))`),
+	})
+	require.NoError(t, err)
+	assert.Len(t, summaries.TraceSummaries, 2)
 }

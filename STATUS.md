@@ -153,8 +153,12 @@ Shared mechanisms, one package each:
   and recorded the sampled request's `AWS::ApiGateway::Stage` segment with
   its integration subsegment into the AWS X-Ray slice, which served
   sampling rules, groups, tags, `PutTraceSegments`, `BatchGetTraces` and
-  `GetTraceSummaries` with filter expressions (BUG-4193 to BUG-4195 list
-  what remains). Google Cloud API Gateway
+  `GetTraceSummaries` with filter expressions. AWS Lambda carried the
+  caller's tracing header to the runtime, honoured its decision, sampled an
+  undecided invocation at one a second and 5% beyond under `Active`
+  tracing, and recorded the `AWS::Lambda` and `AWS::Lambda::Function`
+  segments as the execution role, which needed `xray:PutTraceSegments`
+  (BUG-4193, BUG-4194 and BUG-4196 list what remains). Google Cloud API Gateway
   serves each gateway at its `<gateway>-<hash>.<region code>.gateway.dev`
   host on the same table, with Google's `{name=**}` templates and slashes
   kept as sent: it routes by the API config's OpenAPI 2.0 or 3.0 paths,

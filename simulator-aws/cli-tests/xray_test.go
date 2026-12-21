@@ -127,3 +127,65 @@ func TestXRayCLI(t *testing.T) {
 	out = runCLIExpectError(t, awsCLI("xray", "delete-sampling-rule", "--rule-name", "cli-scorekeep"))
 	assert.Contains(t, out, "Sampling rule does not exist")
 }
+
+// TestXRayCLI_LambdaActiveTracing turns a function's Active tracing on and
+// off through the aws CLI: with it on, Lambda samples an invocation that
+// carries no decision and records its segments; with it back at
+// PassThrough, Lambda records nothing.
+func TestXRayCLI_LambdaActiveTracing(t *testing.T) {
+	t.Parallel()
+	name := fmt.Sprintf("cli-traced-%d", time.Now().UnixNano())
+	var created struct{ TracingConfig struct{ Mode string } }
+	parseJSON(t, runCLI(t, awsCLI("lambda", "create-function",
+		"--function-name", name,
+		"--package-type", "Image",
+		"--role", cliRoleAllowing(t, "lambda.amazonaws.com", "xray:PutTraceSegments", "xray:PutTelemetryRecords"),
+		"--code", "ImageUri="+lambdaHandlerImageName,
+		"--architectures", nativeLambdaArchitecture(),
+		"--timeout", "30",
+		"--tracing-config", "Mode=Active",
+		"--output", "json")), &created)
+	t.Cleanup(func() { runCLI(t, awsCLI("lambda", "delete-function", "--function-name", name)) })
+	assert.Equal(t, "Active", created.TracingConfig.Mode)
+	runCLI(t, awsCLI("lambda", "wait", "function-active-v2", "--function-name", name))
+
+	dir := t.TempDir()
+	payload := filepath.Join(dir, "payload.json")
+	require.NoError(t, os.WriteFile(payload, []byte(`{"action":"count"}`), 0o600))
+	invoke := func() {
+		t.Helper()
+		runCLI(t, awsCLI("lambda", "invoke", "--function-name", name, "--payload", "fileb://"+payload,
+			"--cli-binary-format", "raw-in-base64-out", filepath.Join(dir, "out.json")))
+	}
+	summaries := func() []map[string]any {
+		t.Helper()
+		var out struct{ TraceSummaries []map[string]any }
+		parseJSON(t, runCLI(t, awsCLI("xray", "get-trace-summaries",
+			"--start-time", strconv.FormatInt(time.Now().Add(-time.Minute).Unix(), 10),
+			"--end-time", strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10),
+			"--filter-expression", `service(id(name: "`+name+`", type: "AWS::Lambda::Function"))`,
+			"--output", "json")), &out)
+		return out.TraceSummaries
+	}
+
+	invoke()
+	recorded := summaries()
+	require.Len(t, recorded, 1, "Active tracing samples the second's first undecided invocation")
+	var traces struct {
+		Traces []struct{ Segments []struct{ Document string } }
+	}
+	parseJSON(t, runCLI(t, awsCLI("xray", "batch-get-traces", "--trace-ids", recorded[0]["Id"].(string), "--output", "json")), &traces)
+	require.Len(t, traces.Traces, 1)
+	origins := map[string]string{}
+	for _, s := range traces.Traces[0].Segments {
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal([]byte(s.Document), &doc))
+		origins[doc["origin"].(string)] = doc["name"].(string)
+	}
+	assert.Equal(t, map[string]string{"AWS::Lambda": name, "AWS::Lambda::Function": name}, origins)
+
+	runCLI(t, awsCLI("lambda", "update-function-configuration", "--function-name", name, "--tracing-config", "Mode=PassThrough"))
+	runCLI(t, awsCLI("lambda", "wait", "function-updated-v2", "--function-name", name))
+	invoke()
+	assert.Len(t, summaries(), 1, "a PassThrough function records nothing")
+}

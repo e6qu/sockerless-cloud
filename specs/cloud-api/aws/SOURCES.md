@@ -801,3 +801,5 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `xray.smithy.json.gz` | `aws/aws-sdk-go-v2` | `codegen/sdk-codegen/aws-models/xray.json` | Apache-2.0 | `6053b94af2b949aa80355a123d2def169c1f12a7` | 2026-12-21T10:27:23Z |
 | `gr-quotas-xray.md.gz` | `docs.aws.amazon.com` | `general/latest/gr/xray.md` | CC-BY-SA-4.0 | `sha2568c6ce68cd7b248684e107447f38e8f2e72b36ff71f2d1df476e829c06c4eceee` | 2026-12-21T10:36:39Z |
 | `list_awsx-ray.md.gz` | `docs.aws.amazon.com` | `service-authorization/latest/reference/list_awsx-ray.md` | CC-BY-SA-4.0 | `sha256356a3b28efd562533489301aae2afae550ff0363e7d348920be7910bf60aa4b0` | 2026-12-21T10:36:39Z |
+| `lambda-services-xray.md.gz` | `docs.aws.amazon.com` | `lambda/latest/dg/services-xray.md` | CC-BY-SA-4.0 | `sha256663117d3097528cdb0ae401cadb71cbba89a3da587b1e852dcd379a2487f6e4f` | 2026-12-21T12:21:18Z |
+| `xray-services-lambda.md.gz` | `docs.aws.amazon.com` | `xray/latest/devguide/xray-services-lambda.md` | CC-BY-SA-4.0 | `sha256f0024d631d67843ca298f2f90032c346691736a8581f0a57a051dede4a92f16c` | 2026-12-21T12:21:18Z |
