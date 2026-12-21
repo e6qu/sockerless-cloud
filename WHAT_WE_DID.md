@@ -5,6 +5,18 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## WebSocket stages answered through custom domain names
+
+A custom domain name's API mapping to a WebSocket API stage took the
+opening handshake at its base path and carried the domain into
+`$context.domainName`, and a backend posted to `@connections` at the base
+path with no stage in it, as the `@connections` page tells a custom domain's
+Lambda function to drop the stage. The custom domain page's considerations
+held at mapping time: a WebSocket API mapped only to a Regional domain name
+on `TLS_1_2`, and a domain name that mapped one mapped no REST API or HTTP
+API, nor the reverse. `disableExecuteApiEndpoint` refused only the
+`execute-api` host, as it did for an HTTP API.
+
 ## WebSocket routes took API keys, validated messages and converted payloads
 
 A `$connect` route with `apiKeyRequired` admitted a client only with an

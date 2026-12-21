@@ -21,7 +21,7 @@ resource "aws_route53_zone" "tf_zone" {
 
 resource "aws_acm_certificate" "tf_cert" {
   domain_name               = "api.example.test"
-  subject_alternative_names = ["http.example.test"]
+  subject_alternative_names = ["http.example.test", "ws.example.test"]
   validation_method         = "DNS"
 
   lifecycle {
@@ -221,6 +221,67 @@ resource "aws_apigatewayv2_api_mapping" "tf_http_mapping" {
   api_id      = aws_apigatewayv2_api.tf_http.id
   domain_name = aws_apigatewayv2_domain_name.tf_http_domain.id
   stage       = aws_apigatewayv2_stage.tf_http_default.id
+}
+
+resource "aws_apigatewayv2_api" "tf_ws" {
+  name                       = "tf-domain-websocket-api"
+  protocol_type              = "WEBSOCKET"
+  route_selection_expression = "$request.body.action"
+}
+
+resource "aws_apigatewayv2_integration" "tf_ws" {
+  api_id                        = aws_apigatewayv2_api.tf_ws.id
+  integration_type              = "MOCK"
+  template_selection_expression = "\\$default"
+  request_templates = {
+    "$default" = "{\"statusCode\": 200}"
+  }
+}
+
+resource "aws_apigatewayv2_integration_response" "tf_ws" {
+  api_id                        = aws_apigatewayv2_api.tf_ws.id
+  integration_id                = aws_apigatewayv2_integration.tf_ws.id
+  integration_response_key      = "$default"
+  template_selection_expression = "\\$default"
+  response_templates = {
+    "$default" = "{\"domain\":\"$context.domainName\",\"stage\":\"$context.stage\"}"
+  }
+}
+
+resource "aws_apigatewayv2_route" "tf_ws" {
+  api_id    = aws_apigatewayv2_api.tf_ws.id
+  route_key = "whoami"
+  target    = "integrations/${aws_apigatewayv2_integration.tf_ws.id}"
+}
+
+resource "aws_apigatewayv2_route_response" "tf_ws" {
+  api_id             = aws_apigatewayv2_api.tf_ws.id
+  route_id           = aws_apigatewayv2_route.tf_ws.id
+  route_response_key = "$default"
+}
+
+resource "aws_apigatewayv2_stage" "tf_ws" {
+  api_id      = aws_apigatewayv2_api.tf_ws.id
+  name        = "live"
+  auto_deploy = true
+  depends_on  = [aws_apigatewayv2_integration_response.tf_ws, aws_apigatewayv2_route_response.tf_ws]
+}
+
+resource "aws_apigatewayv2_domain_name" "tf_ws_domain" {
+  domain_name = "ws.example.test"
+
+  domain_name_configuration {
+    certificate_arn = aws_acm_certificate_validation.tf_cert_val.certificate_arn
+    endpoint_type   = "REGIONAL"
+    security_policy = "TLS_1_2"
+  }
+}
+
+resource "aws_apigatewayv2_api_mapping" "tf_ws_mapping" {
+  api_id          = aws_apigatewayv2_api.tf_ws.id
+  domain_name     = aws_apigatewayv2_domain_name.tf_ws_domain.id
+  stage           = aws_apigatewayv2_stage.tf_ws.id
+  api_mapping_key = "chat"
 }
 
 output "http_target_domain_name" {

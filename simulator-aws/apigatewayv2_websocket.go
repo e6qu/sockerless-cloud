@@ -200,10 +200,39 @@ func apigwWSGatewayMessage(e *apigwWSEvent, message string) []byte {
 
 func apigwv2ServeWebSocketAPI(w http.ResponseWriter, r *http.Request, hostname string) {
 	apiID, _ := apigwExecuteAPIID(hostname)
-	notFound := func() { sim.WriteJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"}) }
 	first, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	stage, ok := apigwv2Stages.Get(apigwv2StoreKey(apiID, first))
-	if first == "" || !ok || stage.DeploymentId == "" {
+	if first == "" {
+		sim.WriteJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
+		return
+	}
+	apigwWSServeStage(w, r, hostname, apiID, first, rest, true)
+}
+
+// apigwWSServeCustomDomain serves the WebSocket API stage a custom domain
+// name's API mapping selects: apigateway-websocket-api-selection-expressions
+// selects it by $request.basepath, and a backend reaches the stage's
+// connections at the mapping's base path, as
+// apigateway-how-to-call-websocket-api-connections has it drop the stage.
+func apigwWSServeCustomDomain(w http.ResponseWriter, r *http.Request, hostname string, t apigwCustomTarget) {
+	path, err := url.PathUnescape(t.path)
+	if err != nil {
+		sim.WriteJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
+		return
+	}
+	stage, rest := t.stage, strings.TrimPrefix(path, "/")
+	if stage == "" {
+		stage, rest, _ = strings.Cut(rest, "/")
+	}
+	apigwWSServeStage(w, r, hostname, t.apiID, stage, rest, false)
+}
+
+// apigwWSServeStage serves a WebSocket API stage: the opening handshake at
+// its root and @connections/<id> below it. The execute-api endpoint serves
+// only while the API keeps it enabled.
+func apigwWSServeStage(w http.ResponseWriter, r *http.Request, hostname, apiID, stageName, rest string, executeAPI bool) {
+	notFound := func() { sim.WriteJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"}) }
+	stage, ok := apigwv2Stages.Get(apigwv2StoreKey(apiID, stageName))
+	if stageName == "" || !ok || stage.DeploymentId == "" {
 		notFound()
 		return
 	}
@@ -212,7 +241,7 @@ func apigwv2ServeWebSocketAPI(w http.ResponseWriter, r *http.Request, hostname s
 		notFound()
 		return
 	}
-	if deployed.Api.DisableExecuteApiEndpoint {
+	if executeAPI && deployed.Api.DisableExecuteApiEndpoint {
 		sim.WriteJSON(w, http.StatusForbidden, map[string]string{"message": "Forbidden"})
 		return
 	}

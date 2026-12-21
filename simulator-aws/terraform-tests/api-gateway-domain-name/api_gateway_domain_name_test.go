@@ -1,13 +1,18 @@
 package apigatewaydomainname_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 )
 
@@ -60,6 +65,20 @@ func TestAPIGatewayDomainNameTerraform(t *testing.T) {
 	require.Equal(t, "/tenant", ruled["path"])
 	status, _ = call("/tenant", http.Header{})
 	require.Equal(t, http.StatusForbidden, status, "without the header no rule matches and no mapping is /tenant")
+
+	sim, err := url.Parse(env.BaseURL)
+	require.NoError(t, err)
+	dialer := &websocket.Dialer{HandshakeTimeout: 30 * time.Second, NetDialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, network, sim.Host)
+	}}
+	conn, _, err := dialer.Dial("ws://ws.example.test/chat", nil)
+	require.NoError(t, err, "the chat base path maps the WebSocket API's stage")
+	defer conn.Close()
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"action":"whoami"}`)))
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Minute)))
+	_, message, err := conn.ReadMessage()
+	require.NoError(t, err)
+	require.JSONEq(t, `{"domain":"ws.example.test","stage":"live"}`, string(message))
 
 	env.Terraform(t, "plan", "-detailed-exitcode")
 	env.Terraform(t, "destroy", "-auto-approve")

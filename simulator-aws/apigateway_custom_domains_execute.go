@@ -71,9 +71,15 @@ func apigwServeCustomDomain(w http.ResponseWriter, r *http.Request, d APIGWv1Dom
 		apigwServeCustomDomainRest(w, r, api, hostname, target)
 		return
 	}
-	if api, ok := apigwv2Apis.Get(target.apiID); ok && api.ProtocolType == "HTTP" {
-		apigwv2ServeCustomDomain(w, r, hostname, target)
-		return
+	if api, ok := apigwv2Apis.Get(target.apiID); ok {
+		switch api.ProtocolType {
+		case "HTTP":
+			apigwv2ServeCustomDomain(w, r, hostname, target)
+			return
+		case "WEBSOCKET":
+			apigwWSServeCustomDomain(w, r, hostname, target)
+			return
+		}
 	}
 	apigwCustomDomainForbidden(w)
 }

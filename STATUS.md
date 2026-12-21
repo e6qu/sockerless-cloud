@@ -183,7 +183,8 @@ Shared mechanisms, one package each:
   in its path, and a REST API reached the load balancer a VPC link V2's
   `integrationTarget` names, or a VPC link V1's Network Load Balancer, with
   the integration URI's host as `Host` (BUG-4157 and BUG-4158 list what
-  remains). WebSocket APIs served their stages on the `execute-api` host:
+  remains). WebSocket APIs served their stages on the `execute-api` host
+  and through custom domain names' API mappings:
   `$connect` authorized the opening handshake by IAM or a REQUEST Lambda
   authorizer and its integration accepted or refused it, each text message
   ran the route its route selection expression picked, or `$default`, a
