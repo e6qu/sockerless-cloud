@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A replica timeout must outlast the replica on a busy engine
+
+Two Azure Container Apps job tests gave a replica that exits at once a
+`replicaTimeout` of one second. The timeout counts from the container's
+start, and on a loaded runner the engine reported the exit after the
+second had passed, so the execution failed. A test's timeout belongs to the
+cloud's own configuration and has to cover the work on the slowest engine
+the suite runs on; a test that is not about the timeout gives it room.
+
 ## A function's trace segments go to X-Ray as its execution role
 
 `services-xray` says a function with `Active` tracing needs
