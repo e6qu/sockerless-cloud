@@ -5,6 +5,27 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## WebSocket routes took API keys, validated messages and converted payloads
+
+A `$connect` route with `apiKeyRequired` admitted a client only with an
+enabled API key, from `x-api-key` or the Lambda authorizer's
+`usageIdentifierKey` as the API's key selection expression named, that a
+usage plan covering the stage held; the plan metered each connection
+against its quota and throttle through the metering REST methods used, so
+`GetUsage` counted connections. A route's `requestModels`, keyed by its
+model selection expression or `$default`, validated each message of a
+non-proxy integration against the JSON Schema draft 4 model in the
+deployment, through the REST validator, and a message that broke it got the
+routes page's `"Bad request body"` reply with its `connectionId` and
+`messageId` and never reached the backend. `contentHandlingStrategy`
+decoded a text frame's base64 for the integration (`CONVERT_TO_BINARY`) and
+encoded the backend's answer for the route response (`CONVERT_TO_TEXT`), as
+the binary media types page describes; since a JSON route selection
+expression cannot read base64, a binary route was the `$default` one. An
+HTTP or HTTP proxy integration with `connectionType` `VPC_LINK` reached its
+URI through the VPC link V1's Network Load Balancer, with the client the
+REST private integration used.
+
 ## WebSocket stages logged and published metrics as the monitoring pages list
 
 A WebSocket stage recorded each `CONNECT`, `MESSAGE` and `DISCONNECT` event.

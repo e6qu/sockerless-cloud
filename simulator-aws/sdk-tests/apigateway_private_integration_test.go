@@ -20,6 +20,7 @@ import (
 	elbtypes "github.com/aws/aws-sdk-go-v2/service/elasticloadbalancingv2/types"
 	"github.com/aws/aws-sdk-go-v2/service/servicediscovery"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
+	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -230,7 +231,7 @@ func TestAPIGatewayV2_VpcLinkWithoutItsSubnetFails(t *testing.T) {
 // TestAPIGateway_PrivateIntegrations reaches a load balancer from a REST API
 // through a VPC link V2 named by a stage variable, with the integration URI's
 // host as the request's Host, and a Network Load Balancer through a VPC link
-// V1.
+// V1, as a WebSocket API's private integration does too.
 func TestAPIGateway_PrivateIntegrations(t *testing.T) {
 	t.Parallel()
 	c := apigwClient()
@@ -309,5 +310,24 @@ func TestAPIGateway_PrivateIntegrations(t *testing.T) {
 	echo = apigwPrivateEcho(t, served)
 	assert.Equal(t, "nlb", echo["backend"])
 	assert.Equal(t, "/backend/v1", echo["path"])
+	assert.True(t, strings.HasPrefix(echo["host"], "ledger.example.internal:"), echo["host"])
+
+	v2 := apigwv2Client()
+	wsID := apigwWSAPI(t, v2, "ws-private", `\$default`)
+	ws, err := v2.CreateIntegration(ctx, &apigatewayv2.CreateIntegrationInput{
+		ApiId: aws.String(wsID), IntegrationType: apigwv2types.IntegrationTypeHttpProxy, IntegrationMethod: aws.String("POST"),
+		IntegrationUri: aws.String("http://ledger.example.internal:" + strconv.Itoa(int(listenerPort)) + "/backend/ws"),
+		ConnectionType: apigwv2types.ConnectionTypeVpcLink, ConnectionId: aws.String(linkV1),
+	})
+	require.NoError(t, err)
+	apigwWSTwoWay(t, v2, wsID, apigwv2Route(t, v2, wsID, "$default", aws.ToString(ws.IntegrationId), nil))
+	apigwWSStage(t, v2, wsID, "live")
+	conn, _, err := apigwWSDial(t, apigwWSDialer, apigwWSURL(wsID, "live", ""), nil)
+	require.NoError(t, err)
+	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"hello":"ledger"}`)))
+	echo = map[string]string{}
+	require.NoError(t, json.Unmarshal([]byte(apigwWSRead(t, conn)), &echo))
+	assert.Equal(t, "nlb", echo["backend"], "a WebSocket API's private integration reaches the VPC link V1's Network Load Balancer")
+	assert.Equal(t, "/backend/ws", echo["path"])
 	assert.True(t, strings.HasPrefix(echo["host"], "ledger.example.internal:"), echo["host"])
 }

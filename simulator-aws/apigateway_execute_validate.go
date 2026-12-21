@@ -32,18 +32,23 @@ func apigwValidateBody(x *apigwExecution) error {
 	if !ok {
 		return nil
 	}
-	schema, err := apigwCompileModel(x.api.Id, name, x.deployed.Models)
+	schema, err := apigwCompileModel(x.api.Id, name, x.deployed.Models, apigwRESTModels)
 	if err != nil {
 		return &gateway.Refusal{Kind: "DEFAULT_5XX", Status: http.StatusInternalServerError, Message: "Internal server error", Err: err}
 	}
-	invalid := func(reason string) error {
+	if reason, ok := apigwSchemaViolation(schema, x.body); ok {
 		x.validationError = reason
 		x.logf("Request body does not match model schema for content type %s: %s", contentType, reason)
 		return &gateway.Refusal{Kind: "BAD_REQUEST_BODY", Status: http.StatusBadRequest, Message: "Invalid request body"}
 	}
-	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(x.body))
+	return nil
+}
+
+// apigwSchemaViolation reports why a payload breaks a model's schema.
+func apigwSchemaViolation(schema *jsonschema.Schema, payload []byte) (string, bool) {
+	instance, err := jsonschema.UnmarshalJSON(bytes.NewReader(payload))
 	if err != nil {
-		return invalid("Invalid JSON: " + err.Error())
+		return "Invalid JSON: " + err.Error(), true
 	}
 	var ve *jsonschema.ValidationError
 	if err := schema.Validate(instance); errors.As(err, &ve) {
@@ -53,18 +58,27 @@ func apigwValidateBody(x *apigwExecution) error {
 				reasons = append(reasons, fmt.Sprintf("%s: %s", unit.InstanceLocation, unit.Error))
 			}
 		}
-		return invalid("[" + strings.Join(reasons, ", ") + "]")
+		return "[" + strings.Join(reasons, ", ") + "]", true
 	} else if err != nil {
-		return invalid(err.Error())
+		return err.Error(), true
 	}
-	return nil
+	return "", false
 }
 
 // apigwModelLoader resolves a $ref to another model: one of the deployed API
 // from the deployment's models, one of another API from its current models.
 type apigwModelLoader struct {
-	apiID  string
-	models []APIGWModel
+	apiID   string
+	models  []APIGWModel
+	current func(apiID string) []APIGWModel
+}
+
+func apigwRESTModels(apiID string) []APIGWModel {
+	var models []APIGWModel
+	for _, k := range apigwModels.ListPrefix(apiID + "/") {
+		models = append(models, k.Item)
+	}
+	return models
 }
 
 func (l apigwModelLoader) Load(url string) (any, error) {
@@ -75,10 +89,7 @@ func (l apigwModelLoader) Load(url string) (any, error) {
 	}
 	models := l.models
 	if apiID != l.apiID {
-		models = nil
-		for _, k := range apigwModels.ListPrefix(apiID + "/") {
-			models = append(models, k.Item)
-		}
+		models = l.current(apiID)
 	}
 	for _, m := range models {
 		if m.Name == name {
@@ -88,9 +99,9 @@ func (l apigwModelLoader) Load(url string) (any, error) {
 	return nil, fmt.Errorf("model %s not found in API %s", name, apiID)
 }
 
-func apigwCompileModel(apiID, name string, models []APIGWModel) (*jsonschema.Schema, error) {
+func apigwCompileModel(apiID, name string, models []APIGWModel, current func(string) []APIGWModel) (*jsonschema.Schema, error) {
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft4)
-	c.UseLoader(apigwModelLoader{apiID: apiID, models: models})
+	c.UseLoader(apigwModelLoader{apiID: apiID, models: models, current: current})
 	return c.Compile(apigwModelURLPrefix + apiID + "/models/" + name)
 }

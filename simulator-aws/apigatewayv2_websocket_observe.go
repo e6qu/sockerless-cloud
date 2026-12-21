@@ -44,6 +44,16 @@ func apigwWSContextValue(e *apigwWSEvent, name string) (string, bool) {
 			return c.sourceIP, true
 		case "userAgent":
 			return c.userAgent, true
+		case "apiKey":
+			if c.apiKey == nil {
+				return "", false
+			}
+			return c.apiKey.Value, true
+		case "apiKeyId":
+			if c.apiKey == nil {
+				return "", false
+			}
+			return c.apiKey.Id, true
 		}
 		if c.iam == nil {
 			return "", false
@@ -110,6 +120,8 @@ func apigwWSContextValue(e *apigwWSEvent, name string) (string, bool) {
 			return "", false
 		}
 		return strconv.Quote(e.refusal.Message), true
+	case "error.validationErrorString":
+		return e.validationError, e.validationError != ""
 	case "error.responseType":
 		if e.refusal == nil {
 			return "", false

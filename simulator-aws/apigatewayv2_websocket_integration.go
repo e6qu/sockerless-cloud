@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -146,7 +147,15 @@ func apigwWSCallIntegration(ctx context.Context, e *apigwWSEvent) (gateway.Respo
 				header.Del(hop)
 			}
 		}
-		return gateway.CallHTTP(ctx, apigwv2HTTPClient, gateway.Request{Method: apigwWSMethod(in), URL: uri, Header: header, Body: e.body}, apigwv2Timeout(in), apigwv2MaxPayload)
+		body, err := apigwWSConvertRequest(e, in)
+		if err != nil {
+			return gateway.Response{}, err
+		}
+		client, err := apigwWSClient(c, in, uri)
+		if err != nil {
+			return gateway.Response{}, err
+		}
+		return gateway.CallHTTP(ctx, client, gateway.Request{Method: apigwWSMethod(in), URL: uri, Header: header, Body: body}, apigwv2Timeout(in), apigwv2MaxPayload)
 	case "MOCK", "HTTP", "AWS":
 	default:
 		return gateway.Response{}, fmt.Errorf("unsupported integration type %s", in.IntegrationType)
@@ -169,7 +178,11 @@ func apigwWSCallIntegration(ctx context.Context, e *apigwWSEvent) (gateway.Respo
 			}
 		}
 	case "HTTP":
-		resp, err = gateway.CallHTTP(ctx, apigwv2HTTPClient, gateway.Request{
+		client, err := apigwWSClient(c, in, uri)
+		if err != nil {
+			return gateway.Response{}, err
+		}
+		resp, err = gateway.CallHTTP(ctx, client, gateway.Request{
 			Method: apigwWSMethod(in), URL: uri, Header: http.Header{"Content-Type": {"application/json"}}, Body: body,
 		}, apigwv2Timeout(in), apigwv2MaxPayload)
 		if err != nil {
@@ -213,6 +226,16 @@ func apigwWSCallIntegration(ctx context.Context, e *apigwWSEvent) (gateway.Respo
 	return apigwWSIntegrationResponse(e, in, resp, functionError)
 }
 
+// apigwWSClient is how an HTTP integration reaches its URI: directly, or for
+// connectionType VPC_LINK through the VPC link V1 its connectionId names,
+// which apigateway-websocket-api-integration-requests offers a WebSocket API.
+func apigwWSClient(c *apigwWSConnection, in APIGWv2Integration, uri string) (*http.Client, error) {
+	if in.ConnectionType != "VPC_LINK" {
+		return apigwv2HTTPClient, nil
+	}
+	return apigwPrivateClient(uri, in.ConnectionId, "", c.stage.StageVariables, false)
+}
+
 func apigwWSMethod(in APIGWv2Integration) string {
 	if in.IntegrationMethod == "" {
 		return http.MethodPost
@@ -248,6 +271,9 @@ func apigwWSTemplate(templates map[string]string, expr string, body []byte, vars
 // apigwWSRequestBody maps the message through the integration's request
 // template, or passes it through as its passthrough behavior allows.
 func apigwWSRequestBody(e *apigwWSEvent, in APIGWv2Integration) ([]byte, error) {
+	if in.ContentHandlingStrategy == "CONVERT_TO_BINARY" {
+		return apigwWSConvertRequest(e, in)
+	}
 	tmpl, ok := apigwWSTemplate(in.RequestTemplates, in.TemplateSelectionExpression, e.body, nil)
 	if !ok {
 		switch {
@@ -258,6 +284,20 @@ func apigwWSRequestBody(e *apigwWSEvent, in APIGWv2Integration) ([]byte, error) 
 	}
 	out, err := apigwWSRender(e, tmpl, e.body)
 	return []byte(out), err
+}
+
+// apigwWSConvertRequest is the message as the integration receives it:
+// websocket-api-develop-binary-media-types has CONVERT_TO_BINARY decode a
+// text frame's base64 into the binary payload, which no template maps.
+func apigwWSConvertRequest(e *apigwWSEvent, in APIGWv2Integration) ([]byte, error) {
+	if in.ContentHandlingStrategy != "CONVERT_TO_BINARY" {
+		return e.body, nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(string(e.body))
+	if err != nil {
+		return nil, fmt.Errorf("CONVERT_TO_BINARY could not decode the message as base64: %w", err)
+	}
+	return decoded, nil
 }
 
 // apigwWSIntegrationResponse selects the integration response by the
@@ -285,6 +325,9 @@ func apigwWSIntegrationResponse(e *apigwWSEvent, in APIGWv2Integration, resp gat
 	}
 	if chosen == nil {
 		return gateway.Response{}, fmt.Errorf("no integration response matches %q", selector)
+	}
+	if chosen.ContentHandlingStrategy == "CONVERT_TO_TEXT" {
+		resp.Body = []byte(base64.StdEncoding.EncodeToString(resp.Body))
 	}
 	vars := func(name string) (string, bool) {
 		switch {
@@ -390,7 +433,11 @@ func apigwWSRender(e *apigwWSEvent, src string, body []byte) (string, error) {
 		stageVars.Put(k, e.conn.stage.StageVariables[k])
 	}
 	ctx := apigwWSRequestContext(e)
-	ctx["identity"] = map[string]any{"sourceIp": e.conn.sourceIP, "userAgent": e.conn.userAgent}
+	identity := map[string]any{"sourceIp": e.conn.sourceIP, "userAgent": e.conn.userAgent}
+	if key := e.conn.apiKey; key != nil {
+		identity["apiKey"], identity["apiKeyId"] = key.Value, key.Id
+	}
+	ctx["identity"] = identity
 	var out strings.Builder
 	err = tmpl.Execute(&out, map[string]any{
 		"input":          apigwWSInput{e: e, body: body},

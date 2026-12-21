@@ -218,10 +218,11 @@ func apigwv2VerifySignature(ctx context.Context, issuer, token string) error {
 }
 
 type apigwv2AuthorizerResult struct {
-	authorized  bool
-	principalID string
-	context     map[string]any
-	expires     time.Time
+	authorized         bool
+	principalID        string
+	context            map[string]any
+	usageIdentifierKey string
+	expires            time.Time
 }
 
 var (

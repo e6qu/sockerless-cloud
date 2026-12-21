@@ -2,8 +2,11 @@ package apigatewaywebsocket_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -19,12 +22,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestAPIGatewayWebSocketTerraform applies a WebSocket API whose route has a
-// route response and a MOCK integration with an integration response, on a
-// stage that deploys automatically, and sends the stage's invoke URL a
-// message the route answers, which the stage's access log and detailed
-// metrics record.
+// TestAPIGatewayWebSocketTerraform applies a WebSocket API whose $connect
+// route requires a usage plan's API key, whose join route validates its
+// messages against a model and answers through a MOCK integration, and whose
+// $default route converts binary through an HTTP integration, on a stage
+// that deploys automatically, and sends the stage's invoke URL messages the
+// routes answer, which the stage's access log and detailed metrics record.
 func TestAPIGatewayWebSocketTerraform(t *testing.T) {
+	received := make(chan []byte, 1)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	backend := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received <- body
+		_, _ = w.Write([]byte{0xbe, 0xef})
+	})}
+	go func() { _ = backend.Serve(ln) }()
+	t.Cleanup(func() { _ = backend.Close() })
+	t.Setenv("TF_VAR_backend", "http://"+ln.Addr().String())
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
 	env.Terraform(t, "apply", "-auto-approve")
@@ -43,14 +58,26 @@ func TestAPIGatewayWebSocketTerraform(t *testing.T) {
 	dialer := &websocket.Dialer{HandshakeTimeout: 30 * time.Second, NetDialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, sim.Host)
 	}}
-	conn, _, err := dialer.Dial(strings.Replace(invoke, "wss://", "ws://", 1), nil)
+	stage := strings.Replace(invoke, "wss://", "ws://", 1)
+	_, refused, err := dialer.Dial(stage, nil)
+	require.ErrorIs(t, err, websocket.ErrBadHandshake)
+	require.Equal(t, http.StatusForbidden, refused.StatusCode, "api_key_required refuses a client without the usage plan's key")
+	conn, _, err := dialer.Dial(stage, http.Header{"X-Api-Key": {outputs["api_key"].Value}})
 	require.NoError(t, err)
 	defer conn.Close()
-	require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"action":"join"}`)))
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Minute)))
-	_, message, err := conn.ReadMessage()
-	require.NoError(t, err)
-	require.JSONEq(t, `{"route":"join","stage":"prod","room":"lobby"}`, string(message))
+	send := func(message string) string {
+		t.Helper()
+		require.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(message)))
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(time.Minute)))
+		_, reply, err := conn.ReadMessage()
+		require.NoError(t, err)
+		return string(reply)
+	}
+	require.Contains(t, send(`{"action":"join"}`), `"message":"Bad request body"`, "the join model requires a nick")
+	require.JSONEq(t, `{"route":"join","stage":"prod","room":"lobby"}`, send(`{"action":"join","nick":"ada"}`))
+	require.Equal(t, base64.StdEncoding.EncodeToString([]byte{0xbe, 0xef}), send(base64.StdEncoding.EncodeToString([]byte{0x07})),
+		"the $default route's integration converts the text frame to binary and the backend's answer back to text")
+	require.Equal(t, []byte{0x07}, <-received)
 
 	ctx := context.Background()
 	creds := credentials.NewStaticCredentialsProvider("test", "test", "")
@@ -63,7 +90,8 @@ func TestAPIGatewayWebSocketTerraform(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(aws.ToString(event.Message)), &line))
 		lines = append(lines, line.EventType+" "+line.RouteKey)
 	}
-	require.Equal(t, []string{"CONNECT $connect", "MESSAGE join"}, lines, "the stage writes an access log line an event in its format")
+	require.ElementsMatch(t, []string{"CONNECT $connect", "CONNECT $connect", "MESSAGE join", "MESSAGE join", "MESSAGE $default"}, lines,
+		"the stage writes an access log line an event, the refused connection's too, in its format")
 	metrics := cloudwatch.New(cloudwatch.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), Credentials: creds, HTTPClient: env.Client})
 	listed, err := metrics.ListMetrics(ctx, &cloudwatch.ListMetricsInput{
 		Namespace: aws.String("AWS/ApiGateway"), MetricName: aws.String("MessageCount"),

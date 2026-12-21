@@ -7,6 +7,10 @@ terraform {
   }
 }
 
+variable "backend" {
+  type = string
+}
+
 provider "aws" {
   region                      = "us-east-1"
   access_key                  = "test"
@@ -60,10 +64,60 @@ resource "aws_apigatewayv2_integration_response" "mock" {
   }
 }
 
+resource "aws_apigatewayv2_model" "join" {
+  api_id       = aws_apigatewayv2_api.chat.id
+  name         = "Join"
+  content_type = "application/json"
+  schema = jsonencode({
+    type       = "object"
+    required   = ["action", "nick"]
+    properties = { nick = { type = "string" } }
+  })
+}
+
+resource "aws_apigatewayv2_route" "connect" {
+  api_id           = aws_apigatewayv2_api.chat.id
+  route_key        = "$connect"
+  target           = "integrations/${aws_apigatewayv2_integration.mock.id}"
+  api_key_required = true
+}
+
+resource "aws_apigatewayv2_integration" "blob" {
+  api_id                    = aws_apigatewayv2_api.chat.id
+  integration_type          = "HTTP"
+  integration_method        = "POST"
+  integration_uri           = "${var.backend}/blob"
+  content_handling_strategy = "CONVERT_TO_BINARY"
+}
+
+resource "aws_apigatewayv2_integration_response" "blob" {
+  api_id                    = aws_apigatewayv2_api.chat.id
+  integration_id            = aws_apigatewayv2_integration.blob.id
+  integration_response_key  = "$default"
+  content_handling_strategy = "CONVERT_TO_TEXT"
+}
+
+resource "aws_apigatewayv2_route" "blob" {
+  api_id    = aws_apigatewayv2_api.chat.id
+  route_key = "$default"
+  target    = "integrations/${aws_apigatewayv2_integration.blob.id}"
+}
+
+resource "aws_apigatewayv2_route_response" "blob" {
+  api_id             = aws_apigatewayv2_api.chat.id
+  route_id           = aws_apigatewayv2_route.blob.id
+  route_response_key = "$default"
+}
+
 resource "aws_apigatewayv2_route" "join" {
   api_id    = aws_apigatewayv2_api.chat.id
   route_key = "join"
   target    = "integrations/${aws_apigatewayv2_integration.mock.id}"
+
+  model_selection_expression = "$${request.body.action}"
+  request_models = {
+    join = aws_apigatewayv2_model.join.name
+  }
 }
 
 resource "aws_apigatewayv2_route_response" "join" {
@@ -88,7 +142,28 @@ resource "aws_apigatewayv2_stage" "prod" {
     throttling_burst_limit   = 50
     throttling_rate_limit    = 100
   }
-  depends_on = [aws_api_gateway_account.account, aws_apigatewayv2_integration_response.mock, aws_apigatewayv2_route_response.join]
+  depends_on = [
+    aws_api_gateway_account.account, aws_apigatewayv2_integration_response.mock, aws_apigatewayv2_route_response.join,
+    aws_apigatewayv2_route.connect, aws_apigatewayv2_integration_response.blob, aws_apigatewayv2_route_response.blob,
+  ]
+}
+
+resource "aws_api_gateway_api_key" "client" {
+  name = "tf-websocket-client"
+}
+
+resource "aws_api_gateway_usage_plan" "chat" {
+  name = "tf-websocket-plan"
+  api_stages {
+    api_id = aws_apigatewayv2_api.chat.id
+    stage  = aws_apigatewayv2_stage.prod.name
+  }
+}
+
+resource "aws_api_gateway_usage_plan_key" "client" {
+  key_id        = aws_api_gateway_api_key.client.id
+  key_type      = "API_KEY"
+  usage_plan_id = aws_api_gateway_usage_plan.chat.id
 }
 
 output "api_endpoint" {
@@ -101,4 +176,9 @@ output "api_id" {
 
 output "invoke_url" {
   value = aws_apigatewayv2_stage.prod.invoke_url
+}
+
+output "api_key" {
+  value     = aws_api_gateway_api_key.client.value
+  sensitive = true
 }

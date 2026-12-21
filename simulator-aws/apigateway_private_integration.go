@@ -235,18 +235,18 @@ func apigwCloudMapCall(ctx context.Context, actor awsActor, action string, input
 	return json.Unmarshal(body, output)
 }
 
-// apigwPrivateRESTClient carries a REST API's private integration through its
-// VPC link: a VPC link V2 to the load balancer the integration's
+// apigwPrivateClient carries a REST or WebSocket API's private integration
+// through its VPC link: a VPC link V2 to the load balancer the integration's
 // integrationTarget names, or a VPC link V1 to its Network Load Balancer. The
 // listener on the integration URI's port takes the request, and the URI's host
 // is the name the backend's certificate must carry.
-func apigwPrivateRESTClient(x *apigwExecution, in *APIGWIntegration, insecure bool) (*http.Client, error) {
-	target, err := url.Parse(x.endpoint.URL)
+func apigwPrivateClient(endpoint, connectionID, integrationTarget string, stageVars map[string]string, insecure bool) (*http.Client, error) {
+	target, err := url.Parse(endpoint)
 	if err != nil {
 		return nil, err
 	}
-	id := apigwExpandStageVariables(in.ConnectionId, x.stageVars)
-	arn := apigwExpandStageVariables(in.IntegrationTarget, x.stageVars)
+	id := apigwExpandStageVariables(connectionID, stageVars)
+	arn := apigwExpandStageVariables(integrationTarget, stageVars)
 	route := apigwPrivateRoute{}
 	if _, ok := apigwv2VpcLinks.Get(id); ok {
 		link, err := apigwAvailableVpcLinkV2(id)

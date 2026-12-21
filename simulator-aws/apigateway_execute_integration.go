@@ -332,7 +332,7 @@ func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 		insecure := in.TlsConfig != nil && in.TlsConfig.InsecureSkipVerification
 		client := apigwIntegrationClients[insecure]
 		if in.ConnectionType == "VPC_LINK" {
-			private, err := apigwPrivateRESTClient(x, in, insecure)
+			private, err := apigwPrivateClient(x.endpoint.URL, in.ConnectionId, in.IntegrationTarget, x.stageVars, insecure)
 			if err != nil {
 				return apigwConfigurationError(x, "%v", err)
 			}

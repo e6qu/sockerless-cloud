@@ -47,6 +47,7 @@ type apigwv2DeployedApi struct {
 	// integration ID.
 	RouteResponses       map[string][]APIGWv2RouteResponse       `json:"routeResponses,omitempty"`
 	IntegrationResponses map[string][]APIGWv2IntegrationResponse `json:"integrationResponses,omitempty"`
+	Models               []APIGWv2Model                          `json:"models,omitempty"`
 }
 
 func apigwv2Snapshot(api APIGWv2Api) apigwv2DeployedApi {
@@ -78,6 +79,7 @@ func apigwv2Snapshot(api APIGWv2Api) apigwv2DeployedApi {
 				snap.IntegrationResponses[ir.IntegrationId] = append(snap.IntegrationResponses[ir.IntegrationId], ir)
 			}
 		}
+		snap.Models = apigwv2APIModels(api.ApiId)
 	}
 	return snap
 }

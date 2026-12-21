@@ -43,9 +43,11 @@ type apigwWSConnection struct {
 	header       http.Header
 	query        url.Values
 
-	principalID string
-	authorizer  map[string]any
-	iam         *lambdaURLCaller
+	principalID        string
+	authorizer         map[string]any
+	usageIdentifierKey string
+	iam                *lambdaURLCaller
+	apiKey             *APIGWApiKey
 
 	ws       *wsConn
 	mu       sync.Mutex
@@ -86,6 +88,7 @@ type apigwWSEvent struct {
 	integrationStatus  int
 	integrationErr     error
 	reply              []byte
+	validationError    string
 }
 
 // refuse records the answer API Gateway gives an event itself. A 4xx
@@ -293,6 +296,11 @@ func apigwWSConnect(r *http.Request, c *apigwWSConnection) (http.Header, *apigwW
 			return refuse(refusal)
 		}
 	}
+	if route.ApiKeyRequired {
+		if refusal := apigwWSRequireAPIKey(c); refusal != nil {
+			return refuse(refusal)
+		}
+	}
 	if route.Target == "" {
 		return nil, e, nil
 	}
@@ -424,9 +432,10 @@ func apigwWSAuthorizeLambda(ctx context.Context, e *apigwWSEvent) *gateway.Refus
 		return internal(fmt.Errorf("the authorizer failed: %s", body))
 	}
 	var out struct {
-		PrincipalID    any             `json:"principalId"`
-		PolicyDocument json.RawMessage `json:"policyDocument"`
-		Context        map[string]any  `json:"context"`
+		PrincipalID        any             `json:"principalId"`
+		PolicyDocument     json.RawMessage `json:"policyDocument"`
+		Context            map[string]any  `json:"context"`
+		UsageIdentifierKey string          `json:"usageIdentifierKey"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil || out.PrincipalID == nil || len(out.PolicyDocument) == 0 || string(out.PolicyDocument) == "null" {
 		return internal(fmt.Errorf("the response from the Lambda authorizer is invalid: %s", body))
@@ -436,9 +445,10 @@ func apigwWSAuthorizeLambda(ctx context.Context, e *apigwWSEvent) *gateway.Refus
 		_ = json.Unmarshal(out.PolicyDocument, &policy)
 	}
 	result := apigwv2AuthorizerResult{
-		authorized:  apigwPolicyDecision(policy, c.routeARN("$connect")) == "allowed",
-		principalID: fmt.Sprint(out.PrincipalID),
-		context:     out.Context,
+		authorized:         apigwPolicyDecision(policy, c.routeARN("$connect")) == "allowed",
+		principalID:        fmt.Sprint(out.PrincipalID),
+		context:            out.Context,
+		usageIdentifierKey: out.UsageIdentifierKey,
 	}
 	if ttl > 0 {
 		result.expires = time.Now().Add(ttl)
@@ -453,7 +463,7 @@ func apigwWSAdmit(c *apigwWSConnection, result apigwv2AuthorizerResult) *gateway
 	if !result.authorized {
 		return &gateway.Refusal{Status: http.StatusForbidden, Message: "Forbidden"}
 	}
-	c.principalID, c.authorizer = result.principalID, result.context
+	c.principalID, c.authorizer, c.usageIdentifierKey = result.principalID, result.context, result.usageIdentifierKey
 	return nil
 }
 
@@ -573,6 +583,9 @@ func apigwWSMessage(c *apigwWSConnection, message []byte) {
 	if route.Target == "" {
 		e.refuse(&gateway.Refusal{Status: http.StatusInternalServerError, Message: "Internal server error"})
 		e.reply = apigwWSGatewayMessage(e, "Internal server error")
+		return
+	}
+	if !apigwWSValidate(e) {
 		return
 	}
 	resp, err := apigwWSIntegrate(context.Background(), e)

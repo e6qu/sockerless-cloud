@@ -60,3 +60,21 @@ func TestAPIGWWSContextValue(t *testing.T) {
 		t.Error("a failed integration is a ClientError")
 	}
 }
+
+// TestAPIGWWSConvertRequest decodes a text frame's base64 for an
+// integration whose contentHandlingStrategy is CONVERT_TO_BINARY, as
+// websocket-api-develop-binary-media-types has it, and passes it through
+// otherwise.
+func TestAPIGWWSConvertRequest(t *testing.T) {
+	e := &apigwWSEvent{body: []byte("AAH+/w==")}
+	got, err := apigwWSConvertRequest(e, APIGWv2Integration{ContentHandlingStrategy: "CONVERT_TO_BINARY"})
+	if err != nil || string(got) != "\x00\x01\xfe\xff" {
+		t.Errorf("CONVERT_TO_BINARY = %q, %v", got, err)
+	}
+	if got, err := apigwWSConvertRequest(e, APIGWv2Integration{}); err != nil || string(got) != "AAH+/w==" {
+		t.Errorf("no strategy = %q, %v", got, err)
+	}
+	if _, err := apigwWSConvertRequest(&apigwWSEvent{body: []byte("{not base64}")}, APIGWv2Integration{ContentHandlingStrategy: "CONVERT_TO_BINARY"}); err == nil {
+		t.Error("CONVERT_TO_BINARY decoded a frame that is no base64")
+	}
+}

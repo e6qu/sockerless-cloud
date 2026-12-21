@@ -527,6 +527,16 @@ func apigwPlanStages(up APIGWUsagePlan) []string {
 // apigwMeter admits a request against the usage plan's quota and its plan
 // and method throttles, and counts it toward the key's usage.
 func apigwMeter(x *apigwExecution, up APIGWUsagePlan, stage APIGWApiStage, keyID string) error {
+	if refusal := apigwMeterKey(up, stage, keyID, x.resourcePath+"/"+x.httpMethod); refusal != nil {
+		return refusal
+	}
+	return nil
+}
+
+// apigwMeterKey admits a request of a key against the usage plan's quota,
+// its plan throttle and the stage's throttle of the method, if it names
+// one, and counts the request toward the key's usage.
+func apigwMeterKey(up APIGWUsagePlan, stage APIGWApiStage, keyID, method string) *gateway.Refusal {
 	apigwUsageMu.Lock()
 	defer apigwUsageMu.Unlock()
 	now := time.Now()
@@ -535,7 +545,6 @@ func apigwMeter(x *apigwExecution, up APIGWUsagePlan, stage APIGWApiStage, keyID
 	if up.Quota != nil && apigwQuotaRemaining(up, keyID, today) <= 0 {
 		return &gateway.Refusal{Kind: "QUOTA_EXCEEDED", Status: http.StatusTooManyRequests, Message: "Limit Exceeded"}
 	}
-	method := x.resourcePath + "/" + x.httpMethod
 	methodThrottle, hasMethod := stage.Throttle[method]
 	if !apigwTakeToken(planKey, up.Throttle, now) || (hasMethod && !apigwTakeToken(planKey+"/"+method, &methodThrottle, now)) {
 		return &gateway.Refusal{Kind: "THROTTLED", Status: http.StatusTooManyRequests, Message: "Too Many Requests"}
