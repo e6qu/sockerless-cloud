@@ -192,7 +192,9 @@ Shared mechanisms, one package each:
   integration responses, `@connections` posted to, described and closed a
   connection, `$disconnect` reported the close, and API Gateway closed a
   connection idle for 10 minutes, open for 2 hours, or sent a binary frame
-  or a frame or message over its limits (BUG-4159 and BUG-4160 list what
+  or a frame or message over its limits; a WebSocket stage wrote each
+  event's access log line and published its connection, message and error
+  metrics (BUG-4159 and BUG-4160 list what
   remains). Private REST APIs answered only through interface VPC
   endpoints for execute-api, on the endpoint's Regional and zonal DNS names
   with an `x-apigw-api-id` header and on the Route 53 alias of an

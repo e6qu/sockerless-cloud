@@ -45,6 +45,7 @@ type apigwWSConnection struct {
 
 	principalID string
 	authorizer  map[string]any
+	iam         *lambdaURLCaller
 
 	ws       *wsConn
 	mu       sync.Mutex
@@ -75,6 +76,23 @@ type apigwWSEvent struct {
 	body        []byte
 	// disconnect is the close a DISCONNECT event reports.
 	disconnect *wsCloseError
+
+	status             int
+	refusal            *gateway.Refusal
+	clientError        bool
+	integrationCalled  bool
+	integrationType    string
+	integrationLatency int64
+	integrationStatus  int
+	integrationErr     error
+	reply              []byte
+}
+
+// refuse records the answer API Gateway gives an event itself. A 4xx
+// refusal before the integration runs is a ClientError.
+func (e *apigwWSEvent) refuse(refusal *gateway.Refusal) {
+	e.status, e.refusal = refusal.Status, refusal
+	e.clientError = !e.integrationCalled && refusal.Status >= 400 && refusal.Status < 500
 }
 
 func (c *apigwWSConnection) newEvent(route APIGWv2Route, eventType string, body []byte) *apigwWSEvent {
@@ -226,14 +244,17 @@ func apigwv2ServeWebSocketAPI(w http.ResponseWriter, r *http.Request, hostname s
 			c.header.Set("X-Forwarded-Port", port)
 		}
 	}
-	extra, refusal := apigwWSConnect(r, c)
+	extra, e, refusal := apigwWSConnect(r, c)
 	if refusal != nil {
 		for k, v := range refusal.Header {
 			w.Header()[k] = v
 		}
 		sim.WriteJSON(w, refusal.Status, map[string]string{"message": refusal.Message})
+		apigwWSObserve(e)
 		return
 	}
+	e.status = http.StatusOK
+	apigwWSObserve(e)
 	ws, err := wsAccept(w, r, extra)
 	if err != nil {
 		return
@@ -249,31 +270,38 @@ func apigwv2ServeWebSocketAPI(w http.ResponseWriter, r *http.Request, hostname s
 // apigwWSConnect runs the $connect route: its authorization and its
 // integration, whose answer accepts the connection with a 2xx status and
 // may set handshake headers such as Sec-WebSocket-Protocol.
-func apigwWSConnect(r *http.Request, c *apigwWSConnection) (http.Header, *gateway.Refusal) {
+func apigwWSConnect(r *http.Request, c *apigwWSConnection) (http.Header, *apigwWSEvent, *gateway.Refusal) {
 	route, ok := c.route("$connect")
 	if !ok {
-		return nil, nil
+		route = APIGWv2Route{RouteKey: "$connect"}
 	}
 	e := c.newEvent(route, "CONNECT", nil)
+	if !ok {
+		return nil, e, nil
+	}
+	refuse := func(refusal *gateway.Refusal) (http.Header, *apigwWSEvent, *gateway.Refusal) {
+		e.refuse(refusal)
+		return nil, e, refusal
+	}
 	switch route.AuthorizationType {
 	case "AWS_IAM":
 		if refusal := apigwWSAuthorizeIAM(r, c); refusal != nil {
-			return nil, refusal
+			return refuse(refusal)
 		}
 	case "CUSTOM":
 		if refusal := apigwWSAuthorizeLambda(r.Context(), e); refusal != nil {
-			return nil, refusal
+			return refuse(refusal)
 		}
 	}
 	if route.Target == "" {
-		return nil, nil
+		return nil, e, nil
 	}
 	resp, err := apigwWSIntegrate(r.Context(), e)
 	if err != nil {
-		return nil, &gateway.Refusal{Status: http.StatusInternalServerError, Message: "Internal server error", Err: err}
+		return refuse(&gateway.Refusal{Status: http.StatusInternalServerError, Message: "Internal server error", Err: err})
 	}
 	if resp.Status < 200 || resp.Status > 299 {
-		return nil, &gateway.Refusal{Status: resp.Status, Message: http.StatusText(resp.Status)}
+		return refuse(&gateway.Refusal{Status: resp.Status, Message: http.StatusText(resp.Status)})
 	}
 	extra := http.Header{}
 	for name, values := range resp.Header {
@@ -283,7 +311,7 @@ func apigwWSConnect(r *http.Request, c *apigwWSConnection) (http.Header, *gatewa
 		}
 		extra[http.CanonicalHeaderKey(name)] = values
 	}
-	return extra, nil
+	return extra, e, nil
 }
 
 func (c *apigwWSConnection) route(key string) (APIGWv2Route, bool) {
@@ -316,6 +344,8 @@ func apigwWSAuthorizeIAM(r *http.Request, c *apigwWSConnection) *gateway.Refusal
 	if denial.Explicit || !allowed {
 		return forbidden
 	}
+	caller := lambdaURLCallerFor(iamAccessKeyIDFromRequest(r))
+	c.iam = &caller
 	return nil
 }
 
@@ -504,7 +534,11 @@ func apigwWSRead(c *apigwWSConnection) {
 	}
 	e := c.newEvent(route, "DISCONNECT", nil)
 	e.disconnect = ended
-	_, _ = apigwWSIntegrate(context.Background(), e)
+	e.status = http.StatusOK
+	if _, err := apigwWSIntegrate(context.Background(), e); err != nil {
+		e.refuse(&gateway.Refusal{Status: http.StatusInternalServerError, Message: "Internal server error", Err: err})
+	}
+	apigwWSObserve(e)
 }
 
 // apigwWSMessage runs the route a message selects and, for a route with a
@@ -515,26 +549,40 @@ func apigwWSMessage(c *apigwWSConnection, message []byte) {
 	if !ok || strings.HasPrefix(key, "$") {
 		route, ok = c.route("$default")
 	}
-	e := c.newEvent(route, "MESSAGE", message)
 	if !ok {
-		_ = c.ws.writeText(apigwWSGatewayMessage(e, "Forbidden"))
+		route = APIGWv2Route{RouteKey: key}
+	}
+	e := c.newEvent(route, "MESSAGE", message)
+	e.status = http.StatusOK
+	defer func() {
+		apigwWSObserve(e)
+		if e.reply != nil {
+			_ = c.ws.writeText(e.reply)
+		}
+	}()
+	if !ok {
+		e.refuse(&gateway.Refusal{Status: http.StatusForbidden, Message: "Forbidden"})
+		e.reply = apigwWSGatewayMessage(e, "Forbidden")
 		return
 	}
 	if !apigwv2Admit(&apigwv2Execution{deployed: c.deployed, stage: c.stage, route: route}) {
+		e.refuse(&gateway.Refusal{Status: http.StatusTooManyRequests, Message: "Too Many Requests"})
 		c.close(1008, "Too Many Requests")
 		return
 	}
 	if route.Target == "" {
-		_ = c.ws.writeText(apigwWSGatewayMessage(e, "Internal server error"))
+		e.refuse(&gateway.Refusal{Status: http.StatusInternalServerError, Message: "Internal server error"})
+		e.reply = apigwWSGatewayMessage(e, "Internal server error")
 		return
 	}
 	resp, err := apigwWSIntegrate(context.Background(), e)
 	if err != nil {
-		_ = c.ws.writeText(apigwWSGatewayMessage(e, "Internal server error"))
+		e.refuse(&gateway.Refusal{Status: http.StatusInternalServerError, Message: "Internal server error", Err: err})
+		e.reply = apigwWSGatewayMessage(e, "Internal server error")
 		return
 	}
 	if apigwWSTwoWay(c, route) && len(resp.Body) > 0 {
-		_ = c.ws.writeText(resp.Body)
+		e.reply = resp.Body
 	}
 }
 

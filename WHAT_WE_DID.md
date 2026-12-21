@@ -5,6 +5,26 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## WebSocket stages logged and published metrics as the monitoring pages list
+
+A WebSocket stage recorded each `CONNECT`, `MESSAGE` and `DISCONNECT` event.
+`websocket-api-logging` sent a stage's logging set-up to
+`set-up-access-logging`, so the account's `cloudwatchRoleArn` gated the
+access log as it did a REST stage's. The line rendered the page's `$context`
+variables into the stage's `{api-id}_{stage}` stream, through the delivery
+the REST and HTTP API stages shared. Every event published `ClientError`,
+`IntegrationError` and `ExecutionError` (0 or 1); a `$connect` integration
+call published `ConnectCount`; messages in and out published `MessageCount`,
+the route's answer, API Gateway's own messages and a backend's
+`@connections` posts included; and a call to any integration but a mock one
+published `IntegrationLatency`, under `ApiId`, `ApiId, Stage`, and the route
+under `detailedMetricsEnabled`. The simulator wrote an event's line and
+metrics before the client saw the outcome, so a test read them without
+waiting; only `$disconnect`, which ran after the close, needed a read until
+its line arrived. Terraform's `default_route_settings` sent zero throttling
+limits unless the stack set them, and a zero burst admitted nothing, so the
+stack set both.
+
 ## REST stages log and publish metrics as the monitoring guide describes
 
 A REST stage now records its requests. Once the account names an existing

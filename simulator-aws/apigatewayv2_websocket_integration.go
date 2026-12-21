@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim/gateway"
 	"github.com/e6qu/sockerless-cloud/sim/velocity"
@@ -100,6 +101,16 @@ func apigwWSStringify(v any) string {
 // with what the route returns: the backend's answer through a proxy
 // integration, the selected integration response's mapping otherwise.
 func apigwWSIntegrate(ctx context.Context, e *apigwWSEvent) (gateway.Response, error) {
+	id, _ := strings.CutPrefix(e.route.Target, "integrations/")
+	e.integrationCalled, e.integrationType = true, e.conn.deployed.Integrations[id].IntegrationType
+	began := time.Now()
+	resp, err := apigwWSCallIntegration(ctx, e)
+	e.integrationLatency = time.Since(began).Milliseconds()
+	e.integrationStatus, e.integrationErr = resp.Status, err
+	return resp, err
+}
+
+func apigwWSCallIntegration(ctx context.Context, e *apigwWSEvent) (gateway.Response, error) {
 	c := e.conn
 	id, ok := strings.CutPrefix(e.route.Target, "integrations/")
 	in, found := c.deployed.Integrations[id]

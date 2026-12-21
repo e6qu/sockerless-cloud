@@ -120,18 +120,7 @@ func apigwWriteAccessLog(x *apigwExecution) {
 		_, _ = firehosePutServiceRecord(settings.DestinationArn, []byte(line+"\n"))
 		return
 	}
-	group, ok := apigwv2LogGroupName(settings.DestinationArn)
-	if !ok {
-		return
-	}
-	apigwv2AccessLogMu.Lock()
-	defer apigwv2AccessLogMu.Unlock()
-	if _, exists := cwLogGroups.Get(group); !exists {
-		return
-	}
-	stream := x.api.Id + "_" + x.stage
-	cwEnsureLogStream(group, stream)
-	cwAppendLogEvents(cwEventsKey(group, stream), []CWLogEvent{{Timestamp: x.requestTime.UnixMilli(), Message: line, IngestionTime: time.Now().UnixMilli()}}, nil)
+	apigwDeliverAccessLog(settings.DestinationArn, x.api.Id+"_"+x.stage, x.requestTime, line)
 }
 
 // apigwExecutionLogMax is where rest-api-execution-logging truncates a

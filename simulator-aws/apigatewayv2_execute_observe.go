@@ -83,7 +83,13 @@ func apigwv2WriteAccessLog(x *apigwv2Execution) {
 	if settings == nil || settings.DestinationArn == "" || settings.Format == "" {
 		return
 	}
-	group, ok := apigwv2LogGroupName(settings.DestinationArn)
+	apigwDeliverAccessLog(settings.DestinationArn, x.apiID()+"_"+x.stage.StageName, x.requestTime, apigwv2RenderAccessLog(x, settings.Format))
+}
+
+// apigwDeliverAccessLog appends an access log line to the stage's stream
+// of the log group a destination ARN names, when that group exists.
+func apigwDeliverAccessLog(destinationArn, stream string, at time.Time, line string) {
+	group, ok := apigwv2LogGroupName(destinationArn)
 	if !ok {
 		return
 	}
@@ -92,11 +98,8 @@ func apigwv2WriteAccessLog(x *apigwv2Execution) {
 	if _, exists := cwLogGroups.Get(group); !exists {
 		return
 	}
-	stream := x.apiID() + "_" + x.stage.StageName
 	cwEnsureLogStream(group, stream)
-	now := time.Now().UnixMilli()
-	line := apigwv2RenderAccessLog(x, settings.Format)
-	cwAppendLogEvents(cwEventsKey(group, stream), []CWLogEvent{{Timestamp: x.requestTime.UnixMilli(), Message: line, IngestionTime: now}}, nil)
+	cwAppendLogEvents(cwEventsKey(group, stream), []CWLogEvent{{Timestamp: at.UnixMilli(), Message: line, IngestionTime: time.Now().UnixMilli()}}, nil)
 }
 
 // apigwv2PublishMetrics publishes the http-api-metrics metrics under the

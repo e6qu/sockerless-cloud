@@ -15,6 +15,26 @@ provider "aws" {
   skip_requesting_account_id  = true
 }
 
+resource "aws_iam_role" "cloudwatch" {
+  name = "api-gateway-cloudwatch"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "apigateway.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_api_gateway_account" "account" {
+  cloudwatch_role_arn = aws_iam_role.cloudwatch.arn
+}
+
+resource "aws_cloudwatch_log_group" "access" {
+  name = "/aws/apigateway/chat-access"
+}
+
 resource "aws_apigatewayv2_api" "chat" {
   name                       = "tf-websocket"
   protocol_type              = "WEBSOCKET"
@@ -59,11 +79,24 @@ resource "aws_apigatewayv2_stage" "prod" {
   stage_variables = {
     room = "lobby"
   }
-  depends_on = [aws_apigatewayv2_integration_response.mock, aws_apigatewayv2_route_response.join]
+  access_log_settings {
+    destination_arn = aws_cloudwatch_log_group.access.arn
+    format          = jsonencode({ requestId = "$context.requestId", eventType = "$context.eventType", routeKey = "$context.routeKey" })
+  }
+  default_route_settings {
+    detailed_metrics_enabled = true
+    throttling_burst_limit   = 50
+    throttling_rate_limit    = 100
+  }
+  depends_on = [aws_api_gateway_account.account, aws_apigatewayv2_integration_response.mock, aws_apigatewayv2_route_response.join]
 }
 
 output "api_endpoint" {
   value = aws_apigatewayv2_api.chat.api_endpoint
+}
+
+output "api_id" {
+  value = aws_apigatewayv2_api.chat.id
 }
 
 output "invoke_url" {

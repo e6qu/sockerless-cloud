@@ -65,6 +65,7 @@ func apigwWSServeConnections(w http.ResponseWriter, r *http.Request, apiID, stag
 			AWSError(w, "GoneException", "", http.StatusGone)
 			return
 		}
+		apigwWSCountCallback(c)
 		w.WriteHeader(http.StatusOK)
 	case http.MethodGet:
 		sim.WriteJSON(w, http.StatusOK, map[string]any{
