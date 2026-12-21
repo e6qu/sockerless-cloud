@@ -89,6 +89,7 @@ type apigwExecution struct {
 	deploymentID string
 	stage        string
 	stageVars    map[string]string
+	settings     map[string]APIGWMethodSetting
 	deployed     apigwDeployedApi
 	resourceID   string
 	resourcePath string
@@ -129,6 +130,9 @@ type apigwExecution struct {
 	authorizer         map[string]any
 	usageIdentifierKey string
 	apiKey             *APIGWApiKey
+	// Why the request body failed its model, as
+	// $context.error.validationErrorString reports it.
+	validationError string
 
 	// The integration request and the integration's answer.
 	endpoint      gateway.Request
@@ -211,6 +215,7 @@ func apigwServeStage(w http.ResponseWriter, r *http.Request, x *apigwExecution, 
 		return
 	}
 	x.stage, x.deploymentID, x.stageVars, x.deployed = stageName, st.DeploymentId, st.Variables, deployed
+	x.settings = st.MethodSettings
 	x.path = escaped
 	body, err := io.ReadAll(io.LimitReader(r.Body, apigwMaxPayload+1))
 	if err != nil {
@@ -225,10 +230,6 @@ func apigwServeStage(w http.ResponseWriter, r *http.Request, x *apigwExecution, 
 	match, ok, _ := apigwRoutes(api.Id, st.DeploymentId, deployed).Match(r.Method, x.path)
 	if !ok {
 		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "MISSING_AUTHENTICATION_TOKEN", Status: http.StatusForbidden, Message: "Missing Authentication Token"})
-		return
-	}
-	if !apigwAccountAdmit() {
-		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "THROTTLED", Status: http.StatusTooManyRequests, Message: "Too Many Requests"})
 		return
 	}
 	x.resourcePath, x.pathParams = match.Route.Template, match.Params
@@ -440,6 +441,8 @@ func apigwSubstitute(x *apigwExecution, tmpl string, refusal *gateway.Refusal) s
 			value, ok = apigwJSONString(refusal.Message), true
 		case ref == "context.error.responseType":
 			value, ok = refusal.Kind, true
+		case ref == "context.error.validationErrorString":
+			value, ok = x.validationError, true
 		case strings.HasPrefix(ref, "context."):
 			value, ok = apigwContextValue(x, strings.TrimPrefix(ref, "context."))
 		case strings.HasPrefix(ref, "stageVariables."):

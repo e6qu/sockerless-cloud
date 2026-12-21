@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## REST stages throttle and validate bodies as the guide orders
+
+A REST API stage applies its own throttles: a method's `throttling/*`
+setting, else the stage's `*/*` default, each method in its own token
+bucket, after a usage plan's limits and before the account's, the order
+`api-gateway-request-throttling` gives. A method setting's key names the
+method either way clients send it, `~1pets/GET` as the AWS CLI escapes it or
+`pets/GET` as the Terraform provider's `method_path` does. A request
+validator that validates bodies checks the body against the method's model
+for its content type, or `$default`, as JSON Schema draft 4, resolving a
+`$ref` to another model by its `https://apigateway.amazonaws.com/restapis/`
+URL; a failure answers `BAD_REQUEST_BODY`'s `Invalid request body` and fills
+`$context.error.validationErrorString`.
+
 ## REST API refusals answer as the service's recordings do
 
 LocalStack's snapshot files record what Amazon API Gateway answers to bad

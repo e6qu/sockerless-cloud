@@ -137,8 +137,8 @@ Shared mechanisms, one package each:
   serve their `execute-api` stages on the `gateway` route table and
   pipeline, with Velocity mapping templates and JSONPath selections; every
   integration type, the IAM, Lambda and Amazon Cognito authorizers, resource
-  policies, gateway responses and usage plan keys, quotas, throttles and
-  metering run there, and TestInvokeMethod and TestInvokeAuthorizer run the
+  policies, gateway responses, usage plan keys, quotas, throttles and
+  metering, stage method throttles and request body validation run there, and TestInvokeMethod and TestInvokeAuthorizer run the
   same pipeline over the API as currently defined. The REST API control
   plane answered bad input, refused patches and missing identifiers with
   the codes and messages LocalStack's recordings of the service hold,

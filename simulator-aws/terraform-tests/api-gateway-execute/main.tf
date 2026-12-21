@@ -63,6 +63,60 @@ resource "aws_api_gateway_integration_response" "ok" {
   depends_on = [aws_api_gateway_integration.mock]
 }
 
+resource "aws_api_gateway_model" "greeting" {
+  rest_api_id  = aws_api_gateway_rest_api.greeter.id
+  name         = "Greeting"
+  content_type = "application/json"
+  schema = jsonencode({
+    type       = "object"
+    required   = ["salutation"]
+    properties = { salutation = { type = "string", maxLength = 12 } }
+  })
+}
+
+resource "aws_api_gateway_request_validator" "body" {
+  rest_api_id           = aws_api_gateway_rest_api.greeter.id
+  name                  = "body"
+  validate_request_body = true
+}
+
+resource "aws_api_gateway_method" "post" {
+  rest_api_id          = aws_api_gateway_rest_api.greeter.id
+  resource_id          = aws_api_gateway_resource.name.id
+  http_method          = "POST"
+  authorization        = "NONE"
+  request_validator_id = aws_api_gateway_request_validator.body.id
+  request_models       = { "application/json" = aws_api_gateway_model.greeting.name }
+}
+
+resource "aws_api_gateway_integration" "post" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  resource_id = aws_api_gateway_resource.name.id
+  http_method = aws_api_gateway_method.post.http_method
+  type        = "MOCK"
+  request_templates = {
+    "application/json" = "{\"statusCode\": 200}"
+  }
+}
+
+resource "aws_api_gateway_method_response" "post" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  resource_id = aws_api_gateway_resource.name.id
+  http_method = aws_api_gateway_method.post.http_method
+  status_code = "200"
+}
+
+resource "aws_api_gateway_integration_response" "post" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  resource_id = aws_api_gateway_resource.name.id
+  http_method = aws_api_gateway_method.post.http_method
+  status_code = aws_api_gateway_method_response.post.status_code
+  response_templates = {
+    "application/json" = "{\"saved\": true}"
+  }
+  depends_on = [aws_api_gateway_integration.post]
+}
+
 resource "aws_api_gateway_gateway_response" "missing" {
   rest_api_id   = aws_api_gateway_rest_api.greeter.id
   response_type = "MISSING_AUTHENTICATION_TOKEN"
@@ -79,12 +133,14 @@ resource "aws_api_gateway_deployment" "live" {
       aws_api_gateway_integration.mock.request_templates,
       aws_api_gateway_integration_response.ok.response_templates,
       aws_api_gateway_gateway_response.missing.response_templates,
+      aws_api_gateway_method.post.request_models,
+      aws_api_gateway_integration_response.post.response_templates,
     ]))
   }
   lifecycle {
     create_before_destroy = true
   }
-  depends_on = [aws_api_gateway_integration_response.ok, aws_api_gateway_gateway_response.missing]
+  depends_on = [aws_api_gateway_integration_response.ok, aws_api_gateway_integration_response.post, aws_api_gateway_gateway_response.missing]
 }
 
 resource "aws_api_gateway_stage" "live" {
@@ -92,6 +148,16 @@ resource "aws_api_gateway_stage" "live" {
   deployment_id = aws_api_gateway_deployment.live.id
   stage_name    = "live"
   variables     = { salutation = "Hello" }
+}
+
+resource "aws_api_gateway_method_settings" "post" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  stage_name  = aws_api_gateway_stage.live.stage_name
+  method_path = "${trimprefix(aws_api_gateway_resource.name.path, "/")}/POST"
+  settings {
+    throttling_burst_limit = 2
+    throttling_rate_limit  = 0.001
+  }
 }
 
 output "invoke_url" {

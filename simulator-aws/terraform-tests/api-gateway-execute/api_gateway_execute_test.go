@@ -14,8 +14,9 @@ import (
 
 // TestAPIGatewayExecuteTerraform applies a REST API whose MOCK method maps
 // the request through templates and a stage variable, with a customized
-// gateway response, then calls the stage's invoke_url and destroys the
-// stack.
+// gateway response, and a POST method whose request validator checks the
+// body against a model and whose stage method settings throttle it, then
+// calls the stage's invoke_url and destroys the stack.
 func TestAPIGatewayExecuteTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -50,6 +51,23 @@ func TestAPIGatewayExecuteTerraform(t *testing.T) {
 	status, _, body = get("/a/b")
 	require.Equal(t, http.StatusNotFound, status, body)
 	require.JSONEq(t, `{"missing":"/live/a/b"}`, body)
+
+	post := func(body string) (int, string) {
+		response, err := client.Post(strings.Replace(invokeURL, "https://", "http://", 1)+"/Ada", "application/json", strings.NewReader(body))
+		require.NoError(t, err)
+		defer response.Body.Close()
+		payload, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		return response.StatusCode, string(payload)
+	}
+	status, body = post(`{"salutation": "Hi"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	require.JSONEq(t, `{"saved": true}`, body)
+	status, body = post(`{"salutation": "Salutations to you"}`)
+	require.Equal(t, http.StatusBadRequest, status, "the request validator checks the body against its model")
+	require.JSONEq(t, `{"message": "Invalid request body"}`, body)
+	status, _ = post(`{"salutation": "Hey"}`)
+	require.Equal(t, http.StatusTooManyRequests, status, "the method's stage throttle bursts to 2")
 
 	env.Terraform(t, "plan", "-detailed-exitcode")
 	env.Terraform(t, "destroy", "-auto-approve")

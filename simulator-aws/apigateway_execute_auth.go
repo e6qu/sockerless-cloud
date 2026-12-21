@@ -19,8 +19,9 @@ import (
 
 // The authorize stage of an execute-api request: the method's authorization
 // type (AWS_IAM, a Lambda authorizer or an Amazon Cognito user pool), the
-// API's resource policy, the method's API key requirement and its request
-// validator's parameter check, in that order.
+// API's resource policy, the method's API key requirement with its usage
+// plan's throttles, the stage's and the account's throttles, and the request
+// validator's checks, in that order.
 
 func apigwAuthorize(ctx context.Context, r *http.Request, x *apigwExecution) error {
 	if x.sourceVpce != "" {
@@ -51,7 +52,57 @@ func apigwAuthorize(ctx context.Context, r *http.Request, x *apigwExecution) err
 	if err := apigwRequireAPIKey(x); err != nil {
 		return err
 	}
-	return apigwValidateParameters(x)
+	if err := apigwThrottle(x, time.Now()); err != nil {
+		return err
+	}
+	return apigwValidateRequest(x)
+}
+
+// apigwThrottle applies the stage's per-method throttle and then the
+// account's, the order api-gateway-request-throttling gives after a usage
+// plan's.
+func apigwThrottle(x *apigwExecution, now time.Time) error {
+	throttled := &gateway.Refusal{Kind: "THROTTLED", Status: http.StatusTooManyRequests, Message: "Too Many Requests"}
+	if throttle := apigwStageThrottle(x.settings, x.resourcePath, x.method.HttpMethod); throttle != nil {
+		apigwUsageMu.Lock()
+		admitted := apigwTakeToken("stage/"+x.api.Id+"/"+x.stage+"/"+x.resourcePath+"/"+x.method.HttpMethod, throttle, now)
+		apigwUsageMu.Unlock()
+		if !admitted {
+			return throttled
+		}
+	}
+	if !apigwAccountAdmitAt(now) {
+		return throttled
+	}
+	return nil
+}
+
+// apigwStageThrottle is the throttle a stage sets on a method: the method's
+// own setting, else the stage's */* default. Each method keeps its own
+// bucket either way.
+func apigwStageThrottle(settings map[string]APIGWMethodSetting, resourcePath, httpMethod string) *APIGWThrottleSettings {
+	throttle := func(m APIGWMethodSetting) *APIGWThrottleSettings {
+		if m.ThrottlingRateLimit > 0 || m.ThrottlingBurstLimit > 0 {
+			return &APIGWThrottleSettings{RateLimit: m.ThrottlingRateLimit, BurstLimit: m.ThrottlingBurstLimit}
+		}
+		return nil
+	}
+	want := strings.TrimPrefix(resourcePath, "/") + "/" + httpMethod
+	for key, m := range settings {
+		if apigwMethodSettingPath(key) == want {
+			if t := throttle(m); t != nil {
+				return t
+			}
+		}
+	}
+	return throttle(settings["*/*"])
+}
+
+// apigwMethodSettingPath reads a method setting's key as the method it names:
+// the AWS CLI escapes the resource path's slashes as ~1 (~1pets/GET), the
+// Terraform provider sends it without its leading slash (pets/GET).
+func apigwMethodSettingPath(key string) string {
+	return strings.TrimPrefix(strings.ReplaceAll(key, "~1", "/"), "/")
 }
 
 func apigwAccessDenied(message string) error {
@@ -555,9 +606,9 @@ func apigwTakeToken(id string, throttle *APIGWThrottleSettings, now time.Time) b
 	return true
 }
 
-// apigwValidateParameters applies the method's request validator to its
-// required request parameters.
-func apigwValidateParameters(x *apigwExecution) error {
+// apigwValidateRequest applies the method's request validator: its
+// required request parameters, then its body against the request model.
+func apigwValidateRequest(x *apigwExecution) error {
 	if x.method.RequestValidatorId == "" {
 		return nil
 	}
@@ -567,9 +618,20 @@ func apigwValidateParameters(x *apigwExecution) error {
 			validator = v
 		}
 	}
-	if !validator.ValidateRequestParameters {
-		return nil
+	if validator.ValidateRequestParameters {
+		if err := apigwValidateParameters(x); err != nil {
+			return err
+		}
 	}
+	if validator.ValidateRequestBody {
+		return apigwValidateBody(x)
+	}
+	return nil
+}
+
+// apigwValidateParameters refuses a request missing a required request
+// parameter, or sending it blank.
+func apigwValidateParameters(x *apigwExecution) error {
 	var missing []string
 	for _, param := range apigwSortedKeys(x.method.RequestParameters) {
 		if !x.method.RequestParameters[param] {

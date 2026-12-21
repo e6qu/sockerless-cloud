@@ -133,7 +133,7 @@ func handleAPIGWTestInvokeMethod(w http.ResponseWriter, r *http.Request) {
 	}
 	x.pathParams = match.Params
 	pipeline := apigwPipeline(r)
-	pipeline.Authorize = func(_ context.Context, x *apigwExecution) error { return apigwValidateParameters(x) }
+	pipeline.Authorize = func(_ context.Context, x *apigwExecution) error { return apigwValidateRequest(x) }
 	runErr := pipeline.Run(r.Context(), x.trace, x)
 	status := x.response.Status
 	body := string(x.response.Body)
