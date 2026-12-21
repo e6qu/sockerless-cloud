@@ -61,6 +61,7 @@ Legend:
 | `aws-ssm_parameters` | direct | direct | direct | `simulator-aws/sdk-tests/ssm_parameters_test.go`; `simulator-aws/cli-tests/ssm_parameters_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-sts` | direct | direct | direct | `simulator-aws/sdk-tests/sts_test.go`; `simulator-aws/cli-tests/sts_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-wafv2` | direct | direct | direct | `simulator-aws/sdk-tests/wafv2_test.go`; `simulator-aws/cli-tests/wafv2_test.go`; `simulator-aws/terraform-tests/main.tf` |
+| `aws-xray` | direct | direct | direct | `simulator-aws/sdk-tests/xray_test.go`; `simulator-aws/cli-tests/xray_test.go`; `simulator-aws/terraform-tests/api-gateway-stage/main.tf` |
 | `aws-stepfunctions` | direct | direct | direct | `simulator-aws/sdk-tests/stepfunctions_test.go`; `simulator-aws/cli-tests/stepfunctions_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-codebuild` | direct | direct | direct | `simulator-aws/sdk-tests/codebuild_test.go`; `simulator-aws/cli-tests/codebuild_test.go`; `simulator-aws/terraform-tests/main.tf` |
 | `aws-glue` | direct | direct | direct | `simulator-aws/sdk-tests/glue_test.go`; `simulator-aws/cli-tests/glue_test.go`; `simulator-aws/terraform-tests/main.tf` |

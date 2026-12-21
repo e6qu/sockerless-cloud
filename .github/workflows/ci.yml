@@ -1258,7 +1258,7 @@ jobs:
             timeout: 1200s
             timeout_minutes: 15
           - suite: appdata6
-            run: '^Test(SQS|SSM|STS|WAFv2)'
+            run: '^Test(SQS|SSM|STS|WAFv2|XRay)'
             timeout: 1200s
             timeout_minutes: 15
     steps:

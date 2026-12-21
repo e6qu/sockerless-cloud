@@ -11,18 +11,20 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
 	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
 	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
+	"github.com/aws/aws-sdk-go-v2/service/xray"
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
 	"github.com/stretchr/testify/require"
 )
 
 // TestAPIGatewayStageTerraform applies a REST API stage with stage variables,
-// X-Ray tracing, a cache cluster, CloudWatch Logs access logging and tags,
+// X-Ray tracing under a sampling rule and a group of the stack's own, a cache cluster, CloudWatch Logs access logging and tags,
 // a client certificate, a documentation part and the documentation version
 // the stage publishes and exports, a model a method response names, plus method settings
 // for every method, and a usage plan with a method throttle on the stage and a
@@ -87,6 +89,16 @@ func TestAPIGatewayStageTerraform(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, listed.Metrics, 1, "metrics_enabled publishes the method's detailed metrics")
+
+	require.Equal(t, "arn:aws:xray:us-east-1:123456789012:sampling-rule/tf-orders", outputs["sampling_rule_arn"].Value)
+	traces := xray.New(xray.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), Credentials: creds, HTTPClient: env.Client})
+	summaries, err := traces.GetTraceSummaries(ctx, &xray.GetTraceSummariesInput{
+		StartTime: aws.Time(time.Now().Add(-time.Hour)), EndTime: aws.Time(time.Now().Add(time.Minute)),
+		FilterExpression: aws.String(`group.name = "tf-orders" AND annotation[aws:api_id] = "` + apiID + `"`),
+	})
+	require.NoError(t, err)
+	require.Len(t, summaries.TraceSummaries, 1, "the stack's sampling rule samples the call, and its group selects the trace")
+	require.Equal(t, "orders/prod", aws.ToString(summaries.TraceSummaries[0].EntryPoint.Name))
 
 	planID := outputs["usage_plan_id"].Value
 	changed := []string{"-var", "quota_limit=7000", "-var", "method_rate_limit=8"}

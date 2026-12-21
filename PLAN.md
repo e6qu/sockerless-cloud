@@ -324,8 +324,8 @@ SDK, CLI and Terraform tests.
      a VPC, private custom domain names, WebSocket APIs, custom domain
      names and private integrations are served), the WebSocket API
      features BUG-4160 lists,
-     the REST data plane's X-Ray traces (BUG-4139),
-     and the HTTP data plane's forwarding headers and logging permissions
+     the AWS X-Ray operations BUG-4193 lists and AWS Lambda's part of a
+     trace (BUG-4195), and the HTTP data plane's forwarding headers
      (BUG-4151).
 2. **Network path analysis `sim/netpath`** (high, medium). Amazon EC2
    Reachability Analyzer and Network Insights (`ec2_reachability.go`) match

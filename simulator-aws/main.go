@@ -249,6 +249,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	registerAPIGateway(srv)
 	registerAPIGatewayV2(srv)
 	registerAppConfig(srv)
+	registerXRay(srv)
 	registerTagsRoutes(srv)
 	registerHostMetadata(srv)
 

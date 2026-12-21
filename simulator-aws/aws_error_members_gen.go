@@ -1697,6 +1697,18 @@ var awsErrorMessageMembers = map[string]map[string]string{
 		"WAFUnavailableEntityException":               "Message",
 		"WAFUnsupportedAggregateKeyTypeException":     "Message",
 	},
+	"xray": {
+		"InvalidPolicyRevisionIdException":  "Message",
+		"InvalidRequestException":           "Message",
+		"LockoutPreventionException":        "Message",
+		"MalformedPolicyDocumentException":  "Message",
+		"PolicyCountLimitExceededException": "Message",
+		"PolicySizeLimitExceededException":  "Message",
+		"ResourceNotFoundException":         "Message",
+		"RuleLimitExceededException":        "Message",
+		"ThrottledException":                "Message",
+		"TooManyTagsException":              "Message",
+	},
 }
 
 // awsModelByServiceShape maps each vendored service shape's name, which
@@ -1751,6 +1763,7 @@ var awsModelByServiceShape = map[string]string{
 	"AmazonSSM":                            "ssm",
 	"AWSSecurityTokenServiceV20110615":     "sts",
 	"AWSWAF_20190729":                      "wafv2",
+	"AWSXRay":                              "xray",
 }
 
 // awsModelsBySigningName maps each SigV4 signing name to the vendored models
@@ -1777,6 +1790,7 @@ var awsModelsBySigningName = map[string][]string{
 	"sns":                  {"sns"},
 	"sqs":                  {"sqs"},
 	"sts":                  {"sts"},
+	"xray":                 {"xray"},
 }
 
 // awsErrorCodeMembers is, per vendored model, the error shapes that carry

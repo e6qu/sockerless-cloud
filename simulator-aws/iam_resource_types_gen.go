@@ -2732,6 +2732,16 @@ var iamActionResourceTypes = map[string][]string{
 	"wafv2:UpdateRegexPatternSet":                                      {"regexpatternset"},
 	"wafv2:UpdateRuleGroup":                                            {"ipset", "regexpatternset", "rulegroup"},
 	"wafv2:UpdateWebACL":                                               {"ipset", "managedruleset", "regexpatternset", "rulegroup", "webacl"},
+	"xray:CreateGroup":                                                 {"group"},
+	"xray:CreateSamplingRule":                                          {"sampling-rule"},
+	"xray:DeleteGroup":                                                 {"group"},
+	"xray:DeleteSamplingRule":                                          {"sampling-rule"},
+	"xray:GetGroup":                                                    {"group"},
+	"xray:ListTagsForResource":                                         {"group", "sampling-rule"},
+	"xray:TagResource":                                                 {"group", "sampling-rule"},
+	"xray:UntagResource":                                               {"group", "sampling-rule"},
+	"xray:UpdateGroup":                                                 {"group"},
+	"xray:UpdateSamplingRule":                                          {"sampling-rule"},
 }
 
 // iamResourceARNFormats maps "<service>:<resourceType>" to the ARN format AWS
@@ -3243,6 +3253,8 @@ var iamResourceARNFormats = map[string]string{
 	"wafv2:userpool":                                                    "arn:${Partition}:cognito-idp:${Region}:${Account}:userpool/${UserPoolId}",
 	"wafv2:verified-access-instance":                                    "arn:${Partition}:ec2:${Region}:${Account}:verified-access-instance/${VerifiedAccessInstanceId}",
 	"wafv2:webacl":                                                      "arn:${Partition}:wafv2:${Region}:${Account}:${Scope}/webacl/${Name}/${Id}",
+	"xray:group":                                                        "arn:${Partition}:xray:${Region}:${Account}:group/${GroupName}/${Id}",
+	"xray:sampling-rule":                                                "arn:${Partition}:xray:${Region}:${Account}:sampling-rule/${SamplingRuleName}",
 }
 
 // iamPassRoleOperations maps an operation to the service principals AWS records
@@ -4065,4 +4077,6 @@ var iamTagOnCreateActions = map[string][]string{
 	"wafv2:CreateRegexPatternSet":                                      {"TagResource"},
 	"wafv2:CreateRuleGroup":                                            {"TagResource"},
 	"wafv2:CreateWebACL":                                               {"TagResource"},
+	"xray:CreateGroup":                                                 {"TagResource"},
+	"xray:CreateSamplingRule":                                          {"TagResource"},
 }

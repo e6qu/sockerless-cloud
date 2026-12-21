@@ -53,6 +53,7 @@ var awsRESTGates = map[string]awsRESTGate{
 	"rbin.amazonaws.com":              {models: []string{"rbin"}, service: "rbin", deny: restWriteJSONDeny("rbin"), refuse: restRefuseJSON("rbin")},
 	"cloudfront.amazonaws.com":        {models: []string{"cloudfront"}, service: "cloudfront", deny: cloudfrontWriteIAMDeny, refuse: cloudfrontRefuse, restXML: true},
 	"route53.amazonaws.com":           {models: []string{"route53"}, service: "route53", deny: route53WriteIAMDeny, refuse: route53Refuse, restXML: true},
+	"xray.amazonaws.com":              {models: []string{"xray"}, service: "xray", deny: restWriteJSONDeny("xray"), refuse: restRefuseJSON("xray")},
 }
 
 // awsRESTAuthenticate verifies the SigV4 signature on a request to a REST

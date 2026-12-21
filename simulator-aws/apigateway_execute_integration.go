@@ -379,7 +379,19 @@ func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 	timeout := apigwIntegrationTimeout(in)
 	began := time.Now()
 	x.integrationCalled = true
+	if x.xray != nil {
+		x.xray.integrationStart = began
+		if in.Type != "MOCK" {
+			if x.endpoint.Header == nil {
+				x.endpoint.Header = http.Header{}
+			}
+			x.endpoint.Header.Set("X-Amzn-Trace-Id", x.xray.downstreamHeader())
+		}
+	}
 	defer func() {
+		if x.xray != nil {
+			x.xray.integrationEnd = time.Now()
+		}
 		x.integrationLatency = time.Since(began).Milliseconds()
 		x.logf("Integration latency: %d ms", x.integrationLatency)
 	}()

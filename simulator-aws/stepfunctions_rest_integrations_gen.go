@@ -5074,6 +5074,277 @@ var sfnAWSRESTJSONOperations = map[string]map[string]sfnRESTOperation{
 			{Name: "ScheduleArn", WireName: "ScheduleArn", Location: "document", Target: "ScheduleArn", TargetType: "string", XMLName: "", Flattened: false},
 		}},
 	},
+	"xray": {
+		"batchGetTraces": {Method: "POST", URI: "/Traces", InputTarget: "BatchGetTracesRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "TraceIds", WireName: "TraceIds", Location: "document", Target: "TraceIdList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Traces", WireName: "Traces", Location: "document", Target: "TraceList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "UnprocessedTraceIds", WireName: "UnprocessedTraceIds", Location: "document", Target: "UnprocessedTraceIdList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"cancelTraceRetrieval": {Method: "POST", URI: "/CancelTraceRetrieval", InputTarget: "CancelTraceRetrievalRequest", Bindings: []sfnRESTBinding{
+			{Name: "RetrievalToken", WireName: "RetrievalToken", Location: "document", Target: "RetrievalToken", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"createGroup": {Method: "POST", URI: "/CreateGroup", InputTarget: "CreateGroupRequest", Bindings: []sfnRESTBinding{
+			{Name: "FilterExpression", WireName: "FilterExpression", Location: "document", Target: "FilterExpression", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "GroupName", WireName: "GroupName", Location: "document", Target: "GroupName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "InsightsConfiguration", WireName: "InsightsConfiguration", Location: "document", Target: "InsightsConfiguration", TargetType: "structure", XMLName: "", Flattened: false},
+			{Name: "Tags", WireName: "Tags", Location: "document", Target: "TagList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Group", WireName: "Group", Location: "document", Target: "Group", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"createSamplingRule": {Method: "POST", URI: "/CreateSamplingRule", InputTarget: "CreateSamplingRuleRequest", Bindings: []sfnRESTBinding{
+			{Name: "SamplingRule", WireName: "SamplingRule", Location: "document", Target: "SamplingRule", TargetType: "structure", XMLName: "", Flattened: false},
+			{Name: "Tags", WireName: "Tags", Location: "document", Target: "TagList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "SamplingRuleRecord", WireName: "SamplingRuleRecord", Location: "document", Target: "SamplingRuleRecord", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"deleteGroup": {Method: "POST", URI: "/DeleteGroup", InputTarget: "DeleteGroupRequest", Bindings: []sfnRESTBinding{
+			{Name: "GroupARN", WireName: "GroupARN", Location: "document", Target: "GroupARN", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "GroupName", WireName: "GroupName", Location: "document", Target: "GroupName", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"deleteResourcePolicy": {Method: "POST", URI: "/DeleteResourcePolicy", InputTarget: "DeleteResourcePolicyRequest", Bindings: []sfnRESTBinding{
+			{Name: "PolicyName", WireName: "PolicyName", Location: "document", Target: "PolicyName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "PolicyRevisionId", WireName: "PolicyRevisionId", Location: "document", Target: "PolicyRevisionId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"deleteSamplingRule": {Method: "POST", URI: "/DeleteSamplingRule", InputTarget: "DeleteSamplingRuleRequest", Bindings: []sfnRESTBinding{
+			{Name: "RuleARN", WireName: "RuleARN", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "RuleName", WireName: "RuleName", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "SamplingRuleRecord", WireName: "SamplingRuleRecord", Location: "document", Target: "SamplingRuleRecord", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"getEncryptionConfig": {Method: "POST", URI: "/EncryptionConfig", InputTarget: "GetEncryptionConfigRequest", Bindings: []sfnRESTBinding{}, OutputBindings: []sfnRESTBinding{
+			{Name: "EncryptionConfig", WireName: "EncryptionConfig", Location: "document", Target: "EncryptionConfig", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"getGroup": {Method: "POST", URI: "/GetGroup", InputTarget: "GetGroupRequest", Bindings: []sfnRESTBinding{
+			{Name: "GroupARN", WireName: "GroupARN", Location: "document", Target: "GroupARN", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "GroupName", WireName: "GroupName", Location: "document", Target: "GroupName", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Group", WireName: "Group", Location: "document", Target: "Group", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"getGroups": {Method: "POST", URI: "/Groups", InputTarget: "GetGroupsRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "GetGroupsNextToken", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Groups", WireName: "Groups", Location: "document", Target: "GroupSummaryList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"getIndexingRules": {Method: "POST", URI: "/GetIndexingRules", InputTarget: "GetIndexingRulesRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "IndexingRules", WireName: "IndexingRules", Location: "document", Target: "IndexingRuleList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"getInsight": {Method: "POST", URI: "/Insight", InputTarget: "GetInsightRequest", Bindings: []sfnRESTBinding{
+			{Name: "InsightId", WireName: "InsightId", Location: "document", Target: "InsightId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Insight", WireName: "Insight", Location: "document", Target: "Insight", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"getInsightEvents": {Method: "POST", URI: "/InsightEvents", InputTarget: "GetInsightEventsRequest", Bindings: []sfnRESTBinding{
+			{Name: "InsightId", WireName: "InsightId", Location: "document", Target: "InsightId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MaxResults", WireName: "MaxResults", Location: "document", Target: "GetInsightEventsMaxResults", TargetType: "integer", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "InsightEvents", WireName: "InsightEvents", Location: "document", Target: "InsightEventList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"getInsightImpactGraph": {Method: "POST", URI: "/InsightImpactGraph", InputTarget: "GetInsightImpactGraphRequest", Bindings: []sfnRESTBinding{
+			{Name: "EndTime", WireName: "EndTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "InsightId", WireName: "InsightId", Location: "document", Target: "InsightId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StartTime", WireName: "StartTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "EndTime", WireName: "EndTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "InsightId", WireName: "InsightId", Location: "document", Target: "InsightId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ServiceGraphEndTime", WireName: "ServiceGraphEndTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "ServiceGraphStartTime", WireName: "ServiceGraphStartTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "Services", WireName: "Services", Location: "document", Target: "InsightImpactGraphServiceList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "StartTime", WireName: "StartTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+		}},
+		"getInsightSummaries": {Method: "POST", URI: "/InsightSummaries", InputTarget: "GetInsightSummariesRequest", Bindings: []sfnRESTBinding{
+			{Name: "EndTime", WireName: "EndTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "GroupARN", WireName: "GroupARN", Location: "document", Target: "GroupARN", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "GroupName", WireName: "GroupName", Location: "document", Target: "GroupName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "MaxResults", WireName: "MaxResults", Location: "document", Target: "GetInsightSummariesMaxResults", TargetType: "integer", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StartTime", WireName: "StartTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "States", WireName: "States", Location: "document", Target: "InsightStateList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "InsightSummaries", WireName: "InsightSummaries", Location: "document", Target: "InsightSummaryList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "Token", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"getRetrievedTracesGraph": {Method: "POST", URI: "/GetRetrievedTracesGraph", InputTarget: "GetRetrievedTracesGraphRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "RetrievalToken", WireName: "RetrievalToken", Location: "document", Target: "RetrievalToken", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "RetrievalStatus", WireName: "RetrievalStatus", Location: "document", Target: "RetrievalStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "Services", WireName: "Services", Location: "document", Target: "RetrievedServicesList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"getSamplingRules": {Method: "POST", URI: "/GetSamplingRules", InputTarget: "GetSamplingRulesRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "SamplingRuleRecords", WireName: "SamplingRuleRecords", Location: "document", Target: "SamplingRuleRecordList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"getSamplingStatisticSummaries": {Method: "POST", URI: "/SamplingStatisticSummaries", InputTarget: "GetSamplingStatisticSummariesRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "SamplingStatisticSummaries", WireName: "SamplingStatisticSummaries", Location: "document", Target: "SamplingStatisticSummaryList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"getSamplingTargets": {Method: "POST", URI: "/SamplingTargets", InputTarget: "GetSamplingTargetsRequest", Bindings: []sfnRESTBinding{
+			{Name: "SamplingBoostStatisticsDocuments", WireName: "SamplingBoostStatisticsDocuments", Location: "document", Target: "SamplingBoostStatisticsDocumentList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "SamplingStatisticsDocuments", WireName: "SamplingStatisticsDocuments", Location: "document", Target: "SamplingStatisticsDocumentList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "LastRuleModification", WireName: "LastRuleModification", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "SamplingTargetDocuments", WireName: "SamplingTargetDocuments", Location: "document", Target: "SamplingTargetDocumentList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "UnprocessedBoostStatistics", WireName: "UnprocessedBoostStatistics", Location: "document", Target: "UnprocessedStatisticsList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "UnprocessedStatistics", WireName: "UnprocessedStatistics", Location: "document", Target: "UnprocessedStatisticsList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"getServiceGraph": {Method: "POST", URI: "/ServiceGraph", InputTarget: "GetServiceGraphRequest", Bindings: []sfnRESTBinding{
+			{Name: "EndTime", WireName: "EndTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "GroupARN", WireName: "GroupARN", Location: "document", Target: "GroupARN", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "GroupName", WireName: "GroupName", Location: "document", Target: "GroupName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "StartTime", WireName: "StartTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "ContainsOldGroupVersions", WireName: "ContainsOldGroupVersions", Location: "document", Target: "Boolean", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "EndTime", WireName: "EndTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Services", WireName: "Services", Location: "document", Target: "ServiceList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "StartTime", WireName: "StartTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+		}},
+		"getTimeSeriesServiceStatistics": {Method: "POST", URI: "/TimeSeriesServiceStatistics", InputTarget: "GetTimeSeriesServiceStatisticsRequest", Bindings: []sfnRESTBinding{
+			{Name: "EndTime", WireName: "EndTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "EntitySelectorExpression", WireName: "EntitySelectorExpression", Location: "document", Target: "EntitySelectorExpression", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ForecastStatistics", WireName: "ForecastStatistics", Location: "document", Target: "NullableBoolean", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "GroupARN", WireName: "GroupARN", Location: "document", Target: "GroupARN", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "GroupName", WireName: "GroupName", Location: "document", Target: "GroupName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Period", WireName: "Period", Location: "document", Target: "NullableInteger", TargetType: "integer", XMLName: "", Flattened: false},
+			{Name: "StartTime", WireName: "StartTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "ContainsOldGroupVersions", WireName: "ContainsOldGroupVersions", Location: "document", Target: "Boolean", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "TimeSeriesServiceStatistics", WireName: "TimeSeriesServiceStatistics", Location: "document", Target: "TimeSeriesServiceStatisticsList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"getTraceGraph": {Method: "POST", URI: "/TraceGraph", InputTarget: "GetTraceGraphRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "TraceIds", WireName: "TraceIds", Location: "document", Target: "TraceIdList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Services", WireName: "Services", Location: "document", Target: "ServiceList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"getTraceSegmentDestination": {Method: "POST", URI: "/GetTraceSegmentDestination", InputTarget: "GetTraceSegmentDestinationRequest", Bindings: []sfnRESTBinding{}, OutputBindings: []sfnRESTBinding{
+			{Name: "Destination", WireName: "Destination", Location: "document", Target: "TraceSegmentDestination", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "Status", WireName: "Status", Location: "document", Target: "TraceSegmentDestinationStatus", TargetType: "enum", XMLName: "", Flattened: false},
+		}},
+		"getTraceSummaries": {Method: "POST", URI: "/TraceSummaries", InputTarget: "GetTraceSummariesRequest", Bindings: []sfnRESTBinding{
+			{Name: "EndTime", WireName: "EndTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "FilterExpression", WireName: "FilterExpression", Location: "document", Target: "FilterExpression", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Sampling", WireName: "Sampling", Location: "document", Target: "NullableBoolean", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "SamplingStrategy", WireName: "SamplingStrategy", Location: "document", Target: "SamplingStrategy", TargetType: "structure", XMLName: "", Flattened: false},
+			{Name: "StartTime", WireName: "StartTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "TimeRangeType", WireName: "TimeRangeType", Location: "document", Target: "TimeRangeType", TargetType: "enum", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "ApproximateTime", WireName: "ApproximateTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "TraceSummaries", WireName: "TraceSummaries", Location: "document", Target: "TraceSummaryList", TargetType: "list", XMLName: "", Flattened: false},
+			{Name: "TracesProcessedCount", WireName: "TracesProcessedCount", Location: "document", Target: "NullableLong", TargetType: "long", XMLName: "", Flattened: false},
+		}},
+		"listResourcePolicies": {Method: "POST", URI: "/ListResourcePolicies", InputTarget: "ListResourcePoliciesRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "ResourcePolicyNextToken", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "ResourcePolicyNextToken", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ResourcePolicies", WireName: "ResourcePolicies", Location: "document", Target: "ResourcePolicyList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"listRetrievedTraces": {Method: "POST", URI: "/ListRetrievedTraces", InputTarget: "ListRetrievedTracesRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "RetrievalToken", WireName: "RetrievalToken", Location: "document", Target: "RetrievalToken", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "TraceFormat", WireName: "TraceFormat", Location: "document", Target: "TraceFormatType", TargetType: "enum", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "RetrievalStatus", WireName: "RetrievalStatus", Location: "document", Target: "RetrievalStatus", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "TraceFormat", WireName: "TraceFormat", Location: "document", Target: "TraceFormatType", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "Traces", WireName: "Traces", Location: "document", Target: "TraceSpanList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"listTagsForResource": {Method: "POST", URI: "/ListTagsForResource", InputTarget: "ListTagsForResourceRequest", Bindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ResourceARN", WireName: "ResourceARN", Location: "document", Target: "AmazonResourceName", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "NextToken", WireName: "NextToken", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Tags", WireName: "Tags", Location: "document", Target: "TagList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"putEncryptionConfig": {Method: "POST", URI: "/PutEncryptionConfig", InputTarget: "PutEncryptionConfigRequest", Bindings: []sfnRESTBinding{
+			{Name: "KeyId", WireName: "KeyId", Location: "document", Target: "EncryptionKeyId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Type", WireName: "Type", Location: "document", Target: "EncryptionType", TargetType: "enum", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "EncryptionConfig", WireName: "EncryptionConfig", Location: "document", Target: "EncryptionConfig", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"putResourcePolicy": {Method: "POST", URI: "/PutResourcePolicy", InputTarget: "PutResourcePolicyRequest", Bindings: []sfnRESTBinding{
+			{Name: "BypassPolicyLockoutCheck", WireName: "BypassPolicyLockoutCheck", Location: "document", Target: "Boolean", TargetType: "boolean", XMLName: "", Flattened: false},
+			{Name: "PolicyDocument", WireName: "PolicyDocument", Location: "document", Target: "PolicyDocument", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "PolicyName", WireName: "PolicyName", Location: "document", Target: "PolicyName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "PolicyRevisionId", WireName: "PolicyRevisionId", Location: "document", Target: "PolicyRevisionId", TargetType: "string", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "ResourcePolicy", WireName: "ResourcePolicy", Location: "document", Target: "ResourcePolicy", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"putTelemetryRecords": {Method: "POST", URI: "/TelemetryRecords", InputTarget: "PutTelemetryRecordsRequest", Bindings: []sfnRESTBinding{
+			{Name: "EC2InstanceId", WireName: "EC2InstanceId", Location: "document", Target: "EC2InstanceId", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Hostname", WireName: "Hostname", Location: "document", Target: "Hostname", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "ResourceARN", WireName: "ResourceARN", Location: "document", Target: "ResourceARN", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "TelemetryRecords", WireName: "TelemetryRecords", Location: "document", Target: "TelemetryRecordList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"putTraceSegments": {Method: "POST", URI: "/TraceSegments", InputTarget: "PutTraceSegmentsRequest", Bindings: []sfnRESTBinding{
+			{Name: "TraceSegmentDocuments", WireName: "TraceSegmentDocuments", Location: "document", Target: "TraceSegmentDocumentList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "UnprocessedTraceSegments", WireName: "UnprocessedTraceSegments", Location: "document", Target: "UnprocessedTraceSegmentList", TargetType: "list", XMLName: "", Flattened: false},
+		}},
+		"startTraceRetrieval": {Method: "POST", URI: "/StartTraceRetrieval", InputTarget: "StartTraceRetrievalRequest", Bindings: []sfnRESTBinding{
+			{Name: "EndTime", WireName: "EndTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "StartTime", WireName: "StartTime", Location: "document", Target: "Timestamp", TargetType: "timestamp", XMLName: "", Flattened: false},
+			{Name: "TraceIds", WireName: "TraceIds", Location: "document", Target: "TraceIdListForRetrieval", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "RetrievalToken", WireName: "RetrievalToken", Location: "document", Target: "RetrievalToken", TargetType: "string", XMLName: "", Flattened: false},
+		}},
+		"tagResource": {Method: "POST", URI: "/TagResource", InputTarget: "TagResourceRequest", Bindings: []sfnRESTBinding{
+			{Name: "ResourceARN", WireName: "ResourceARN", Location: "document", Target: "AmazonResourceName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Tags", WireName: "Tags", Location: "document", Target: "TagList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"untagResource": {Method: "POST", URI: "/UntagResource", InputTarget: "UntagResourceRequest", Bindings: []sfnRESTBinding{
+			{Name: "ResourceARN", WireName: "ResourceARN", Location: "document", Target: "AmazonResourceName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "TagKeys", WireName: "TagKeys", Location: "document", Target: "TagKeyList", TargetType: "list", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{}},
+		"updateGroup": {Method: "POST", URI: "/UpdateGroup", InputTarget: "UpdateGroupRequest", Bindings: []sfnRESTBinding{
+			{Name: "FilterExpression", WireName: "FilterExpression", Location: "document", Target: "FilterExpression", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "GroupARN", WireName: "GroupARN", Location: "document", Target: "GroupARN", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "GroupName", WireName: "GroupName", Location: "document", Target: "GroupName", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "InsightsConfiguration", WireName: "InsightsConfiguration", Location: "document", Target: "InsightsConfiguration", TargetType: "structure", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Group", WireName: "Group", Location: "document", Target: "Group", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"updateIndexingRule": {Method: "POST", URI: "/UpdateIndexingRule", InputTarget: "UpdateIndexingRuleRequest", Bindings: []sfnRESTBinding{
+			{Name: "Name", WireName: "Name", Location: "document", Target: "String", TargetType: "string", XMLName: "", Flattened: false},
+			{Name: "Rule", WireName: "Rule", Location: "document", Target: "IndexingRuleValueUpdate", TargetType: "union", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "IndexingRule", WireName: "IndexingRule", Location: "document", Target: "IndexingRule", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"updateSamplingRule": {Method: "POST", URI: "/UpdateSamplingRule", InputTarget: "UpdateSamplingRuleRequest", Bindings: []sfnRESTBinding{
+			{Name: "SamplingRuleUpdate", WireName: "SamplingRuleUpdate", Location: "document", Target: "SamplingRuleUpdate", TargetType: "structure", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "SamplingRuleRecord", WireName: "SamplingRuleRecord", Location: "document", Target: "SamplingRuleRecord", TargetType: "structure", XMLName: "", Flattened: false},
+		}},
+		"updateTraceSegmentDestination": {Method: "POST", URI: "/UpdateTraceSegmentDestination", InputTarget: "UpdateTraceSegmentDestinationRequest", Bindings: []sfnRESTBinding{
+			{Name: "CloudWatchLogsConfiguration", WireName: "CloudWatchLogsConfiguration", Location: "document", Target: "CloudWatchLogsConfiguration", TargetType: "structure", XMLName: "", Flattened: false},
+			{Name: "Destination", WireName: "Destination", Location: "document", Target: "TraceSegmentDestination", TargetType: "enum", XMLName: "", Flattened: false},
+		}, OutputBindings: []sfnRESTBinding{
+			{Name: "Destination", WireName: "Destination", Location: "document", Target: "TraceSegmentDestination", TargetType: "enum", XMLName: "", Flattened: false},
+			{Name: "Status", WireName: "Status", Location: "document", Target: "TraceSegmentDestinationStatus", TargetType: "enum", XMLName: "", Flattened: false},
+		}},
+	},
 }
 
 var sfnAWSRESTXMLOperations = map[string]map[string]sfnRESTOperation{
@@ -17458,5 +17729,45 @@ var awsRESTRoutes = map[string][]awsRESTRoute{
 		{Method: "POST", URI: "/tags/{ResourceArn}", Operation: "TagResource"},
 		{Method: "DELETE", URI: "/tags/{ResourceArn}", Operation: "UntagResource"},
 		{Method: "PUT", URI: "/schedules/{Name}", Operation: "UpdateSchedule"},
+	},
+	"xray": {
+		{Method: "POST", URI: "/Traces", Operation: "BatchGetTraces"},
+		{Method: "POST", URI: "/CancelTraceRetrieval", Operation: "CancelTraceRetrieval"},
+		{Method: "POST", URI: "/CreateGroup", Operation: "CreateGroup"},
+		{Method: "POST", URI: "/CreateSamplingRule", Operation: "CreateSamplingRule"},
+		{Method: "POST", URI: "/DeleteGroup", Operation: "DeleteGroup"},
+		{Method: "POST", URI: "/DeleteResourcePolicy", Operation: "DeleteResourcePolicy"},
+		{Method: "POST", URI: "/DeleteSamplingRule", Operation: "DeleteSamplingRule"},
+		{Method: "POST", URI: "/EncryptionConfig", Operation: "GetEncryptionConfig"},
+		{Method: "POST", URI: "/GetGroup", Operation: "GetGroup"},
+		{Method: "POST", URI: "/Groups", Operation: "GetGroups"},
+		{Method: "POST", URI: "/GetIndexingRules", Operation: "GetIndexingRules"},
+		{Method: "POST", URI: "/Insight", Operation: "GetInsight"},
+		{Method: "POST", URI: "/InsightEvents", Operation: "GetInsightEvents"},
+		{Method: "POST", URI: "/InsightImpactGraph", Operation: "GetInsightImpactGraph"},
+		{Method: "POST", URI: "/InsightSummaries", Operation: "GetInsightSummaries"},
+		{Method: "POST", URI: "/GetRetrievedTracesGraph", Operation: "GetRetrievedTracesGraph"},
+		{Method: "POST", URI: "/GetSamplingRules", Operation: "GetSamplingRules"},
+		{Method: "POST", URI: "/SamplingStatisticSummaries", Operation: "GetSamplingStatisticSummaries"},
+		{Method: "POST", URI: "/SamplingTargets", Operation: "GetSamplingTargets"},
+		{Method: "POST", URI: "/ServiceGraph", Operation: "GetServiceGraph"},
+		{Method: "POST", URI: "/TimeSeriesServiceStatistics", Operation: "GetTimeSeriesServiceStatistics"},
+		{Method: "POST", URI: "/TraceGraph", Operation: "GetTraceGraph"},
+		{Method: "POST", URI: "/GetTraceSegmentDestination", Operation: "GetTraceSegmentDestination"},
+		{Method: "POST", URI: "/TraceSummaries", Operation: "GetTraceSummaries"},
+		{Method: "POST", URI: "/ListResourcePolicies", Operation: "ListResourcePolicies"},
+		{Method: "POST", URI: "/ListRetrievedTraces", Operation: "ListRetrievedTraces"},
+		{Method: "POST", URI: "/ListTagsForResource", Operation: "ListTagsForResource"},
+		{Method: "POST", URI: "/PutEncryptionConfig", Operation: "PutEncryptionConfig"},
+		{Method: "POST", URI: "/PutResourcePolicy", Operation: "PutResourcePolicy"},
+		{Method: "POST", URI: "/TelemetryRecords", Operation: "PutTelemetryRecords"},
+		{Method: "POST", URI: "/TraceSegments", Operation: "PutTraceSegments"},
+		{Method: "POST", URI: "/StartTraceRetrieval", Operation: "StartTraceRetrieval"},
+		{Method: "POST", URI: "/TagResource", Operation: "TagResource"},
+		{Method: "POST", URI: "/UntagResource", Operation: "UntagResource"},
+		{Method: "POST", URI: "/UpdateGroup", Operation: "UpdateGroup"},
+		{Method: "POST", URI: "/UpdateIndexingRule", Operation: "UpdateIndexingRule"},
+		{Method: "POST", URI: "/UpdateSamplingRule", Operation: "UpdateSamplingRule"},
+		{Method: "POST", URI: "/UpdateTraceSegmentDestination", Operation: "UpdateTraceSegmentDestination"},
 	},
 }

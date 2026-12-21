@@ -147,7 +147,14 @@ Shared mechanisms, one package each:
   stage's export carried its documentation version and injected each
   part's OpenAPI-compliant attributes into the entity it documents, an
   entity without a part of its own inheriting from the most specific
-  general one (BUG-4116 lists what no page fixes). Google Cloud API Gateway
+  general one (BUG-4116 lists what no page fixes). A stage passed every
+  request a tracing header, sampled it by AWS X-Ray's sampling rules when
+  active tracing was on, honoured an upstream sampling decision either way,
+  and recorded the sampled request's `AWS::ApiGateway::Stage` segment with
+  its integration subsegment into the AWS X-Ray slice, which served
+  sampling rules, groups, tags, `PutTraceSegments`, `BatchGetTraces` and
+  `GetTraceSummaries` with filter expressions (BUG-4193 to BUG-4195 list
+  what remains). Google Cloud API Gateway
   serves each gateway at its `<gateway>-<hash>.<region code>.gateway.dev`
   host on the same table, with Google's `{name=**}` templates and slashes
   kept as sent: it routes by the API config's OpenAPI 2.0 or 3.0 paths,

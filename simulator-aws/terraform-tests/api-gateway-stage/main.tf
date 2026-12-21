@@ -181,6 +181,42 @@ resource "aws_api_gateway_usage_plan" "tf_plan" {
   }
 }
 
+resource "aws_xray_sampling_rule" "tf_orders" {
+  rule_name      = "tf-orders"
+  priority       = 100
+  version        = 1
+  reservoir_size = 0
+  fixed_rate     = 1
+  url_path       = "*"
+  host           = "*"
+  http_method    = "GET"
+  service_type   = "AWS::APIGateway::Stage"
+  service_name   = "orders/prod"
+  resource_arn   = "*"
+
+  tags = {
+    team = "orders"
+  }
+}
+
+resource "aws_xray_group" "tf_orders" {
+  group_name        = "tf-orders"
+  filter_expression = "annotation[aws:api_stage] = \"prod\""
+
+  insights_configuration {
+    insights_enabled      = true
+    notifications_enabled = false
+  }
+
+  tags = {
+    team = "orders"
+  }
+}
+
+output "sampling_rule_arn" {
+  value = aws_xray_sampling_rule.tf_orders.arn
+}
+
 output "usage_plan_id" {
   value = aws_api_gateway_usage_plan.tf_plan.id
 }

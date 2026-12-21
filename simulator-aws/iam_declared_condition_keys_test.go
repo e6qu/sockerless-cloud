@@ -32,6 +32,10 @@ type iamUnmodelledConditionKey struct {
 }
 
 var iamUnmodelledConditionKeys = []iamUnmodelledConditionKey{
+	{"xray:ResourcePolicyName", "Declared only on xray:PutResourcePolicy and DeleteResourcePolicy, operations the AWS X-Ray slice " +
+		"does not serve (BUGS.md 4193)."},
+	{"xray:TraceSegmentDestination", "Declared only on xray:UpdateTraceSegmentDestination, an operation the AWS X-Ray slice " +
+		"does not serve (BUGS.md 4193)."},
 	{"cloudwatch:HasAccessGrant", "Declared only on cloudwatch:AssumeAccessProfile, CreateAccessGrant and CreateAccessProfile, " +
 		"operations the vendored CloudWatch model does not contain and the simulator does not serve."},
 	{"events:ContentFilterPresent", "Declared only on events:CreateSubscriber and UpdateSubscriber, operations the vendored " +

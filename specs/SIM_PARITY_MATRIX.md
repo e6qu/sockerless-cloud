@@ -17,7 +17,7 @@ lives.
 - Which slices a simulator covers is this project's choice; nothing downstream
   defines it. The inventory is exhaustive rather than consumer-driven.
 
-## AWS — 57 surfaces
+## AWS — 58 surfaces
 
 | AWS cloud slice | Per-operation inventory | External client evidence |
 |---|---|---|
@@ -78,6 +78,7 @@ lives.
 | AWS Step Functions | [`aws-stepfunctions`](SIM_SURFACE_TABLES/aws-stepfunctions.md) | [`aws-stepfunctions`](SIM_TEST_COVERAGE_MATRIX.md) |
 | AWS Security Token Service (STS) | [`aws-sts`](SIM_SURFACE_TABLES/aws-sts.md) | [`aws-sts`](SIM_TEST_COVERAGE_MATRIX.md) |
 | AWS WAF | [`aws-wafv2`](SIM_SURFACE_TABLES/aws-wafv2.md) | [`aws-wafv2`](SIM_TEST_COVERAGE_MATRIX.md) |
+| AWS X-Ray | [`aws-xray`](SIM_SURFACE_TABLES/aws-xray.md) | [`aws-xray`](SIM_TEST_COVERAGE_MATRIX.md) |
 
 ## Google Cloud — 68 surfaces
 

@@ -51,3 +51,4 @@ matching `scripts/fetch-*-spec.sh` script, which rewrites this table.
 | `service-reference/ssm.servicereference.json.gz` | `servicereference.us-east-1.amazonaws.com` | `v1/ssm/ssm.json` | AWS Service Reference (public service authorization data) | `modified1796756524` | 2026-12-20T14:12:21Z |
 | `service-reference/sts.servicereference.json.gz` | `servicereference.us-east-1.amazonaws.com` | `v1/sts/sts.json` | AWS Service Reference (public service authorization data) | `modified1796756525` | 2026-12-20T14:12:22Z |
 | `service-reference/wafv2.servicereference.json.gz` | `servicereference.us-east-1.amazonaws.com` | `v1/wafv2/wafv2.json` | AWS Service Reference (public service authorization data) | `modified1796756520` | 2026-12-20T14:12:22Z |
+| `service-reference/xray.servicereference.json.gz` | `servicereference.us-east-1.amazonaws.com` | `v1/xray/xray.json` | AWS Service Reference (public service authorization data) | `modified1793052119` | 2026-12-21T10:43:59Z |

@@ -165,6 +165,7 @@ type apigwExecution struct {
 	response gateway.Response
 
 	trace *gateway.Trace
+	xray  *apigwXRay
 }
 
 func (x *apigwExecution) logf(format string, args ...any) { x.trace.Logf(format, args...) }
@@ -238,6 +239,7 @@ func apigwServeStage(w http.ResponseWriter, r *http.Request, x *apigwExecution, 
 	}
 	x.stage, x.deploymentID, x.stageVars, x.deployed = stageName, st.DeploymentId, st.Variables, deployed
 	x.settings, x.stageAccessLog = st.MethodSettings, st.AccessLogSettings
+	apigwStartTrace(x, st.TracingEnabled)
 	rec := &apigwv2Recorder{ResponseWriter: w}
 	w = rec
 	defer apigwObserve(x, rec)

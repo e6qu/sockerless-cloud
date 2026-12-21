@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A REST stage traced into an AWS X-Ray slice of its own
+
+Tracing a REST stage needed somewhere to send segments, so the simulator
+gained an AWS X-Ray slice rather than a trace store private to API
+Gateway: the SDK, the CLI and the Terraform provider read the stage's
+traces through `BatchGetTraces` and `GetTraceSummaries` as they would from
+AWS, and a sampling rule or group made with `aws_xray_sampling_rule` or
+`aws_xray_group` governs the stage. The stage samples with the rules as
+AWS X-Ray documents them — highest priority first, a reservoir per rule per
+second, then the fixed rate — and honours a `Sampled` decision in the
+incoming header even with tracing off, because the documentation says an
+upstream service's decision wins. The segment's origin is spelled
+`AWS::ApiGateway::Stage` while the sampling rule's service type is
+`AWS::APIGateway::Stage`; both spellings come from the documentation and
+neither is a typo to fix. Filter expressions run on a parser of their own
+over the assembled trace, so a group's expression and a summary query
+agree on what a trace matches.
+
 ## Listings filtered by the owner a request named
 
 GetDomainNames and GetDomainNameAccessAssociations take `resourceOwner`,

@@ -28,6 +28,7 @@ func apigwStageMethodSetting(x *apigwExecution) (APIGWMethodSetting, bool) {
 func apigwObserve(x *apigwExecution, rec *apigwv2Recorder) {
 	x.status, x.responseLength = rec.status, rec.length
 	x.responseLatency = time.Since(x.trace.Start()).Milliseconds()
+	apigwRecordSegment(x)
 	if apigwAccountMayLog() {
 		apigwWriteAccessLog(x)
 		apigwWriteExecutionLog(x)
@@ -86,6 +87,11 @@ func apigwAccessLogValue(x *apigwExecution, name string) (string, bool) {
 			return "", false
 		}
 		return x.refusal.Kind, true
+	case "xrayTraceId":
+		if x.xray == nil || !x.xray.sampled {
+			return "", false
+		}
+		return x.xray.traceID, true
 	case "error.validationErrorString":
 		return x.validationError, x.validationError != ""
 	case "endpointType":
