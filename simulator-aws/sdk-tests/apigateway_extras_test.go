@@ -303,11 +303,11 @@ func TestAPIGateway_AccountAndMisc(t *testing.T) {
 
 	updAcct, err := c.UpdateAccount(ctx, &apigateway.UpdateAccountInput{
 		PatchOperations: []apigwtypes.PatchOperation{
-			{Op: apigwtypes.OpReplace, Path: aws.String("/cloudwatchRoleArn"), Value: aws.String("arn:aws:iam::123456789012:role/cw")},
+			{Op: apigwtypes.OpReplace, Path: aws.String("/cloudwatchRoleArn"), Value: aws.String("arn:aws:iam::123456789012:role/apigateway-cloudwatch")},
 		},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "arn:aws:iam::123456789012:role/cw", aws.ToString(updAcct.CloudwatchRoleArn))
+	assert.Equal(t, "arn:aws:iam::123456789012:role/apigateway-cloudwatch", aws.ToString(updAcct.CloudwatchRoleArn))
 
 	sdkTypes, err := c.GetSdkTypes(ctx, &apigateway.GetSdkTypesInput{})
 	require.NoError(t, err)

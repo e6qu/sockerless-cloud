@@ -227,7 +227,7 @@ func TestAPIGatewayCLI_AccountExportSdkUsageTags(t *testing.T) {
 	acctOut := runCLI(t, awsCLI("apigateway", "get-account"))
 	assert.Contains(t, acctOut, "UsagePlans")
 	runCLI(t, awsCLI("apigateway", "update-account",
-		"--patch-operations", "op=replace,path=/cloudwatchRoleArn,value=arn:aws:iam::123456789012:role/cw",
+		"--patch-operations", "op=replace,path=/cloudwatchRoleArn,value=arn:aws:iam::123456789012:role/apigateway-cloudwatch",
 	))
 
 	sdkTypesOut := runCLI(t, awsCLI("apigateway", "get-sdk-types"))

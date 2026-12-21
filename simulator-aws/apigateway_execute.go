@@ -144,6 +144,18 @@ type apigwExecution struct {
 	cacheKey     string
 	cacheExpires time.Time
 
+	// What the stage's logs and metrics report: the reply's status, length
+	// and latency, the integration's latency and AWS call status, and the
+	// gateway response that refused the request.
+	stageAccessLog        *APIGWAccessLogSettings
+	status                int
+	responseLength        int64
+	responseLatency       int64
+	integrationCalled     bool
+	integrationLatency    int64
+	integrationCallStatus int
+	refusal               *gateway.Refusal
+
 	// The integration request and the integration's answer.
 	endpoint      gateway.Request
 	integration   gateway.Response
@@ -225,7 +237,10 @@ func apigwServeStage(w http.ResponseWriter, r *http.Request, x *apigwExecution, 
 		return
 	}
 	x.stage, x.deploymentID, x.stageVars, x.deployed = stageName, st.DeploymentId, st.Variables, deployed
-	x.settings = st.MethodSettings
+	x.settings, x.stageAccessLog = st.MethodSettings, st.AccessLogSettings
+	rec := &apigwv2Recorder{ResponseWriter: w}
+	w = rec
+	defer apigwObserve(x, rec)
 	x.cacheReady = st.CacheClusterEnabled && st.CacheClusterStatus == "AVAILABLE"
 	x.path = escaped
 	body, err := io.ReadAll(io.LimitReader(r.Body, apigwMaxPayload+1))
@@ -384,6 +399,7 @@ func apigwGatewayResponseFor(responses []APIGWGatewayResponse, responseType stri
 var apigwIAMDenial = regexp.MustCompile(`^User: \S+ is not authorized to perform: execute-api:Invoke on resource: `)
 
 func apigwWriteGatewayResponse(w http.ResponseWriter, x *apigwExecution, refusal *gateway.Refusal) {
+	x.refusal = refusal
 	status := refusal.Status
 	x.logf("Execution failed: %s", refusal.Message)
 	header := w.Header()

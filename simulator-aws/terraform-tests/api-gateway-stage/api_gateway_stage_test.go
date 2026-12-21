@@ -1,12 +1,22 @@
 package apigatewaystage_test
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
+	"net/http"
+	"net/url"
 	"regexp"
+	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatch"
+	cwtypes "github.com/aws/aws-sdk-go-v2/service/cloudwatch/types"
+	"github.com/aws/aws-sdk-go-v2/service/cloudwatchlogs"
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
 	"github.com/stretchr/testify/require"
 )
@@ -16,8 +26,9 @@ import (
 // a client certificate, a documentation part and the documentation version
 // the stage publishes, a model a method response names, plus method settings
 // for every method, and a usage plan with a method throttle on the stage and a
-// quota, then checks a second plan is empty, changes the plan's quota and
-// method throttle in place, and destroys the stack.
+// quota, then checks a second plan is empty, calls the stage and reads its
+// access log, execution log and detailed metrics, changes the plan's quota
+// and method throttle in place, and destroys the stack.
 func TestAPIGatewayStageTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -42,6 +53,39 @@ func TestAPIGatewayStageTerraform(t *testing.T) {
 	require.Equal(t, outputs["client_certificate_id"].Value, cert.Subject.CommonName)
 
 	env.Terraform(t, "plan", "-detailed-exitcode")
+
+	proxy, err := url.Parse(env.BaseURL)
+	require.NoError(t, err)
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
+	response, err := client.Get(strings.Replace(outputs["invoke_url"].Value, "https://", "http://", 1) + "/")
+	require.NoError(t, err)
+	response.Body.Close()
+	requestID := response.Header.Get("X-Amzn-Requestid")
+	require.NotEmpty(t, requestID)
+
+	ctx := context.Background()
+	creds := credentials.NewStaticCredentialsProvider("test", "test", "")
+	logs := cloudwatchlogs.New(cloudwatchlogs.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), Credentials: creds, HTTPClient: env.Client})
+	messages := func(group string) []string {
+		t.Helper()
+		events, err := logs.FilterLogEvents(ctx, &cloudwatchlogs.FilterLogEventsInput{LogGroupName: aws.String(group)})
+		require.NoError(t, err)
+		var lines []string
+		for _, event := range events.Events {
+			lines = append(lines, aws.ToString(event.Message))
+		}
+		return lines
+	}
+	require.Equal(t, []string{`{"requestId":"` + requestID + `"}`}, messages("/aws/apigateway/orders-access"), "the stage writes its access log in its format")
+	require.Contains(t, messages("API-Gateway-Execution-Logs_"+apiID+"/prod"), fmt.Sprintf("(%s) Method completed with status: %d", requestID, response.StatusCode),
+		"the */* method setting's INFO level writes the execution log")
+	metrics := cloudwatch.New(cloudwatch.Options{Region: "us-east-1", BaseEndpoint: aws.String(env.Endpoint), Credentials: creds, HTTPClient: env.Client})
+	listed, err := metrics.ListMetrics(ctx, &cloudwatch.ListMetricsInput{
+		Namespace: aws.String("AWS/ApiGateway"), MetricName: aws.String("Latency"),
+		Dimensions: []cwtypes.DimensionFilter{{Name: aws.String("ApiName"), Value: aws.String("orders")}, {Name: aws.String("Resource"), Value: aws.String("/")}},
+	})
+	require.NoError(t, err)
+	require.Len(t, listed.Metrics, 1, "metrics_enabled publishes the method's detailed metrics")
 
 	planID := outputs["usage_plan_id"].Value
 	changed := []string{"-var", "quota_limit=7000", "-var", "method_rate_limit=8"}

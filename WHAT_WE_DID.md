@@ -5,6 +5,23 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## REST stages log and publish metrics as the monitoring guide describes
+
+A REST stage now records its requests. Once the account names an existing
+`cloudwatchRoleArn`, as `set-up-logging` requires, the stage writes its
+access log line in its `accessLogSettings` format, rendering the access
+logging `$context` variables and `-` for the empty ones, to the destination
+log group or Amazon Data Firehose stream. A method setting's `loggingLevel`
+writes the request's execution trace to
+`API-Gateway-Execution-Logs_{rest-api-id}/{stage_name}`, each line under the
+request ID and cut at 1 KB, with the header and body lines only under
+`dataTrace`. Every request publishes `Count`, `4XXError`, `5XXError`,
+`Latency`, `IntegrationLatency` and, under a cache, `CacheHitCount` and
+`CacheMissCount` by `ApiName` and by `ApiName` and `Stage`, and by method
+and resource as well under `metricsEnabled`. The SDK and CLI tests that set
+the account's role set one role, since the account is the Region's and the
+tests run in parallel.
+
 ## REST payloads convert as the payload encodings workflow tabulates
 
 A non-proxy REST integration converts payloads by the tables of

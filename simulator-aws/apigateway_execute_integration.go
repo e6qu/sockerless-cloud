@@ -307,7 +307,11 @@ func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 	in := x.method.MethodIntegration
 	timeout := apigwIntegrationTimeout(in)
 	began := time.Now()
-	defer func() { x.logf("Integration latency: %d ms", time.Since(began).Milliseconds()) }()
+	x.integrationCalled = true
+	defer func() {
+		x.integrationLatency = time.Since(began).Milliseconds()
+		x.logf("Integration latency: %d ms", x.integrationLatency)
+	}()
 	timedOut := &gateway.Refusal{Kind: "INTEGRATION_TIMEOUT", Status: http.StatusGatewayTimeout, Message: "Endpoint request timed out"}
 	switch in.Type {
 	case "MOCK":
@@ -361,6 +365,7 @@ func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 	defer cancel()
 	x.logf("Sending request to %s", in.Uri)
 	status, header, body, err := awsCall(callCtx, apigwIntegrationActor(x, in), target.service, x.endpoint.Method, x.endpoint.URL, x.endpoint.Header, x.endpoint.Body)
+	x.integrationCallStatus = status
 	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		x.logf("Execution failed due to a timeout error")
 		return timedOut
