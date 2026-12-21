@@ -248,11 +248,25 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWGetDomainNames(w http.ResponseWriter, r *http.Request) {
-	all := apigwV1DomainNames.List()
-	if all == nil {
-		all = []APIGWv1DomainName{}
-	}
+	all := apigwOwnedAs(r, apigwV1DomainNames.List(), func(d APIGWv1DomainName) string { return d.DomainNameArn })
 	apigwWritePage(w, r, all, func(d APIGWv1DomainName) string { return d.DomainName + "\x00" + d.DomainNameId })
+}
+
+// apigwOwnedAs keeps the resources the request's resourceOwner asks for:
+// OTHER_ACCOUNTS lists those another account owns, SELF and no value those
+// the caller's account owns. A public custom domain name's ARN names no
+// account; it is the caller's.
+func apigwOwnedAs[T any](r *http.Request, items []T, arnOf func(T) string) []T {
+	others := r.URL.Query().Get("resourceOwner") == "OTHER_ACCOUNTS"
+	kept := []T{}
+	for _, item := range items {
+		arn, ok := parseAWSARN(arnOf(item))
+		elsewhere := ok && arn.AccountID != "" && arn.AccountID != awsAccountID()
+		if elsewhere == others {
+			kept = append(kept, item)
+		}
+	}
+	return kept
 }
 
 func handleAPIGWGetDomainName(w http.ResponseWriter, r *http.Request) {

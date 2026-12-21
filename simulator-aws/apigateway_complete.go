@@ -657,10 +657,7 @@ func handleAPIGWCreateDomainNameAccessAssociation(w http.ResponseWriter, r *http
 }
 
 func handleAPIGWGetDomainNameAccessAssociations(w http.ResponseWriter, r *http.Request) {
-	all := apigwAccessAssocs.List()
-	if all == nil {
-		all = []APIGWDomainNameAccessAssociation{}
-	}
+	all := apigwOwnedAs(r, apigwAccessAssocs.List(), func(a APIGWDomainNameAccessAssociation) string { return a.DomainNameAccessAssociationArn })
 	apigwWritePage(w, r, all, func(a APIGWDomainNameAccessAssociation) string { return a.DomainNameAccessAssociationArn })
 }
 

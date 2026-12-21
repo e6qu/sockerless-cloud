@@ -301,6 +301,25 @@ func TestAPIGateway_UsageAndAccess(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "created access association should be listed")
+	owned := func(owner apigwtypes.ResourceOwner) (associations, domains []string) {
+		list, err := c.GetDomainNameAccessAssociations(ctx, &apigateway.GetDomainNameAccessAssociationsInput{ResourceOwner: owner})
+		require.NoError(t, err)
+		for _, a := range list.Items {
+			associations = append(associations, aws.ToString(a.DomainNameAccessAssociationArn))
+		}
+		names, err := c.GetDomainNames(ctx, &apigateway.GetDomainNamesInput{ResourceOwner: owner, Limit: aws.Int32(500)})
+		require.NoError(t, err)
+		for _, d := range names.Items {
+			domains = append(domains, aws.ToString(d.DomainNameArn))
+		}
+		return associations, domains
+	}
+	associations, domains := owned(apigwtypes.ResourceOwnerSelf)
+	assert.Contains(t, associations, assocArn, "SELF lists the caller's own access associations")
+	assert.Contains(t, domains, domainArn)
+	associations, domains = owned(apigwtypes.ResourceOwnerOtherAccounts)
+	assert.NotContains(t, associations, assocArn, "OTHER_ACCOUNTS lists only what other accounts own")
+	assert.NotContains(t, domains, domainArn)
 
 	// Reject removes a pending association, so create a second one to reject.
 	assoc2, err := associate("vpce-0fedcba9876543210")

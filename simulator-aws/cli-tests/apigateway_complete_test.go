@@ -264,6 +264,10 @@ func TestAPIGatewayCompleteCLIUsageAndAccess(t *testing.T) {
 
 	out = runCLI(t, awsCLI("apigateway", "get-domain-name-access-associations"))
 	assert.Contains(t, out, assoc.Arn)
+	assert.Contains(t, runCLI(t, awsCLI("apigateway", "get-domain-name-access-associations", "--resource-owner", "SELF")), assoc.Arn)
+	assert.NotContains(t, runCLI(t, awsCLI("apigateway", "get-domain-name-access-associations", "--resource-owner", "OTHER_ACCOUNTS")), assoc.Arn,
+		"OTHER_ACCOUNTS lists only what other accounts own")
+	assert.NotContains(t, runCLI(t, awsCLI("apigateway", "get-domain-names", "--resource-owner", "OTHER_ACCOUNTS")), domain.Arn)
 
 	var assoc2 struct {
 		Arn string `json:"domainNameAccessAssociationArn"`

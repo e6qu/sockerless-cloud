@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Listings filtered by the owner a request named
+
+GetDomainNames and GetDomainNameAccessAssociations take `resourceOwner`,
+which the Smithy model describes as `SELF` for the caller's own resources
+and `OTHER_ACCOUNTS` for those other accounts own. Both had answered the
+caller's own resources whatever it asked; they filtered by the account each
+ARN names, so a public custom domain name, whose ARN names no account,
+counted as the caller's. A test that asserts what a listing leaves out
+catches an ignored filter where one that asserts only what it contains
+cannot.
+
 ## A VPC link's connection reached every listener from the link's interface
 
 A Network Load Balancer, a TLS listener and an Application Load Balancer's
