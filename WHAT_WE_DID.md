@@ -5,6 +5,15 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## An AWS authored extension's ID is not the model's generated form
+
+AWS AppConfig's model gives every `Id` the pattern `^[a-z0-9]{4,7}$`, yet
+the AWS CLI's `list-extensions` example records the AWS authored
+extensions as `AWS.AppConfig.FeatureFlags` and its siblings. The
+appconfig supplement widened the shared `Id` pattern by that form, as it
+had for the predefined deployment strategies, instead of allowlisting the
+field, so every other ID stays checked.
+
 ## A REST stage traced into an AWS X-Ray slice of its own
 
 Tracing a REST stage needed somewhere to send segments, so the simulator

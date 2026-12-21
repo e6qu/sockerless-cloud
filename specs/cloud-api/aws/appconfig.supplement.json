@@ -21,11 +21,19 @@
         "DeploymentStrategy.Id targets the service's generic Id, whose pattern",
         "admits only the generated form, so no predefined strategy can match",
         "it. The correction admits the predefined form DeploymentStrategyId",
-        "declares and changes nothing else."
+        "declares.",
+        "",
+        "ListExtensions and GetExtension report the AWS authored extensions,",
+        "and the AWS CLI's list-extensions example",
+        "(aws-cli-example-appconfig-list-extensions.rst.gz) records their IDs as",
+        "AWS.AppConfig.FeatureFlags, AWS.AppConfig.JiraIntegration and",
+        "AWS.AppConfig.DeploymentNotificationsTo<Service>. Extension.Id and",
+        "ExtensionSummary.Id target the same generic Id, so the correction also",
+        "admits the AWS.AppConfig.<Name> form."
       ],
       "pattern": {
         "replaces": "^[a-z0-9]{4,7}$",
-        "with": "^(^[a-z0-9]{4,7}$|^AppConfig\\.[A-Za-z0-9]{9,40}$)$"
+        "with": "^(^[a-z0-9]{4,7}$|^AppConfig\\.[A-Za-z0-9]{9,40}$|^AWS\\.AppConfig\\.[A-Za-z0-9]+$)$"
       }
     },
     "com.amazonaws.appconfig#GetConfiguration": {

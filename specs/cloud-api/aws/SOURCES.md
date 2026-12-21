@@ -743,6 +743,7 @@ The separate API Branch Markdown endpoint returned HTTP 404.
 | `aws-cli-example-apigatewayv2-get-routes.rst.gz` | `aws/aws-cli@develop` | `awscli/examples/apigatewayv2/get-routes.rst` | Apache-2.0 | `5bc2d8253a2089f4eb64b4aa2eb8f3acf5e9bcc7` | 2026-12-21T01:52:19Z |
 | `aws-cli-example-apigateway-get-resource.rst.gz` | `aws/aws-cli@develop` | `awscli/examples/apigateway/get-resource.rst` | Apache-2.0 | `9df33d9c7e8543cdac763f7a5514a177117927ff` | 2026-12-21T01:52:19Z |
 | `aws-cli-example-apigateway-get-resources.rst.gz` | `aws/aws-cli@develop` | `awscli/examples/apigateway/get-resources.rst` | Apache-2.0 | `9df33d9c7e8543cdac763f7a5514a177117927ff` | 2026-12-21T01:52:19Z |
+| `aws-cli-example-appconfig-list-extensions.rst.gz` | `aws/aws-cli@develop` | `awscli/examples/appconfig/list-extensions.rst` | Apache-2.0 | `59bfc06f1aa4868724a2c21360d555d42be52167` | 2026-12-21T11:57:28Z |
 | `aws-cli-example-apigateway-get-deployments.rst.gz` | `aws/aws-cli@develop` | `awscli/examples/apigateway/get-deployments.rst` | Apache-2.0 | `9df33d9c7e8543cdac763f7a5514a177117927ff` | 2026-12-21T01:52:19Z |
 | `aws-cli-example-apigateway-get-models.rst.gz` | `aws/aws-cli@develop` | `awscli/examples/apigateway/get-models.rst` | Apache-2.0 | `9df33d9c7e8543cdac763f7a5514a177117927ff` | 2026-12-21T01:52:19Z |
 | `aws-cli-example-apigateway-create-authorizer.rst.gz` | `aws/aws-cli@develop` | `awscli/examples/apigateway/create-authorizer.rst` | Apache-2.0 | `a0080b67deaa913f67dc826dc5a58ae0dda6118d` | 2026-12-21T01:52:19Z |
