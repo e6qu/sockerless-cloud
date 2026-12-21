@@ -237,8 +237,17 @@ Shared mechanisms, one package each:
   listed only domain names and access associations other accounts owned. A
   node admitted only what its network
   interface's security groups admitted, and a group change reached it
-  before the call that made it returned (BUG-4162, BUG-4181 to BUG-4183
-  and BUG-4185 list what remains). AWS AppConfig
+  before the call that made it returned. A node served HTTPS on port 443
+  alone, presenting by server name a certificate AWS Certificate
+  Manager's managed authority signed for execute-api's names or the
+  certificate of a private custom domain name the endpoint had an access
+  association with, and an association or domain change reached it before
+  the call returned. Every workload container trusted the managed
+  authority through its image's own CA bundles, which
+  `sim.SetWorkloadRoots` appended it to and bound read-only over the
+  image's, so a caller in the VPC verified the node as it verifies AWS
+  (BUG-4162, BUG-4181 to BUG-4183, BUG-4185, BUG-4197 and BUG-4198 list
+  what remains). AWS AppConfig
   served applications, environments, configuration profiles over the hosted
   store, Amazon S3 objects and Parameter Store parameters, hosted versions,
   JSON Schema and AWS Lambda validators, the predefined and custom

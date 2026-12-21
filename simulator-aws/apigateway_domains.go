@@ -280,11 +280,15 @@ func handleAPIGWGetDomainName(w http.ResponseWriter, r *http.Request) {
 
 func handleAPIGWDeleteDomainName(w http.ResponseWriter, r *http.Request) {
 	key := apigwDomainKey(r)
-	if _, ok := apigwV1DomainNames.Get(key); !ok {
+	d, ok := apigwV1DomainNames.Get(key)
+	if !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid domain name identifier specified")
 		return
 	}
 	apigwDeleteDomain(key)
+	if d.DomainNameId != "" {
+		ec2ReapplyEndpointNodeState("")
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 

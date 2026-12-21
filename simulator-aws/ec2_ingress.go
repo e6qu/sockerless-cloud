@@ -86,7 +86,7 @@ func ec2ReapplyIngress(vpcID string) {
 		}
 		return true
 	})
-	ec2ReapplyEndpointIngress(vpcID)
+	ec2ReapplyEndpointNodeState(vpcID)
 }
 
 func ec2SetIngress(ctx context.Context, what string, handle placement.Handle, stages [][]netrules.PacketRule) {

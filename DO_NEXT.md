@@ -24,7 +24,7 @@
   stages and AWS Lambda functions trace into AWS X-Ray. Serve Google Cloud
   API Gateway's
   API keys, quotas, CORS and gRPC configs (BUG-4142), API Management's
-  other policies (BUG-4148), the interface endpoint transport and IPv6
+  other policies (BUG-4148), the interface endpoint reach and IPv6
   BUG-4181 and BUG-4182 list, and the WebSocket API
   features BUG-4160 lists; `sim/netpath` follows. AWS AppConfig's
   experiments and remaining configuration sources are BUG-4154.

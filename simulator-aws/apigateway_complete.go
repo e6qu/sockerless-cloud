@@ -416,6 +416,9 @@ func handleAPIGWUpdateDomainName(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	apigwV1DomainNames.Put(name, d)
+	if d.DomainNameId != "" {
+		ec2ReapplyEndpointNodeState("")
+	}
 	sim.WriteJSON(w, http.StatusOK, d)
 }
 
@@ -653,6 +656,9 @@ func handleAPIGWCreateDomainNameAccessAssociation(w http.ResponseWriter, r *http
 		Tags:                           req.Tags,
 	}
 	apigwAccessAssocs.Put(assoc.DomainNameAccessAssociationArn, assoc)
+	if ep, ok := ec2VpcEndpoints.Get(req.AccessAssociationSource); ok {
+		ec2ReapplyEndpointNodeState(ep.VpcId)
+	}
 	sim.WriteJSON(w, http.StatusCreated, assoc)
 }
 
@@ -667,6 +673,7 @@ func handleAPIGWDeleteDomainNameAccessAssociation(w http.ResponseWriter, r *http
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid domain name access association ARN specified")
 		return
 	}
+	ec2ReapplyEndpointNodeState("")
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -679,7 +686,9 @@ func handleAPIGWRejectDomainNameAccessAssociation(w http.ResponseWriter, r *http
 		return
 	}
 	// Rejecting deletes the pending association.
-	apigwAccessAssocs.Delete(req.DomainNameAccessAssociationArn)
+	if apigwAccessAssocs.Delete(req.DomainNameAccessAssociationArn) {
+		ec2ReapplyEndpointNodeState("")
+	}
 	w.WriteHeader(http.StatusAccepted)
 }
 

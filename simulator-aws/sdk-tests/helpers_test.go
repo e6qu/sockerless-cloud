@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -212,6 +214,16 @@ func (c readOnlyBodyClient) Do(req *http.Request) (*http.Response, error) {
 type readOnlyBody struct{ io.ReadCloser }
 
 var simDialer = &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+
+// countedRange is the nth of block's sub-prefixes of length bits, wrapping
+// once every one has been handed out: a fixture that places workloads for
+// many callers counts their ranges out of a block it names as a literal.
+func countedRange(block netip.Prefix, bits int, n uint32) netip.Prefix {
+	a := block.Masked().Addr().As4()
+	count := uint32(1) << (bits - block.Bits())
+	binary.BigEndian.PutUint32(a[:], binary.BigEndian.Uint32(a[:])+(n%count)<<(32-bits))
+	return netip.PrefixFrom(netip.AddrFrom4(a), bits)
+}
 
 func simDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)

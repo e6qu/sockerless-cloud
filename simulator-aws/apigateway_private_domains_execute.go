@@ -21,23 +21,34 @@ import (
 // that ep has an access association with. An endpoint cannot invoke two
 // private domain names of one name, so there is at most one.
 func apigwPrivateDomainFor(ep EC2VpcEndpoint, hostname string) (APIGWv1DomainName, bool) {
+	for _, d := range apigwPrivateDomainsOf(ep) {
+		if strings.EqualFold(d.DomainName, hostname) {
+			return d, true
+		}
+	}
+	return APIGWv1DomainName{}, false
+}
+
+// apigwPrivateDomainsOf are the private custom domain names ep has an access
+// association with.
+func apigwPrivateDomainsOf(ep EC2VpcEndpoint) []APIGWv1DomainName {
 	assocs := apigwAssocsByEndpoint.LookupAll(apigwAccessAssocs, ep.VpcEndpointId, func(a APIGWDomainNameAccessAssociation) []string {
 		if a.AccessAssociationSourceType != "VPCE" {
 			return nil
 		}
 		return []string{a.AccessAssociationSource}
 	})
+	var out []APIGWv1DomainName
 	for _, assoc := range assocs {
 		_, key, ok := strings.Cut(assoc.DomainNameArn, ":/domainnames/")
 		if !ok {
 			continue
 		}
-		d, ok := apigwV1DomainNames.Get(key)
-		if ok && d.DomainNameId != "" && strings.EqualFold(d.DomainName, hostname) {
-			return d, true
+		if d, ok := apigwV1DomainNames.Get(key); ok && d.DomainNameId != "" {
+			out = append(out, d)
 		}
 	}
-	return APIGWv1DomainName{}, false
+	return out
 }
 
 var apigwAssocsByEndpoint sim.GenerationIndex[APIGWDomainNameAccessAssociation]

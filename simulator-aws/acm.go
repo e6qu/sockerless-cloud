@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -240,8 +241,12 @@ func registerACM(r *AWSRouter, srv *sim.Server) {
 	r.Register("CertificateManager.ListTagsForResource", handleACMListTagsForResource)
 }
 
+var acmManagedCAMu sync.Mutex
+
 func acmManagedCertificateAuthority() (acmAcmeCA, error) {
 	const key = "amazon-managed"
+	acmManagedCAMu.Lock()
+	defer acmManagedCAMu.Unlock()
 	if ca, ok := acmManagedCAs.Get(key); ok {
 		return ca, nil
 	}

@@ -22,8 +22,8 @@ import (
 
 // An interface endpoint of a service whose data plane the simulator serves
 // stands a node at each of its network interfaces: a sidecar on the VPC's
-// network at the interface's address, which carries what a caller sends
-// there to the simulator with a token naming the interface. A request a node
+// network at the interface's address, which terminates the caller's TLS and
+// carries the request to the simulator with a token naming the interface. A request a node
 // carries is a request through the endpoint, from the caller's address, so
 // the endpoint's names, private DNS and the Host a caller sends all reach
 // the service as they do in a VPC.
@@ -36,11 +36,10 @@ const (
 )
 
 // ec2EndpointServicePorts are the ports a node of an endpoint of the service
-// listens on: Amazon API Gateway's execute-api serves HTTP, which the node
-// carries on the simulator's own scheme.
+// serves TLS on: Amazon API Gateway's execute-api serves HTTPS alone.
 func ec2EndpointServicePorts(serviceName string) []int {
 	if serviceName == "com.amazonaws."+awsRegion()+".execute-api" {
-		return []int{80}
+		return []int{443}
 	}
 	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -957,12 +958,10 @@ func createECSTestVPCSubnet(t *testing.T, name string) (string, string) {
 func createECSTestVPCSubnets(t *testing.T, name string, count int) (string, []string) {
 	t.Helper()
 	ec2c := ec2Client()
-	// ECS helper VPCs take a /20 each in 10.225.0.0/16 through 10.249.0.0/16, clear
-	// of the fixed CIDRs other SDK tests use. 400 of them keep every live VPC in
-	// one run on its own range: two engine networks over one range cannot coexist.
-	n := int(ecsTestSubnetCounter.Add(1) % 400)
-	second, third := 225+n/16, (n%16)*16
-	vpcCIDR := fmt.Sprintf("10.%d.%d.0/20", second, third)
+	// Each ECS helper VPC takes its own /20 of a block no other placing test
+	// uses: two engine networks over one range cannot coexist.
+	vpcRange := countedRange(netip.MustParsePrefix("10.16.0.0/12"), 20, ecsTestSubnetCounter.Add(1))
+	vpcCIDR := vpcRange.String()
 
 	vpcOut, err := ec2c.CreateVpc(ctx, &ec2.CreateVpcInput{
 		CidrBlock: aws.String(vpcCIDR),
@@ -1015,7 +1014,7 @@ func createECSTestVPCSubnets(t *testing.T, name string, count int) (string, []st
 	for i := range count {
 		subnetOut, err := ec2c.CreateSubnet(ctx, &ec2.CreateSubnetInput{
 			VpcId:            aws.String(vpcID),
-			CidrBlock:        aws.String(fmt.Sprintf("10.%d.%d.0/24", second, third+i)),
+			CidrBlock:        aws.String(countedRange(vpcRange, 24, uint32(i)).String()),
 			AvailabilityZone: aws.String("us-east-1" + string(rune('a'+i))),
 			TagSpecifications: []ec2types.TagSpecification{{
 				ResourceType: ec2types.ResourceTypeSubnet,

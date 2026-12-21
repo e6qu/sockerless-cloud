@@ -5,6 +5,46 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A fixture that counts ranges names its block
+
+The Amazon ECS and EC2 Auto Scaling fixtures of the SDK suite counted their
+callers' VPC ranges out with `fmt.Sprintf`, the ECS one through
+10.225–10.249 and the Auto Scaling one upward from 10.231, and the range
+check saw no literal in either. Placing tests already held literals in both
+spans, and an ECS task failed to boot on a range a private API test held.
+Each fixture now counts out of a block it parses with
+`netip.MustParsePrefix`, through `countedRange`, and the check reads that
+block as the fixture's own and holds it against every placing test, since
+every caller of a function a placing test calls shares what it holds. A
+prefix wider than /16 counts only there: elsewhere such a literal is a
+rule's source, such as a firewall's 10.0.0.0/8.
+
+## Workloads trust the simulator's authorities through their own bundle
+
+An interface endpoint for execute-api serves HTTPS on 443, and a caller
+in the VPC verifies the certificate against the roots its image carries.
+No image carries a simulator's roots, so the framework composes each
+image's CA bundles once: it creates a container from the image, reads
+every bundle path `crypto/x509` knows on Linux through the links the image
+holds between them, appends the roots `sim.SetWorkloadRoots` names, and
+binds the result read-only over each path in every container it starts.
+The image keeps every root it ships, a read-only root filesystem takes the
+bind as it takes any other, and a bind the workload asks for over a
+bundle's directory wins. Simulator AWS hands over the managed authority
+AWS Certificate Manager signs with, the authority that stands for the
+Amazon roots every real image trusts, and signs the endpoint's
+certificate under it.
+
+Seeding the file through the engine's archive endpoint does not work: the
+engine refuses a copy into a read-only root filesystem, which AWS Lambda
+and the sidecars run on.
+
+An endpoint node takes its certificates in the state it long-polls the
+simulator for, beside its security groups, and stores them before it
+programs the groups, so a caller that sees the groups applied also sees
+the certificates. An association or domain change waits for the nodes to
+hold the new state, so the next request presents the new certificate.
+
 ## A replica timeout must outlast the replica on a busy engine
 
 Two Azure Container Apps job tests gave a replica that exits at once a

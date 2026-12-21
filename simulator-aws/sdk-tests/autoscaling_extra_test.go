@@ -3,6 +3,7 @@ package aws_sdk_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,8 +21,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// asxVPCRanges counts the group fixtures built, each on its own /16.
-var asxVPCRanges atomic.Int32
+// asxVPCRanges counts the group fixtures built, each on its own /20.
+var asxVPCRanges atomic.Uint32
 
 func asxSetupGroup(t *testing.T, asg *autoscaling.Client, lcName, groupName string, desired int32) string {
 	t.Helper()
@@ -29,12 +30,12 @@ func asxSetupGroup(t *testing.T, asg *autoscaling.Client, lcName, groupName stri
 
 	// Each group's VPC takes its own range: two live networks over one range
 	// do not coexist on one engine, and the groups' instances boot in parallel.
-	octet := 231 + int(asxVPCRanges.Add(1)) - 1
-	vpcOut, err := ec2c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String(fmt.Sprintf("10.%d.0.0/16", octet))})
+	vpcRange := countedRange(netip.MustParsePrefix("10.32.0.0/13"), 20, asxVPCRanges.Add(1))
+	vpcOut, err := ec2c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String(vpcRange.String())})
 	require.NoError(t, err)
 	subnetOut, err := ec2c.CreateSubnet(ctx, &ec2.CreateSubnetInput{
 		VpcId:            vpcOut.Vpc.VpcId,
-		CidrBlock:        aws.String(fmt.Sprintf("10.%d.1.0/24", octet)),
+		CidrBlock:        aws.String(countedRange(vpcRange, 24, 1).String()),
 		AvailabilityZone: aws.String("us-east-1a"),
 	})
 	require.NoError(t, err)

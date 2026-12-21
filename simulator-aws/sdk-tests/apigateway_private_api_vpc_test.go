@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/acm"
 	"github.com/aws/aws-sdk-go-v2/service/apigateway"
 	apigwtypes "github.com/aws/aws-sdk-go-v2/service/apigateway/types"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
@@ -51,7 +52,10 @@ func apigwMockAPI(t *testing.T, c *apigateway.Client, endpoint *apigwtypes.Endpo
 
 // TestAPIGateway_PrivateAPIFromInsideTheVPC runs an Amazon ECS task in a
 // VPC whose execute-api interface endpoint has private DNS on, and calls a
-// private REST API from it as a VPC caller does: by the API's default name,
+// private REST API from it over HTTPS as a VPC caller does, trusting the
+// endpoint's certificate through the image's own CA bundle and the private
+// custom domain's imported certificate as its caller is given it: by the
+// API's default name,
 // by the endpoint's Regional name with the API in the Host header or in
 // x-apigw-api-id, and through a private custom domain name the endpoint has
 // a domain name access association with, both by the domain name a private
@@ -67,10 +71,10 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 	t.Parallel()
 	e, c, ecsc, r53 := ec2Client(), apigwClient(), ecsClient(), r53Client()
 
-	vpc, err := e.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.228.0.0/16")})
+	vpc, err := e.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.50.0.0/16")})
 	require.NoError(t, err)
 	vpcID := aws.ToString(vpc.Vpc.VpcId)
-	subnet := aws.ToString(createSubnetFor(t, e, vpc.Vpc.VpcId, "10.228.1.0/24"))
+	subnet := aws.ToString(createSubnetFor(t, e, vpc.Vpc.VpcId, "10.50.1.0/24"))
 	t.Cleanup(func() { stopECSTasksInSubnet(t, ecsc, subnet) })
 	created, err := e.CreateVpcEndpoint(ctx, &ec2.CreateVpcEndpointInput{
 		VpcId: aws.String(vpcID), ServiceName: aws.String("com.amazonaws.us-east-1.execute-api"),
@@ -91,14 +95,17 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 			`{"Effect":"Deny","Principal":"*","Action":"execute-api:Invoke","Resource":"execute-api:/*","Condition":{"Null":{"aws:SourceIp":"false"}}}]}`,
 			endpointID, vpcSourceRange)
 	}
-	private := apigwMockAPI(t, c, &apigwtypes.EndpointConfiguration{Types: []apigwtypes.EndpointType{apigwtypes.EndpointTypePrivate}}, apiPolicy("10.228.1.0/24"))
+	private := apigwMockAPI(t, c, &apigwtypes.EndpointConfiguration{Types: []apigwtypes.EndpointType{apigwtypes.EndpointTypePrivate}}, apiPolicy("10.50.1.0/24"))
 	public := apigwMockAPI(t, c, &apigwtypes.EndpointConfiguration{Types: []apigwtypes.EndpointType{apigwtypes.EndpointTypeRegional}},
 		`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"execute-api:Invoke","Resource":"execute-api:/*"}]}`)
 
 	const domainName = "orders.private-api.example.com"
+	domainCertificate := importELBv2Certificate(t, domainName)
+	domainPEM, err := acmClient().GetCertificate(ctx, &acm.GetCertificateInput{CertificateArn: aws.String(domainCertificate)})
+	require.NoError(t, err)
 	domain, err := c.CreateDomainName(ctx, &apigateway.CreateDomainNameInput{
 		DomainName:            aws.String(domainName),
-		CertificateArn:        aws.String(importELBv2Certificate(t, domainName)),
+		CertificateArn:        aws.String(domainCertificate),
 		EndpointConfiguration: &apigwtypes.EndpointConfiguration{Types: []apigwtypes.EndpointType{apigwtypes.EndpointTypePrivate}},
 		Policy: aws.String(fmt.Sprintf(`{"Version":"2012-10-17","Statement":[`+
 			`{"Effect":"Allow","Principal":"*","Action":"execute-api:Invoke","Resource":["execute-api:/*"]},`+
@@ -154,7 +161,10 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 	// Each check exits with its own status, so a failure names the call.
 	run := func(checks ...string) int32 {
 		t.Helper()
-		script := []string{`status() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }`}
+		script := []string{
+			"cat > /tmp/domain.pem <<'PEM'\n" + strings.TrimSpace(aws.ToString(domainPEM.Certificate)) + "\nPEM",
+			`status() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }`,
+		}
 		for i, check := range checks {
 			script = append(script, fmt.Sprintf("%s || exit %d", check, 10+i))
 		}
@@ -193,13 +203,14 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 	}
 
 	require.Equal(t, int32(0), run(
-		expect(200, "http://"+privateHost+"/prod"),
-		expect(200, fmt.Sprintf("-H 'Host: %s' http://%s/prod", privateHost, regional)),
-		expect(200, fmt.Sprintf("-H 'x-apigw-api-id: %s' http://%s/prod", private, regional)),
-		expect(403, "http://"+public+".execute-api.us-east-1.amazonaws.com/prod"),
-		expect(200, "http://"+domainName+"/v1"),
-		expect(200, fmt.Sprintf("-H 'Host: %s' http://%s/v1", domainName, regional)),
-	), "exit 10+n names the nth call that answered otherwise")
+		expect(200, "https://"+privateHost+"/prod"),
+		expect(200, fmt.Sprintf("-H 'Host: %s' https://%s/prod", privateHost, regional)),
+		expect(200, fmt.Sprintf("-H 'x-apigw-api-id: %s' https://%s/prod", private, regional)),
+		expect(403, "https://"+public+".execute-api.us-east-1.amazonaws.com/prod"),
+		expect(200, "--cacert /tmp/domain.pem https://"+domainName+"/v1"),
+		expect(200, fmt.Sprintf("-H 'Host: %s' https://%s/v1", domainName, regional)),
+		`[ "$(status http://`+privateHost+`/prod)" = 000 ]`,
+	), "exit 10+n names the nth call that answered otherwise; the endpoint serves no plain HTTP")
 
 	defaults, err := e.DescribeSecurityGroups(ctx, &ec2.DescribeSecurityGroupsInput{Filters: []ec2types.Filter{
 		{Name: aws.String("vpc-id"), Values: []string{vpcID}}, {Name: aws.String("group-name"), Values: []string{"default"}},
@@ -221,27 +232,27 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, described.VpcEndpoints[0].Groups, 1)
 	require.Equal(t, aws.ToString(closed.GroupId), aws.ToString(described.VpcEndpoints[0].Groups[0].GroupId))
-	require.Equal(t, int32(0), run(`curl -s -o /dev/null --max-time 5 http://`+privateHost+`/prod; [ $? = 28 ]`),
+	require.Equal(t, int32(0), run(`curl -s -o /dev/null --max-time 5 https://`+privateHost+`/prod; [ $? = 28 ]`),
 		"an endpoint whose groups admit nothing times the caller out")
 	_, err = e.AuthorizeSecurityGroupIngress(ctx, &ec2.AuthorizeSecurityGroupIngressInput{
 		GroupId: closed.GroupId,
 		IpPermissions: []ec2types.IpPermission{{
 			IpProtocol: aws.String("tcp"), FromPort: aws.Int32(0), ToPort: aws.Int32(65535),
-			IpRanges: []ec2types.IpRange{{CidrIp: aws.String("10.228.1.0/24")}},
+			IpRanges: []ec2types.IpRange{{CidrIp: aws.String("10.50.1.0/24")}},
 		}},
 	})
 	require.NoError(t, err)
-	require.Equal(t, int32(0), run(expect(200, "http://"+privateHost+"/prod")), "a rule admitting the task's subnet admits it")
+	require.Equal(t, int32(0), run(expect(200, "https://"+privateHost+"/prod")), "a rule admitting the task's subnet admits it")
 
 	_, err = c.UpdateRestApi(ctx, &apigateway.UpdateRestApiInput{
 		RestApiId:       aws.String(private),
 		PatchOperations: []apigwtypes.PatchOperation{{Op: apigwtypes.OpReplace, Path: aws.String("/policy"), Value: aws.String(apiPolicy("198.51.100.0/24"))}},
 	})
 	require.NoError(t, err)
-	require.Equal(t, int32(0), run(expect(200, "http://"+privateHost+"/prod")), "a stage holds the policy its deployment froze")
+	require.Equal(t, int32(0), run(expect(200, "https://"+privateHost+"/prod")), "a stage holds the policy its deployment froze")
 	apigwDeploy(t, c, private, "prod", nil)
 	require.Equal(t, int32(0), run(
-		expect(403, "http://"+privateHost+"/prod"),
-		expect(403, "http://"+domainName+"/v1"),
+		expect(403, "https://"+privateHost+"/prod"),
+		expect(403, "--cacert /tmp/domain.pem https://"+domainName+"/v1"),
 	), "a resource policy naming another range refuses the task once deployed")
 }
