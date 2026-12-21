@@ -39,6 +39,8 @@ func TestAPIGatewayCompleteCLIUpdateLifecycle(t *testing.T) {
 	out = runCLI(t, awsCLI("apigateway", "create-resource", "--rest-api-id", api.ID,
 		"--parent-id", api.RootResourceID, "--path-part", "widgets"))
 	require.NoError(t, json.Unmarshal([]byte(out), &res))
+	assert.Regexp(t, `^[a-z0-9]{10}$`, api.RootResourceID, "the AWS CLI's examples record a ten-character root resource ID")
+	assert.Regexp(t, `^[a-z0-9]{6}$`, res.ID, "and six-character child resource and deployment IDs")
 
 	out = runCLI(t, awsCLI("apigateway", "update-resource", "--rest-api-id", api.ID,
 		"--resource-id", res.ID, "--patch-operations", "op=replace,path=/pathPart,value=gadgets"))
@@ -100,6 +102,7 @@ func TestAPIGatewayCompleteCLIUpdateLifecycle(t *testing.T) {
 	}
 	out = runCLI(t, awsCLI("apigateway", "create-deployment", "--rest-api-id", api.ID))
 	require.NoError(t, json.Unmarshal([]byte(out), &dep))
+	assert.Regexp(t, `^[a-z0-9]{6}$`, dep.ID)
 	out = runCLI(t, awsCLI("apigateway", "update-deployment", "--rest-api-id", api.ID,
 		"--deployment-id", dep.ID, "--patch-operations", "op=replace,path=/description,value=prod-deploy"))
 	require.NoError(t, json.Unmarshal([]byte(out), &dep))

@@ -30,6 +30,8 @@ func TestAPIGateway_UpdateLifecycle(t *testing.T) {
 	apiId := aws.ToString(api.Id)
 	t.Cleanup(func() { _, _ = c.DeleteRestApi(ctx, &apigateway.DeleteRestApiInput{RestApiId: aws.String(apiId)}) })
 	rootId := aws.ToString(api.RootResourceId)
+	assert.Regexp(t, `^[a-z0-9]{10}$`, apiId, "the AWS CLI's examples record ten-character API IDs")
+	assert.Regexp(t, `^[a-z0-9]{10}$`, rootId)
 
 	upApi, err := c.UpdateRestApi(ctx, &apigateway.UpdateRestApiInput{
 		RestApiId:       aws.String(apiId),
@@ -43,6 +45,7 @@ func TestAPIGateway_UpdateLifecycle(t *testing.T) {
 	})
 	require.NoError(t, err)
 	resId := aws.ToString(res.Id)
+	assert.Regexp(t, `^[a-z0-9]{6}$`, resId, "and six-character resource and deployment IDs")
 
 	upRes, err := c.UpdateResource(ctx, &apigateway.UpdateResourceInput{
 		RestApiId: aws.String(apiId), ResourceId: aws.String(resId),
@@ -115,6 +118,7 @@ func TestAPIGateway_UpdateLifecycle(t *testing.T) {
 	dep, err := c.CreateDeployment(ctx, &apigateway.CreateDeploymentInput{RestApiId: aws.String(apiId)})
 	require.NoError(t, err)
 	depId := aws.ToString(dep.Id)
+	assert.Regexp(t, `^[a-z0-9]{6}$`, depId)
 	upDep, err := c.UpdateDeployment(ctx, &apigateway.UpdateDeploymentInput{
 		RestApiId: aws.String(apiId), DeploymentId: aws.String(depId),
 		PatchOperations: []apigwtypes.PatchOperation{apigwPatch("/description", "prod deploy")},

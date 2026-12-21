@@ -191,6 +191,18 @@ output "api_id" {
   value = aws_api_gateway_rest_api.tf_api.id
 }
 
+output "root_resource_id" {
+  value = aws_api_gateway_rest_api.tf_api.root_resource_id
+}
+
+output "model_id" {
+  value = aws_api_gateway_model.tf_order.id
+}
+
+output "deployment_id" {
+  value = aws_api_gateway_deployment.tf_deployment.id
+}
+
 output "client_certificate_id" {
   value = aws_api_gateway_client_certificate.tf_backend.id
 }

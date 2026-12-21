@@ -27,6 +27,21 @@ input, and the REST API control plane now answers the same.
   `Invalid API identifier specified <account>:<id>`; a missing resource,
   method or integration is checked in that order, each with its own message.
 
+The AWS CLI's examples print output recorded from the service, so they fix
+ID shapes too: a REST API and its root resource carry ten characters, and
+every resource, deployment, model, authorizer and VPC link below them six.
+An HTTP API's automatic deployment, stage status message and quick-create
+Lambda integration read as those examples show. Placeholder IDs in an
+example (`a1b2c3`, `abcdef`) fix nothing.
+
+The same examples settle a VPC endpoint's state: the service sends a
+gateway, interface or Gateway Load Balancer endpoint's state, and an
+endpoint connection's, in lower camel case (`available`,
+`pendingAcceptance`), which the `vpc-endpoint-state` filter takes too, and
+a resource or service network endpoint's as the model's enum spells it
+(`Pending`). The SDK's `State` constants carry the model's spelling, so
+tests compare against the service's.
+
 The surface-table generator now follows a wrapper nested inside another to
 the handler it wraps, so a registration such as
 `cloudTrailRecordedREST(…, apigwValidated("Op", handleX))` names `handleX`.

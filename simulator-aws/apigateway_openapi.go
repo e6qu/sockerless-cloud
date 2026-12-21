@@ -385,7 +385,7 @@ func (im *apigwImport) apigwImportComponents() {
 		key := apiId + "/" + name
 		m, ok := apigwModels.Get(key)
 		if !ok {
-			m = APIGWModel{Id: apigwRandomLower(10), Name: name, RestApiId: apiId}
+			m = APIGWModel{Id: apigwChildID(), Name: name, RestApiId: apiId}
 		}
 		m.ContentType = "application/json"
 		m.Schema = apigwModelSchema(apiId, im.doc.schemas()[name])
@@ -399,7 +399,7 @@ func (im *apigwImport) apigwImportComponents() {
 		v := im.doc.RequestValidators[name]
 		id := existing[name]
 		if id == "" {
-			id = apigwRandomLower(6)
+			id = apigwChildID()
 		}
 		apigwRequestValidators.Put(apiId+"/"+id, APIGWRequestValidator{Id: id, Name: name, RestApiId: apiId,
 			ValidateRequestBody: v.ValidateRequestBody, ValidateRequestParameters: v.ValidateRequestParameters})
@@ -422,7 +422,7 @@ func (im *apigwImport) apigwImportComponents() {
 		az := scheme.Authorizer
 		id := authorizers[name]
 		if id == "" {
-			id = apigwRandomLower(6)
+			id = apigwChildID()
 		}
 		a := APIGWAuthorizer{
 			Id: id, Name: name, RestApiId: apiId,
@@ -484,7 +484,7 @@ func (im *apigwImport) apigwImportResource(path string) APIGWResource {
 		}
 		next, ok := children[cur.Id][part]
 		if !ok {
-			next = APIGWResource{Id: apigwRandomLower(10), RestApiId: apiId, ParentId: cur.Id, PathPart: part, Path: apigwChildPath(cur.Path, part)}
+			next = APIGWResource{Id: apigwChildID(), RestApiId: apiId, ParentId: cur.Id, PathPart: part, Path: apigwChildPath(cur.Path, part)}
 			apigwResources.Put(apiId+"/"+next.Id, next)
 		}
 		cur = next

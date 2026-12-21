@@ -29,6 +29,9 @@ func TestAPIGatewayStageTerraform(t *testing.T) {
 	require.NoError(t, json.Unmarshal(env.Terraform(t, "output", "-json"), &outputs))
 	apiID := outputs["api_id"].Value
 	require.Regexp(t, regexp.MustCompile(`^[a-z0-9]{10}$`), apiID)
+	require.Regexp(t, regexp.MustCompile(`^[a-z0-9]{10}$`), outputs["root_resource_id"].Value)
+	require.Regexp(t, regexp.MustCompile(`^[a-z0-9]{6}$`), outputs["model_id"].Value, "the AWS CLI's examples record six-character model and deployment IDs")
+	require.Regexp(t, regexp.MustCompile(`^[a-z0-9]{6}$`), outputs["deployment_id"].Value)
 	require.Equal(t, "arn:aws:apigateway:us-east-1::/restapis/"+apiID+"/stages/prod", outputs["stage_arn"].Value)
 	require.Equal(t, "https://"+apiID+".execute-api.us-east-1.amazonaws.com/prod", outputs["invoke_url"].Value)
 

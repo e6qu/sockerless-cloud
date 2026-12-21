@@ -143,7 +143,7 @@ Shared mechanisms, one package each:
   plane answered bad input, refused patches and missing identifiers with
   the codes and messages LocalStack's recordings of the service hold,
   validating input before any lookup (BUG-4187 lists what no recording
-  fixes). Google Cloud API Gateway
+  fixes), and named its resources with the IDs' recorded lengths. Google Cloud API Gateway
   serves each gateway at its `<gateway>-<hash>.<region code>.gateway.dev`
   host on the same table, with Google's `{name=**}` templates and slashes
   kept as sent: it routes by the API config's OpenAPI 2.0 or 3.0 paths,
@@ -200,6 +200,7 @@ Shared mechanisms, one package each:
   that read `aws:SourceVpce` and `aws:SourceVpc`; such an API deployed only
   with a resource policy, a resource policy change took effect at the next
   deployment, its default endpoint refused every caller, and
+  endpoints reported their state in the case the service sends it, and
   interface endpoints reported the Regional, zonal and private DNS names
   PrivateLink documents, a multi-label service's labels reversed. Each execute-api endpoint stood a node at each of
   its network interfaces, so a workload in the VPC reached a private API on

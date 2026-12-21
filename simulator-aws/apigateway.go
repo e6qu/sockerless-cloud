@@ -351,7 +351,7 @@ func handleAPIGWCreateResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := APIGWResource{
-		Id:        apigwRandomLower(10),
+		Id:        apigwChildID(),
 		RestApiId: apiId,
 		ParentId:  parentId,
 		PathPart:  req.PathPart,
@@ -406,7 +406,7 @@ func handleAPIGWCreateDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().Unix()
 	d := APIGWDeployment{
-		Id:          apigwRandomLower(10),
+		Id:          apigwChildID(),
 		RestApiId:   apiId,
 		Description: req.Description,
 		CreatedDate: now,
@@ -924,7 +924,7 @@ func handleAPIGWCreateModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m := APIGWModel{
-		Id:          apigwRandomLower(10),
+		Id:          apigwChildID(),
 		Name:        req.Name,
 		Description: req.Description,
 		Schema:      req.Schema,
@@ -1006,7 +1006,7 @@ func handleAPIGWCreateRequestValidator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rv := APIGWRequestValidator{
-		Id:                        apigwRandomLower(10),
+		Id:                        apigwChildID(),
 		Name:                      req.Name,
 		ValidateRequestBody:       req.ValidateRequestBody,
 		ValidateRequestParameters: req.ValidateRequestParameters,
@@ -1051,7 +1051,7 @@ func handleAPIGWCreateAuthorizer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a := APIGWAuthorizer{
-		Id:                           apigwRandomLower(10),
+		Id:                           apigwChildID(),
 		Name:                         req.Name,
 		Type:                         req.Type,
 		ProviderARNs:                 req.ProviderARNs,

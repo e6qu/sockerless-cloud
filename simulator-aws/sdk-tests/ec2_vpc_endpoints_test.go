@@ -85,7 +85,7 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, d.VpcEndpoints, 1)
 	assert.Equal(t, gwID, aws.ToString(d.VpcEndpoints[0].VpcEndpointId))
-	assert.Equal(t, types.StateAvailable, d.VpcEndpoints[0].State)
+	assert.Equal(t, types.State("available"), d.VpcEndpoints[0].State)
 
 	df, err := c.DescribeVpcEndpoints(ctx, &ec2.DescribeVpcEndpointsInput{
 		Filters: []types.Filter{{Name: aws.String("vpc-id"), Values: []string{vpcID}}},
@@ -97,6 +97,13 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	}
 	assert.True(t, ids[gwID])
 	assert.True(t, ids[ifaceID])
+
+	byState, err := c.DescribeVpcEndpoints(ctx, &ec2.DescribeVpcEndpointsInput{
+		VpcEndpointIds: []string{gwID},
+		Filters:        []types.Filter{{Name: aws.String("vpc-endpoint-state"), Values: []string{"available"}}},
+	})
+	require.NoError(t, err)
+	require.Len(t, byState.VpcEndpoints, 1, "the vpc-endpoint-state filter takes the state as the service spells it")
 
 	del, err := c.DeleteVpcEndpoints(ctx, &ec2.DeleteVpcEndpointsInput{
 		VpcEndpointIds: []string{gwID, ifaceID},

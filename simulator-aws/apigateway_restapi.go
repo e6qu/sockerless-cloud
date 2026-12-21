@@ -199,7 +199,7 @@ func apigwCloneRestApi(src APIGWRestApi, to, toRoot string) {
 	resources := apigwResources.ListPrefix(from + "/")
 	for _, k := range resources {
 		if k.Item.Id != src.RootResourceId {
-			ids[k.Item.Id] = apigwRandomLower(10)
+			ids[k.Item.Id] = apigwChildID()
 		}
 	}
 	for _, k := range resources {
@@ -418,7 +418,7 @@ func apigwPutDefaultModels(apiId string) {
 		{Name: "Error", Description: "This is a default error schema model",
 			Schema: "{\n  \"$schema\" : \"http://json-schema.org/draft-04/schema#\",\n  \"title\" : \"Error Schema\",\n  \"type\" : \"object\",\n  \"properties\" : {\n    \"message\" : { \"type\" : \"string\" }\n  }\n}"},
 	} {
-		m.Id, m.ContentType, m.RestApiId = apigwRandomLower(6), "application/json", apiId
+		m.Id, m.ContentType, m.RestApiId = apigwChildID(), "application/json", apiId
 		apigwModels.Put(apiId+"/"+m.Name, m)
 	}
 }

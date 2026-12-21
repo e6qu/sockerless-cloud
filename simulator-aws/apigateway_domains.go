@@ -104,6 +104,13 @@ func apigwRandomLower(n int) string {
 	return strings.ToLower(strings.ReplaceAll(sim.NewUUID(), "-", ""))[:n]
 }
 
+// apigwChildID names what a REST API holds below its root resource: the AWS
+// CLI's examples record six-character resource, deployment, model,
+// authorizer and VPC link IDs beside ten-character APIs and root resources.
+func apigwChildID() string {
+	return apigwRandomLower(6)
+}
+
 func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DomainName              string                      `json:"domainName"`
@@ -292,7 +299,7 @@ func handleAPIGWCreateVpcLink(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v := APIGWv1VpcLink{
-		Id:          apigwRandomLower(6),
+		Id:          apigwChildID(),
 		Name:        req.Name,
 		Description: req.Description,
 		TargetArns:  req.TargetArns,

@@ -249,7 +249,7 @@ func vpcEndpointFieldsXML(ep EC2VpcEndpoint) string {
 	fmt.Fprintf(&b, "<vpcEndpointType>%s</vpcEndpointType>", ep.VpcEndpointType)
 	fmt.Fprintf(&b, "<vpcId>%s</vpcId>", ep.VpcId)
 	fmt.Fprintf(&b, "<serviceName>%s</serviceName>", ep.ServiceName)
-	fmt.Fprintf(&b, "<state>%s</state>", ep.State)
+	fmt.Fprintf(&b, "<state>%s</state>", ec2EndpointWireState(ep.VpcEndpointType, ep.State))
 	if ep.PolicyDocument != "" {
 		fmt.Fprintf(&b, "<policyDocument>%s</policyDocument>", vpceXMLEscape(ep.PolicyDocument))
 	}
@@ -315,12 +315,24 @@ func vpceDnsEntrySetXML(entries []EC2DnsEntry) string {
 	return b.String()
 }
 
+// ec2EndpointWireState spells a state as the service sends it. The AWS CLI's
+// examples and the vpc-endpoint-state filter's values show gateway, interface
+// and Gateway Load Balancer endpoints in lower camel case (available,
+// pendingAcceptance), resource and service network endpoints as the model's
+// State enum spells it (Pending).
+func ec2EndpointWireState(endpointType, state string) string {
+	if state == "" || endpointType == "Resource" || endpointType == "ServiceNetwork" {
+		return state
+	}
+	return strings.ToLower(state[:1]) + state[1:]
+}
+
 func ec2VpcEndpointMatchesFilters(ep EC2VpcEndpoint, filters map[string][]string) bool {
 	return ec2MatchFieldFilters(filters, map[string]string{
 		"vpc-endpoint-id":    ep.VpcEndpointId,
 		"vpc-id":             ep.VpcId,
 		"service-name":       ep.ServiceName,
-		"vpc-endpoint-state": ep.State,
+		"vpc-endpoint-state": ec2EndpointWireState(ep.VpcEndpointType, ep.State),
 		"vpc-endpoint-type":  ep.VpcEndpointType,
 	}, ep.Tags)
 }

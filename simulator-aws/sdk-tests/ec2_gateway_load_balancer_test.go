@@ -395,10 +395,10 @@ func waitVpcEndpointAvailable(t *testing.T, c *ec2.Client, id string) {
 		require.NoError(t, err)
 		require.Len(t, out.VpcEndpoints, 1)
 		state := out.VpcEndpoints[0].State
-		if state == ec2types.StateAvailable {
+		if state == ec2types.State("available") {
 			return
 		}
-		require.Equal(t, ec2types.StatePending, state, "endpoint %s left Pending for %s", id, state)
+		require.Equal(t, ec2types.State("pending"), state, "endpoint %s left Pending for %s", id, state)
 		require.True(t, time.Now().Before(deadline), "endpoint %s is still Pending", id)
 		time.Sleep(time.Second)
 	}

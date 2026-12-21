@@ -47,8 +47,8 @@ func TestEC2CLI_VpcEndpointsRoundTrip(t *testing.T) {
 
 	gotState := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-vpc-endpoints",
 		"--vpc-endpoint-ids", gw, "--query", "VpcEndpoints[0].State", "--output", "text")))
-	if gotState != "Available" {
-		t.Fatalf("gateway endpoint state = %q, want Available", gotState)
+	if gotState != "available" {
+		t.Fatalf("gateway endpoint state = %q, want available, as the AWS CLI's examples show", gotState)
 	}
 
 	count := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-vpc-endpoints",
