@@ -383,9 +383,10 @@ done`, connections, simPort)},
 	assert.Equal(t, connections, viaFirst[0]+viaFirst[1], "the first endpoint's subnet still names the first endpoint: %v", viaFirst)
 }
 
-// waitVpcEndpointAvailable waits for a Gateway Load Balancer endpoint to
-// leave Pending, which it does once the load balancer serves it. The SDK has
-// no waiter for endpoints, so it polls the endpoint's own State.
+// waitVpcEndpointAvailable waits for an endpoint to leave Pending, which a
+// Gateway Load Balancer endpoint does once the load balancer serves it and an
+// interface endpoint once a node stands at each of its network interfaces.
+// The SDK has no waiter for endpoints, so it polls the endpoint's own State.
 func waitVpcEndpointAvailable(t *testing.T, c *ec2.Client, id string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Minute)
@@ -394,10 +395,10 @@ func waitVpcEndpointAvailable(t *testing.T, c *ec2.Client, id string) {
 		require.NoError(t, err)
 		require.Len(t, out.VpcEndpoints, 1)
 		state := out.VpcEndpoints[0].State
-		if state == ec2types.StateAvailable {
+		if state == ec2types.State("available") {
 			return
 		}
-		require.Equal(t, ec2types.StatePending, state, "endpoint %s left Pending for %s", id, state)
+		require.Equal(t, ec2types.State("pending"), state, "endpoint %s left Pending for %s", id, state)
 		require.True(t, time.Now().Before(deadline), "endpoint %s is still Pending", id)
 		time.Sleep(time.Second)
 	}

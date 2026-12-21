@@ -109,3 +109,54 @@ func FlattenByPriority(rules []PrioritizedRule) []PacketRule {
 func isDrop(rule PacketRule) bool {
 	return strings.EqualFold(rule.Action, "drop")
 }
+
+// ProtocolNumber is the IP protocol number a rule's protocol names, and
+// whether it names one at all: "", "-1", "all" and "*" match every protocol.
+func ProtocolNumber(protocol string) (uint8, bool, error) {
+	p := strings.ToLower(strings.TrimSpace(protocol))
+	switch p {
+	case "", "-1", "all", "*":
+		return 0, false, nil
+	case "icmp":
+		return 1, true, nil
+	case "ipip":
+		return 4, true, nil
+	case "tcp":
+		return 6, true, nil
+	case "udp":
+		return 17, true, nil
+	case "gre":
+		return 47, true, nil
+	case "esp":
+		return 50, true, nil
+	case "ah":
+		return 51, true, nil
+	case "icmpv6":
+		return 58, true, nil
+	case "sctp":
+		return 132, true, nil
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil || n < 0 || n > 255 {
+		return 0, false, fmt.Errorf("packet rule protocol %q is not one the filter knows", protocol)
+	}
+	return uint8(n), true, nil
+}
+
+// HasPorts reports whether a protocol carries the ports a rule's range
+// matches.
+func HasPorts(number uint8) bool { return number == 6 || number == 17 || number == 132 }
+
+// Ports is the destination port range a rule matches, and false when it
+// matches every port. A rule names a range from FromPort, which may be 0, to
+// ToPort; 0 to 0 names no range, and a range with no end is the one port.
+func Ports(rule PacketRule) (from, to int, ok bool) {
+	from, to = rule.FromPort, rule.ToPort
+	if from <= 0 && to <= 0 {
+		return 0, 0, false
+	}
+	if to <= 0 {
+		to = from
+	}
+	return max(from, 0), to, true
+}

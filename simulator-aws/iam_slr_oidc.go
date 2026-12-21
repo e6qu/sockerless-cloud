@@ -95,6 +95,7 @@ func iamSLRName(servicePrincipal, customSuffix string) string {
 		"appsync.amazonaws.com":                     "AppSync",
 		"ssm.amazonaws.com":                         "AmazonSSM",
 		"kinesisreplication.dynamodb.amazonaws.com": "DynamoDBKinesisDataStreamsReplication",
+		"apigateway.amazonaws.com":                  "APIGateway",
 	}
 	suffix := known[servicePrincipal]
 	if suffix == "" {
@@ -130,6 +131,10 @@ func iamPutServiceLinkedRole(acct string, name, servicePrincipal, description st
 		Description:              description,
 	}
 	iamSLRsIn(acct).Put(name, role)
+	if policyARN, ok := iamServiceLinkedRolePolicies[servicePrincipal]; ok {
+		arn := policyARN()
+		iamAttachedPoliciesIn(acct).Put(name+"/"+arn, IAMAttachedPolicy{RoleName: name, PolicyArn: arn, PolicyName: arn[strings.LastIndex(arn, "/")+1:]})
+	}
 	// AWS exposes a service-linked role through GetRole too, so keep an IAMRole shadow in the role store.
 	iamRolesIn(acct).Put(name, IAMRole{
 		RoleName:                 role.RoleName,
@@ -223,6 +228,9 @@ func handleIAMDeleteServiceLinkedRole(w http.ResponseWriter, r *http.Request) {
 	if task.Status == "SUCCEEDED" {
 		iamSLRsIn(acct).Delete(name)
 		iamRolesIn(acct).Delete(name) // remove the shadow record
+		if policyARN, ok := iamServiceLinkedRolePolicies[role.ServicePrincipal]; ok {
+			iamAttachedPoliciesIn(acct).Delete(name + "/" + policyARN())
+		}
 	}
 	taskID := iamRandomID("task_", 16)
 	iamSLRDeletions.Put(taskID, task)

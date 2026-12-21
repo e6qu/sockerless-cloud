@@ -36,3 +36,30 @@ func TestSidecarTrustMiddlewareTrustsOnlyARegisteredToken(t *testing.T) {
 		}
 	}
 }
+
+// A host-addressed data plane a server wraps its routes in sees the sidecar's
+// network and the caller's address, and never the sidecar's headers.
+func TestSidecarTrustReachesTheServersWrappers(t *testing.T) {
+	RegisterSidecarToken("wrapped", "net-b")
+	t.Cleanup(func() { UnregisterSidecarToken("wrapped") })
+	srv, err := NewServer(Config{Provider: "aws", LogLevel: "disabled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remote, network, leaked string
+	srv.WrapHandler(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			remote, network = r.RemoteAddr, SidecarNetwork(r.Context())
+			leaked = r.Header.Get(sidecarTokenHeader) + r.Header.Get(sidecarClientHeader)
+			w.WriteHeader(http.StatusNoContent)
+		})
+	})
+	req := httptest.NewRequest(http.MethodGet, "http://a1b2c3.execute-api.us-east-1.amazonaws.com/prod", nil)
+	req.RemoteAddr = "192.0.2.1:1234"
+	req.Header.Set(sidecarTokenHeader, "wrapped")
+	req.Header.Set(sidecarClientHeader, "10.0.1.9")
+	srv.ServeHTTP(httptest.NewRecorder(), req)
+	if remote != "10.0.1.9:0" || network != "net-b" || leaked != "" {
+		t.Fatalf("the wrapper saw remote %q network %q leaked %q", remote, network, leaked)
+	}
+}

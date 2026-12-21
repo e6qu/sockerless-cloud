@@ -42,9 +42,6 @@ The extractor reads the route out of a single string literal, so a registration 
 | `POST /apps/{appId}/accesslogs` | ✓ `simulator-aws/amplify.go:440::handleAmplifyGenerateAccessLogs` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `POST /apps/{appId}/branches/{name}/deployments` | ✓ `simulator-aws/amplify.go:443::handleAmplifyCreateDeployment` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `POST /apps/{appId}/branches/{name}/deployments/start` | ✓ `simulator-aws/amplify.go:444::handleAmplifyStartDeployment` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `GET /tags/{arn...}` | ✓ `simulator-aws/amplify.go:445::handleAmplifyListTags` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `POST /tags/{arn...}` | ✓ `simulator-aws/amplify.go:446::handleAmplifyTagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
-| `DELETE /tags/{arn...}` | ✓ `simulator-aws/amplify.go:447::handleAmplifyUntagResource` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `POST /apps/{appId}/domains` | ✓ `simulator-aws/amplify_domains.go:106::handleAmplifyCreateDomain` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /apps/{appId}/domains` | ✓ `simulator-aws/amplify_domains.go:107::handleAmplifyListDomains` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |
 | `GET /apps/{appId}/domains/{domainName}` | ✓ `simulator-aws/amplify_domains.go:108::handleAmplifyGetDomain` | ✓ (direct; see coverage matrix) | ✓ (direct; see coverage matrix) | n/a | |

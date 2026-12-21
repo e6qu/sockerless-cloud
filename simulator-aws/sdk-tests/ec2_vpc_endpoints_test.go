@@ -1,6 +1,7 @@
 package aws_sdk_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -17,7 +18,7 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
 
-	vpc, err := c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.90.0.0/16")})
+	vpc, err := c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.236.0.0/16")})
 	require.NoError(t, err)
 	vpcID := aws.ToString(vpc.Vpc.VpcId)
 
@@ -26,7 +27,7 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	rtID := aws.ToString(rt.RouteTable.RouteTableId)
 
 	sub, err := c.CreateSubnet(ctx, &ec2.CreateSubnetInput{
-		VpcId: aws.String(vpcID), CidrBlock: aws.String("10.90.1.0/24"),
+		VpcId: aws.String(vpcID), CidrBlock: aws.String("10.236.1.0/24"),
 	})
 	require.NoError(t, err)
 	subID := aws.ToString(sub.Subnet.SubnetId)
@@ -72,7 +73,10 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	assert.Equal(t, sgID, aws.ToString(ifaceEP.Groups[0].GroupId))
 	require.NotEmpty(t, ifaceEP.NetworkInterfaceIds)
 	require.NotEmpty(t, ifaceEP.DnsEntries)
-	assert.NotEmpty(t, aws.ToString(ifaceEP.DnsEntries[0].DnsName))
+	// A service named in several labels takes them reversed in its names.
+	assert.True(t, strings.HasSuffix(aws.ToString(ifaceEP.DnsEntries[0].DnsName), ".api.ecr.us-east-1.vpce.amazonaws.com"),
+		aws.ToString(ifaceEP.DnsEntries[0].DnsName))
+	assert.Equal(t, "api.ecr.us-east-1.amazonaws.com", aws.ToString(ifaceEP.DnsEntries[len(ifaceEP.DnsEntries)-1].DnsName))
 	ifaceID := aws.ToString(ifaceEP.VpcEndpointId)
 
 	d, err := c.DescribeVpcEndpoints(ctx, &ec2.DescribeVpcEndpointsInput{
@@ -81,7 +85,7 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, d.VpcEndpoints, 1)
 	assert.Equal(t, gwID, aws.ToString(d.VpcEndpoints[0].VpcEndpointId))
-	assert.Equal(t, types.StateAvailable, d.VpcEndpoints[0].State)
+	assert.Equal(t, types.State("available"), d.VpcEndpoints[0].State)
 
 	df, err := c.DescribeVpcEndpoints(ctx, &ec2.DescribeVpcEndpointsInput{
 		Filters: []types.Filter{{Name: aws.String("vpc-id"), Values: []string{vpcID}}},
@@ -93,6 +97,13 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	}
 	assert.True(t, ids[gwID])
 	assert.True(t, ids[ifaceID])
+
+	byState, err := c.DescribeVpcEndpoints(ctx, &ec2.DescribeVpcEndpointsInput{
+		VpcEndpointIds: []string{gwID},
+		Filters:        []types.Filter{{Name: aws.String("vpc-endpoint-state"), Values: []string{"available"}}},
+	})
+	require.NoError(t, err)
+	require.Len(t, byState.VpcEndpoints, 1, "the vpc-endpoint-state filter takes the state as the service spells it")
 
 	del, err := c.DeleteVpcEndpoints(ctx, &ec2.DeleteVpcEndpointsInput{
 		VpcEndpointIds: []string{gwID, ifaceID},

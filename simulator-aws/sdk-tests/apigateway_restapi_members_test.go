@@ -3,6 +3,7 @@ package aws_sdk_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,7 +54,7 @@ func TestAPIGateway_RestApiKeepsItsMembers(t *testing.T) {
 	assert.Equal(t, apigwtypes.ApiKeySourceTypeAuthorizer, got.ApiKeySource)
 	assert.Equal(t, []apigwtypes.EndpointType{apigwtypes.EndpointTypeRegional}, got.EndpointConfiguration.Types)
 	assert.Equal(t, apigwtypes.IpAddressTypeIpv4, got.EndpointConfiguration.IpAddressType)
-	assert.JSONEq(t, policy, aws.ToString(got.Policy))
+	assert.Equal(t, strings.ReplaceAll(policy, `"`, `\"`), aws.ToString(got.Policy), "API Gateway escapes the policy's quotes")
 	assert.True(t, got.DisableExecuteApiEndpoint)
 
 	updated, err := c.UpdateRestApi(ctx, &apigateway.UpdateRestApiInput{RestApiId: id, PatchOperations: []apigwtypes.PatchOperation{

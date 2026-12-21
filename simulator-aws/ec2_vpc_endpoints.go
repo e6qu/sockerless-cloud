@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,24 +14,29 @@ import (
 // Gateway endpoints are available at once. An interface endpoint to a locally
 // registered PrivateLink service waits pending-acceptance in both views.
 type EC2VpcEndpoint struct {
-	VpcEndpointId         string
-	VpcEndpointType       string
-	VpcId                 string
-	ServiceName           string
-	State                 string
-	PolicyDocument        string
-	RouteTableIds         []string
-	SubnetIds             []string
-	SecurityGroupIds      []string
-	PrivateDnsEnabled     bool
-	RequesterManaged      bool
-	IpAddressType         string
-	NetworkInterfaceIds   []string
-	DnsEntries            []EC2DnsEntry
-	OwnerId               string
-	CreationTimestamp     string
-	PayerResponsibilities []EC2PayerResponsibilityEntry
-	Tags                  []EC2Tag
+	VpcEndpointId       string
+	VpcEndpointType     string
+	VpcId               string
+	ServiceName         string
+	State               string
+	PolicyDocument      string
+	RouteTableIds       []string
+	SubnetIds           []string
+	SecurityGroupIds    []string
+	PrivateDnsEnabled   bool
+	RequesterManaged    bool
+	IpAddressType       string
+	NetworkInterfaceIds []string
+	DnsEntries          []EC2DnsEntry
+	// DnsLabel is the first label of the endpoint's Regional DNS name,
+	// <endpoint-id>-<suffix>; its zonal names add the Availability Zone.
+	DnsLabel               string
+	DnsHostedZoneId        string
+	PrivateDnsHostedZoneId string
+	OwnerId                string
+	CreationTimestamp      string
+	PayerResponsibilities  []EC2PayerResponsibilityEntry
+	Tags                   []EC2Tag
 }
 
 type EC2PayerResponsibilityEntry struct {
@@ -69,6 +75,10 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 	subnetIds := ec2ParamList(r, "SubnetId")
 	routeTableIds := ec2ParamList(r, "RouteTableId")
 	sgIds := ec2ParamList(r, "SecurityGroupId")
+	if endpointType == "Interface" && len(sgIds) == 0 {
+		// An interface endpoint named no group joins the VPC's default group.
+		sgIds = ec2DefaultSecurityGroupIDs(vpcId)
+	}
 	var endpointService *EC2VpcEndpointServiceConfiguration
 	for _, cfg := range ec2VpcEndpointServices.List() {
 		if cfg.ServiceName == serviceName {
@@ -77,18 +87,13 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	state := ec2EndpointReadyState(endpointType)
-	if endpointService != nil && endpointService.AcceptanceRequired {
-		state = "PendingAcceptance"
-	}
 
 	ep := EC2VpcEndpoint{
 		VpcEndpointId:     id,
 		VpcEndpointType:   endpointType,
 		VpcId:             vpcId,
 		ServiceName:       serviceName,
-		State:             state,
-		PolicyDocument:    r.FormValue("PolicyDocument"),
+		PolicyDocument:    ec2EndpointPolicyOrDefault(endpointType, serviceName, r.FormValue("PolicyDocument")),
 		RouteTableIds:     routeTableIds,
 		SubnetIds:         subnetIds,
 		SecurityGroupIds:  sgIds,
@@ -128,14 +133,20 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 			}
 			ep.NetworkInterfaceIds = append(ep.NetworkInterfaceIds, eni.NetworkInterfaceId)
 		}
-		ep.DnsEntries = []EC2DnsEntry{{
-			DnsName:      fmt.Sprintf("%s-%s.%s.vpce.amazonaws.com", id, sim.NewUUID()[:8], serviceName),
-			HostedZoneId: "Z" + strings.ToUpper(sim.NewUUID()[:13]),
-		}}
+		ep.DnsLabel = id + "-" + sim.NewUUID()[:8]
+		ep.DnsHostedZoneId = "Z" + strings.ToUpper(sim.NewUUID()[:13])
+		ep.PrivateDnsHostedZoneId = "Z" + strings.ToUpper(sim.NewUUID()[:20])
+		ep.DnsEntries = ec2EndpointDNSEntries(ep)
 	}
 
+	ep.State = ec2EndpointReadyState(ep)
+	if endpointService != nil && endpointService.AcceptanceRequired {
+		ep.State = "PendingAcceptance"
+	}
+	state := ep.State
 	ec2VpcEndpoints.Put(id, ep)
 	elbv2RequestGatewayReconcile()
+	ec2RequestEndpointNodeReconcile()
 	if endpointService != nil {
 		connectionID := ec2ID("vpce-conn")
 		ec2VpcEndpointConns.Put(connectionID, EC2VpcEndpointConnection{
@@ -192,6 +203,7 @@ func handleDeleteVpcEndpoints(w http.ResponseWriter, r *http.Request) {
 		}
 		ec2VpcEndpoints.Delete(id)
 		elbv2RequestGatewayReconcile()
+		ec2RequestEndpointNodeReconcile()
 		for _, connection := range ec2VpcEndpointConns.List() {
 			if connection.VpcEndpointId == id {
 				ec2VpcEndpointConns.Delete(connection.VpcEndpointConnectionId)
@@ -206,6 +218,30 @@ func handleDeleteVpcEndpoints(w http.ResponseWriter, r *http.Request) {
 </DeleteVpcEndpointsResponse>`, ec2Xmlns(), sim.NewUUID(), unsuccessful.String())
 }
 
+// AWS attaches a full-access policy to an endpoint of an AWS service created
+// without one, and reads it back in a different form for each endpoint type.
+const (
+	ec2GatewayEndpointDefaultPolicy   = `{"Version":"2008-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"*","Resource":"*"}]}`
+	ec2InterfaceEndpointDefaultPolicy = "{\n  \"Statement\": [\n    {\n      \"Action\": \"*\", \n      \"Effect\": \"Allow\", \n      \"Principal\": \"*\", \n      \"Resource\": \"*\"\n    }\n  ]\n}"
+)
+
+// ec2EndpointPolicyOrDefault is the policy an endpoint holds: the one it was
+// given, else the default for a gateway or interface endpoint of an AWS
+// service. A Gateway Load Balancer endpoint and an endpoint of another
+// account's endpoint service take no policy.
+func ec2EndpointPolicyOrDefault(endpointType, serviceName, policy string) string {
+	if policy != "" || !strings.HasPrefix(serviceName, "com.amazonaws.") {
+		return policy
+	}
+	switch endpointType {
+	case "Gateway":
+		return ec2GatewayEndpointDefaultPolicy
+	case "Interface":
+		return ec2InterfaceEndpointDefaultPolicy
+	}
+	return policy
+}
+
 // The xmlNames of ec2.smithy.json#VpcEndpoint.
 func vpcEndpointFieldsXML(ep EC2VpcEndpoint) string {
 	var b strings.Builder
@@ -213,7 +249,7 @@ func vpcEndpointFieldsXML(ep EC2VpcEndpoint) string {
 	fmt.Fprintf(&b, "<vpcEndpointType>%s</vpcEndpointType>", ep.VpcEndpointType)
 	fmt.Fprintf(&b, "<vpcId>%s</vpcId>", ep.VpcId)
 	fmt.Fprintf(&b, "<serviceName>%s</serviceName>", ep.ServiceName)
-	fmt.Fprintf(&b, "<state>%s</state>", ep.State)
+	fmt.Fprintf(&b, "<state>%s</state>", ec2EndpointWireState(ep.VpcEndpointType, ep.State))
 	if ep.PolicyDocument != "" {
 		fmt.Fprintf(&b, "<policyDocument>%s</policyDocument>", vpceXMLEscape(ep.PolicyDocument))
 	}
@@ -279,12 +315,24 @@ func vpceDnsEntrySetXML(entries []EC2DnsEntry) string {
 	return b.String()
 }
 
+// ec2EndpointWireState spells a state as the service sends it. The AWS CLI's
+// examples and the vpc-endpoint-state filter's values show gateway, interface
+// and Gateway Load Balancer endpoints in lower camel case (available,
+// pendingAcceptance), resource and service network endpoints as the model's
+// State enum spells it (Pending).
+func ec2EndpointWireState(endpointType, state string) string {
+	if state == "" || endpointType == "Resource" || endpointType == "ServiceNetwork" {
+		return state
+	}
+	return strings.ToLower(state[:1]) + state[1:]
+}
+
 func ec2VpcEndpointMatchesFilters(ep EC2VpcEndpoint, filters map[string][]string) bool {
 	return ec2MatchFieldFilters(filters, map[string]string{
 		"vpc-endpoint-id":    ep.VpcEndpointId,
 		"vpc-id":             ep.VpcId,
 		"service-name":       ep.ServiceName,
-		"vpc-endpoint-state": ep.State,
+		"vpc-endpoint-state": ec2EndpointWireState(ep.VpcEndpointType, ep.State),
 		"vpc-endpoint-type":  ep.VpcEndpointType,
 	}, ep.Tags)
 }
@@ -301,4 +349,75 @@ func ec2RemoveEndpointInterfaces(ep EC2VpcEndpoint) {
 	for _, id := range ep.NetworkInterfaceIds {
 		ec2NetworkInterfaces.Delete(id)
 	}
+}
+
+// ec2EndpointDNSEntries lists an interface endpoint's DNS names as
+// DescribeVpcEndpoints reports them: the Regional name, a zonal name in each
+// of its subnets' Availability Zones, both in the endpoint's public hosted
+// zone, and, with private DNS, the service's own name from the hidden private
+// hosted zone.
+func ec2EndpointDNSEntries(ep EC2VpcEndpoint) []EC2DnsEntry {
+	serviceID, publicName := ec2EndpointServiceDNS(ep.ServiceName)
+	domain := "." + serviceID + "." + awsRegion() + ".vpce.amazonaws.com"
+	entries := []EC2DnsEntry{{DnsName: ep.DnsLabel + domain, HostedZoneId: ep.DnsHostedZoneId}}
+	var zones []string
+	for _, subnetID := range ep.SubnetIds {
+		if subnet, ok := ec2Subnets.Get(subnetID); ok && !slices.Contains(zones, subnet.AvailabilityZone) {
+			zones = append(zones, subnet.AvailabilityZone)
+		}
+	}
+	for _, zone := range zones {
+		entries = append(entries, EC2DnsEntry{DnsName: ep.DnsLabel + "-" + zone + domain, HostedZoneId: ep.DnsHostedZoneId})
+	}
+	if ep.PrivateDnsEnabled && publicName != "" {
+		entries = append(entries, EC2DnsEntry{DnsName: publicName, HostedZoneId: ep.PrivateDnsHostedZoneId})
+		// An API's default name sits under the service's: execute-api has a
+		// second private DNS name, its wildcard.
+		if serviceID == "execute-api" {
+			entries = append(entries, EC2DnsEntry{DnsName: "*." + publicName, HostedZoneId: ep.PrivateDnsHostedZoneId})
+		}
+	}
+	return entries
+}
+
+// ec2EndpointServiceDNS splits an endpoint's service name into the service
+// ID its endpoint DNS names carry and the public name private DNS answers
+// for: com.amazonaws.<region>.<service-code> names an AWS service, whose
+// public endpoint is <service-code>.<region>.amazonaws.com;
+// com.amazonaws.vpce.<region>.<vpce-svc-id> names an endpoint service, whose
+// private DNS name is the one its provider configured.
+func ec2EndpointServiceDNS(serviceName string) (serviceID, publicName string) {
+	if rest, ok := strings.CutPrefix(serviceName, "com.amazonaws.vpce."+awsRegion()+"."); ok {
+		for _, cfg := range ec2VpcEndpointServices.List() {
+			if cfg.ServiceName == serviceName {
+				return rest, cfg.PrivateDnsName
+			}
+		}
+		return rest, ""
+	}
+	if code, ok := strings.CutPrefix(serviceName, "com.amazonaws."+awsRegion()+"."); ok {
+		// A service named in several labels is addressed with them reversed:
+		// com.amazonaws.<region>.ecr.api answers at api.ecr.<region>.
+		labels := strings.Split(code, ".")
+		slices.Reverse(labels)
+		id := strings.Join(labels, ".")
+		return id, id + "." + awsRegion() + ".amazonaws.com"
+	}
+	return serviceName, ""
+}
+
+var ec2EndpointsByDNSLabel sim.GenerationIndex[EC2VpcEndpoint]
+
+// ec2EndpointByDNSLabel returns the interface endpoint one of whose Regional
+// or zonal DNS names has label as its first label.
+func ec2EndpointByDNSLabel(label string) (EC2VpcEndpoint, bool) {
+	return ec2EndpointsByDNSLabel.Lookup(ec2VpcEndpoints, label, func(ep EC2VpcEndpoint) []string {
+		var labels []string
+		for _, entry := range ep.DnsEntries {
+			if first, rest, ok := strings.Cut(entry.DnsName, "."); ok && strings.HasSuffix(rest, ".vpce.amazonaws.com") {
+				labels = append(labels, first)
+			}
+		}
+		return labels
+	})
 }

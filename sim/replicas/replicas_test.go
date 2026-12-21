@@ -370,3 +370,28 @@ func TestAScaleDuringAStartCountsTheStartingReplica(t *testing.T) {
 		t.Fatalf("%d replicas run, want 2", got)
 	}
 }
+
+func TestAStartInFlightCountsAsStarting(t *testing.T) {
+	set := newSet(t, "sleep 300", Always, Hooks{})
+	start := set.spec.Start
+	arrived := make(chan struct{})
+	release := make(chan struct{})
+	set.spec.Start = func(ctx context.Context, id string) (*workload.Group, func(), error) {
+		close(arrived)
+		<-release
+		return start(ctx, id)
+	}
+	raised := make(chan error, 1)
+	go func() { raised <- set.Raise(context.Background(), 1) }()
+	<-arrived
+	if got, held := set.Starting(), len(set.Replicas()); got != 1 || held != 0 {
+		t.Fatalf("during the start: %d starting and %d held, want 1 and 0", got, held)
+	}
+	close(release)
+	if err := <-raised; err != nil {
+		t.Fatal(err)
+	}
+	if got, held := set.Starting(), len(set.Replicas()); got != 0 || held != 1 {
+		t.Fatalf("after the start: %d starting and %d held, want 0 and 1", got, held)
+	}
+}

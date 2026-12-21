@@ -1,6 +1,8 @@
 package aws_sdk_test
 
 import (
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,8 @@ func TestAPIGateway_UpdateLifecycle(t *testing.T) {
 	apiId := aws.ToString(api.Id)
 	t.Cleanup(func() { _, _ = c.DeleteRestApi(ctx, &apigateway.DeleteRestApiInput{RestApiId: aws.String(apiId)}) })
 	rootId := aws.ToString(api.RootResourceId)
+	assert.Regexp(t, `^[a-z0-9]{10}$`, apiId, "the AWS CLI's examples record ten-character API IDs")
+	assert.Regexp(t, `^[a-z0-9]{10}$`, rootId)
 
 	upApi, err := c.UpdateRestApi(ctx, &apigateway.UpdateRestApiInput{
 		RestApiId:       aws.String(apiId),
@@ -41,6 +45,7 @@ func TestAPIGateway_UpdateLifecycle(t *testing.T) {
 	})
 	require.NoError(t, err)
 	resId := aws.ToString(res.Id)
+	assert.Regexp(t, `^[a-z0-9]{6}$`, resId, "and six-character resource and deployment IDs")
 
 	upRes, err := c.UpdateResource(ctx, &apigateway.UpdateResourceInput{
 		RestApiId: aws.String(apiId), ResourceId: aws.String(resId),
@@ -70,7 +75,7 @@ func TestAPIGateway_UpdateLifecycle(t *testing.T) {
 	upMR, err := c.UpdateMethodResponse(ctx, &apigateway.UpdateMethodResponseInput{
 		RestApiId: aws.String(apiId), ResourceId: aws.String(resId), HttpMethod: aws.String("GET"),
 		StatusCode:      aws.String("200"),
-		PatchOperations: []apigwtypes.PatchOperation{apigwPatch("/responseModels/application~1json", "Empty")},
+		PatchOperations: []apigwtypes.PatchOperation{apigwPatchOp(apigwtypes.OpAdd, "/responseModels/application~1json", "Empty")},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "Empty", upMR.ResponseModels["application/json"])
@@ -113,6 +118,7 @@ func TestAPIGateway_UpdateLifecycle(t *testing.T) {
 	dep, err := c.CreateDeployment(ctx, &apigateway.CreateDeploymentInput{RestApiId: aws.String(apiId)})
 	require.NoError(t, err)
 	depId := aws.ToString(dep.Id)
+	assert.Regexp(t, `^[a-z0-9]{6}$`, depId)
 	upDep, err := c.UpdateDeployment(ctx, &apigateway.UpdateDeploymentInput{
 		RestApiId: aws.String(apiId), DeploymentId: aws.String(depId),
 		PatchOperations: []apigwtypes.PatchOperation{apigwPatch("/description", "prod deploy")},
@@ -241,14 +247,50 @@ func TestAPIGateway_UsageAndAccess(t *testing.T) {
 	assert.Equal(t, upId, aws.ToString(usage.UsagePlanId))
 	require.Contains(t, usage.Items, keyId)
 
-	assoc, err := c.CreateDomainNameAccessAssociation(ctx, &apigateway.CreateDomainNameAccessAssociationInput{
-		DomainNameArn:               aws.String("arn:aws:apigateway:us-east-1::/domainnames/api.example.com"),
-		AccessAssociationSource:     aws.String("arn:aws:ec2:us-east-1:111122223333:vpc-endpoint/vpce-123"),
-		AccessAssociationSourceType: apigwtypes.AccessAssociationSourceTypeVpce,
+	const domainName = "complete-access.example.com"
+	domain, err := c.CreateDomainName(ctx, &apigateway.CreateDomainNameInput{
+		DomainName:            aws.String(domainName),
+		CertificateArn:        aws.String(importELBv2Certificate(t, domainName)),
+		EndpointConfiguration: &apigwtypes.EndpointConfiguration{Types: []apigwtypes.EndpointType{apigwtypes.EndpointTypePrivate}},
+		Policy:                aws.String(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"execute-api:Invoke","Resource":"execute-api:/*"}]}`),
 	})
 	require.NoError(t, err)
+	domainID := aws.ToString(domain.DomainNameId)
+	t.Cleanup(func() {
+		_, _ = c.DeleteDomainName(ctx, &apigateway.DeleteDomainNameInput{DomainName: aws.String(domainName), DomainNameId: aws.String(domainID)})
+	})
+	domainArn := aws.ToString(domain.DomainNameArn)
+	assert.Equal(t, apigwtypes.IpAddressTypeDualstack, domain.EndpointConfiguration.IpAddressType, "a private domain name is dualstack, its only option")
+	_, err = c.CreateDomainName(ctx, &apigateway.CreateDomainNameInput{
+		DomainName: aws.String(domainName), CertificateArn: domain.CertificateArn, Policy: domain.Policy,
+		EndpointConfiguration: &apigwtypes.EndpointConfiguration{Types: []apigwtypes.EndpointType{apigwtypes.EndpointTypePrivate}, IpAddressType: apigwtypes.IpAddressTypeIpv4},
+	})
+	var refused *apigwtypes.BadRequestException
+	require.ErrorAs(t, err, &refused, "a private domain name for IPv4 alone is refused")
+	require.Regexp(t, `^arn:aws:apigateway:us-east-1:\d{12}:/domainnames/`+regexp.QuoteMeta(domainName)+`\+`+regexp.QuoteMeta(domainID)+`$`, domainArn)
+	associate := func(source string) (*apigateway.CreateDomainNameAccessAssociationOutput, error) {
+		return c.CreateDomainNameAccessAssociation(ctx, &apigateway.CreateDomainNameAccessAssociationInput{
+			DomainNameArn: aws.String(domainArn), AccessAssociationSource: aws.String(source),
+			AccessAssociationSourceType: apigwtypes.AccessAssociationSourceTypeVpce,
+		})
+	}
+
+	assoc, err := associate("vpce-0123456789abcdef0")
+	require.NoError(t, err)
 	assocArn := aws.ToString(assoc.DomainNameAccessAssociationArn)
-	require.NotEmpty(t, assocArn)
+	assert.Equal(t, strings.Replace(domainArn, ":/domainnames/", ":/domainnameaccessassociations/domainname/", 1)+"/vpcesource/vpce-0123456789abcdef0", assocArn)
+	assert.Equal(t, domainArn, aws.ToString(assoc.DomainNameArn))
+	assert.Equal(t, "vpce-0123456789abcdef0", aws.ToString(assoc.AccessAssociationSource))
+
+	var conflict *apigwtypes.ConflictException
+	_, err = associate("vpce-0123456789abcdef0")
+	require.ErrorAs(t, err, &conflict, "an endpoint associates with a domain name once")
+	var badRequest *apigwtypes.BadRequestException
+	_, err = c.CreateDomainNameAccessAssociation(ctx, &apigateway.CreateDomainNameAccessAssociationInput{
+		DomainNameArn: aws.String("arn:aws:apigateway:us-east-1::/domainnames/" + domainName), AccessAssociationSource: aws.String("vpce-0123456789abcdef0"),
+		AccessAssociationSourceType: apigwtypes.AccessAssociationSourceTypeVpce,
+	})
+	require.ErrorAs(t, err, &badRequest, "only a private domain name takes an access association")
 
 	list, err := c.GetDomainNameAccessAssociations(ctx, &apigateway.GetDomainNameAccessAssociationsInput{})
 	require.NoError(t, err)
@@ -259,17 +301,32 @@ func TestAPIGateway_UsageAndAccess(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "created access association should be listed")
+	owned := func(owner apigwtypes.ResourceOwner) (associations, domains []string) {
+		list, err := c.GetDomainNameAccessAssociations(ctx, &apigateway.GetDomainNameAccessAssociationsInput{ResourceOwner: owner})
+		require.NoError(t, err)
+		for _, a := range list.Items {
+			associations = append(associations, aws.ToString(a.DomainNameAccessAssociationArn))
+		}
+		names, err := c.GetDomainNames(ctx, &apigateway.GetDomainNamesInput{ResourceOwner: owner, Limit: aws.Int32(500)})
+		require.NoError(t, err)
+		for _, d := range names.Items {
+			domains = append(domains, aws.ToString(d.DomainNameArn))
+		}
+		return associations, domains
+	}
+	associations, domains := owned(apigwtypes.ResourceOwnerSelf)
+	assert.Contains(t, associations, assocArn, "SELF lists the caller's own access associations")
+	assert.Contains(t, domains, domainArn)
+	associations, domains = owned(apigwtypes.ResourceOwnerOtherAccounts)
+	assert.NotContains(t, associations, assocArn, "OTHER_ACCOUNTS lists only what other accounts own")
+	assert.NotContains(t, domains, domainArn)
 
 	// Reject removes a pending association, so create a second one to reject.
-	assoc2, err := c.CreateDomainNameAccessAssociation(ctx, &apigateway.CreateDomainNameAccessAssociationInput{
-		DomainNameArn:               aws.String("arn:aws:apigateway:us-east-1::/domainnames/api2.example.com"),
-		AccessAssociationSource:     aws.String("arn:aws:ec2:us-east-1:111122223333:vpc-endpoint/vpce-456"),
-		AccessAssociationSourceType: apigwtypes.AccessAssociationSourceTypeVpce,
-	})
+	assoc2, err := associate("vpce-0fedcba9876543210")
 	require.NoError(t, err)
 	_, err = c.RejectDomainNameAccessAssociation(ctx, &apigateway.RejectDomainNameAccessAssociationInput{
 		DomainNameAccessAssociationArn: assoc2.DomainNameAccessAssociationArn,
-		DomainNameArn:                  aws.String("arn:aws:apigateway:us-east-1::/domainnames/api2.example.com"),
+		DomainNameArn:                  aws.String(domainArn),
 	})
 	require.NoError(t, err)
 

@@ -478,6 +478,9 @@ func handleAPIGWGetExport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	doc := e.document(d, stageName)
+	if v, ok := apigwDocVersions.Get(stage.RestApiId + "/" + stage.DocumentationVersion); ok && stage.DocumentationVersion != "" {
+		apigwDocPropagation{parts: v.Parts, swagger: e.swagger}.document(doc)
+	}
 	if documentation, ok := apigwExportDocumentation(stage); ok {
 		doc["x-amazon-apigateway-documentation"] = documentation
 	}

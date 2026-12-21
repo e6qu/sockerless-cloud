@@ -57,3 +57,14 @@ func TestGlueConditionKeysAbsentWithoutTheirMembers(t *testing.T) {
 	assertConditionKeysAbsent(t, glueConditionContext("UpdateJob",
 		`{"JobName": "j", "Connections": {"Connections": ["warehouse"]}}`), keys...)
 }
+
+func TestGlueConditionKeysReadTheConnectionType(t *testing.T) {
+	for _, operation := range []string{"CreateConnection", "UpdateConnection"} {
+		assertConditionValues(t, glueConditionContext(operation,
+			`{"Name": "c", "ConnectionInput": {"Name": "c", "ConnectionType": "JDBC"}}`),
+			map[string][]string{"glue:ConnectionType": {"JDBC"}})
+		assertConditionKeysAbsent(t, glueConditionContext(operation, `{"Name": "c"}`), "glue:ConnectionType")
+	}
+	assertConditionKeysAbsent(t, glueConditionContext("CreateJob",
+		`{"Name": "j", "ConnectionInput": {"ConnectionType": "JDBC"}}`), "glue:ConnectionType")
+}

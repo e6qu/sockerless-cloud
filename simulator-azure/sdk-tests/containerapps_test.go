@@ -80,7 +80,7 @@ func TestContainerApps_StartJobInjectsLogs(t *testing.T) {
 			"environmentId": acaLogsEnvironmentID(t),
 			"configuration": map[string]any{
 				"triggerType":    "Manual",
-				"replicaTimeout": 1,
+				"replicaTimeout": 60,
 			},
 			"template": map[string]any{
 				"containers": []map[string]any{
@@ -228,7 +228,7 @@ func acaCreateJob(t *testing.T, rg, jobName string) {
 			"environmentId": acaLogsEnvironmentID(t),
 			"configuration": map[string]any{
 				"triggerType":    "Manual",
-				"replicaTimeout": 1,
+				"replicaTimeout": 60,
 			},
 			"template": map[string]any{
 				"containers": []map[string]any{

@@ -1,8 +1,11 @@
 package azure_sdk_test
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -46,8 +49,15 @@ func TestSDK_ContainerAppsScale_HTTPRuleScalesFromAndToZero(t *testing.T) {
 	assert.Equal(t, "5", ptrVal(rule.HTTP.Metadata["concurrentRequests"]))
 
 	assert.Empty(t, listContainerAppReplicas(t, rg, name, revision), "no request has come, so the revision runs no replica")
-	assert.Equal(t, "scaled", containerAppIngressGet(t, ptrVal(created.Properties.Configuration.Ingress.Fqdn)),
-		"a request starts a replica and is answered by it")
+	fqdn := ptrVal(created.Properties.Configuration.Ingress.Fqdn)
+	answers := make(chan string, 2)
+	for range 2 {
+		go func() { answers <- containerAppIngressAnswer(fqdn) }()
+	}
+	for range 2 {
+		assert.Equal(t, "200 scaled", <-answers,
+			"the first request starts a replica, and a request arriving while it starts waits for it too")
+	}
 	assert.Len(t, listContainerAppReplicas(t, rg, name, revision), 1)
 
 	// Container Apps reports scale-in only through the replica list, which the
@@ -183,4 +193,24 @@ func TestSDK_ContainerAppsScale_ServiceBusRuleFollowsActiveMessages(t *testing.T
 	require.Eventually(t, func() bool {
 		return len(listContainerAppReplicas(t, rg, name, revision)) == 0
 	}, 2*time.Minute, time.Second, "the drained queue scales the revision to zero once the cooldown passes")
+}
+
+// containerAppIngressAnswer sends a GET carrying host from any goroutine and
+// returns the status and body, or the transport error.
+func containerAppIngressAnswer(host string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/", nil)
+	if err != nil {
+		return err.Error()
+	}
+	req.Host = host
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err.Error()
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err.Error()
+	}
+	return fmt.Sprintf("%d %s", resp.StatusCode, strings.TrimSpace(string(body)))
 }

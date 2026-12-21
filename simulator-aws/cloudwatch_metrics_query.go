@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -200,35 +199,21 @@ func handleCWQueryGetMetricStatistics(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleCWQueryListMetrics(w http.ResponseWriter, r *http.Request) {
-	nsFilter := r.FormValue("Namespace")
-	nameFilter := r.FormValue("MetricName")
-
-	type metricKey struct {
-		namespace, name, dims string
+	f := cwListMetricsFilter{
+		Namespace: r.FormValue("Namespace"), MetricName: r.FormValue("MetricName"),
+		RecentlyActive: r.FormValue("RecentlyActive"), NextToken: r.FormValue("NextToken"),
 	}
-	seen := map[metricKey]CWMetricDatum{}
-	for _, series := range cwMetrics.List() {
-		for _, d := range series {
-			if nsFilter != "" && d.Namespace != nsFilter {
-				continue
-			}
-			if nameFilter != "" && d.MetricName != nameFilter {
-				continue
-			}
-			seen[metricKey{d.Namespace, d.MetricName, fmt.Sprintf("%v", d.Dimensions)}] = d
-		}
+	for i := 1; r.Form.Has(fmt.Sprintf("Dimensions.member.%d.Name", i)); i++ {
+		f.Dimensions = append(f.Dimensions, struct {
+			Name  string `json:"Name"`
+			Value string `json:"Value"`
+		}{r.FormValue(fmt.Sprintf("Dimensions.member.%d.Name", i)), r.FormValue(fmt.Sprintf("Dimensions.member.%d.Value", i))})
 	}
-	metrics := make([]CWMetricDatum, 0, len(seen))
-	for _, d := range seen {
-		metrics = append(metrics, d)
+	metrics, next, refusal := cwListMetrics(f)
+	if refusal != "" {
+		cwQueryError(w, "InvalidParameterValue", refusal)
+		return
 	}
-	sort.Slice(metrics, func(i, j int) bool {
-		if metrics[i].Namespace != metrics[j].Namespace {
-			return metrics[i].Namespace < metrics[j].Namespace
-		}
-		return metrics[i].MetricName < metrics[j].MetricName
-	})
-
 	var members strings.Builder
 	for _, d := range metrics {
 		members.WriteString("<member>")
@@ -239,9 +224,13 @@ func handleCWQueryListMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 		members.WriteString("</Dimensions></member>")
 	}
+	token := ""
+	if next != "" {
+		token = "<NextToken>" + xmlEscape(next) + "</NextToken>"
+	}
 	w.Header().Set("Content-Type", "text/xml")
-	fmt.Fprintf(w, `<ListMetricsResponse %s><ListMetricsResult><Metrics>%s</Metrics></ListMetricsResult><ResponseMetadata><RequestId>%s</RequestId></ResponseMetadata></ListMetricsResponse>`,
-		cwQueryXmlns, members.String(), sim.NewUUID())
+	fmt.Fprintf(w, `<ListMetricsResponse %s><ListMetricsResult><Metrics>%s</Metrics>%s</ListMetricsResult><ResponseMetadata><RequestId>%s</RequestId></ResponseMetadata></ListMetricsResponse>`,
+		cwQueryXmlns, members.String(), token, sim.NewUUID())
 }
 
 func cwParseTimeUnix(s string) float64 {
@@ -260,4 +249,9 @@ func cwFormatFloat(f float64) string {
 
 func cwQueryError(w http.ResponseWriter, code, message string) {
 	awsWriteError(w, awsErrorEnvelope{Protocol: awsQuery, Namespace: cwQueryNamespace}, http.StatusBadRequest, code, message, "")
+}
+
+// The model's awsQueryError trait gives ResourceNotFoundException status 404.
+func cwQueryNotFound(w http.ResponseWriter, message string) {
+	awsWriteError(w, awsErrorEnvelope{Protocol: awsQuery, Namespace: cwQueryNamespace}, http.StatusNotFound, "ResourceNotFoundException", message, "")
 }

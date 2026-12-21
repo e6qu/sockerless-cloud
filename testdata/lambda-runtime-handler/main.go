@@ -37,6 +37,20 @@ func main() {
 	}
 }
 
+// forward posts the event to url carrying the invocation's trace header on,
+// as an instrumented function's outgoing call does.
+func forward(client *http.Client, url, traceHeader string, payload []byte) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if traceHeader != "" {
+		req.Header.Set("X-Amzn-Trace-Id", traceHeader)
+	}
+	return client.Do(req)
+}
+
 // invocations counts the invocations this execution environment served.
 var invocations int
 
@@ -76,7 +90,7 @@ func serve(client *http.Client, base string) {
 	case os.Getenv("INVOCATION_CALLBACK_URL") != "":
 		// The function forwards each event to the URL and answers with what
 		// it returns: an error status becomes the function's error.
-		answer, err := client.Post(os.Getenv("INVOCATION_CALLBACK_URL"), "application/json", bytes.NewReader(payload))
+		answer, err := forward(client, os.Getenv("INVOCATION_CALLBACK_URL"), resp.Header.Get("Lambda-Runtime-Trace-Id"), payload)
 		if err != nil {
 			errorPayload, _ := json.Marshal(map[string]string{"errorMessage": err.Error(), "errorType": "HandlerError"})
 			postError(base, requestID, errorPayload)

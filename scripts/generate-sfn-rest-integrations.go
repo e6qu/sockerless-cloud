@@ -67,6 +67,7 @@ var models = map[string]string{
 	"efs":          "efs.smithy.json.gz",
 	"lambda":       "lambda.smithy.json.gz",
 	"scheduler":    "scheduler.smithy.json.gz",
+	"xray":         "xray.smithy.json.gz",
 }
 
 var restXMLModels = map[string]string{

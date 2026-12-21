@@ -5,6 +5,664 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A replica timeout must outlast the replica on a busy engine
+
+Two Azure Container Apps job tests gave a replica that exits at once a
+`replicaTimeout` of one second. The timeout counts from the container's
+start, and on a loaded runner the engine reported the exit after the
+second had passed, so the execution failed. A test's timeout belongs to the
+cloud's own configuration and has to cover the work on the slowest engine
+the suite runs on; a test that is not about the timeout gives it room.
+
+## A function's trace segments go to X-Ray as its execution role
+
+`services-xray` says a function with `Active` tracing needs
+`xray:PutTraceSegments` on its execution role, so Lambda sent the
+`AWS::Lambda` and `AWS::Lambda::Function` segments through
+`PutTraceSegments` as that role rather than writing them into the trace
+store directly, as API Gateway's stage does: a role without the permission
+records no trace, as on AWS. Lambda's sampling is its own fixed rate, not
+the account's sampling rules, because the page says a function cannot
+configure it, and `PassThrough` records nothing even for a sampled
+request. The test function forwards its runtime's trace header on its own
+outgoing call, so a test reads the header the runtime received from what
+the function sent, as an instrumented function would propagate it.
+
+## An AWS authored extension's ID is not the model's generated form
+
+AWS AppConfig's model gives every `Id` the pattern `^[a-z0-9]{4,7}$`, yet
+the AWS CLI's `list-extensions` example records the AWS authored
+extensions as `AWS.AppConfig.FeatureFlags` and its siblings. The
+appconfig supplement widened the shared `Id` pattern by that form, as it
+had for the predefined deployment strategies, instead of allowlisting the
+field, so every other ID stays checked.
+
+## A REST stage traced into an AWS X-Ray slice of its own
+
+Tracing a REST stage needed somewhere to send segments, so the simulator
+gained an AWS X-Ray slice rather than a trace store private to API
+Gateway: the SDK, the CLI and the Terraform provider read the stage's
+traces through `BatchGetTraces` and `GetTraceSummaries` as they would from
+AWS, and a sampling rule or group made with `aws_xray_sampling_rule` or
+`aws_xray_group` governs the stage. The stage samples with the rules as
+AWS X-Ray documents them — highest priority first, a reservoir per rule per
+second, then the fixed rate — and honours a `Sampled` decision in the
+incoming header even with tracing off, because the documentation says an
+upstream service's decision wins. The segment's origin is spelled
+`AWS::ApiGateway::Stage` while the sampling rule's service type is
+`AWS::APIGateway::Stage`; both spellings come from the documentation and
+neither is a typo to fix. Filter expressions run on a parser of their own
+over the assembled trace, so a group's expression and a summary query
+agree on what a trace matches.
+
+## Listings filtered by the owner a request named
+
+GetDomainNames and GetDomainNameAccessAssociations take `resourceOwner`,
+which the Smithy model describes as `SELF` for the caller's own resources
+and `OTHER_ACCOUNTS` for those other accounts own. Both had answered the
+caller's own resources whatever it asked; they filtered by the account each
+ARN names, so a public custom domain name, whose ARN names no account,
+counted as the caller's. A test that asserts what a listing leaves out
+catches an ignored filter where one that asserts only what it contains
+cannot.
+
+## A VPC link's connection reached every listener from the link's interface
+
+A Network Load Balancer, a TLS listener and an Application Load Balancer's
+HTTPS listener run as sockets on the simulator's host, which cannot bind a
+VPC link V2's interface address, so a connection API Gateway dialed to them
+arrived from the host. `sim/lbplane`'s proxies and HTTPS server took a
+connection an in-process caller dialed with `DialFrom`, at the address the
+caller declared, beside what their sockets accepted; API Gateway dialed
+every listener that way, so the resolver's flow, the target groups'
+admission and `X-Forwarded-For` saw the link's interface. The test that
+proved it also showed that API Gateway refused every HTTPS backend
+presenting an ACM certificate: `apigateway-supported-certificate-authorities`
+lists the Amazon authorities that sign ACM certificates, so API Gateway's
+HTTP, HTTP proxy and private integrations trusted the simulator's ACM
+certificate authority beside the host's roots. The other services that call
+HTTPS endpoints still do not (BUG-4192).
+
+## AWS AppConfig extensions ran their actions through the services they named
+
+The extension pages of the AWS AppConfig User Guide describe an action as a
+URI AWS AppConfig calls at an action point with the role the action names:
+an AWS Lambda function, an Amazon SQS queue, an Amazon SNS topic or the
+default Amazon EventBridge bus. The simulator called each through the
+cross-service path every other slice uses, assuming the action's role, so a
+queue policy or a role's permissions decided the delivery as they do in AWS.
+At `PRE_CREATE_HOSTED_CONFIGURATION_VERSION` and `PRE_START_DEPLOYMENT` a
+function's reply replaced the content or refused the call; at
+`AT_DEPLOYMENT_TICK` a `ROLL_BACK` directive rolled the deployment back; the
+`ON_` points invoked asynchronously. A goroutine per deployment ran its
+points, woken by the deployment's own events, never by a poll, and resumed
+after a restart. The five AWS authored extensions came from the AWS CLI's
+bundled examples, and the Terraform test created its queue through the SDK
+because the provider's queue resources wait a fixed time whatever the
+simulator answers (BUG-4191).
+
+## Exports carried documentation parts into the entities they document
+
+`api-gateway-documenting-api-content-representation` says API Gateway
+propagates a part's OpenAPI-compliant attributes and extensions into the
+exported entity definitions and drops the rest, and that an entity with no
+part of its own inherits from the part whose general location pattern
+matches it, the most specific path first and then the most specific status
+code. GetExport applied the stage's documentation version that way after
+building the document: the API part's `info` merged into the document's, a
+`RESOURCE` part reached the OpenAPI 3.0 path item, `METHOD`, parameter,
+request body, response and response header parts reached the operation and
+its members, inheriting by path prefix, and `MODEL` and `AUTHORIZER` parts
+reached the schema and security scheme of their name. Only the types the
+page's table marks inheritable inherited, so a resource never took its
+parent's summary. Which attributes count as compliant for each type the page
+shows only by example, so BUGS.md records that reading.
+
+## HTTP API stages checked the permissions to turn on access logging
+
+`http-api-logging` lists the log delivery permissions a user needs to turn
+on an HTTP API stage's access logging. CreateStage and UpdateStage checked
+the caller's identity policies for the eight delivery actions whenever the
+input named a destination, and refused a caller without them with the 400
+`BadRequestException` "Insufficient permissions to enable logging", the
+reply a Serverless Framework user reported from the service. A stage without
+access logging needed none of them. WebSocket and REST stages kept the
+account's `cloudwatchRoleArn` gate their pages describe.
+
+## Integrations passed through only the caller IAM authorization verified
+
+An integration whose credentials were `arn:aws:iam::*:user/*` called its
+service as the caller, as the Smithy models' `credentials` and
+`CredentialsArn` documentation says: a REST API method, an HTTP API route
+and every event of a WebSocket API connection presented the access key and
+the session token that signed the request, or the connection's opening
+handshake, so an assumed-role session's call reached the service as that
+session. The simulator passed through only a signature IAM authorization had
+verified: an unverified `Authorization` header names an access key whose
+secret the simulator holds, and calling as that key would have let a
+request act as any principal it named. A caller-credentials integration
+without a verified caller failed as any other integration failed. The
+Terraform provider validates `aws_apigatewayv2_integration`'s
+`credentials_arn` as an account-qualified ARN, so the Terraform suite covered
+caller credentials on a REST API's `credentials` only.
+
+## WebSocket stages answered through custom domain names
+
+A custom domain name's API mapping to a WebSocket API stage took the
+opening handshake at its base path and carried the domain into
+`$context.domainName`, and a backend posted to `@connections` at the base
+path with no stage in it, as the `@connections` page tells a custom domain's
+Lambda function to drop the stage. The custom domain page's considerations
+held at mapping time: a WebSocket API mapped only to a Regional domain name
+on `TLS_1_2`, and a domain name that mapped one mapped no REST API or HTTP
+API, nor the reverse. `disableExecuteApiEndpoint` refused only the
+`execute-api` host, as it did for an HTTP API.
+
+## WebSocket routes took API keys, validated messages and converted payloads
+
+A `$connect` route with `apiKeyRequired` admitted a client only with an
+enabled API key, from `x-api-key` or the Lambda authorizer's
+`usageIdentifierKey` as the API's key selection expression named, that a
+usage plan covering the stage held; the plan metered each connection
+against its quota and throttle through the metering REST methods used, so
+`GetUsage` counted connections. A route's `requestModels`, keyed by its
+model selection expression or `$default`, validated each message of a
+non-proxy integration against the JSON Schema draft 4 model in the
+deployment, through the REST validator, and a message that broke it got the
+routes page's `"Bad request body"` reply with its `connectionId` and
+`messageId` and never reached the backend. `contentHandlingStrategy`
+decoded a text frame's base64 for the integration (`CONVERT_TO_BINARY`) and
+encoded the backend's answer for the route response (`CONVERT_TO_TEXT`), as
+the binary media types page describes; since a JSON route selection
+expression cannot read base64, a binary route was the `$default` one. An
+HTTP or HTTP proxy integration with `connectionType` `VPC_LINK` reached its
+URI through the VPC link V1's Network Load Balancer, with the client the
+REST private integration used.
+
+## WebSocket stages logged and published metrics as the monitoring pages list
+
+A WebSocket stage recorded each `CONNECT`, `MESSAGE` and `DISCONNECT` event.
+`websocket-api-logging` sent a stage's logging set-up to
+`set-up-access-logging`, so the account's `cloudwatchRoleArn` gated the
+access log as it did a REST stage's. The line rendered the page's `$context`
+variables into the stage's `{api-id}_{stage}` stream, through the delivery
+the REST and HTTP API stages shared. Every event published `ClientError`,
+`IntegrationError` and `ExecutionError` (0 or 1); a `$connect` integration
+call published `ConnectCount`; messages in and out published `MessageCount`,
+the route's answer, API Gateway's own messages and a backend's
+`@connections` posts included; and a call to any integration but a mock one
+published `IntegrationLatency`, under `ApiId`, `ApiId, Stage`, and the route
+under `detailedMetricsEnabled`. The simulator wrote an event's line and
+metrics before the client saw the outcome, so a test read them without
+waiting; only `$disconnect`, which ran after the close, needed a read until
+its line arrived. Terraform's `default_route_settings` sent zero throttling
+limits unless the stack set them, and a zero burst admitted nothing, so the
+stack set both.
+
+## REST stages log and publish metrics as the monitoring guide describes
+
+A REST stage now records its requests. Once the account names an existing
+`cloudwatchRoleArn`, as `set-up-logging` requires, the stage writes its
+access log line in its `accessLogSettings` format, rendering the access
+logging `$context` variables and `-` for the empty ones, to the destination
+log group or Amazon Data Firehose stream. A method setting's `loggingLevel`
+writes the request's execution trace to
+`API-Gateway-Execution-Logs_{rest-api-id}/{stage_name}`, each line under the
+request ID and cut at 1 KB, with the header and body lines only under
+`dataTrace`. Every request publishes `Count`, `4XXError`, `5XXError`,
+`Latency`, `IntegrationLatency` and, under a cache, `CacheHitCount` and
+`CacheMissCount` by `ApiName` and by `ApiName` and `Stage`, and by method
+and resource as well under `metricsEnabled`. The SDK and CLI tests that set
+the account's role set one role, since the account is the Region's and the
+tests run in parallel.
+
+## REST payloads convert as the payload encodings workflow tabulates
+
+A non-proxy REST integration converts payloads by the tables of
+`api-gateway-payload-encodings-workflow`. A request is binary when its
+`Content-Type` is one of the API's `binaryMediaTypes`; the integration's
+`contentHandling` base64-decodes a text request (`CONVERT_TO_BINARY`, a
+500 when it is not base64) or base64-encodes a binary one
+(`CONVERT_TO_TEXT`, which mapping templates then read through
+`$input.body`), and otherwise passes it as it came. A response converts to
+the integration response's `contentHandling`, or else to binary exactly
+when the request's first `Accept` media type is a binary media type, so a
+binary endpoint answer reaches a text `Accept` base64-encoded. No mapping
+template reads a payload that stays binary.
+
+## REST stage caches answer as the caching guide describes
+
+A stage's cache cluster answers once its `cacheClusterStatus` reads
+`AVAILABLE`. The stage's `*/*` method setting caches GET methods only, and a
+method's own setting caches that method whatever its verb, as
+`api-gateway-caching` orders; a TTL of 0 caches nothing. The cache holds the
+method response, keyed by the method and the values of the integration's
+`cacheKeyParameters`, an absent value included, so a parameter outside the
+key shares its entry. A response that compresses to more than 1 MB is not
+held. A client's `Cache-Control: max-age=0` reloads the entry; with
+`requireAuthorizationForCacheControl`, only a signer holding
+`execute-api:InvalidateCache` on the method may, and the
+`unauthorizedCacheControlHeaderStrategy` decides what everyone else gets.
+FlushStageCache, disabling the cluster, resizing it and deleting the stage
+each empty the cache. UpdateStage now patches the stored stage under the
+store's lock: two Terraform `aws_api_gateway_method_settings` resources of
+one stage applied together used to lose one another's setting.
+
+## REST stages throttle and validate bodies as the guide orders
+
+A REST API stage applies its own throttles: a method's `throttling/*`
+setting, else the stage's `*/*` default, each method in its own token
+bucket, after a usage plan's limits and before the account's, the order
+`api-gateway-request-throttling` gives. A method setting's key names the
+method either way clients send it, `~1pets/GET` as the AWS CLI escapes it or
+`pets/GET` as the Terraform provider's `method_path` does. A request
+validator that validates bodies checks the body against the method's model
+for its content type, or `$default`, as JSON Schema draft 4, resolving a
+`$ref` to another model by its `https://apigateway.amazonaws.com/restapis/`
+URL; a failure answers `BAD_REQUEST_BODY`'s `Invalid request body` and fills
+`$context.error.validationErrorString`.
+
+## REST API refusals answer as the service's recordings do
+
+LocalStack's snapshot files record what Amazon API Gateway answers to bad
+input, and the REST API control plane now answers the same.
+
+- **Input validation precedes every lookup.** A bad patch `op`, endpoint
+  type, IP address type, integration type, documentation location type,
+  `statusCode` label or `responseType` label is a ValidationException that
+  lists every violation, in the Smithy member path's form
+  (`createRestApiInput.endpointConfiguration.types`), before the API or the
+  resource is looked up. A scalar where the body holds a string is a
+  SerializationException naming the Java class the service read it as.
+- **Patches refuse as the service does.** A replace-only member refuses any
+  other op; a replace or remove of a map entry the resource lacks is a
+  NotFoundException; an unknown path names the path; a stage patch lists the
+  paths it takes. Resource moves refuse a root resource, a cycle, a greedy
+  parent, a sibling of the same name and a second variable sibling, and carry
+  the descendants' paths with them.
+- **Identifiers read as the service words them.** A missing REST API is
+  `Invalid API identifier specified <account>:<id>`; a missing resource,
+  method or integration is checked in that order, each with its own message.
+
+The AWS CLI's examples print output recorded from the service, so they fix
+ID shapes too: a REST API and its root resource carry ten characters, and
+every resource, deployment, model, authorizer and VPC link below them six.
+An HTTP API's automatic deployment, stage status message and quick-create
+Lambda integration read as those examples show. Placeholder IDs in an
+example (`a1b2c3`, `abcdef`) fix nothing.
+
+The same examples settle a VPC endpoint's state: the service sends a
+gateway, interface or Gateway Load Balancer endpoint's state, and an
+endpoint connection's, in lower camel case (`available`,
+`pendingAcceptance`), which the `vpc-endpoint-state` filter takes too, and
+a resource or service network endpoint's as the model's enum spells it
+(`Pending`). The SDK's `State` constants carry the model's spelling, so
+tests compare against the service's.
+
+The surface-table generator now follows a wrapper nested inside another to
+the handler it wraps, so a registration such as
+`cloudTrailRecordedREST(…, apigwValidated("Op", handleX))` names `handleX`.
+
+## Recordings of the service settle details the pages left open
+
+The API Gateway, AWS AppConfig and VPC endpoint rows listed details no
+vendored page fixed. Many of them were settled without capturing anything:
+LocalStack's snapshot files hold responses recorded against AWS, the AWS
+CLI's examples print real output, and the API Reference's examples are
+recordings too. Emulators' own code is no evidence, only a pointer to where
+evidence lives. Those files are vendored like any page and the simulator
+matches them.
+
+- **AWS AppConfig.** Deployment events read as the API Reference's
+  `GetDeployment` example records them: "Configuration available to 25.00% of
+  clients", and "Deployment bake time started" even for a bake of no time.
+  A second deployment is refused as a published capture words it, naming
+  the environment's ID and state. The legacy `GetConfiguration` refuses a
+  feature flag profile, as the feature flag reference says.
+- **Amazon API Gateway.** DeleteModel names the method request it refuses
+  for as `//ANY`. Removing a stage a usage plan lacks answers a
+  NotFoundException naming the API, stage and plan, and naming none answers
+  "Invalid API Stage specified". A resource policy takes effect at the next
+  deployment, as the resource policy page says: a stage serves the policy
+  its deployment froze. An explicit deny names the policy it came from: a
+  resource-based policy, a VPC endpoint policy, or the identity-based policy
+  a Lambda authorizer returned.
+- **VPC endpoints.** A Gateway endpoint's default policy reads back compact
+  with `"Version":"2008-10-17"`, an interface endpoint's pretty-printed with
+  sorted keys and no version, as the AWS CLI's examples show. A service named
+  in several labels takes them reversed in its endpoint names
+  (`com.amazonaws.<region>.ecr.api` answers at `api.ecr`). An execute-api
+  endpoint with private DNS lists its wildcard name too.
+- **Patch refusals.** UpdateUsagePlan's patch operations can refuse with a
+  NotFoundException as well as a BadRequestException, through a patch
+  handler that takes a refusal's code and status.
+
+## Interface endpoint nodes hold their security groups in force
+
+An endpoint node stood at its network interface whatever the interface's
+security groups admitted. The node now long-polls the simulator for the
+ingress stages of the interface's groups, as a Gateway Load Balancer node
+polls for its targets, and programs them as an nftables input filter in its
+own namespace, the one capability it gains: return traffic of what it opened
+and loopback pass, and anything else passes each stage or is dropped, so a
+caller the groups do not admit times out as it does against AWS. The node
+applies its first state before it serves, so an endpoint turns `available`
+only with its groups in force. A rule change, a group change on the
+interface, and a member arriving or leaving all answer the polls, and the
+call that made the change returns once every node of the VPC holds it. An
+Amazon ECS task and an EC2 instance reapply their VPC's groups before they
+start as well as once they run, so a neighbour admits them from their first
+packet.
+
+- **The VPC endpoint API.** An interface endpoint created without groups
+  joins the VPC's default group, and an endpoint of an AWS service created
+  without a policy holds the default full-access policy, as the PrivateLink
+  pages say. `ModifyVpcEndpoint` had ignored `AddSecurityGroupId`,
+  `RemoveSecurityGroupId`, `RemoveRouteTableId` and `ResetPolicy`; it now
+  moves the endpoint's and its interfaces' groups, removes route tables and
+  resets the policy to the default.
+- **Port 0.** A rule's `FromPort` of 0 had read as no port, so a group
+  admitting TCP 0-65535 admitted only port 65535 at a microVM guest's tap.
+  `netrules.Ports` reads 0 as the port it is, and only 0 to 0 as every
+  port, for the node and the node agent alike.
+
+## Callers inside a VPC reach private APIs through endpoint nodes
+
+Private DNS reuses an API's default name, `<api-id>.execute-api.<region>.amazonaws.com`,
+so the `Host` of a request cannot say whether it came from inside a VPC. The
+simulator now places the caller instead of guessing: an interface endpoint
+for execute-api stands a node, a network sidecar in `endpoint` mode, at the
+address of each of its network interfaces on the VPC's engine network, and
+the node carries what callers send there to the simulator with a token
+registered for that endpoint and interface and the caller's address. The
+endpoint stays `pending` until every node serves, then turns `available`,
+so a client's waiter marks the moment the endpoint carries traffic.
+
+- **DNS.** Route 53 answers the endpoint's Regional and zonal names with
+  its interfaces' addresses, and, with private DNS on, gives the endpoint's
+  VPC a private zone for `execute-api.<region>.amazonaws.com` whose apex and
+  wildcard answer the same addresses. The names serve as alias targets too.
+- **Routing.** A request that arrives through a node reaches the private API
+  its `Host` names, the endpoint's own names, an alias of that same
+  endpoint, or a private custom domain name; a public API answers 403. It
+  carries `aws:VpcSourceIp`, the caller's address in the VPC, in place of
+  `aws:SourceIp`, as the condition key reference documents.
+- **Private custom domain names.** A PRIVATE domain name requires a
+  certificate and a policy, takes the dualstack address type, and answers
+  only through an endpoint a domain name access association names. The
+  endpoint's policy and the domain's policy are evaluated on the domain's
+  `execute-api` ARN, the domain's policy with `execute-api:/` expanded to
+  the account's prefix, and the request carries `execute-api:viaDomainArn`
+  into the API's own policy.
+- **Sidecar trust outermost.** The server's wrappers, which host the
+  `execute-api` host routers, had run outside `SidecarTrust` and never saw
+  which node carried a request; `SidecarTrust` now wraps the whole handler.
+
+`aws_api_gateway_domain_name` waits a fixed minute before its first status
+poll in terraform-provider-aws 6.75.0, whatever the simulator answers, so
+each Terraform test that creates one spends that minute (BUG-4184).
+
+## The AWS Smithy models and Service Reference documents follow upstream again
+
+The freshness check had reported 34 vendored Smithy models and 29 Service
+Reference documents behind upstream on every pull request. Each was
+re-vendored at the commit that last touched it upstream, and the change
+brought what the new revisions declare:
+
+- **Amazon CloudWatch's metric data query definitions.** CloudWatch's model
+  admits no exemption, so `PutMetricDataQueryDefinition`,
+  `GetMetricDataQueryDefinition`, `ListMetricDataQueryDefinitions` and
+  `DeleteMetricDataQueryDefinition` are served over the query and JSON
+  protocols, and over Smithy RPC v2 CBOR through the bridge. A Put without
+  an `Id` creates a definition with a service-assigned one and applies its
+  tags; a Put with one replaces the path, expression and type in place and
+  keeps `CreatedAt`; a path another definition holds answers
+  `ConflictException` (409), an unknown `Id` `ResourceNotFoundException`
+  (404), and the 1,001st definition `LimitExceededException`. The list pages
+  in `Path` order with a token carrying the last path served, so a delete
+  between pages neither skips nor repeats a definition. The ARN is
+  `metric-query-definition/<Id>`, which the IAM gate derives from `Id`.
+  terraform-provider-aws 6.75.0 has no resource for it.
+- **CloudWatch's `ResourceNotFoundException` answers 404.** The model's
+  `awsQueryError` trait gives it 404, and the metric stream, alarm mute rule
+  and tagging handlers had answered 400 on every protocol.
+- **Condition keys.** `kms:PolicyName` comes from `PolicyName`, `default`
+  when the request names none, as the KMS model documents, and
+  `glue:ConnectionType` from `ConnectionInput.ConnectionType`. The keys the
+  new revisions declare for features the simulator does not serve, or whose
+  values no vendored page names, are classified in
+  `iamUnmodelledConditionKeys`; the `sts:RequestContext` keys, now declared
+  on `AssumeRole`, `SetSourceIdentity` and `TagSession` too, still need a
+  trusted context provider. `iam:DelegationRequestOwner`, now declared on
+  the delegation request actions, has no stored owner to report
+  (`delegation-owner-unrecorded`).
+- **The SSM supplement went away.** Upstream widened
+  `AutomationActionName` to `{3,40}`, which covers the 26-letter action name
+  the supplement had admitted.
+- **Operations not yet served** are exempted against a row per service
+  (BUG-4166 to BUG-4177, BUG-3889 for Amazon Cognito and BUG-3996 for AWS
+  Glue) and listed in the conformance ratchets, so each one still fails a
+  gate the day it is served without its exemption being removed.
+
+## Azure Container Apps ingress answers at once when no replica is ready
+
+A request to a revision whose replicas had all failed their readiness probe
+had waited for one to turn ready again, until the ingress's 240-second
+request timeout, and only then answered 502.
+`TestSDK_ContainerAppsProbes_ReadinessTakesAReplicaOutOfIngress` had taken
+244 seconds, and once pushed the Azure SDK shard past its 15-minute limit.
+The ingress now holds a request only for a replica still starting, one that
+has not been ready since its container last started, as when a request
+scales a revision from zero; with every replica started and none ready it
+answers 502 at once, as the Container Apps GPU tutorial's troubleshooting
+table gives for a container that is not ready. The test takes four seconds.
+The ingress reads whether a replica is starting before it picks one, so a
+replica turning ready between the two is picked rather than refused, and a
+start still in flight counts as a starting replica: `sim/replicas`' `Set`
+reports its starts through `Starting`, so a request that arrives while
+another request's replica scales the revision from zero waits for that
+replica instead of answering 502.
+
+## Private APIs answer only through their VPC endpoints
+
+A private REST API had answered on its default endpoint like a public one.
+It now answers only on the names an interface VPC endpoint for execute-api
+gives it: the endpoint's Regional and zonal DNS names, with the API named in
+`x-apigw-api-id`, and the Route 53 alias `<api-id>-<vpce-id>` of an endpoint
+the API is associated with. The host names the endpoint, so the request
+carries `aws:SourceVpce` and `aws:SourceVpc` into the endpoint's policy,
+evaluated first, and the API's resource policy, which a private API must
+have before it deploys. Interface endpoints, which had reported one DNS name
+with the whole service name in it, report the Regional, zonal and private
+names PrivateLink documents and follow their subnets and private DNS
+setting.
+
+A REST API's `policy` had read back as the JSON it was written as. API
+Gateway answers it with its quotes escaped once more inside the string,
+which the Terraform provider unquotes before it compares the policy, so a
+Terraform-managed resource policy failed to apply until the simulator
+escaped it the same way.
+
+## WebSocket APIs hold their connections open
+
+A WebSocket API's endpoint had answered nothing. The simulator now speaks RFC
+6455 itself rather than through a library, because API Gateway's limits sit
+on frames as well as messages: a frame over 32 KB closes the connection with
+1009 even when the message is small, which a library that hands over whole
+messages cannot see. The opening handshake waits on `$connect`, its
+authorization and its integration, whose `Sec-WebSocket-Protocol` header
+reaches the 101; a message's route comes from evaluating the route selection
+expression over the message, `$default` when nothing matches or the message
+is not JSON; and a route answers the client only through a `$default` route
+response, so a proxy integration without one stays one-way. Connections live
+in memory, because a TCP session does not outlive the process that holds it;
+`@connections` finds them by ID, and `$disconnect` runs once the TCP
+connection has closed, with the close code the client or the server sent.
+
+A deployment now freezes a WebSocket API's route and integration responses
+with its routes, and changing either redeploys a stage that deploys
+automatically, as changing a route does.
+
+## Private integrations travel through their VPC links
+
+A VPC link V2 had turned `AVAILABLE` at once without a subnet it named
+existing, and a private integration had answered 500 on an HTTP API and
+called its URI's host directly on a REST API. A link now starts `PENDING`,
+creates a requester-managed network interface in each subnet, tagged with
+its `VpcLinkId`, and turns `AVAILABLE`, or `FAILED` when a subnet or
+security group is missing; deleting it deletes the interfaces. A private
+integration never resolves its URI: the HTTP API reaches the listener its
+integration URI names, or asks AWS Cloud Map's `DiscoverInstances` for a
+healthy instance, with the stage in the path; the REST API reaches the
+listener on its URI's port of the load balancer `integrationTarget` names,
+or of a VPC link V1's Network Load Balancer, sending the URI's host as
+`Host`. An HTTP listener serves the request in process with the link's
+interface as the client, so the target's `X-Forwarded-For` names it. API
+Gateway's Cloud Map calls go through its service-linked role,
+AWSServiceRoleForAPIGateway, which now carries the APIGatewayServiceRolePolicy
+document the AWS Managed Policy Reference publishes: a service principal
+calling a service without a resource policy is refused, as it is in AWS, so
+a service that acts across services needs its real role and policy.
+
+## Custom domain names route by their rules and mappings
+
+A custom domain name had stored its API mappings and routing rules without
+serving a request. Its host now reaches the simulator's front end, as a DNS
+alias to the Regional domain name does, and the front end follows the
+developer guide: routing rules in priority order (header globs matched per
+header line, case-sensitive values, a base path condition that strips its
+path when asked), then the mapping with the longest matching path, then
+the empty mapping, and 403 when nothing matches. A domain with multi-level
+mappings matches a key as a prefix; one with single-level mappings matches
+whole segments, so `/ordersandmore` falls to the empty mapping. The stage
+is served as on the default endpoint, so `DisableExecuteApiEndpoint` closes
+only the default endpoint. A payload format 2.0 `rawPath` leaves the mapping
+out and format 1.0's `path` keeps it, as the Lambda integration page states.
+Routing rules now hold to the guide's restrictions; a rule on an
+`API_MAPPING_ONLY` domain, a shared priority or an unknown API is refused,
+and an HTTP API maps only to a Regional TLS 1.2 domain name. The front end
+meets every request into the simulator, so it reads domain names through a
+generation index rather than the store.
+
+## AWS AppConfig serves the configuration an HTTP API integration asks for
+
+An HTTP API's `AppConfig-GetConfiguration` integration had answered 500,
+because the simulator served no AWS AppConfig. The slice now follows the
+API Reference and the User Guide's deployment pages. A deployment reads its
+version from the hosted store, an S3 object version or a parameter version
+once, at start, and runs the profile's validators over it; its state and
+percentage follow from the clock and the strategy (linear steps of the
+growth factor, `G*(2^N)` for exponential growth, then the bake time), so
+nothing ticks in the background. A monitored alarm entering `ALARM` or
+`INSUFFICIENT_DATA` with its actions enabled rolls back the environment's
+deployment in progress, through the same hook that reconciles Amazon ECS
+services. A client receives the newest deployment that has reached it,
+passing over rolled-back and reverted ones, so a rollback restores the
+previous version. Feature flag data is checked against the type reference's
+schema, embedded from the vendored page, and reduced to the flags' values on
+the way out.
+
+Amazon API Gateway, AWS Amplify and AWS AppConfig all tag through
+`/tags/{resourceArn}` on their own hosts. On the simulator's single mux
+API Gateway's single-segment route had shadowed Amplify's, so Amplify's
+tagging calls had answered with API Gateway's 404. The routes now dispatch on
+the service the request is signed for.
+
+The AWS AppConfig Smithy model types `DeploymentStrategy.Id` as the generic
+`Id`, whose pattern admits only generated identifiers, while the predefined
+strategies' identifiers are their names, such as `AppConfig.AllAtOnce`. The
+spec-shape ratchet had flagged every `ListDeploymentStrategies` answer. A
+supplement in `specs/cloud-api/aws/appconfig.supplement.json` now widens that
+pattern to the predefined form `StartDeployment`'s `DeploymentStrategyId`
+declares, and nothing else. The same supplement adds 204 to the success
+codes `GetConfiguration`'s trait declares, because the model's own
+`Configuration.Content` documentation says AppConfig answers 204 No Content
+when `ClientConfigurationVersion` already matches the current version.
+
+## An HTTP API stage logs and reports what it served
+
+A stage's `accessLogSettings` and `detailedMetricsEnabled` had saved and
+changed nothing. Every request a stage serves now writes one line in the
+stage's format to the destination log group, with the `$context` variables
+of `http-api-logging-variables` filled in from the request and its reply
+(`status`, `responseLength`, `responseLatency`, `error.message`,
+`integration.status` and the rest), and publishes the `Count`, `4xx`,
+`5xx`, `Latency`, `IntegrationLatency` and `DataProcessed` metrics of
+`http-api-metrics` under `ApiId` and `ApiId, Stage`, and under
+`ApiId, Method, Resource, Stage` with detailed metrics on. The recorder
+wraps the reply writer, so what is logged is what the client received; a
+413 writes neither, as `http-api-monitor` warns. A destination group that
+does not exist, or belongs to another account or Region, receives nothing.
+
+Every REST and HTTP API of an account also shares the account's throttle
+in the Region (the Throttle rate quota, L-8A5B8E43, and the fixed burst of
+`gr-quotas-apigateway`), so a raised quota raises it.
+
+CloudWatch's ListMetrics had read only `Namespace` and `MetricName`, so a
+`Dimensions` filter, `RecentlyActive` and `NextToken` changed nothing; the
+HTTP API's Terraform test asked for one route's metrics and got all seven.
+ListMetrics now applies all three, 500 metrics a page, over each protocol.
+
+## An HTTP API's OpenAPI import builds the API it describes
+
+ImportApi and ReimportApi had read only `info.title`, so an imported API
+served nothing. The import now follows the `http-api-open-api` page and the
+extension pages vendored beside it: paths become routes (`basepath`
+`ignore`, `prepend` or `split`, as for REST imports),
+`x-amazon-apigateway-integration` becomes an integration, shared through
+`components` and `$ref`, security schemes become IAM, JWT and Lambda
+authorizers, `x-amazon-apigateway-cors` the API's CORS configuration, and
+`${AWS::AccountId}`, `${AWS::Partition}` and `${AWS::Region}` resolve in
+both REST and HTTP imports. A Swagger 2.0 document and an operation with
+two security requirements are errors; a non-proxy integration is a warning
+that `failOnWarnings` turns into a refusal. An import with errors commits
+nothing, and a reimport replaces the routes, integrations and authorizers,
+so an automatic stage redeploys. ExportApi writes the deployed or live API
+back as OpenAPI 3.0 in JSON or YAML, which imports again to the same
+routes.
+
+The Terraform provider updates `name`, `description` and `version` from the
+body's `info` after it reimports, and its acceptance tests expect `version`
+from `info.version`; the simulator sets it the same way, so a
+configuration that omits `version` plans a change, as it does against AWS.
+
+## Amazon API Gateway HTTP APIs serve their stages on `sim/gateway`
+
+An HTTP API's `apiEndpoint` answered nothing, and its control plane stored
+whatever it was sent. The `execute-api` host router now hands a request for
+an HTTP API to its own pipeline on `sim/gateway`, and the control plane
+checks what the vendored HTTP API pages require:
+
+- **A stage serves a deployment, not the live API.** CreateDeployment
+  freezes the API, its routes, integrations and authorizers into a
+  snapshot; a stage serves the snapshot its `deploymentId` names. A stage
+  with `autoDeploy` redeploys on every change to the API, so a test that
+  deletes a route sees an automatic stage stop serving it while a manually
+  deployed stage still does. The data plane reads only the snapshot and
+  keyed lookups, never a store scan.
+- **Validation follows the pages.** Route keys, authorization types against
+  the authorizer's type, scopes only with JWT, integration subtypes and
+  their required and allowed parameters, payload format versions, the
+  parameter mapping keys and reserved headers, stage variable names and
+  values, and the access log format's `$context.requestId` are all checked
+  at save. Quick create builds the managed integration, `$default` route
+  and `$default` stage, which the service then refuses to delete.
+- **Authorizers run as the troubleshooting pages show.** A JWT authorizer
+  discovers its issuer over OpenID Connect, or verifies an Amazon Cognito
+  user pool's tokens directly, and checks `aud` before `client_id`; a
+  Lambda authorizer is invoked as `apigateway.amazonaws.com` under the
+  function's resource policy and caches by identity source; IAM
+  authorization verifies the SigV4 signature and evaluates
+  `execute-api:Invoke` on the route's ARN.
+- **What no page fixes is filed, not guessed silently.** The reply bodies,
+  timeout status, preflight details and several payload 2.0 details have no
+  vendored source; BUG-4150 lists each one the simulator chose.
+
+The Terraform provider sends `$request.method $request.path` as an HTTP
+API's route selection expression, where the API Reference spells it
+`${request.method} ${request.path}`; the simulator accepts both, because
+refusing the provider's default broke every Terraform HTTP API.
+
 ## A list summary can require what its create leaves optional
 
 Amazon API Gateway's `PortalProductSummary` requires `description`, which
@@ -6181,9 +6839,9 @@ fails once the row closes or the operation is served.
   says "Document with name … does not exist.", the words terraform-provider-aws
   matches to see a deleted `aws_ssm_document` gone. The source is the vendored Automation
   actions reference and its per-action pages (`ssm-automation-*.md.gz`).
-  `specs/cloud-api/aws/ssm.supplement.json` widens `AutomationActionName`'s
-  pattern to the 26 letters `aws:waitForAwsResourceProperty` carries, which
-  the model's `{3,25}` refused.
+  `aws:waitForAwsResourceProperty` carries 26 letters, which the model's
+  `AutomationActionName` pattern `{3,25}` refused until upstream widened it
+  to `{3,40}`; a supplement had widened it until then.
 - **Amazon RDS global databases.** A DB cluster lives in the Region its
   request is signed for, as a DB instance does, so its ARN, endpoints and
   lookups name that Region. `CreateDBCluster` with `GlobalClusterIdentifier`

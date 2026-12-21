@@ -2,6 +2,16 @@
 
 ## Next
 
+- **Serve the operations the re-vendored AWS models added.** Amazon
+  CloudWatch's metric data query definitions landed with the re-vendor; the
+  rest wait on their rows: Amazon EC2 (BUG-4166), IAM and AWS STS workload
+  identity (BUG-4167), Amazon RDS cluster and data groups (BUG-4168), AWS
+  Certificate Manager and AWS Private CA (BUG-4169), AWS Lambda durable
+  executions and layers (BUG-4170), Kinesis Data Streams queues
+  (BUG-4171), Route 53 (BUG-4172), AWS WAF events (BUG-4173), DynamoDB bulk
+  operations (BUG-4174), Secrets Manager cross-account replicas (BUG-4175),
+  the S3 default storage class (BUG-4176), the five smaller ones of
+  BUG-4177, Amazon Cognito (BUG-3889) and AWS Glue (BUG-3996).
 - **Replace the remaining synthetic behaviour.** Audit each row that reports
   work the simulator did not do against the code first (some claims are
   stale), then do the work: the EC2 operations BUG-3783 lists, the Google
@@ -9,12 +19,15 @@
   the S3 Metadata tables of BUG-4074 and the settings BUG-4076, BUG-4077 and
   BUG-4079 store without acting on.
 - **M6 of `PLAN.md`: the rest of the API gateway runner.** `sim/gateway`
-  serves Amazon API Gateway's REST APIs, Google Cloud API Gateway's
-  gateways and Azure API Management's `gatewayUrl`. Serve Amazon API
-  Gateway's HTTP APIs (BUG-3127) on it next, then the REST stage features
-  BUG-4138 lists, Google Cloud API Gateway's API keys, quotas, CORS and gRPC
-  configs (BUG-4142) and API Management's other policies (BUG-4148);
-  `sim/netpath` follows.
+  serves Amazon API Gateway's REST and HTTP APIs, Google Cloud API
+  Gateway's gateways and Azure API Management's `gatewayUrl`, and REST
+  stages and AWS Lambda functions trace into AWS X-Ray. Serve Google Cloud
+  API Gateway's
+  API keys, quotas, CORS and gRPC configs (BUG-4142), API Management's
+  other policies (BUG-4148), the interface endpoint transport and IPv6
+  BUG-4181 and BUG-4182 list, and the WebSocket API
+  features BUG-4160 lists; `sim/netpath` follows. AWS AppConfig's
+  experiments and remaining configuration sources are BUG-4154.
 
 - Scaleway deployed the Google Cloud Logging fix from v3.9.2 and verified its
   existing rows. Qualify the indexed CloudWatch metric writes with retained

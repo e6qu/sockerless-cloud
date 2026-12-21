@@ -169,39 +169,39 @@ func registerAPIGatewayExtras(srv *sim.Server) {
 	mux.HandleFunc("POST /domainnames/{domainName}/basepathmappings", cloudTrailRecordedREST("CreateBasePathMapping", src, domainResource, handleAPIGWCreateBasePathMapping))
 	mux.HandleFunc("GET /domainnames/{domainName}/basepathmappings", cloudTrailRecordedREST("GetBasePathMappings", src, domainResource, handleAPIGWListBasePathMappings))
 	mux.HandleFunc("GET /domainnames/{domainName}/basepathmappings/{basePath}", cloudTrailRecordedREST("GetBasePathMapping", src, domainResource, handleAPIGWGetBasePathMapping))
-	mux.HandleFunc("PATCH /domainnames/{domainName}/basepathmappings/{basePath}", cloudTrailRecordedREST("UpdateBasePathMapping", src, domainResource, handleAPIGWUpdateBasePathMapping))
+	mux.HandleFunc("PATCH /domainnames/{domainName}/basepathmappings/{basePath}", cloudTrailRecordedREST("UpdateBasePathMapping", src, domainResource, apigwValidated("UpdateBasePathMapping", handleAPIGWUpdateBasePathMapping)))
 	mux.HandleFunc("DELETE /domainnames/{domainName}/basepathmappings/{basePath}", cloudTrailRecordedREST("DeleteBasePathMapping", src, domainResource, handleAPIGWDeleteBasePathMapping))
 
 	mux.HandleFunc("POST /clientcertificates", cloudTrailRecordedREST("GenerateClientCertificate", src, nil, handleAPIGWGenerateClientCertificate))
 	mux.HandleFunc("GET /clientcertificates", cloudTrailRecordedREST("GetClientCertificates", src, nil, handleAPIGWListClientCertificates))
 	mux.HandleFunc("GET /clientcertificates/{clientCertificateId}", cloudTrailRecordedREST("GetClientCertificate", src, certResource, handleAPIGWGetClientCertificate))
-	mux.HandleFunc("PATCH /clientcertificates/{clientCertificateId}", cloudTrailRecordedREST("UpdateClientCertificate", src, certResource, handleAPIGWUpdateClientCertificate))
+	mux.HandleFunc("PATCH /clientcertificates/{clientCertificateId}", cloudTrailRecordedREST("UpdateClientCertificate", src, certResource, apigwValidated("UpdateClientCertificate", handleAPIGWUpdateClientCertificate)))
 	mux.HandleFunc("DELETE /clientcertificates/{clientCertificateId}", cloudTrailRecordedREST("DeleteClientCertificate", src, certResource, handleAPIGWDeleteClientCertificate))
 
-	mux.HandleFunc("POST /restapis/{restApiId}/documentation/parts", cloudTrailRecordedREST("CreateDocumentationPart", src, apiResource, handleAPIGWCreateDocumentationPart))
+	mux.HandleFunc("POST /restapis/{restApiId}/documentation/parts", cloudTrailRecordedREST("CreateDocumentationPart", src, apiResource, apigwValidated("CreateDocumentationPart", handleAPIGWCreateDocumentationPart)))
 	mux.HandleFunc("GET /restapis/{restApiId}/documentation/parts", cloudTrailRecordedREST("GetDocumentationParts", src, apiResource, handleAPIGWListDocumentationParts))
 	mux.HandleFunc("PUT /restapis/{restApiId}/documentation/parts", cloudTrailRecordedREST("ImportDocumentationParts", src, apiResource, handleAPIGWImportDocumentationParts))
 	mux.HandleFunc("GET /restapis/{restApiId}/documentation/parts/{documentationPartId}", cloudTrailRecordedREST("GetDocumentationPart", src, apiResource, handleAPIGWGetDocumentationPart))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/documentation/parts/{documentationPartId}", cloudTrailRecordedREST("UpdateDocumentationPart", src, apiResource, handleAPIGWUpdateDocumentationPart))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/documentation/parts/{documentationPartId}", cloudTrailRecordedREST("UpdateDocumentationPart", src, apiResource, apigwValidated("UpdateDocumentationPart", handleAPIGWUpdateDocumentationPart)))
 	mux.HandleFunc("DELETE /restapis/{restApiId}/documentation/parts/{documentationPartId}", cloudTrailRecordedREST("DeleteDocumentationPart", src, apiResource, handleAPIGWDeleteDocumentationPart))
 
 	mux.HandleFunc("POST /restapis/{restApiId}/documentation/versions", cloudTrailRecordedREST("CreateDocumentationVersion", src, apiResource, handleAPIGWCreateDocumentationVersion))
 	mux.HandleFunc("GET /restapis/{restApiId}/documentation/versions", cloudTrailRecordedREST("GetDocumentationVersions", src, apiResource, handleAPIGWListDocumentationVersions))
 	mux.HandleFunc("GET /restapis/{restApiId}/documentation/versions/{documentationVersion}", cloudTrailRecordedREST("GetDocumentationVersion", src, apiResource, handleAPIGWGetDocumentationVersion))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/documentation/versions/{documentationVersion}", cloudTrailRecordedREST("UpdateDocumentationVersion", src, apiResource, handleAPIGWUpdateDocumentationVersion))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/documentation/versions/{documentationVersion}", cloudTrailRecordedREST("UpdateDocumentationVersion", src, apiResource, apigwValidated("UpdateDocumentationVersion", handleAPIGWUpdateDocumentationVersion)))
 	mux.HandleFunc("DELETE /restapis/{restApiId}/documentation/versions/{documentationVersion}", cloudTrailRecordedREST("DeleteDocumentationVersion", src, apiResource, handleAPIGWDeleteDocumentationVersion))
 
-	mux.HandleFunc("PUT /restapis/{restApiId}/gatewayresponses/{responseType}", cloudTrailRecordedREST("PutGatewayResponse", src, apiResource, handleAPIGWPutGatewayResponse))
+	mux.HandleFunc("PUT /restapis/{restApiId}/gatewayresponses/{responseType}", cloudTrailRecordedREST("PutGatewayResponse", src, apiResource, apigwValidated("PutGatewayResponse", handleAPIGWPutGatewayResponse)))
 	mux.HandleFunc("GET /restapis/{restApiId}/gatewayresponses", cloudTrailRecordedREST("GetGatewayResponses", src, apiResource, handleAPIGWListGatewayResponses))
-	mux.HandleFunc("GET /restapis/{restApiId}/gatewayresponses/{responseType}", cloudTrailRecordedREST("GetGatewayResponse", src, apiResource, handleAPIGWGetGatewayResponse))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/gatewayresponses/{responseType}", cloudTrailRecordedREST("UpdateGatewayResponse", src, apiResource, handleAPIGWUpdateGatewayResponse))
-	mux.HandleFunc("DELETE /restapis/{restApiId}/gatewayresponses/{responseType}", cloudTrailRecordedREST("DeleteGatewayResponse", src, apiResource, handleAPIGWDeleteGatewayResponse))
+	mux.HandleFunc("GET /restapis/{restApiId}/gatewayresponses/{responseType}", cloudTrailRecordedREST("GetGatewayResponse", src, apiResource, apigwValidated("GetGatewayResponse", handleAPIGWGetGatewayResponse)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/gatewayresponses/{responseType}", cloudTrailRecordedREST("UpdateGatewayResponse", src, apiResource, apigwValidated("UpdateGatewayResponse", handleAPIGWUpdateGatewayResponse)))
+	mux.HandleFunc("DELETE /restapis/{restApiId}/gatewayresponses/{responseType}", cloudTrailRecordedREST("DeleteGatewayResponse", src, apiResource, apigwValidated("DeleteGatewayResponse", handleAPIGWDeleteGatewayResponse)))
 
 	mux.HandleFunc("GET /restapis/{restApiId}/requestvalidators/{requestValidatorId}", cloudTrailRecordedREST("GetRequestValidator", src, apiResource, handleAPIGWGetRequestValidator))
 	mux.HandleFunc("GET /restapis/{restApiId}/models/{modelName}/default_template", cloudTrailRecordedREST("GetModelTemplate", src, apiResource, handleAPIGWGetModelTemplate))
 
 	mux.HandleFunc("GET /account", cloudTrailRecordedREST("GetAccount", src, nil, handleAPIGWGetAccount))
-	mux.HandleFunc("PATCH /account", cloudTrailRecordedREST("UpdateAccount", src, nil, handleAPIGWUpdateAccount))
+	mux.HandleFunc("PATCH /account", cloudTrailRecordedREST("UpdateAccount", src, nil, apigwValidated("UpdateAccount", handleAPIGWUpdateAccount)))
 
 	mux.HandleFunc("GET /restapis/{restApiId}/stages/{stageName}/exports/{exportType}", cloudTrailRecordedREST("GetExport", src, apiResource, handleAPIGWGetExport))
 	mux.HandleFunc("GET /restapis/{restApiId}/stages/{stageName}/sdks/{sdkType}", cloudTrailRecordedREST("GetSdk", src, apiResource, handleAPIGWGetSdk))
@@ -210,7 +210,7 @@ func registerAPIGatewayExtras(srv *sim.Server) {
 	mux.HandleFunc("GET /sdktypes/{id}", cloudTrailRecordedREST("GetSdkType", src, nil, handleAPIGWGetSdkType))
 
 	mux.HandleFunc("GET /usageplans/{usagePlanId}/usage", cloudTrailRecordedREST("GetUsage", src, nil, handleAPIGWGetUsage))
-	mux.HandleFunc("GET /tags/{resourceArn}", cloudTrailRecordedREST("GetTags", src, nil, handleAPIGWGetTags))
+	tagsRoute("apigateway", "GET", cloudTrailRecordedREST("GetTags", src, nil, handleAPIGWGetTags))
 }
 
 func handleAPIGWGenerateClientCertificate(w http.ResponseWriter, r *http.Request) {
@@ -218,8 +218,7 @@ func handleAPIGWGenerateClientCertificate(w http.ResponseWriter, r *http.Request
 		Description string            `json:"description"`
 		Tags        map[string]string `json:"tags"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	now := time.Now()
@@ -269,8 +268,7 @@ func handleAPIGWUpdateClientCertificate(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		PatchOperations []apigwPatchOp `json:"patchOperations"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	for _, op := range req.PatchOperations {
@@ -325,7 +323,7 @@ func apigwIssueClientCertificate(id string, notBefore time.Time) (certPEM, keyPE
 
 func apigwRequireRestAPI(w http.ResponseWriter, id string) bool {
 	if _, ok := apigwRestApis.Get(id); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid REST API identifier specified")
+		apigwMissingApi(w, id)
 		return false
 	}
 	return true
@@ -362,6 +360,9 @@ func handleAPIGWUpdateDocumentationPart(w http.ResponseWriter, r *http.Request) 
 
 func handleAPIGWDeleteDocumentationPart(w http.ResponseWriter, r *http.Request) {
 	restApiId := sim.PathParam(r, "restApiId")
+	if !apigwRequireRestAPI(w, restApiId) {
+		return
+	}
 	if !apigwDocParts.Delete(restApiId + "/" + sim.PathParam(r, "documentationPartId")) {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Documentation part identifier specified")
 		return
@@ -418,8 +419,7 @@ func handleAPIGWPutGatewayResponse(w http.ResponseWriter, r *http.Request) {
 		ResponseParameters map[string]string `json:"responseParameters"`
 		ResponseTemplates  map[string]string `json:"responseTemplates"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	gr := APIGWGatewayResponse{
@@ -503,31 +503,14 @@ func handleAPIGWUpdateGatewayResponse(w http.ResponseWriter, r *http.Request) {
 			RestApiId:    restApiId,
 		}
 	}
-	var req struct {
-		PatchOperations []apigwPatchOp `json:"patchOperations"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	ops, ok := apigwReadPatches(w, r)
+	if !ok {
 		return
 	}
-	for _, op := range req.PatchOperations {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
-		}
-		path := strings.TrimPrefix(op.Path, "/")
-		switch {
-		case path == "statusCode":
-			gr.StatusCode = op.Value
-		case strings.HasPrefix(path, "responseParameters/"):
-			if gr.ResponseParameters == nil {
-				gr.ResponseParameters = map[string]string{}
-			}
-			gr.ResponseParameters[strings.TrimPrefix(path, "responseParameters/")] = op.Value
-		case strings.HasPrefix(path, "responseTemplates/"):
-			if gr.ResponseTemplates == nil {
-				gr.ResponseTemplates = map[string]string{}
-			}
-			gr.ResponseTemplates[strings.TrimPrefix(path, "responseTemplates/")] = op.Value
+	for _, op := range ops {
+		if refusal := apigwPatchGatewayResponse(&gr, op); refusal != nil {
+			AWSError(w, refusal.Code, refusal.Message, refusal.Status)
+			return
 		}
 	}
 	gr.DefaultResponse = false
@@ -535,14 +518,32 @@ func handleAPIGWUpdateGatewayResponse(w http.ResponseWriter, r *http.Request) {
 	sim.WriteJSON(w, http.StatusOK, gr)
 }
 
+func apigwPatchGatewayResponse(gr *APIGWGatewayResponse, op apigwPatchOp) *apigwRefusal {
+	member, key, entry := apigwPatchEntry(op.Path)
+	switch {
+	case op.Path == "/statusCode" && op.Op == "replace":
+		gr.StatusCode = op.Value
+		return nil
+	case entry && (member == "responseParameters" || member == "responseTemplates"):
+		if op.Value == "" && (op.Op == "add" || op.Op == "replace") {
+			return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest, Message: "Invalid null or empty value in " + member}
+		}
+		if member == "responseParameters" {
+			return apigwPatchHeldEntry(&gr.ResponseParameters, key, op, apigwParseString, "Invalid parameter name specified")
+		}
+		return apigwPatchHeldEntry(&gr.ResponseTemplates, key, op, apigwParseString, "Content-Type specified was not found")
+	}
+	return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest, Message: apigwUnsupportedPatch(op)}
+}
+
 func handleAPIGWDeleteGatewayResponse(w http.ResponseWriter, r *http.Request) {
 	restApiId := sim.PathParam(r, "restApiId")
-	responseType := sim.PathParam(r, "responseType")
-	if !apigwGatewayResponses.Delete(restApiId + "/" + responseType) {
-		if !apigwIsDefaultGatewayResponseType(responseType) {
-			AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid gateway response type specified")
-			return
-		}
+	if !apigwRequireRestAPI(w, restApiId) {
+		return
+	}
+	if !apigwGatewayResponses.Delete(restApiId + "/" + sim.PathParam(r, "responseType")) {
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Gateway response type not defined on api")
+		return
 	}
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -623,8 +624,7 @@ func handleAPIGWUpdateAccount(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PatchOperations []apigwPatchOp `json:"patchOperations"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	for _, op := range req.PatchOperations {
@@ -707,20 +707,16 @@ func handleAPIGWGetTags(w http.ResponseWriter, r *http.Request) {
 }
 
 func apigwPatchString(w http.ResponseWriter, r *http.Request, path string, value *string) bool {
-	var req struct {
-		PatchOperations []apigwPatchOp `json:"patchOperations"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	ops, ok := apigwReadPatches(w, r)
+	if !ok {
 		return false
 	}
-	for _, op := range req.PatchOperations {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
+	for _, op := range ops {
+		if msg := apigwReplaceOnlyPatch(op, "/"+path); msg != "" {
+			AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+			return false
 		}
-		if strings.TrimPrefix(op.Path, "/") == path {
-			*value = op.Value
-		}
+		*value = op.Value
 	}
 	return true
 }

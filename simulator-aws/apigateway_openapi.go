@@ -195,21 +195,27 @@ func apigwYAMLValue(n *yaml.Node) (any, error) {
 	return v, nil
 }
 
+// apigwOpenAPIJSON returns an OpenAPI document given in JSON or YAML as JSON.
+func apigwOpenAPIJSON(body []byte) ([]byte, error) {
+	if json.Valid(body) {
+		return body, nil
+	}
+	var node yaml.Node
+	if err := yaml.Unmarshal(body, &node); err != nil {
+		return nil, err
+	}
+	v, err := apigwYAMLValue(&node)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(v)
+}
+
 // apigwParseOpenAPI reads an OpenAPI document in JSON or YAML.
 func apigwParseOpenAPI(body []byte) (*oasDoc, error) {
-	raw := body
-	if !json.Valid(body) {
-		var node yaml.Node
-		if err := yaml.Unmarshal(body, &node); err != nil {
-			return nil, err
-		}
-		v, err := apigwYAMLValue(&node)
-		if err != nil {
-			return nil, err
-		}
-		if raw, err = json.Marshal(v); err != nil {
-			return nil, err
-		}
+	raw, err := apigwOpenAPIJSON(body)
+	if err != nil {
+		return nil, err
 	}
 	var doc oasDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
@@ -379,7 +385,7 @@ func (im *apigwImport) apigwImportComponents() {
 		key := apiId + "/" + name
 		m, ok := apigwModels.Get(key)
 		if !ok {
-			m = APIGWModel{Id: apigwRandomLower(10), Name: name, RestApiId: apiId}
+			m = APIGWModel{Id: apigwChildID(), Name: name, RestApiId: apiId}
 		}
 		m.ContentType = "application/json"
 		m.Schema = apigwModelSchema(apiId, im.doc.schemas()[name])
@@ -393,7 +399,7 @@ func (im *apigwImport) apigwImportComponents() {
 		v := im.doc.RequestValidators[name]
 		id := existing[name]
 		if id == "" {
-			id = apigwRandomLower(6)
+			id = apigwChildID()
 		}
 		apigwRequestValidators.Put(apiId+"/"+id, APIGWRequestValidator{Id: id, Name: name, RestApiId: apiId,
 			ValidateRequestBody: v.ValidateRequestBody, ValidateRequestParameters: v.ValidateRequestParameters})
@@ -416,7 +422,7 @@ func (im *apigwImport) apigwImportComponents() {
 		az := scheme.Authorizer
 		id := authorizers[name]
 		if id == "" {
-			id = apigwRandomLower(6)
+			id = apigwChildID()
 		}
 		a := APIGWAuthorizer{
 			Id: id, Name: name, RestApiId: apiId,
@@ -478,7 +484,7 @@ func (im *apigwImport) apigwImportResource(path string) APIGWResource {
 		}
 		next, ok := children[cur.Id][part]
 		if !ok {
-			next = APIGWResource{Id: apigwRandomLower(10), RestApiId: apiId, ParentId: cur.Id, PathPart: part, Path: apigwChildPath(cur.Path, part)}
+			next = APIGWResource{Id: apigwChildID(), RestApiId: apiId, ParentId: cur.Id, PathPart: part, Path: apigwChildPath(cur.Path, part)}
 			apigwResources.Put(apiId+"/"+next.Id, next)
 		}
 		cur = next
@@ -769,7 +775,7 @@ func apigwAllApiStores() []apigwPerApiStore {
 // API with its warnings, or BadRequestException listing what failed, with
 // every store as it was before.
 func apigwRunImport(w http.ResponseWriter, r *http.Request, api APIGWRestApi, body []byte, overwrite bool, status int) {
-	doc, err := apigwParseOpenAPI(body)
+	doc, err := apigwParseOpenAPI(apigwResolveAWSVariables(body))
 	if err != nil {
 		AWSError(w, "BadRequestException", "Invalid OpenAPI input: "+err.Error(), http.StatusBadRequest)
 		return
@@ -819,7 +825,7 @@ func apigwRunImport(w http.ResponseWriter, r *http.Request, api APIGWRestApi, bo
 	sort.Strings(im.warnings)
 	api.Warnings = im.warnings
 	apigwRestApis.Put(api.Id, api)
-	sim.WriteJSON(w, status, api)
+	sim.WriteJSON(w, status, apigwRestApiOut(api))
 }
 
 func handleAPIGWImportRestApi(w http.ResponseWriter, r *http.Request) {
@@ -854,7 +860,7 @@ func handleAPIGWPutRestApi(w http.ResponseWriter, r *http.Request) {
 	id := sim.PathParam(r, "restApiId")
 	api, ok := apigwRestApis.Get(id)
 	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
+		apigwMissingApi(w, id)
 		return
 	}
 	mode := r.URL.Query().Get("mode")

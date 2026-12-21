@@ -11,7 +11,10 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/acmpca v1.60.2
 	github.com/aws/aws-sdk-go-v2/service/amplify v1.51.2
 	github.com/aws/aws-sdk-go-v2/service/apigateway v1.55.2
+	github.com/aws/aws-sdk-go-v2/service/apigatewaymanagementapi v1.43.2
 	github.com/aws/aws-sdk-go-v2/service/apigatewayv2 v1.48.2
+	github.com/aws/aws-sdk-go-v2/service/appconfig v1.56.2
+	github.com/aws/aws-sdk-go-v2/service/appconfigdata v1.34.2
 	github.com/aws/aws-sdk-go-v2/service/applicationautoscaling v1.53.2
 	github.com/aws/aws-sdk-go-v2/service/autoscaling v1.84.2
 	github.com/aws/aws-sdk-go-v2/service/batch v1.81.2
@@ -73,6 +76,7 @@ require (
 	golang.org/x/crypto v0.62.0
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 replace github.com/e6qu/sockerless-cloud/testutil => ../../testutil
@@ -92,14 +96,17 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/signin v1.16.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.41.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.2 // indirect
+	github.com/aws/aws-sdk-go-v2/service/xray v1.48.2 // indirect
 	github.com/beevik/etree v1.8.1 // indirect
 	github.com/docker/cli v29.7.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.8 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jonboulle/clockwork v0.5.0 // indirect
+	github.com/kr/text v0.2.0 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/opencontainers/image-spec v1.1.1 // indirect
+	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/russellhaering/goxmldsig v1.6.1 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	go.uber.org/atomic v1.12.0 // indirect

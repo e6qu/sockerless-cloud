@@ -1100,7 +1100,7 @@ func handleLambdaInvoke(w http.ResponseWriter, r *http.Request) {
 			// Async invocation runs the function for real in the background,
 			// producing the same Runtime API callbacks and logs as a
 			// synchronous invocation.
-			lambdaInvokeAsynchronously(fn, payload, lambdaAsyncQualifier(name, queryQualifier))
+			lambdaInvokeAsynchronouslyTraced(fn, payload, lambdaAsyncQualifier(name, queryQualifier), r.Header.Get("X-Amzn-Trace-Id"))
 		}
 		w.WriteHeader(http.StatusAccepted)
 	default:
@@ -1117,7 +1117,7 @@ func handleLambdaInvoke(w http.ResponseWriter, r *http.Request) {
 			sim.DeclareWait(r.Context(), lambdaInvokeWaitLimit(fn))
 			var serviceErr *lambdaServiceError
 			responseBody, unhandled, serviceErr = invokeLambdaViaRuntimeAPI(
-				lambdaWithResponseLimit(sim.LifetimeContext(r.Context()), lambdaSyncMaxResponse), fn, payload)
+				lambdaWithTraceHeader(lambdaWithResponseLimit(sim.LifetimeContext(r.Context()), lambdaSyncMaxResponse), r.Header.Get("X-Amzn-Trace-Id")), fn, payload)
 			if serviceErr != nil {
 				lambdaWriteServiceError(w, serviceErr)
 				return

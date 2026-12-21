@@ -433,7 +433,7 @@ func TestEC2_AccountVpcEncryptionAndEndpointPayerRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err)
 	endpointID := aws.ToString(endpoint.VpcEndpoint.VpcEndpointId)
-	assert.Equal(t, types.StatePendingAcceptance, endpoint.VpcEndpoint.State)
+	assert.Equal(t, types.State("pendingAcceptance"), endpoint.VpcEndpoint.State)
 	require.Len(t, endpoint.VpcEndpoint.PayerResponsibilities, 1)
 	assert.Equal(t, types.PayerResponsibilityTypeVpcEndpointAccount, endpoint.VpcEndpoint.PayerResponsibilities[0].PayerResponsibilityType)
 
@@ -462,7 +462,7 @@ func TestEC2_AccountVpcEncryptionAndEndpointPayerRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, connections.VpcEndpointConnections, 1)
-	assert.Equal(t, types.StatePendingAcceptance, connections.VpcEndpointConnections[0].VpcEndpointState)
+	assert.Equal(t, types.State("pendingAcceptance"), connections.VpcEndpointConnections[0].VpcEndpointState)
 	require.Len(t, connections.VpcEndpointConnections[0].PayerResponsibilities, 1)
 	assert.Equal(t, types.PayerResponsibilityTypeVpcEndpointServiceAccount,
 		connections.VpcEndpointConnections[0].PayerResponsibilities[0].PayerResponsibilityType)
@@ -479,11 +479,11 @@ func TestEC2_AccountVpcEncryptionAndEndpointPayerRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, acceptedEndpoint.VpcEndpoints, 1)
-	assert.Equal(t, types.StateAvailable, acceptedEndpoint.VpcEndpoints[0].State)
+	assert.Equal(t, types.State("available"), acceptedEndpoint.VpcEndpoints[0].State)
 	acceptedConnections, err := c.DescribeVpcEndpointConnections(ctx, &ec2.DescribeVpcEndpointConnectionsInput{
 		Filters: []types.Filter{{Name: aws.String("service-id"), Values: []string{serviceID}}},
 	})
 	require.NoError(t, err)
 	require.Len(t, acceptedConnections.VpcEndpointConnections, 1)
-	assert.Equal(t, types.StateAvailable, acceptedConnections.VpcEndpointConnections[0].VpcEndpointState)
+	assert.Equal(t, types.State("available"), acceptedConnections.VpcEndpointConnections[0].VpcEndpointState)
 }

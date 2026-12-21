@@ -46,7 +46,7 @@ func TestAPIGateway_ListPagingFiltersAndModelRefs_CLI(t *testing.T) {
 		"--resource-id", api.RootResourceID, "--http-method", "POST", "--authorization-type", "NONE",
 		"--request-models", "application/json=Empty"))
 	assert.Contains(t, runCLIExpectError(t, awsCLI("apigateway", "delete-model", "--rest-api-id", api.ID,
-		"--model-name", "Empty")), "ConflictException")
+		"--model-name", "Empty")), "Cannot delete model 'Empty', is referenced in method request: //POST")
 	runCLI(t, awsCLI("apigateway", "delete-method", "--rest-api-id", api.ID,
 		"--resource-id", api.RootResourceID, "--http-method", "POST"))
 	runCLI(t, awsCLI("apigateway", "delete-model", "--rest-api-id", api.ID, "--model-name", "Empty"))

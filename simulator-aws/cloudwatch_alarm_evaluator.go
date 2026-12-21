@@ -97,6 +97,7 @@ func cwEvaluateAlarm(a CWAlarm) {
 			fmt.Sprintf("Alarm updated from %s to %s", prev, newState), string(historyData))
 		cwMetricAlarmTransition(before, prev, newState, reason, time.Now()).run()
 		ecsRequestServiceReconcileForAlarm(alarm.AlarmName)
+		appconfigAlarmTransition(alarm.AlarmName)
 	}(a)
 }
 

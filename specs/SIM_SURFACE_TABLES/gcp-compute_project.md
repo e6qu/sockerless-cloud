@@ -17,7 +17,7 @@ The extractor reads the route out of a single string literal, so a registration 
 
 | Op (verb + path) | sim handler | sdk-test | tf-test | paged-shape verified | notes |
 |---|---|---|---|---|---|
-| `POST /compute/v1/projects/{project}/setCloudArmorTier` | ✓ `simulator-gcp/compute_project.go:101::inProject` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
+| `POST /compute/v1/projects/{project}/setCloudArmorTier` | ✓ `simulator-gcp/compute_project.go:101::setMember` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 | `POST /compute/v1/projects/{project}/setCommonInstanceMetadata` | ✓ `simulator-gcp/compute_project.go:106::inProject` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 | `POST /compute/v1/projects/{project}/setUsageExportBucket` | ✓ `simulator-gcp/compute_project.go:119::inProject` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 | `POST /compute/v1/projects/{project}/enableXpnHost` | ✓ `simulator-gcp/compute_project.go:150::inProject` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
@@ -30,7 +30,7 @@ The extractor reads the route out of a single string literal, so a registration 
 | `POST /compute/v1/projects/{project}/moveDisk` | ✓ `simulator-gcp/compute_project.go:278::func` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 | `POST /compute/v1/projects/{project}/moveInstance` | ✓ `simulator-gcp/compute_project.go:281::func` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 | `GET /compute/v1/projects/{project}` | ✓ `simulator-gcp/compute_project.go:75::inProject` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
-| `POST /compute/v1/projects/{project}/setDefaultNetworkTier` | ✓ `simulator-gcp/compute_project.go:99::inProject` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
+| `POST /compute/v1/projects/{project}/setDefaultNetworkTier` | ✓ `simulator-gcp/compute_project.go:99::setMember` | ✓ (direct; see coverage matrix) | n/a (not exposed by provider; see coverage matrix) | n/a | |
 
 ## Coverage status
 

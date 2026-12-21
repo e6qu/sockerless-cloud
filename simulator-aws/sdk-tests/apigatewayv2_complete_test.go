@@ -281,11 +281,16 @@ func TestAPIGatewayV2_RoutingRulesSDK(t *testing.T) {
 	t.Parallel()
 	c := apigwv2Client()
 	dn := fmt.Sprintf("rr-%d.example.com", time.Now().UnixNano())
-	_, err := c.CreateDomainName(ctx, &apigatewayv2.CreateDomainNameInput{DomainName: aws.String(dn), DomainNameConfigurations: apigwv2RegionalConfig(t, dn)})
+	_, err := c.CreateDomainName(ctx, &apigatewayv2.CreateDomainNameInput{
+		DomainName: aws.String(dn), DomainNameConfigurations: apigwv2RegionalConfig(t, dn),
+		RoutingMode: apigwv2types.RoutingModeRoutingRuleOnly,
+	})
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = c.DeleteDomainName(ctx, &apigatewayv2.DeleteDomainNameInput{DomainName: aws.String(dn)})
 	})
+
+	apiID := apigwEchoAPI(t, apigwClient(), "routing-rules", "prod")
 
 	create, err := c.CreateRoutingRule(ctx, &apigatewayv2.CreateRoutingRuleInput{
 		DomainName: aws.String(dn),
@@ -295,7 +300,7 @@ func TestAPIGatewayV2_RoutingRulesSDK(t *testing.T) {
 		}},
 		Actions: []apigwv2types.RoutingRuleAction{{
 			InvokeApi: &apigwv2types.RoutingRuleActionInvokeApi{
-				ApiId: aws.String("abc1234567"),
+				ApiId: aws.String(apiID),
 				Stage: aws.String("prod"),
 			},
 		}},
@@ -312,7 +317,7 @@ func TestAPIGatewayV2_RoutingRulesSDK(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.Actions, 1)
 	require.NotNil(t, got.Actions[0].InvokeApi)
-	assert.Equal(t, "abc1234567", aws.ToString(got.Actions[0].InvokeApi.ApiId))
+	assert.Equal(t, apiID, aws.ToString(got.Actions[0].InvokeApi.ApiId))
 
 	list, err := c.ListRoutingRules(ctx, &apigatewayv2.ListRoutingRulesInput{DomainName: aws.String(dn)})
 	require.NoError(t, err)
@@ -327,7 +332,7 @@ func TestAPIGatewayV2_RoutingRulesSDK(t *testing.T) {
 		}},
 		Actions: []apigwv2types.RoutingRuleAction{{
 			InvokeApi: &apigwv2types.RoutingRuleActionInvokeApi{
-				ApiId: aws.String("abc1234567"),
+				ApiId: aws.String(apiID),
 				Stage: aws.String("prod"),
 			},
 		}},

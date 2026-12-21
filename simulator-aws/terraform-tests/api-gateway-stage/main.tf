@@ -105,6 +105,12 @@ resource "aws_api_gateway_documentation_version" "tf_v1" {
   depends_on  = [aws_api_gateway_documentation_part.tf_get]
 }
 
+data "aws_api_gateway_export" "tf_documented" {
+  rest_api_id = aws_api_gateway_rest_api.tf_api.id
+  stage_name  = aws_api_gateway_stage.tf_prod.stage_name
+  export_type = "oas30"
+}
+
 resource "aws_api_gateway_client_certificate" "tf_backend" {
   description = "orders backend"
 }
@@ -175,6 +181,42 @@ resource "aws_api_gateway_usage_plan" "tf_plan" {
   }
 }
 
+resource "aws_xray_sampling_rule" "tf_orders" {
+  rule_name      = "tf-orders"
+  priority       = 100
+  version        = 1
+  reservoir_size = 0
+  fixed_rate     = 1
+  url_path       = "*"
+  host           = "*"
+  http_method    = "GET"
+  service_type   = "AWS::APIGateway::Stage"
+  service_name   = "orders/prod"
+  resource_arn   = "*"
+
+  tags = {
+    team = "orders"
+  }
+}
+
+resource "aws_xray_group" "tf_orders" {
+  group_name        = "tf-orders"
+  filter_expression = "annotation[aws:api_stage] = \"prod\""
+
+  insights_configuration {
+    insights_enabled      = true
+    notifications_enabled = false
+  }
+
+  tags = {
+    team = "orders"
+  }
+}
+
+output "sampling_rule_arn" {
+  value = aws_xray_sampling_rule.tf_orders.arn
+}
+
 output "usage_plan_id" {
   value = aws_api_gateway_usage_plan.tf_plan.id
 }
@@ -187,8 +229,24 @@ output "invoke_url" {
   value = aws_api_gateway_stage.tf_prod.invoke_url
 }
 
+output "exported_get_description" {
+  value = jsondecode(data.aws_api_gateway_export.tf_documented.body).paths["/"].get.description
+}
+
 output "api_id" {
   value = aws_api_gateway_rest_api.tf_api.id
+}
+
+output "root_resource_id" {
+  value = aws_api_gateway_rest_api.tf_api.root_resource_id
+}
+
+output "model_id" {
+  value = aws_api_gateway_model.tf_order.id
+}
+
+output "deployment_id" {
+  value = aws_api_gateway_deployment.tf_deployment.id
 }
 
 output "client_certificate_id" {

@@ -1007,12 +1007,14 @@ func iamCloudWatchRequestFields(r *http.Request) map[string][]string {
 
 // iamCloudWatchFieldAliases records where the API's spelling differs from the
 // reference's variable, read off the vendored model rather than guessed: an
-// insight rule's ${InsightRuleName} arrives as RuleName, and a metric stream's
-// ${MetricStreamName} simply as Name.
+// insight rule's ${InsightRuleName} arrives as RuleName, a metric stream's
+// ${MetricStreamName} simply as Name, and a metric data query definition's
+// ${MetricDataQueryDefinitionId} as Id.
 var iamCloudWatchFieldAliases = map[string][]string{
-	"InsightRuleName":  {"RuleName"},
-	"MetricStreamName": {"Name"},
-	"DatasetId":        {"DatasetIdentifier"},
+	"InsightRuleName":             {"RuleName"},
+	"MetricStreamName":            {"Name"},
+	"DatasetId":                   {"DatasetIdentifier"},
+	"MetricDataQueryDefinitionId": {"Id"},
 }
 
 // iamApplicationAutoScalingResourceARNs derives the scalable-target ARNs an

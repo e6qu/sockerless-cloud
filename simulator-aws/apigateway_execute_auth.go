@@ -19,10 +19,16 @@ import (
 
 // The authorize stage of an execute-api request: the method's authorization
 // type (AWS_IAM, a Lambda authorizer or an Amazon Cognito user pool), the
-// API's resource policy, the method's API key requirement and its request
-// validator's parameter check, in that order.
+// API's resource policy, the method's API key requirement with its usage
+// plan's throttles, the stage's and the account's throttles, and the request
+// validator's checks, in that order.
 
 func apigwAuthorize(ctx context.Context, r *http.Request, x *apigwExecution) error {
+	if x.sourceVpce != "" {
+		if err := apigwEndpointPolicy(r, x); err != nil {
+			return err
+		}
+	}
 	identityAllows := false
 	switch x.method.AuthorizationType {
 	case "AWS_IAM":
@@ -46,7 +52,57 @@ func apigwAuthorize(ctx context.Context, r *http.Request, x *apigwExecution) err
 	if err := apigwRequireAPIKey(x); err != nil {
 		return err
 	}
-	return apigwValidateParameters(x)
+	if err := apigwThrottle(x, time.Now()); err != nil {
+		return err
+	}
+	return apigwValidateRequest(x)
+}
+
+// apigwThrottle applies the stage's per-method throttle and then the
+// account's, the order api-gateway-request-throttling gives after a usage
+// plan's.
+func apigwThrottle(x *apigwExecution, now time.Time) error {
+	throttled := &gateway.Refusal{Kind: "THROTTLED", Status: http.StatusTooManyRequests, Message: "Too Many Requests"}
+	if throttle := apigwStageThrottle(x.settings, x.resourcePath, x.method.HttpMethod); throttle != nil {
+		apigwUsageMu.Lock()
+		admitted := apigwTakeToken("stage/"+x.api.Id+"/"+x.stage+"/"+x.resourcePath+"/"+x.method.HttpMethod, throttle, now)
+		apigwUsageMu.Unlock()
+		if !admitted {
+			return throttled
+		}
+	}
+	if !apigwAccountAdmitAt(now) {
+		return throttled
+	}
+	return nil
+}
+
+// apigwStageThrottle is the throttle a stage sets on a method: the method's
+// own setting, else the stage's */* default. Each method keeps its own
+// bucket either way.
+func apigwStageThrottle(settings map[string]APIGWMethodSetting, resourcePath, httpMethod string) *APIGWThrottleSettings {
+	throttle := func(m APIGWMethodSetting) *APIGWThrottleSettings {
+		if m.ThrottlingRateLimit > 0 || m.ThrottlingBurstLimit > 0 {
+			return &APIGWThrottleSettings{RateLimit: m.ThrottlingRateLimit, BurstLimit: m.ThrottlingBurstLimit}
+		}
+		return nil
+	}
+	want := strings.TrimPrefix(resourcePath, "/") + "/" + httpMethod
+	for key, m := range settings {
+		if apigwMethodSettingPath(key) == want {
+			if t := throttle(m); t != nil {
+				return t
+			}
+		}
+	}
+	return throttle(settings["*/*"])
+}
+
+// apigwMethodSettingPath reads a method setting's key as the method it names:
+// the AWS CLI escapes the resource path's slashes as ~1 (~1pets/GET), the
+// Terraform provider sends it without its leading slash (pets/GET).
+func apigwMethodSettingPath(key string) string {
+	return strings.TrimPrefix(strings.ReplaceAll(key, "~1", "/"), "/")
 }
 
 func apigwAccessDenied(message string) error {
@@ -61,7 +117,7 @@ func apigwUnauthorized() error {
 // and evaluates the caller's identity policies for execute-api:Invoke on
 // the method. allowed false leaves the decision to the resource policy.
 func apigwAuthorizeIAM(r *http.Request, x *apigwExecution) (allowed bool, err error) {
-	if x.credential == "" {
+	if x.caller.accessKeyID == "" {
 		return false, &gateway.Refusal{Kind: "MISSING_AUTHENTICATION_TOKEN", Status: http.StatusForbidden, Message: "Missing Authentication Token"}
 	}
 	result, sigErr := sigv4Verify(r, x.body)
@@ -76,7 +132,8 @@ func apigwAuthorizeIAM(r *http.Request, x *apigwExecution) (allowed bool, err er
 	if result == sigv4NoCredential {
 		return false, &gateway.Refusal{Kind: "MISSING_AUTHENTICATION_TOKEN", Status: http.StatusForbidden, Message: "Missing Authentication Token"}
 	}
-	caller := lambdaURLCallerFor(x.credential)
+	x.caller.verified = true
+	caller := lambdaURLCallerFor(x.caller.accessKeyID)
 	x.identity = map[string]any{
 		"accessKey": caller.AccessKey,
 		"accountId": caller.AccountID,
@@ -103,21 +160,24 @@ func apigwResourcePolicy(r *http.Request, x *apigwExecution, identityAllows bool
 	if arn, ok := x.identity["userArn"].(string); ok && arn != "" {
 		principal = arn
 	}
-	if strings.TrimSpace(x.api.Policy) == "" {
-		if x.method.AuthorizationType == "AWS_IAM" && !identityAllows {
+	// A stage holds the policy its deployment froze: a policy change takes
+	// effect at the next deployment.
+	policy := x.deployed.Api.Policy
+	if strings.TrimSpace(policy) == "" {
+		if apigwPrivate(x.api) || x.method.AuthorizationType == "AWS_IAM" && !identityAllows {
 			return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s", principal, x.methodARN()))
 		}
 		return nil
 	}
-	doc, err := parseIAMPolicy(apigwExpandPolicy(x.api.Policy, x.api.Id))
+	doc, err := parseIAMPolicy(apigwExpandPolicy(policy, x.api.Id))
 	if err != nil {
 		return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s", principal, x.methodARN()))
 	}
-	ctx := iamRequestConditionContext(r, x.credential, principal, "", "execute-api:Invoke")
+	ctx := apigwConditionContext(r, x, principal)
 	decision, _ := iamEvalDecisionForPrincipal([]iamPolicyDoc{doc}, "execute-api:Invoke", x.methodARN(), principal, ctx)
 	switch {
 	case decision == "explicitDeny":
-		return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s with an explicit deny", principal, x.methodARN()))
+		return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s with an explicit deny in a resource-based policy", principal, x.methodARN()))
 	case decision == "allowed", identityAllows:
 		return nil
 	}
@@ -210,7 +270,7 @@ func apigwAuthorizeLambda(ctx context.Context, x *apigwExecution) error {
 	case "allowed":
 		return nil
 	case "explicitDeny":
-		return apigwAccessDenied("User is not authorized to access this resource with an explicit deny")
+		return apigwAccessDenied("User is not authorized to access this resource with an explicit deny in an identity-based policy")
 	}
 	return apigwAccessDenied("User is not authorized to access this resource")
 }
@@ -468,6 +528,16 @@ func apigwPlanStages(up APIGWUsagePlan) []string {
 // apigwMeter admits a request against the usage plan's quota and its plan
 // and method throttles, and counts it toward the key's usage.
 func apigwMeter(x *apigwExecution, up APIGWUsagePlan, stage APIGWApiStage, keyID string) error {
+	if refusal := apigwMeterKey(up, stage, keyID, x.resourcePath+"/"+x.httpMethod); refusal != nil {
+		return refusal
+	}
+	return nil
+}
+
+// apigwMeterKey admits a request of a key against the usage plan's quota,
+// its plan throttle and the stage's throttle of the method, if it names
+// one, and counts the request toward the key's usage.
+func apigwMeterKey(up APIGWUsagePlan, stage APIGWApiStage, keyID, method string) *gateway.Refusal {
 	apigwUsageMu.Lock()
 	defer apigwUsageMu.Unlock()
 	now := time.Now()
@@ -476,7 +546,6 @@ func apigwMeter(x *apigwExecution, up APIGWUsagePlan, stage APIGWApiStage, keyID
 	if up.Quota != nil && apigwQuotaRemaining(up, keyID, today) <= 0 {
 		return &gateway.Refusal{Kind: "QUOTA_EXCEEDED", Status: http.StatusTooManyRequests, Message: "Limit Exceeded"}
 	}
-	method := x.resourcePath + "/" + x.httpMethod
 	methodThrottle, hasMethod := stage.Throttle[method]
 	if !apigwTakeToken(planKey, up.Throttle, now) || (hasMethod && !apigwTakeToken(planKey+"/"+method, &methodThrottle, now)) {
 		return &gateway.Refusal{Kind: "THROTTLED", Status: http.StatusTooManyRequests, Message: "Too Many Requests"}
@@ -486,6 +555,34 @@ func apigwMeter(x *apigwExecution, up APIGWUsagePlan, stage APIGWApiStage, keyID
 	count.Used++
 	apigwUsageCounts.Put(countKey, count)
 	return nil
+}
+
+// apigwAccountBurstRegions are the Regions whose account throttle bursts to
+// 1,250 requests rather than 5,000, per gr-quotas-apigateway; the burst has
+// no quota code and cannot be raised.
+var apigwAccountBurstRegions = map[string]bool{
+	"af-south-1": true, "ap-east-2": true, "ap-south-2": true, "ap-southeast-3": true, "ap-southeast-4": true,
+	"ap-southeast-5": true, "ap-southeast-6": true, "ap-southeast-7": true, "ca-west-1": true,
+	"eu-central-2": true, "eu-south-1": true, "eu-south-2": true, "il-central-1": true, "mx-central-1": true,
+}
+
+// apigwAccountAdmit spends a token of the account's throttle in the
+// Region, which every REST and HTTP API of the account shares: its rate is
+// the Throttle rate quota, L-8A5B8E43.
+func apigwAccountAdmit() bool {
+	return apigwAccountAdmitAt(time.Now())
+}
+
+func apigwAccountAdmitAt(now time.Time) bool {
+	region := awsRegion()
+	burst := 5000
+	if apigwAccountBurstRegions[region] {
+		burst = 1250
+	}
+	throttle := APIGWThrottleSettings{BurstLimit: burst, RateLimit: float64(sqRegionQuotaLimit(region, "apigateway", "L-8A5B8E43"))}
+	apigwUsageMu.Lock()
+	defer apigwUsageMu.Unlock()
+	return apigwTakeToken("account/"+awsAccountID()+"/"+region, &throttle, now)
 }
 
 // apigwBucket is a token bucket: it holds up to the burst limit and refills
@@ -519,9 +616,9 @@ func apigwTakeToken(id string, throttle *APIGWThrottleSettings, now time.Time) b
 	return true
 }
 
-// apigwValidateParameters applies the method's request validator to its
-// required request parameters.
-func apigwValidateParameters(x *apigwExecution) error {
+// apigwValidateRequest applies the method's request validator: its
+// required request parameters, then its body against the request model.
+func apigwValidateRequest(x *apigwExecution) error {
 	if x.method.RequestValidatorId == "" {
 		return nil
 	}
@@ -531,9 +628,20 @@ func apigwValidateParameters(x *apigwExecution) error {
 			validator = v
 		}
 	}
-	if !validator.ValidateRequestParameters {
-		return nil
+	if validator.ValidateRequestParameters {
+		if err := apigwValidateParameters(x); err != nil {
+			return err
+		}
 	}
+	if validator.ValidateRequestBody {
+		return apigwValidateBody(x)
+	}
+	return nil
+}
+
+// apigwValidateParameters refuses a request missing a required request
+// parameter, or sending it blank.
+func apigwValidateParameters(x *apigwExecution) error {
 	var missing []string
 	for _, param := range apigwSortedKeys(x.method.RequestParameters) {
 		if !x.method.RequestParameters[param] {

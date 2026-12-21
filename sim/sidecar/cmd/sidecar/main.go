@@ -13,7 +13,9 @@
 // `sidecar hold` it owns a workload's namespace and does nothing else, and as
 // `sidecar route` it sets the routes of the namespace it joined, and as
 // `sidecar address` it adds addresses to the loopback of the namespace it
-// joined.
+// joined. As `sidecar endpoint` it stands at a network interface of an
+// interface VPC endpoint and carries what callers send there to the
+// simulator.
 package main
 
 import (
@@ -100,6 +102,14 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 		defer stop()
 		if err := serveGWLB(ctx, os.Stdout); err != nil {
+			log.Fatalf("sidecar: %v", err)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "endpoint" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		if err := serveEndpoint(ctx, os.Stdout); err != nil {
 			log.Fatalf("sidecar: %v", err)
 		}
 		return

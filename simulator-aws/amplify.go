@@ -442,9 +442,10 @@ func registerAmplify(srv *sim.Server) {
 	// starts the job.
 	mux.HandleFunc("POST /apps/{appId}/branches/{name}/deployments", cloudTrailRecordedREST("CreateDeployment", "amplify.amazonaws.com", branchResource, handleAmplifyCreateDeployment))
 	mux.HandleFunc("POST /apps/{appId}/branches/{name}/deployments/start", cloudTrailRecordedREST("StartDeployment", "amplify.amazonaws.com", branchResource, handleAmplifyStartDeployment))
-	mux.HandleFunc("GET /tags/{arn...}", cloudTrailRecordedREST("ListTagsForResource", "amplify.amazonaws.com", appResource, handleAmplifyListTags))
-	mux.HandleFunc("POST /tags/{arn...}", cloudTrailRecordedREST("TagResource", "amplify.amazonaws.com", appResource, handleAmplifyTagResource))
-	mux.HandleFunc("DELETE /tags/{arn...}", cloudTrailRecordedREST("UntagResource", "amplify.amazonaws.com", appResource, handleAmplifyUntagResource))
+	tagResource := cloudTrailRESTResource("AWS::Amplify::App", "resourceArn")
+	tagsRoute("amplify", "GET", cloudTrailRecordedREST("ListTagsForResource", "amplify.amazonaws.com", tagResource, handleAmplifyListTags))
+	tagsRoute("amplify", "POST", cloudTrailRecordedREST("TagResource", "amplify.amazonaws.com", tagResource, handleAmplifyTagResource))
+	tagsRoute("amplify", "DELETE", cloudTrailRecordedREST("UntagResource", "amplify.amazonaws.com", tagResource, handleAmplifyUntagResource))
 
 	registerAmplifyDomains(srv)
 }
@@ -2073,8 +2074,7 @@ func amplifyCopyS3Source(ctx context.Context, actor awsActor, bucket, key, desti
 }
 
 func amplifyTagARN(r *http.Request) string {
-	arn := r.PathValue("arn")
-	return arn
+	return r.PathValue("resourceArn")
 }
 
 func handleAmplifyListTags(w http.ResponseWriter, r *http.Request) {

@@ -258,12 +258,9 @@ func renderIngressRule(rule packetRule) (string, error) {
 	switch proto {
 	case "tcp", "udp", "sctp":
 		parts = append(parts, "ip", "protocol", proto)
-		if rule.FromPort > 0 || rule.ToPort > 0 {
-			from, to := rule.FromPort, rule.ToPort
-			if from == 0 {
-				from = to
-			}
-			if to == 0 {
+		// FromPort may be 0; 0 to 0 names every port.
+		if from, to := max(rule.FromPort, 0), rule.ToPort; rule.FromPort > 0 || to > 0 {
+			if to <= 0 {
 				to = from
 			}
 			if from == to {

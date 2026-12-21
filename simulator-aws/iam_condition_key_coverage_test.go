@@ -73,6 +73,10 @@ var iamConditionKeyGapReasons = map[string]string{
 	"object-lambda-multi-region-access-point": "AWS documents the access-point keys for a data request made " +
 		"through an access point, and documents no value for a control-plane request about an Object Lambda or " +
 		"Multi-Region access point.",
+	"delegation-owner-unrecorded": "The key reports the owner of the delegation request the action names, whose ARN " +
+		"DelegationRequest's OwnerId carries. The simulator records only the account a request targets, and no " +
+		"vendored page says which principal of that account becomes the owner, so the stored request has no owner " +
+		"to report.",
 	"undocumented-value": "AWS declares the key on the action but documents no value for it there: a listing " +
 		"spans many configurations, a permission removal names only a statement id, and the transfer direction " +
 		"of an invitation is not spelled anywhere in the vendored references.",

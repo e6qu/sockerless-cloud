@@ -86,19 +86,43 @@ func apigwCheckMapping(domainKey, apiID, stage, key, selfID string, multiLevel b
 				return &apigwMappingError{"BadRequestException", http.StatusBadRequest, "Invalid stage identifier specified"}
 			}
 		}
-	} else if _, isHTTPAPI := apigwv2Apis.Get(apiID); isHTTPAPI {
+	} else if api, isV2 := apigwv2Apis.Get(apiID); isV2 {
+		if d.RegionalDomainName == "" || d.SecurityPolicy != "TLS_1_2" {
+			return &apigwMappingError{"BadRequestException", http.StatusBadRequest,
+				"An " + apigwv2ProtocolNoun(api.ProtocolType) + " maps only to a Regional custom domain name with the TLS_1_2 security policy"}
+		}
 		if _, ok := apigwv2Stages.Get(apigwv2StoreKey(apiID, stage)); !ok {
 			return &apigwMappingError{"BadRequestException", http.StatusBadRequest, "Invalid stage identifier specified"}
 		}
 	} else {
 		return &apigwMappingError{"NotFoundException", http.StatusNotFound, "Invalid API identifier specified " + apiID}
 	}
+	webSocket := apigwIsWebSocketAPI(apiID)
 	for _, m := range apigwMappingsOf(domainKey) {
-		if m.Item.ApiMappingKey == key && m.Item.ApiMappingId != selfID {
+		if m.Item.ApiMappingId == selfID {
+			continue
+		}
+		if m.Item.ApiMappingKey == key {
 			return &apigwMappingError{"ConflictException", http.StatusConflict, "Only one base path mapping is allowed if the base path is empty, and base paths must be unique"}
+		}
+		if apigwIsWebSocketAPI(m.Item.ApiId) != webSocket {
+			return &apigwMappingError{"BadRequestException", http.StatusBadRequest,
+				"A custom domain name that maps a WebSocket API maps no REST API or HTTP API"}
 		}
 	}
 	return nil
+}
+
+func apigwIsWebSocketAPI(apiID string) bool {
+	api, ok := apigwv2Apis.Get(apiID)
+	return ok && api.ProtocolType == "WEBSOCKET"
+}
+
+func apigwv2ProtocolNoun(protocolType string) string {
+	if protocolType == "WEBSOCKET" {
+		return "WebSocket API"
+	}
+	return "HTTP API"
 }
 
 func (e *apigwMappingError) write(w http.ResponseWriter) {
@@ -112,13 +136,15 @@ func handleAPIGWCreateBasePathMapping(w http.ResponseWriter, r *http.Request) {
 		RestApiId string `json:"restApiId"`
 		Stage     string `json:"stage"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	key := req.BasePath
 	if key == "(none)" {
 		key = ""
+	}
+	if req.Stage == "(none)" {
+		req.Stage = ""
 	}
 	if _, ok := apigwRestApis.Get(req.RestApiId); !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid REST API identifier specified")
@@ -175,6 +201,9 @@ func handleAPIGWUpdateBasePathMapping(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(op.Path, "/") {
 		case "stage":
 			m.Stage = op.Value
+			if m.Stage == "(none)" {
+				m.Stage = ""
+			}
 		case "restapiId", "restApiId":
 			m.ApiId = op.Value
 		case "basePath":
@@ -216,8 +245,7 @@ func handleAPIGWv2CreateApiMapping(w http.ResponseWriter, r *http.Request) {
 		ApiMappingKey string `json:"apiMappingKey"`
 		Stage         string `json:"stage"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	if e := apigwCheckMapping(domainName, req.ApiId, req.Stage, req.ApiMappingKey, "", true); e != nil {
@@ -265,8 +293,7 @@ func handleAPIGWv2UpdateApiMapping(w http.ResponseWriter, r *http.Request) {
 		ApiMappingKey *string `json:"apiMappingKey"`
 		Stage         *string `json:"stage"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	if req.ApiId != nil {

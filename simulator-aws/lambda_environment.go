@@ -462,6 +462,8 @@ type lambdaInvocationResult struct {
 	// Invoke phase, Lambda resets the execution environment", which then
 	// serves the next invocation.
 	resets bool
+	// requestID names the invocation the result belongs to.
+	requestID string
 }
 
 // invoke runs one invocation on the environment and writes its START, END and
@@ -469,12 +471,15 @@ type lambdaInvocationResult struct {
 func (e *lambdaEnvironment) invoke(ctx context.Context, fn LambdaFunction, payload []byte) lambdaInvocationResult {
 	inv := newLambdaInvocation(fn, payload)
 	inv.ResponseLimit = lambdaResponseLimit(ctx)
+	trace := lambdaTraceOf(ctx)
+	inv.TraceID = trace.runtimeHeader()
 	version := fn.Version
 	if version == "" {
 		version = "$LATEST"
 	}
 	appendLambdaLog(e.logKey, time.Now().UnixMilli(), fmt.Sprintf("START RequestId: %s Version: %s", inv.RequestID, version))
 	end := func(r lambdaInvocationResult, invokeDuration, initDuration time.Duration) lambdaInvocationResult {
+		r.requestID = inv.RequestID
 		endMs := time.Now().UnixMilli()
 		appendLambdaLog(e.logKey, endMs, fmt.Sprintf("END RequestId: %s", inv.RequestID))
 		appendLambdaLog(e.logKey, endMs+1, lambdaReportLine(inv.RequestID, invokeDuration, initDuration,
@@ -494,7 +499,9 @@ func (e *lambdaEnvironment) invoke(ctx context.Context, fn LambdaFunction, paylo
 	if e.initialised {
 		e.resetStderr()
 	} else if !suppressed {
+		trace.initStart = time.Now()
 		outcome, duration, failure := e.initPhase(ctx)
+		trace.initEnd = time.Now()
 		switch outcome {
 		case lambdaInitInterrupted:
 			appendLambdaLog(e.logKey, time.Now().UnixMilli(), fmt.Sprintf("END RequestId: %s", inv.RequestID))
@@ -512,6 +519,7 @@ func (e *lambdaEnvironment) invoke(ctx context.Context, fn LambdaFunction, paylo
 	// Invoke phase", which a retried Init phase shares, so the timer starts
 	// now rather than when the container did.
 	invokeStart := time.Now()
+	trace.invokeStart = invokeStart
 	timer := time.NewTimer(time.Duration(inv.TimeoutSec) * time.Second)
 	defer timer.Stop()
 	timedOut := func() lambdaInvocationResult {
@@ -564,6 +572,7 @@ func (e *lambdaEnvironment) invoke(ctx context.Context, fn LambdaFunction, paylo
 		return timedOut()
 	case <-inv.done:
 	}
+	trace.responded = time.Now()
 	result := lambdaInvocationResult{payload: inv.response}
 	if inv.errorObj != nil {
 		result = lambdaInvocationResult{payload: inv.errorObj, unhandled: true}
@@ -601,6 +610,8 @@ func invokeLambdaViaRuntimeAPI(ctx context.Context, fn LambdaFunction, payload [
 	if fn.Code == nil {
 		return lambdaErrorPayload("Function has no deployment package"), true, nil
 	}
+	trace := lambdaStartTrace(ctx, fn)
+	ctx = context.WithValue(ctx, lambdaTraceKey{}, trace)
 	var lease *funcrt.Lease[*lambdaEnvironment]
 	var err error
 	for range 3 {
@@ -614,15 +625,23 @@ func invokeLambdaViaRuntimeAPI(ctx context.Context, fn LambdaFunction, payload [
 		var start *lambdaStartError
 		switch {
 		case errors.As(err, &throttled):
+			lambdaRecordTrace(fn, trace, "", http.StatusTooManyRequests, false)
 			return lambdaErrorPayload("Rate Exceeded."), true, lambdaThrottle(throttled)
 		case errors.As(err, &start):
 			lambdaLogStartFailure(fn, start)
+			status := http.StatusInternalServerError
+			if start.service != nil {
+				status = start.service.Status
+			}
+			lambdaRecordTrace(fn, trace, "", status, false)
 			return start.payload, true, start.service
 		}
+		lambdaRecordTrace(fn, trace, "", http.StatusInternalServerError, false)
 		return lambdaErrorPayload(err.Error()), true, nil
 	}
 	env := lease.Env()
 	result := env.invoke(ctx, fn, payload)
+	lambdaRecordTrace(fn, trace, result.requestID, http.StatusOK, result.unhandled)
 	switch {
 	case result.reusable:
 		lease.Release()

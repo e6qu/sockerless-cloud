@@ -3,6 +3,7 @@ package aws_cli_test
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -282,6 +283,9 @@ func TestAPIGateway_ApiKeysUsagePlansCLI(t *testing.T) {
 		"--usage-plan-id", plan.ID,
 		"--patch-operations", "op=replace,path=/description,value=plan-cli-updated",
 	)), "plan-cli-updated")
+	assert.Contains(t, runCLIExpectError(t, awsCLI("apigateway", "update-usage-plan", "--usage-plan-id", plan.ID,
+		"--patch-operations", "op=remove,path=/apiStages,value=nosuchapi:dev")),
+		"Invalid API Stage {api: nosuchapi, stage: dev} specified for usageplan "+plan.ID)
 
 	upkOut := runCLI(t, awsCLI("apigateway", "create-usage-plan-key",
 		"--usage-plan-id", plan.ID, "--key-id", key.ID, "--key-type", "API_KEY",
@@ -453,8 +457,10 @@ func TestAPIGatewayV2_DomainNamesMappingsVpcLinksCLI(t *testing.T) {
 		"--domain-name", domain, "--api-mapping-id", mapping.ApiMappingID)), `"v1"`)
 	assert.Contains(t, runCLI(t, awsCLI("apigatewayv2", "get-api-mappings", "--domain-name", domain)), mapping.ApiMappingID)
 
+	_, subnetID := mkVPCSubnet(t, func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) },
+		"10.107.0.0/16", "10.107.1.0/24")
 	vlOut := runCLI(t, awsCLI("apigatewayv2", "create-vpc-link",
-		"--name", "cli-vpclink", "--subnet-ids", "subnet-aaaa1111",
+		"--name", "cli-vpclink", "--subnet-ids", subnetID,
 	))
 	var vl struct {
 		VpcLinkID string `json:"VpcLinkId"`

@@ -1136,7 +1136,7 @@ jobs:
       matrix:
         include:
           - suite: edge-routing
-            run: '^Test(ACM|Amplify|APIGateway|ApplicationAutoScaling|AutoScaling|Batch|Budgets|PrivateCA|ServiceQuotas)'
+            run: '^Test(ACM|Amplify|APIGateway|AppConfig|ApplicationAutoScaling|AutoScaling|Batch|Budgets|PrivateCA|ServiceQuotas)'
             timeout: 1200s
             timeout_minutes: 15
           # edge-delivery runs close to its 900s job: CloudFront and CloudTrail
@@ -1258,7 +1258,7 @@ jobs:
             timeout: 1200s
             timeout_minutes: 15
           - suite: appdata6
-            run: '^Test(SQS|SSM|STS|WAFv2)'
+            run: '^Test(SQS|SSM|STS|WAFv2|XRay)'
             timeout: 1200s
             timeout_minutes: 15
     steps:
@@ -1489,17 +1489,21 @@ jobs:
             cloud: aws
             tf_packages: "./acm-validation ./acmpca-crl"
             timeout_minutes: 12
-          - suite: aws Amazon API Gateway custom domain name
+          - suite: aws Amazon API Gateway custom domain name, private integration, WebSocket API and private API
             cloud: aws
-            tf_packages: "./api-gateway-domain-name"
+            tf_packages: "./api-gateway-domain-name ./api-gateway-private-integration ./api-gateway-websocket ./api-gateway-private-api"
             timeout_minutes: 12
           - suite: aws Amazon API Gateway execute-api
             cloud: aws
-            tf_packages: "./api-gateway-execute"
+            tf_packages: "./api-gateway-execute ./apigatewayv2-execute"
             timeout_minutes: 12
           - suite: aws Amazon API Gateway stage
             cloud: aws
             tf_packages: "./api-gateway-stage"
+            timeout_minutes: 12
+          - suite: aws AWS AppConfig
+            cloud: aws
+            tf_packages: "./appconfig"
             timeout_minutes: 12
           - suite: aws Amazon ECS Express Mode
             cloud: aws

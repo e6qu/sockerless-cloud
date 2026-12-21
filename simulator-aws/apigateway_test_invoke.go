@@ -46,6 +46,7 @@ func apigwTestInvokeExecution(api APIGWRestApi, pathWithQuery, body string, head
 		stageVars:   stageVars,
 		testInvoke:  true,
 		path:        path,
+		requestPath: "/" + apigwTestInvokeStage + path,
 		rawQuery:    rawQuery,
 		query:       query,
 		header:      header,
@@ -87,6 +88,9 @@ func apigwExecutionLog(x *apigwExecution, head []string, tail []string) string {
 }
 
 func handleAPIGWTestInvokeMethod(w http.ResponseWriter, r *http.Request) {
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", false) {
+		return
+	}
 	apiID := sim.PathParam(r, "restApiId")
 	resourceID := sim.PathParam(r, "resourceId")
 	httpMethod := sim.PathParam(r, "httpMethod")
@@ -103,8 +107,7 @@ func handleAPIGWTestInvokeMethod(w http.ResponseWriter, r *http.Request) {
 		ClientCertificateId string              `json:"clientCertificateId"`
 		StageVariables      map[string]string   `json:"stageVariables"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	api, ok := apigwRestApis.Get(apiID)
@@ -130,7 +133,7 @@ func handleAPIGWTestInvokeMethod(w http.ResponseWriter, r *http.Request) {
 	}
 	x.pathParams = match.Params
 	pipeline := apigwPipeline(r)
-	pipeline.Authorize = func(_ context.Context, x *apigwExecution) error { return apigwValidateParameters(x) }
+	pipeline.Authorize = func(_ context.Context, x *apigwExecution) error { return apigwValidateRequest(x) }
 	runErr := pipeline.Run(r.Context(), x.trace, x)
 	status := x.response.Status
 	body := string(x.response.Body)
@@ -180,8 +183,7 @@ func handleAPIGWTestInvokeAuthorizer(w http.ResponseWriter, r *http.Request) {
 		StageVariables      map[string]string   `json:"stageVariables"`
 		AdditionalContext   map[string]string   `json:"additionalContext"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	x, err := apigwTestInvokeExecution(api, req.PathWithQueryString, req.Body, req.Headers, req.MultiValueHeaders, req.StageVariables)

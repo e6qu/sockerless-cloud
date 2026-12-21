@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 )
 
 var (
+	apigwHTTPMethods           = []string{"GET", "PUT", "POST", "DELETE", "PATCH", "OPTIONS", "HEAD", "ANY"}
 	apigwAuthorizationTypes    = []string{"NONE", "AWS_IAM", "CUSTOM", "COGNITO_USER_POOLS"}
 	apigwAuthorizerTypes       = []string{"TOKEN", "REQUEST", "COGNITO_USER_POOLS"}
 	apigwIntegrationTypes      = []string{"HTTP", "AWS", "MOCK", "HTTP_PROXY", "AWS_PROXY"}
@@ -36,12 +38,9 @@ func apigwCheckMethod(m *APIGWMethod) string {
 	}
 	switch m.AuthorizationType {
 	case "CUSTOM", "COGNITO_USER_POOLS":
-		if m.AuthorizerId == "" {
-			return "Invalid authorizer ID specified. Setting the authorization type to " + m.AuthorizationType + " requires a valid authorizer."
-		}
 		a, ok := apigwAuthorizers.Get(m.RestApiId + "/" + m.AuthorizerId)
-		if !ok {
-			return "Invalid authorizer ID specified"
+		if m.AuthorizerId == "" || !ok {
+			return "Invalid authorizer ID specified. Setting the authorization type to CUSTOM or COGNITO_USER_POOLS requires a valid authorizer."
 		}
 		if (a.Type == "COGNITO_USER_POOLS") != (m.AuthorizationType == "COGNITO_USER_POOLS") {
 			return fmt.Sprintf("Unable to set authorization type %s with authorizer of type %s", m.AuthorizationType, a.Type)
@@ -57,7 +56,39 @@ func apigwCheckMethod(m *APIGWMethod) string {
 			return "Invalid Request Validator identifier specified"
 		}
 	}
+	if msg := apigwCheckMethodParameters(m.RequestParameters); msg != "" {
+		return msg
+	}
 	return apigwCheckModelRefs(m.RestApiId, m.RequestModels)
+}
+
+var apigwMethodParameterExpr = regexp.MustCompile(`^method\.request\.(path|querystring|header|multivaluequerystring|multivalueheader)\.(.+)$`)
+
+// apigwCheckMethodParameters refuses a request parameter that is no method
+// request mapping expression, and a name two of querystring, header and path
+// share.
+func apigwCheckMethodParameters(params map[string]bool) string {
+	var bad []string
+	seen := map[string]string{}
+	for _, p := range slices.Sorted(maps.Keys(params)) {
+		match := apigwMethodParameterExpr.FindStringSubmatch(p)
+		if match == nil {
+			bad = append(bad, "Invalid mapping expression specified: "+p)
+			continue
+		}
+		location, name := match[1], match[2]
+		if location != "path" && location != "querystring" && location != "header" {
+			continue
+		}
+		if other, ok := seen[name]; ok && other != location {
+			return "Parameter names must be unique across querystring, header and path"
+		}
+		seen[name] = location
+	}
+	if len(bad) > 0 {
+		return "Invalid mapping expression specified: Validation Result: warnings : [], errors : [" + strings.Join(bad, ", ") + "]"
+	}
+	return ""
 }
 
 // apigwCheckModelRefs refuses a request or response model map that names a
@@ -203,7 +234,7 @@ func apigwEmbedsMethods(r *http.Request) bool {
 func handleAPIGWListResources(w http.ResponseWriter, r *http.Request) {
 	apiId := sim.PathParam(r, "restApiId")
 	if _, ok := apigwRestApis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
+		apigwMissingApi(w, apiId)
 		return
 	}
 	embed := apigwEmbedsMethods(r)
@@ -276,8 +307,11 @@ func handleAPIGWPutMethod(w http.ResponseWriter, r *http.Request) {
 	resourceId := sim.PathParam(r, "resourceId")
 	httpMethod := sim.PathParam(r, "httpMethod")
 	var m APIGWMethod
-	if err := sim.ReadJSON(r, &m); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &m) {
+		return
+	}
+	if !slices.Contains(apigwHTTPMethods, httpMethod) {
+		AWSError(w, "BadRequestException", "Invalid HttpMethod specified. Valid options are "+strings.Join(apigwHTTPMethods, ","), http.StatusBadRequest)
 		return
 	}
 	if _, ok := apigwResources.Get(apiId + "/" + resourceId); !ok {
@@ -300,6 +334,9 @@ func handleAPIGWPutMethod(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWGetMethod(w http.ResponseWriter, r *http.Request) {
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", false) {
+		return
+	}
 	m, ok := apigwMethods.Get(apigwMethodKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod")))
 	if !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Method identifier specified")
@@ -309,6 +346,9 @@ func handleAPIGWGetMethod(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWDeleteMethod(w http.ResponseWriter, r *http.Request) {
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", false) {
+		return
+	}
 	apiId := sim.PathParam(r, "restApiId")
 	resourceId := sim.PathParam(r, "resourceId")
 	httpMethod := sim.PathParam(r, "httpMethod")
@@ -325,15 +365,13 @@ func handleAPIGWPutIntegration(w http.ResponseWriter, r *http.Request) {
 	resourceId := sim.PathParam(r, "resourceId")
 	httpMethod := sim.PathParam(r, "httpMethod")
 	var in APIGWIntegration
-	if err := sim.ReadJSON(r, &in); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &in) {
+		return
+	}
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", false) {
 		return
 	}
 	key := apigwMethodKey(apiId, resourceId, httpMethod)
-	if _, ok := apigwMethods.Get(key); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Method identifier specified")
-		return
-	}
 	in.HttpMethod, in.ResourceId, in.RestApiId = httpMethod, resourceId, apiId
 	in.IntegrationResponses = nil
 	if msg := apigwCheckIntegration(&in); msg != "" {
@@ -348,6 +386,9 @@ func handleAPIGWPutIntegration(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWGetIntegration(w http.ResponseWriter, r *http.Request) {
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", true) {
+		return
+	}
 	in, ok := apigwIntegrations.Get(apigwMethodKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod")))
 	if !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Integration identifier specified")
@@ -357,6 +398,9 @@ func handleAPIGWGetIntegration(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWDeleteIntegration(w http.ResponseWriter, r *http.Request) {
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", true) {
+		return
+	}
 	key := apigwMethodKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "resourceId"), sim.PathParam(r, "httpMethod"))
 	if _, ok := apigwIntegrations.Get(key); !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Integration identifier specified")
@@ -367,7 +411,30 @@ func handleAPIGWDeleteIntegration(w http.ResponseWriter, r *http.Request) {
 }
 
 func apigwUnsupportedPatch(op apigwPatchOp) string {
-	return fmt.Sprintf("Invalid patch path '%s' specified for op '%s'", op.Path, op.Op)
+	if op.Path == "" {
+		return "Invalid patch path null"
+	}
+	return "Invalid patch path " + op.Path
+}
+
+// apigwPatchEntry splits a patch path addressing one map entry,
+// /<member>/<key>, into the member and the decoded key; a key that is
+// missing or spans segments addresses no entry.
+func apigwPatchEntry(path string) (member, key string, ok bool) {
+	member, raw, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	return member, apigwPatchSegment(raw), raw != "" && !strings.Contains(raw, "/")
+}
+
+// apigwPatchHeldEntry patches one map entry, refusing to replace or remove
+// an entry the map does not hold with a NotFoundException.
+func apigwPatchHeldEntry[V any](m *map[string]V, key string, op apigwPatchOp, parse func(string) (V, error), notFound string) *apigwRefusal {
+	if _, held := (*m)[key]; !held && (op.Op == "replace" || op.Op == "remove") {
+		return &apigwRefusal{Code: "NotFoundException", Status: http.StatusNotFound, Message: notFound}
+	}
+	if msg := apigwPatchMapEntry(m, key, op, parse); msg != "" {
+		return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest, Message: msg}
+	}
+	return nil
 }
 
 // apigwPatchMapEntry applies an add, replace or remove of one entry of a map
@@ -429,7 +496,7 @@ func apigwPatchMember(path string) (member, rest string) {
 // apigwPatchScalar replaces one string member, refusing any other op.
 func apigwPatchScalar(field *string, op apigwPatchOp) string {
 	if op.Op != "replace" {
-		return apigwUnsupportedPatch(op)
+		return "Invalid patch operation specified. Must be one of: [replace]"
 	}
 	*field = op.Value
 	return ""
@@ -440,16 +507,21 @@ func apigwPatchMethod(m *APIGWMethod, op apigwPatchOp) string {
 	switch member {
 	case "authorizationScopes":
 		return apigwPatchListEntry(&m.AuthorizationScopes, rest, op)
-	case "requestParameters":
-		return apigwPatchMapEntry(&m.RequestParameters, rest, op, strconv.ParseBool)
-	case "requestModels":
-		return apigwPatchMapEntry(&m.RequestModels, rest, op, apigwParseString)
-	case "apiKeyRequired":
-		v, err := strconv.ParseBool(op.Value)
-		if op.Op != "replace" || err != nil {
+	case "requestParameters", "requestModels":
+		_, key, ok := apigwPatchEntry(op.Path)
+		if !ok {
 			return apigwUnsupportedPatch(op)
 		}
-		m.ApiKeyRequired = v
+		if member == "requestModels" {
+			return apigwPatchMapEntry(&m.RequestModels, key, op, apigwParseString)
+		}
+		return apigwPatchMapEntry(&m.RequestParameters, key, op, strconv.ParseBool)
+	case "apiKeyRequired":
+		if op.Op != "replace" {
+			return "Invalid patch operation specified. Must be one of: [replace]"
+		}
+		// API Gateway reads the value as Java's Boolean.parseBoolean does.
+		m.ApiKeyRequired = strings.EqualFold(op.Value, "true")
 		return ""
 	}
 	field, ok := map[string]*string{
@@ -513,14 +585,15 @@ func apigwPatchIntegration(in *APIGWIntegration, op apigwPatchOp) string {
 	return apigwPatchScalar(field, op)
 }
 
-func apigwPatchMethodResponse(mr *APIGWMethodResponse, op apigwPatchOp) string {
-	switch member, rest := apigwPatchMember(op.Path); member {
-	case "responseModels":
-		return apigwPatchMapEntry(&mr.ResponseModels, rest, op, apigwParseString)
-	case "responseParameters":
-		return apigwPatchMapEntry(&mr.ResponseParameters, rest, op, strconv.ParseBool)
+func apigwPatchMethodResponse(mr *APIGWMethodResponse, op apigwPatchOp) *apigwRefusal {
+	member, key, ok := apigwPatchEntry(op.Path)
+	switch {
+	case ok && member == "responseModels":
+		return apigwPatchHeldEntry(&mr.ResponseModels, key, op, apigwParseString, "Content-Type specified was not found")
+	case ok && member == "responseParameters":
+		return apigwPatchHeldEntry(&mr.ResponseParameters, key, op, strconv.ParseBool, "Invalid parameter name specified")
 	}
-	return apigwUnsupportedPatch(op)
+	return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest, Message: apigwUnsupportedPatch(op)}
 }
 
 func apigwPatchIntegrationResponse(ir *APIGWIntegrationResponse, op apigwPatchOp) string {
@@ -610,6 +683,24 @@ func apigwCheckAuthorizer(a *APIGWAuthorizer) string {
 // operations to it, checks the result and stores it.
 func apigwPatchHandler[T any](store sim.Store[T], key func(*http.Request) string, missing string, status int,
 	patch func(*T, apigwPatchOp) string, check func(*T) string, view func(T) any) http.HandlerFunc {
+	return apigwPatchRefusingHandler(store, key, missing, status, func(item *T, op apigwPatchOp) *apigwRefusal {
+		if msg := patch(item, op); msg != "" {
+			return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest, Message: msg}
+		}
+		return nil
+	}, check, view)
+}
+
+// apigwRefusal is a patch operation's refusal when it is not a
+// BadRequestException.
+type apigwRefusal struct {
+	Code    string
+	Status  int
+	Message string
+}
+
+func apigwPatchRefusingHandler[T any](store sim.Store[T], key func(*http.Request) string, missing string, status int,
+	patch func(*T, apigwPatchOp) *apigwRefusal, check func(*T) string, view func(T) any) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		k := key(r)
 		item, ok := store.Get(k)
@@ -622,8 +713,8 @@ func apigwPatchHandler[T any](store sim.Store[T], key func(*http.Request) string
 			return
 		}
 		for _, op := range ops {
-			if msg := patch(&item, op); msg != "" {
-				AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+			if refusal := patch(&item, op); refusal != nil {
+				AWSError(w, refusal.Code, refusal.Message, refusal.Status)
 				return
 			}
 		}
@@ -643,24 +734,36 @@ func apigwRequestMethodKey(r *http.Request) string {
 func apigwNoCheck[T any](*T) string { return "" }
 
 func handleAPIGWUpdateMethod(w http.ResponseWriter, r *http.Request) {
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", false) {
+		return
+	}
 	apigwPatchHandler(apigwMethods, apigwRequestMethodKey, "Invalid Method identifier specified", http.StatusOK,
 		apigwPatchMethod, apigwCheckMethod, func(m APIGWMethod) any { return apigwMethodView(m) })(w, r)
 }
 
 func handleAPIGWUpdateIntegration(w http.ResponseWriter, r *http.Request) {
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", true) {
+		return
+	}
 	apigwPatchHandler(apigwIntegrations, apigwRequestMethodKey, "Invalid Integration identifier specified", http.StatusOK,
 		apigwPatchIntegration, apigwCheckIntegration, func(in APIGWIntegration) any { return apigwIntegrationView(in) })(w, r)
 }
 
 func handleAPIGWUpdateMethodResponse(w http.ResponseWriter, r *http.Request) {
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", false) {
+		return
+	}
 	check := func(mr *APIGWMethodResponse) string {
 		return apigwCheckModelRefs(sim.PathParam(r, "restApiId"), mr.ResponseModels)
 	}
-	apigwPatchHandler(apigwMethodResponses, apigwStatusResponseKey, "Invalid Response status code specified", http.StatusCreated,
+	apigwPatchRefusingHandler(apigwMethodResponses, apigwStatusResponseKey, "Invalid Response status code specified", http.StatusCreated,
 		apigwPatchMethodResponse, check, func(mr APIGWMethodResponse) any { return mr })(w, r)
 }
 
 func handleAPIGWUpdateIntegrationResponse(w http.ResponseWriter, r *http.Request) {
+	if !apigwRequireMethod(w, r, "Invalid Method identifier specified", true) {
+		return
+	}
 	apigwPatchHandler(apigwIntegrationResponses, apigwStatusResponseKey, "Invalid Response status code specified", http.StatusOK,
 		apigwPatchIntegrationResponse, apigwNoCheck[APIGWIntegrationResponse], func(ir APIGWIntegrationResponse) any { return ir })(w, r)
 }

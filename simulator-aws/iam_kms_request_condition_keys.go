@@ -26,6 +26,9 @@ func iamPopulateKMSRequestConditionKeys(_ *http.Request, operation string, body 
 		iamPopulateKMSCreatedKeyProperties(request, ctx)
 	case "PutKeyPolicy":
 		set.boolean("kms:BypassPolicyLockoutSafetyCheck", "BypassPolicyLockoutSafetyCheck")
+		iamPopulateKMSPolicyName(request, ctx)
+	case "GetKeyPolicy":
+		iamPopulateKMSPolicyName(request, ctx)
 	case "GenerateDataKeyPair", "GenerateDataKeyPairWithoutPlaintext":
 		set.str("kms:DataKeyPairSpec", "KeyPairSpec")
 	case "ImportKeyMaterial":
@@ -225,4 +228,13 @@ func kmsCiphertextKeyID(blob []byte) (string, bool) {
 		return "", false
 	}
 	return string(blob[header:end]), true
+}
+
+// A request without PolicyName names the default key policy.
+func iamPopulateKMSPolicyName(request iamBodyMembers, ctx map[string][]string) {
+	name, ok := request.str("PolicyName")
+	if !ok || name == "" {
+		name = "default"
+	}
+	ctx["kms:PolicyName"] = []string{name}
 }

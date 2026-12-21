@@ -1,0 +1,56 @@
+{
+  "_about": [
+    "Corrections to the vendored Smithy model, for shapes whose declared",
+    "pattern is stricter than the service it describes. A corrected pattern",
+    "keeps the member validated against what AWS really returns; the",
+    "alternative, listing the field as an accepted violation, would stop",
+    "checking the value at all.",
+    "",
+    "Each correction pins the exact upstream pattern it replaces. If a",
+    "re-vendor changes that pattern, the loader fails rather than applying a",
+    "correction to text it was never written against."
+  ],
+  "shapes": {
+    "com.amazonaws.appconfig#Id": {
+      "_evidence": [
+        "ListDeploymentStrategies and GetDeploymentStrategy report the",
+        "predefined strategies appconfig-creating-deployment-strategy-predefined",
+        "names, such as AppConfig.AllAtOnce, and a predefined strategy's ID is",
+        "that name: StartDeployment's DeploymentStrategyId pattern admits",
+        "^AppConfig\\.[A-Za-z0-9]{9,40}$ beside the generated ^[a-z0-9]{4,7}$.",
+        "DeploymentStrategy.Id targets the service's generic Id, whose pattern",
+        "admits only the generated form, so no predefined strategy can match",
+        "it. The correction admits the predefined form DeploymentStrategyId",
+        "declares.",
+        "",
+        "ListExtensions and GetExtension report the AWS authored extensions,",
+        "and the AWS CLI's list-extensions example",
+        "(aws-cli-example-appconfig-list-extensions.rst.gz) records their IDs as",
+        "AWS.AppConfig.FeatureFlags, AWS.AppConfig.JiraIntegration and",
+        "AWS.AppConfig.DeploymentNotificationsTo<Service>. Extension.Id and",
+        "ExtensionSummary.Id target the same generic Id, so the correction also",
+        "admits the AWS.AppConfig.<Name> form."
+      ],
+      "pattern": {
+        "replaces": "^[a-z0-9]{4,7}$",
+        "with": "^(^[a-z0-9]{4,7}$|^AppConfig\\.[A-Za-z0-9]{9,40}$|^AWS\\.AppConfig\\.[A-Za-z0-9]+$)$"
+      }
+    },
+    "com.amazonaws.appconfig#GetConfiguration": {
+      "_evidence": [
+        "The model's own Configuration.Content documentation says that when",
+        "ClientConfigurationVersion matches the current configuration's version,",
+        "AppConfig returns a 204 No Content HTTP response code and Content is",
+        "empty. The operation's trait declares only 200, the code a client gets",
+        "when the configuration is new to it."
+      ],
+      "httpCode": {
+        "replaces": 200,
+        "with": [
+          200,
+          204
+        ]
+      }
+    }
+  }
+}

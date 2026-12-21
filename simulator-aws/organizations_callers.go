@@ -39,6 +39,7 @@ var orgCallerScopes = map[string]orgCallerScope{
 	"DeclineHandshake":         orgAnyCaller,
 	"DescribeHandshake":        orgAnyCaller,
 	"ListHandshakesForAccount": orgAnyCaller,
+	"ResendOneTimePasscode":    orgAnyCaller,
 
 	"DescribeOrganization":    orgAnyAccount,
 	"DescribeEffectivePolicy": orgAnyAccount,

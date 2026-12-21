@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim/gateway"
@@ -200,8 +202,12 @@ func apigwIntegrationRequest(_ context.Context, x *apigwExecution) error {
 // behavior allows.
 func apigwRequestBody(x *apigwExecution, in *APIGWIntegration) ([]byte, string, apigwRequestOverrides, error) {
 	contentType := apigwMediaType(x.header.Get("Content-Type"))
-	if tmpl, ok := apigwPickTemplate(in.RequestTemplates, contentType); ok {
-		out, overrides, err := apigwRenderRequestTemplate(x, tmpl, x.body)
+	payload, binary, err := apigwConvertPayload(x, x.body, apigwIsBinary(x.api, contentType), in.ContentHandling)
+	if err != nil {
+		return nil, "", apigwRequestOverrides{}, err
+	}
+	if tmpl, ok := apigwPickTemplate(in.RequestTemplates, contentType); ok && !binary {
+		out, overrides, err := apigwRenderRequestTemplate(x, tmpl, payload)
 		if err != nil {
 			return nil, "", overrides, apigwConfigurationError(x, "Unable to transform request: %v", err)
 		}
@@ -214,32 +220,111 @@ func apigwRequestBody(x *apigwExecution, in *APIGWIntegration) ([]byte, string, 
 	if passthrough == "NEVER" || (passthrough == "WHEN_NO_TEMPLATES" && len(in.RequestTemplates) > 0) {
 		return nil, "", apigwRequestOverrides{}, &gateway.Refusal{Kind: "UNSUPPORTED_MEDIA_TYPE", Status: http.StatusUnsupportedMediaType, Message: "Unsupported Media Type"}
 	}
-	return x.body, x.header.Get("Content-Type"), apigwRequestOverrides{}, nil
+	return payload, x.header.Get("Content-Type"), apigwRequestOverrides{}, nil
 }
 
-var apigwIntegrationClients = map[bool]*http.Client{
-	false: apigwIntegrationClient(false),
-	true:  apigwIntegrationClient(true),
+// apigwConvertPayload converts a payload as the tables of
+// api-gateway-payload-encodings-workflow order: CONVERT_TO_BINARY
+// base64-decodes a text payload, CONVERT_TO_TEXT base64-encodes a binary
+// one, and a payload already in the target form passes unchanged. binary
+// reports a payload that is binary afterwards, which no mapping template
+// reads.
+func apigwConvertPayload(x *apigwExecution, payload []byte, isBinary bool, target string) (out []byte, binary bool, err error) {
+	switch {
+	case target == "CONVERT_TO_BINARY" && !isBinary:
+		decoded, err := base64.StdEncoding.DecodeString(string(payload))
+		if err != nil {
+			return nil, false, apigwConfigurationError(x, "Unable to base64 decode the body: %v", err)
+		}
+		return decoded, true, nil
+	case target == "CONVERT_TO_TEXT" && isBinary:
+		return []byte(base64.StdEncoding.EncodeToString(payload)), false, nil
+	}
+	return payload, isBinary, nil
+}
+
+// apigwResponseTarget is the form an integration response converts the
+// payload to: its contentHandling, else binary when the first media type
+// the request accepts is one of the API's binary media types.
+func apigwResponseTarget(x *apigwExecution, contentHandling string) string {
+	if contentHandling != "" {
+		return contentHandling
+	}
+	accept, _, _ := strings.Cut(x.header.Get("Accept"), ",")
+	if apigwIsBinary(x.api, accept) {
+		return "CONVERT_TO_BINARY"
+	}
+	return "CONVERT_TO_TEXT"
+}
+
+// apigwClients holds the HTTP integration clients, one per verification mode,
+// built once the simulator's ACM certificate authority exists.
+var apigwClients struct {
+	sync.Mutex
+	roots      *x509.CertPool
+	byInsecure map[bool]*http.Client
+}
+
+// apigwTrustedRoots is the pool API Gateway verifies an HTTPS backend's
+// certificate against: apigateway-supported-certificate-authorities lists the
+// public authorities, the Amazon ones that sign ACM certificates among them,
+// for which the simulator's ACM certificate authority stands.
+func apigwTrustedRoots() (*x509.CertPool, error) {
+	apigwClients.Lock()
+	defer apigwClients.Unlock()
+	return apigwTrustedRootsLocked()
+}
+
+func apigwTrustedRootsLocked() (*x509.CertPool, error) {
+	if apigwClients.roots != nil {
+		return apigwClients.roots, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, err
+	}
+	ca, err := acmManagedCertificateAuthority()
+	if err != nil {
+		return nil, err
+	}
+	cert, err := x509.ParseCertificate(ca.CertificateDER)
+	if err != nil {
+		return nil, err
+	}
+	pool.AddCert(cert)
+	apigwClients.roots = pool
+	return pool, nil
 }
 
 // apigwIntegrationClient sends HTTP integration requests. API Gateway passes
 // a redirect on to the caller instead of following it.
-func apigwIntegrationClient(insecure bool) *http.Client {
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          100,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: time.Second,
+func apigwIntegrationClient(insecure bool) (*http.Client, error) {
+	apigwClients.Lock()
+	defer apigwClients.Unlock()
+	if client, ok := apigwClients.byInsecure[insecure]; ok {
+		return client, nil
 	}
-	if insecure {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // the integration's tlsConfig asks for it
+	roots, err := apigwTrustedRootsLocked()
+	if err != nil {
+		return nil, err
 	}
-	return &http.Client{
-		Transport:     transport,
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+			TLSClientConfig:       &tls.Config{RootCAs: roots, InsecureSkipVerify: insecure}, //nolint:gosec // the integration's tlsConfig asks for it
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	if apigwClients.byInsecure == nil {
+		apigwClients.byInsecure = map[bool]*http.Client{}
+	}
+	apigwClients.byInsecure[insecure] = client
+	return client, nil
 }
 
 func apigwIntegrationTimeout(in *APIGWIntegration) time.Duration {
@@ -249,27 +334,67 @@ func apigwIntegrationTimeout(in *APIGWIntegration) time.Duration {
 	return apigwDefaultIntegrationTimeout
 }
 
-// apigwIntegrationActor is who an AWS or AWS_PROXY integration calls the
-// service as: the role its credentials name, the caller itself when they
-// are arn:aws:iam::*:user/*, or API Gateway's service principal acting for
-// the method.
-func apigwIntegrationActor(x *apigwExecution, in *APIGWIntegration) awsActor {
-	actor := awsActor{Service: "apigateway.amazonaws.com", Source: x.methodARN()}
+// apigwCallerCredentials is the credentials ARN that passes the caller's own
+// identity through to the integration.
+const apigwCallerCredentials = "arn:aws:iam::*:user/*"
+
+// apigwCredentialsActor is who an integration calls a service as: the role
+// its credentials ARN names, the caller itself for apigwCallerCredentials,
+// or API Gateway's service principal acting for source.
+func apigwCredentialsActor(credentialsARN, source, session string, caller apigwCaller) (awsActor, error) {
+	actor := awsActor{Service: "apigateway.amazonaws.com", Source: source}
 	switch {
-	case in.Credentials == "arn:aws:iam::*:user/*":
-		actor.AccessKeyID = x.credential
-	case in.Credentials != "":
-		actor.Role = in.Credentials
-		actor.Session = x.requestID
+	case credentialsARN == apigwCallerCredentials:
+		if !caller.verified {
+			return awsActor{}, errors.New("the integration passes the caller's credentials through, and IAM authorization verified no caller")
+		}
+		actor.AccessKeyID, actor.SessionToken = caller.accessKeyID, caller.sessionToken
+	case credentialsARN != "":
+		actor.Role, actor.Session = credentialsARN, session
 	}
-	return actor
+	return actor, nil
+}
+
+// apigwCaller is the access key, and the session token of a temporary one,
+// that a request presents; verified marks a signature IAM authorization
+// checked.
+type apigwCaller struct {
+	accessKeyID, sessionToken string
+	verified                  bool
+}
+
+func apigwCallerOf(r *http.Request) apigwCaller {
+	if len(r.Header.Values("Authorization")) == 0 && !r.URL.Query().Has("X-Amz-Signature") {
+		return apigwCaller{}
+	}
+	token := r.Header.Get("X-Amz-Security-Token")
+	if token == "" {
+		token = r.URL.Query().Get("X-Amz-Security-Token")
+	}
+	return apigwCaller{accessKeyID: iamAccessKeyIDFromRequest(r), sessionToken: token}
 }
 
 func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 	in := x.method.MethodIntegration
 	timeout := apigwIntegrationTimeout(in)
 	began := time.Now()
-	defer func() { x.logf("Integration latency: %d ms", time.Since(began).Milliseconds()) }()
+	x.integrationCalled = true
+	if x.xray != nil {
+		x.xray.integrationStart = began
+		if in.Type != "MOCK" {
+			if x.endpoint.Header == nil {
+				x.endpoint.Header = http.Header{}
+			}
+			x.endpoint.Header.Set("X-Amzn-Trace-Id", x.xray.downstreamHeader())
+		}
+	}
+	defer func() {
+		if x.xray != nil {
+			x.xray.integrationEnd = time.Now()
+		}
+		x.integrationLatency = time.Since(began).Milliseconds()
+		x.logf("Integration latency: %d ms", x.integrationLatency)
+	}()
 	timedOut := &gateway.Refusal{Kind: "INTEGRATION_TIMEOUT", Status: http.StatusGatewayTimeout, Message: "Endpoint request timed out"}
 	switch in.Type {
 	case "MOCK":
@@ -288,7 +413,18 @@ func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 	case "HTTP", "HTTP_PROXY":
 		x.logf("Sending request to %s", x.endpoint.URL)
 		insecure := in.TlsConfig != nil && in.TlsConfig.InsecureSkipVerification
-		resp, err := gateway.CallHTTP(ctx, apigwIntegrationClients[insecure], x.endpoint, timeout, apigwMaxPayload)
+		client, err := apigwIntegrationClient(insecure)
+		if err != nil {
+			return err
+		}
+		if in.ConnectionType == "VPC_LINK" {
+			private, err := apigwPrivateClient(x.endpoint.URL, in.ConnectionId, in.IntegrationTarget, x.stageVars, insecure)
+			if err != nil {
+				return apigwConfigurationError(x, "%v", err)
+			}
+			client = private
+		}
+		resp, err := gateway.CallHTTP(ctx, client, x.endpoint, timeout, apigwMaxPayload)
 		if err != nil {
 			var backendErr *gateway.BackendError
 			if errors.As(err, &backendErr) && backendErr.Timeout {
@@ -314,7 +450,12 @@ func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	x.logf("Sending request to %s", in.Uri)
-	status, header, body, err := awsCall(callCtx, apigwIntegrationActor(x, in), target.service, x.endpoint.Method, x.endpoint.URL, x.endpoint.Header, x.endpoint.Body)
+	actor, err := apigwCredentialsActor(in.Credentials, x.methodARN(), x.requestID, x.caller)
+	if err != nil {
+		return apigwConfigurationError(x, "%v", err)
+	}
+	status, header, body, err := awsCall(callCtx, actor, target.service, x.endpoint.Method, x.endpoint.URL, x.endpoint.Header, x.endpoint.Body)
+	x.integrationCallStatus = status
 	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		x.logf("Execution failed due to a timeout error")
 		return timedOut
@@ -383,7 +524,14 @@ func apigwProxyEvent(x *apigwExecution) map[string]any {
 	}
 	headers := map[string][]string{}
 	for k, v := range x.header {
+		if x.lowerHeaders {
+			k = strings.ToLower(k)
+		}
 		headers[k] = v
+	}
+	path := x.path
+	if x.customDomain {
+		path = x.requestPath
 	}
 	var pathParams, stageVars any
 	if len(x.pathParams) > 0 {
@@ -407,7 +555,7 @@ func apigwProxyEvent(x *apigwExecution) map[string]any {
 	}
 	return map[string]any{
 		"resource":                        x.resourcePath,
-		"path":                            x.path,
+		"path":                            path,
 		"httpMethod":                      x.httpMethod,
 		"headers":                         single(headers),
 		"multiValueHeaders":               multi(headers),
@@ -536,7 +684,10 @@ func apigwIntegrationResponse(_ context.Context, x *apigwExecution) error {
 			header.Set(name, value)
 		}
 	}
-	body := x.integration.Body
+	body, binary, err := apigwConvertPayload(x, x.integration.Body, apigwIsBinary(x.api, x.integration.Header.Get("Content-Type")), apigwResponseTarget(x, chosen.ContentHandling))
+	if err != nil {
+		return err
+	}
 	var contentType string
 	accept := apigwMediaType(x.header.Get("Accept"))
 	tmplType := ""
@@ -548,8 +699,11 @@ func apigwIntegrationResponse(_ context.Context, x *apigwExecution) error {
 		tmplType = keys[0]
 	}
 	overrides := apigwOverrides{}
+	if binary {
+		tmplType = ""
+	}
 	if tmplType != "" {
-		out, err := apigwRenderResponseTemplate(x, chosen.ResponseTemplates[tmplType], x.integration.Body, &overrides)
+		out, err := apigwRenderResponseTemplate(x, chosen.ResponseTemplates[tmplType], body, &overrides)
 		if err != nil {
 			return apigwConfigurationError(x, "Unable to transform response: %v", err)
 		}

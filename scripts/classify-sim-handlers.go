@@ -392,9 +392,14 @@ func handlerName(handler ast.Expr) string {
 	case *ast.Ident:
 		return h.Name
 	case *ast.CallExpr:
+		// The handler is the last argument; a wrapper nested there, as in
+		// cloudTrailRecordedREST(…, apigwValidated("Op", handleX)), wraps it.
 		for i := len(h.Args) - 1; i >= 0; i-- {
-			if ident, ok := h.Args[i].(*ast.Ident); ok {
-				return ident.Name
+			switch a := h.Args[i].(type) {
+			case *ast.Ident:
+				return a.Name
+			case *ast.CallExpr:
+				return handlerName(a)
 			}
 		}
 		if ident, ok := h.Fun.(*ast.Ident); ok {

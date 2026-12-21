@@ -2,6 +2,7 @@ package aws_cli_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,8 +84,10 @@ func TestAPIGatewayV2CLIDomainNamesAndUpdates(t *testing.T) {
 		VpcLinkID string `json:"VpcLinkId"`
 		Name      string `json:"Name"`
 	}
+	_, subnetID := mkVPCSubnet(t, func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) },
+		"10.108.0.0/16", "10.108.1.0/24")
 	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("apigatewayv2", "create-vpc-link",
-		"--name", "cli-v2-link", "--subnet-ids", "subnet-aaaa1111"))), &vl))
+		"--name", "cli-v2-link", "--subnet-ids", subnetID))), &vl))
 	t.Cleanup(func() { runCLIIgnore(awsCLI("apigatewayv2", "delete-vpc-link", "--vpc-link-id", vl.VpcLinkID)) })
 	require.NoError(t, json.Unmarshal([]byte(runCLI(t, awsCLI("apigatewayv2", "update-vpc-link",
 		"--vpc-link-id", vl.VpcLinkID, "--name", "cli-v2-link-renamed"))), &vl))

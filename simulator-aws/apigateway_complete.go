@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -83,24 +84,24 @@ func registerAPIGatewayComplete(srv *sim.Server) {
 	apiResource := cloudTrailRESTResource("AWS::ApiGateway::RestApi", "restApiId")
 	domainResource := cloudTrailRESTResource("AWS::ApiGateway::DomainName", "domainName")
 
-	mux.HandleFunc("PATCH /restapis/{restApiId}", cloudTrailRecordedREST("UpdateRestApi", src, apiResource, handleAPIGWUpdateRestApi))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}", cloudTrailRecordedREST("UpdateResource", src, apiResource, handleAPIGWUpdateResource))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}", cloudTrailRecordedREST("UpdateMethod", src, apiResource, handleAPIGWUpdateMethod))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/responses/{statusCode}", cloudTrailRecordedREST("UpdateMethodResponse", src, apiResource, handleAPIGWUpdateMethodResponse))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/integration", cloudTrailRecordedREST("UpdateIntegration", src, apiResource, handleAPIGWUpdateIntegration))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/integration/responses/{statusCode}", cloudTrailRecordedREST("UpdateIntegrationResponse", src, apiResource, handleAPIGWUpdateIntegrationResponse))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/authorizers/{authorizerId}", cloudTrailRecordedREST("UpdateAuthorizer", src, apiResource, handleAPIGWUpdateAuthorizer))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/models/{modelName}", cloudTrailRecordedREST("UpdateModel", src, apiResource, handleAPIGWUpdateModel))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/requestvalidators/{requestValidatorId}", cloudTrailRecordedREST("UpdateRequestValidator", src, apiResource, handleAPIGWUpdateRequestValidator))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/stages/{stageName}", cloudTrailRecordedREST("UpdateStage", src, apiResource, handleAPIGWUpdateStage))
-	mux.HandleFunc("PATCH /restapis/{restApiId}/deployments/{deploymentId}", cloudTrailRecordedREST("UpdateDeployment", src, apiResource, handleAPIGWUpdateDeployment))
-	mux.HandleFunc("PATCH /domainnames/{domainName}", cloudTrailRecordedREST("UpdateDomainName", src, domainResource, handleAPIGWUpdateDomainName))
-	mux.HandleFunc("PATCH /vpclinks/{vpcLinkId}", cloudTrailRecordedREST("UpdateVpcLink", src, nil, handleAPIGWUpdateVpcLink))
-	mux.HandleFunc("PATCH /usageplans/{usagePlanId}/keys/{keyId}/usage", cloudTrailRecordedREST("UpdateUsage", src, nil, handleAPIGWUpdateUsage))
+	mux.HandleFunc("PATCH /restapis/{restApiId}", cloudTrailRecordedREST("UpdateRestApi", src, apiResource, apigwValidated("UpdateRestApi", handleAPIGWUpdateRestApi)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}", cloudTrailRecordedREST("UpdateResource", src, apiResource, apigwValidated("UpdateResource", handleAPIGWUpdateResource)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}", cloudTrailRecordedREST("UpdateMethod", src, apiResource, apigwValidated("UpdateMethod", handleAPIGWUpdateMethod)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/responses/{statusCode}", cloudTrailRecordedREST("UpdateMethodResponse", src, apiResource, apigwValidated("UpdateMethodResponse", handleAPIGWUpdateMethodResponse)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/integration", cloudTrailRecordedREST("UpdateIntegration", src, apiResource, apigwValidated("UpdateIntegration", handleAPIGWUpdateIntegration)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/resources/{resourceId}/methods/{httpMethod}/integration/responses/{statusCode}", cloudTrailRecordedREST("UpdateIntegrationResponse", src, apiResource, apigwValidated("UpdateIntegrationResponse", handleAPIGWUpdateIntegrationResponse)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/authorizers/{authorizerId}", cloudTrailRecordedREST("UpdateAuthorizer", src, apiResource, apigwValidated("UpdateAuthorizer", handleAPIGWUpdateAuthorizer)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/models/{modelName}", cloudTrailRecordedREST("UpdateModel", src, apiResource, apigwValidated("UpdateModel", handleAPIGWUpdateModel)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/requestvalidators/{requestValidatorId}", cloudTrailRecordedREST("UpdateRequestValidator", src, apiResource, apigwValidated("UpdateRequestValidator", handleAPIGWUpdateRequestValidator)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/stages/{stageName}", cloudTrailRecordedREST("UpdateStage", src, apiResource, apigwValidated("UpdateStage", handleAPIGWUpdateStage)))
+	mux.HandleFunc("PATCH /restapis/{restApiId}/deployments/{deploymentId}", cloudTrailRecordedREST("UpdateDeployment", src, apiResource, apigwValidated("UpdateDeployment", handleAPIGWUpdateDeployment)))
+	mux.HandleFunc("PATCH /domainnames/{domainName}", cloudTrailRecordedREST("UpdateDomainName", src, domainResource, apigwValidated("UpdateDomainName", handleAPIGWUpdateDomainName)))
+	mux.HandleFunc("PATCH /vpclinks/{vpcLinkId}", cloudTrailRecordedREST("UpdateVpcLink", src, nil, apigwValidated("UpdateVpcLink", handleAPIGWUpdateVpcLink)))
+	mux.HandleFunc("PATCH /usageplans/{usagePlanId}/keys/{keyId}/usage", cloudTrailRecordedREST("UpdateUsage", src, nil, apigwValidated("UpdateUsage", handleAPIGWUpdateUsage)))
 
 	// Tagging answers 204 with no body.
-	mux.HandleFunc("PUT /tags/{resourceArn}", cloudTrailRecordedREST("TagResource", src, nil, handleAPIGWTagResource))
-	mux.HandleFunc("DELETE /tags/{resourceArn}", cloudTrailRecordedREST("UntagResource", src, nil, handleAPIGWUntagResource))
+	tagsRoute("apigateway", "PUT", cloudTrailRecordedREST("TagResource", src, nil, handleAPIGWTagResource))
+	tagsRoute("apigateway", "DELETE", cloudTrailRecordedREST("UntagResource", src, nil, handleAPIGWUntagResource))
 
 	// ImportRestApi and ImportApiKeys share CreateRestApi's and CreateApiKey's
 	// path, told apart only by ?mode=import, which ServeMux cannot route on;
@@ -145,8 +146,7 @@ func apigwReadPatches(w http.ResponseWriter, r *http.Request) ([]apigwPatchOp, b
 	var req struct {
 		PatchOperations []apigwPatchOp `json:"patchOperations"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return nil, false
 	}
 	return req.PatchOperations, true
@@ -166,6 +166,18 @@ func apigwPatchNameDescription(ops []apigwPatchOp, name, description *string) {
 	}
 }
 
+// apigwReplaceOnlyPatch refuses a patch operation of a resource that admits
+// only replace, on the paths given.
+func apigwReplaceOnlyPatch(op apigwPatchOp, paths ...string) string {
+	if op.Op != "replace" {
+		return fmt.Sprintf("Invalid patch path  '%s' specified for op '%s'. Please choose supported operations", op.Path, op.Op)
+	}
+	if !slices.Contains(paths, op.Path) {
+		return fmt.Sprintf("Invalid patch path  '%s' specified for op 'replace'. Must be one of: [%s]", op.Path, strings.Join(paths, ", "))
+	}
+	return ""
+}
+
 func handleAPIGWUpdateResource(w http.ResponseWriter, r *http.Request) {
 	apiId := sim.PathParam(r, "restApiId")
 	resourceId := sim.PathParam(r, "resourceId")
@@ -179,19 +191,99 @@ func handleAPIGWUpdateResource(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	api, _ := apigwRestApis.Get(apiId)
+	root := resourceId == api.RootResourceId
 	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
+		if msg := apigwReplaceOnlyPatch(op, "/parentId", "/pathPart"); msg != "" {
+			AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+			return
+		}
+		if root {
+			AWSError(w, "BadRequestException", "Root resource cannot update its "+strings.TrimPrefix(op.Path, "/")+".", http.StatusBadRequest)
+			return
+		}
+		parentId := res.ParentId
+		if op.Path == "/parentId" {
+			parentId = op.Value
+		} else {
+			res.PathPart = op.Value
+		}
+		parent, ok := apigwResources.Get(apiId + "/" + parentId)
+		if !ok {
+			AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Resource identifier specified")
+			return
+		}
+		if apigwResourceWithin(apiId, parent, resourceId) {
+			AWSError(w, "BadRequestException", "Resources cannot be cyclical.", http.StatusBadRequest)
+			return
+		}
+		if refusal := apigwPlaceResource(apiId, resourceId, parent, res.PathPart); refusal != nil {
+			AWSError(w, refusal.Code, refusal.Message, refusal.Status)
+			return
+		}
+		res.ParentId = parentId
+	}
+	apigwRepathResource(apiId, res)
+	res, _ = apigwResources.Get(key)
+	sim.WriteJSON(w, http.StatusOK, res)
+}
+
+// apigwResourceWithin reports whether res is the resource id or one of its
+// descendants.
+func apigwResourceWithin(apiId string, res APIGWResource, id string) bool {
+	for {
+		if res.Id == id {
+			return true
+		}
+		if res.ParentId == "" {
+			return false
+		}
+		parent, ok := apigwResources.Get(apiId + "/" + res.ParentId)
+		if !ok {
+			return false
+		}
+		res = parent
+	}
+}
+
+// apigwPlaceResource refuses to give resource id the path part under parent
+// when a greedy parent, a sibling of the same name or a second variable path
+// part among siblings forbids it.
+func apigwPlaceResource(apiId, id string, parent APIGWResource, pathPart string) *apigwRefusal {
+	if strings.HasSuffix(parent.PathPart, "+}") {
+		return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest,
+			Message: "Cannot create a child of a resource with a greedy path variable: " + parent.PathPart}
+	}
+	variable := func(part string) bool { return strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") }
+	for _, k := range apigwResources.ListPrefix(apiId + "/") {
+		sibling := k.Item
+		if sibling.ParentId != parent.Id || sibling.Id == id {
 			continue
 		}
-		if strings.TrimPrefix(op.Path, "/") == "pathPart" {
-			res.PathPart = op.Value
-			if parent, ok := apigwResources.Get(apiId + "/" + res.ParentId); ok {
-				res.Path = apigwChildPath(parent.Path, op.Value)
-			}
+		if sibling.PathPart == pathPart {
+			return &apigwRefusal{Code: "ConflictException", Status: http.StatusConflict,
+				Message: "Another resource with the same parent already has this name: " + pathPart}
+		}
+		if variable(pathPart) && variable(sibling.PathPart) {
+			return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest,
+				Message: fmt.Sprintf("A sibling (%s) of this resource already has a variable path part -- only one is allowed", sibling.PathPart)}
 		}
 	}
-	apigwResources.Put(key, res)
-	sim.WriteJSON(w, http.StatusOK, res)
+	return nil
+}
+
+// apigwRepathResource stores the resource with the path its parent and path
+// part give it, and its descendants with theirs.
+func apigwRepathResource(apiId string, res APIGWResource) {
+	if parent, ok := apigwResources.Get(apiId + "/" + res.ParentId); ok {
+		res.Path = apigwChildPath(parent.Path, res.PathPart)
+	}
+	apigwResources.Put(apiId+"/"+res.Id, res)
+	for _, k := range apigwResources.ListPrefix(apiId + "/") {
+		if k.Item.ParentId == res.Id {
+			apigwRepathResource(apiId, k.Item)
+		}
+	}
 }
 
 func handleAPIGWUpdateModel(w http.ResponseWriter, r *http.Request) {
@@ -200,7 +292,7 @@ func handleAPIGWUpdateModel(w http.ResponseWriter, r *http.Request) {
 	key := restApiId + "/" + modelName
 	m, ok := apigwModels.Get(key)
 	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Model Name specified")
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid model name specified: %s", modelName)
 		return
 	}
 	ops, ok := apigwReadPatches(w, r)
@@ -208,15 +300,19 @@ func handleAPIGWUpdateModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
+		if msg := apigwReplaceOnlyPatch(op, "/description", "/schema"); msg != "" {
+			AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+			return
+		}
+		if op.Path == "/description" {
+			m.Description = op.Value
 			continue
 		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "description":
-			m.Description = op.Value
-		case "schema":
-			m.Schema = op.Value
+		if op.Value == "" {
+			AWSError(w, "BadRequestException", apigwEmptyModelSchema, http.StatusBadRequest)
+			return
 		}
+		m.Schema = op.Value
 	}
 	apigwModels.Put(key, m)
 	sim.WriteJSON(w, http.StatusOK, m)
@@ -227,7 +323,7 @@ func handleAPIGWUpdateRequestValidator(w http.ResponseWriter, r *http.Request) {
 	key := restApiId + "/" + sim.PathParam(r, "requestValidatorId")
 	rv, ok := apigwRequestValidators.Get(key)
 	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Request Validator Id specified")
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Request Validator identifier specified")
 		return
 	}
 	ops, ok := apigwReadPatches(w, r)
@@ -235,16 +331,22 @@ func handleAPIGWUpdateRequestValidator(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, op := range ops {
-		if op.Op != "replace" && op.Op != "add" {
-			continue
+		if msg := apigwReplaceOnlyPatch(op, "/name", "/validateRequestParameters", "/validateRequestBody"); msg != "" {
+			AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+			return
 		}
-		switch strings.TrimPrefix(op.Path, "/") {
-		case "name":
+		// API Gateway reads a flag as Java's Boolean.parseBoolean does.
+		switch op.Path {
+		case "/name":
+			if op.Value == "" {
+				AWSError(w, "BadRequestException", "Request Validator name cannot be blank", http.StatusBadRequest)
+				return
+			}
 			rv.Name = op.Value
-		case "validateRequestBody":
-			rv.ValidateRequestBody = op.Value == "true"
-		case "validateRequestParameters":
-			rv.ValidateRequestParameters = op.Value == "true"
+		case "/validateRequestBody":
+			rv.ValidateRequestBody = strings.EqualFold(op.Value, "true")
+		case "/validateRequestParameters":
+			rv.ValidateRequestParameters = strings.EqualFold(op.Value, "true")
 		}
 	}
 	apigwRequestValidators.Put(key, rv)
@@ -321,7 +423,7 @@ func handleAPIGWUpdateVpcLink(w http.ResponseWriter, r *http.Request) {
 	id := sim.PathParam(r, "vpcLinkId")
 	v, ok := apigwV1VpcLinks.Get(id)
 	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid VPC link identifier specified")
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Vpc Link identifier specified")
 		return
 	}
 	ops, ok := apigwReadPatches(w, r)
@@ -338,8 +440,7 @@ func handleAPIGWTagResource(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Tags map[string]string `json:"tags"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	if !apigwApplyTags(arn, req.Tags, nil) {
@@ -396,6 +497,9 @@ func apigwTagged(arn string, fn func(*map[string]string)) bool {
 	parts := strings.Split(strings.TrimPrefix(tail, "/"), "/")
 	if len(parts) == 4 && parts[0] == "restapis" && parts[2] == "stages" {
 		return apigwTagsIn(apigwStages, apigwStageKey(parts[1], parts[3]), func(v *APIGWStage) *map[string]string { return &v.Tags }, fn)
+	}
+	if len(parts) == 5 && parts[0] == "domainnameaccessassociations" && parts[1] == "domainname" && parts[3] == "vpcesource" {
+		return apigwTagsIn(apigwAccessAssocs, arn, func(v *APIGWDomainNameAccessAssociation) *map[string]string { return &v.Tags }, fn)
 	}
 	if len(parts) != 2 {
 		return false
@@ -494,10 +598,12 @@ func apigwSplitCSV(line string) []string {
 func handleAPIGWFlushStageCache(w http.ResponseWriter, r *http.Request) {
 	apiId := sim.PathParam(r, "restApiId")
 	stageName := sim.PathParam(r, "stageName")
-	if _, ok := apigwStages.Get(apigwStageKey(apiId, stageName)); !ok {
+	key := apigwStageKey(apiId, stageName)
+	if _, ok := apigwStages.Get(key); !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Stage identifier specified")
 		return
 	}
+	apigwFlushStageCache(key)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -518,12 +624,29 @@ func handleAPIGWCreateDomainNameAccessAssociation(w http.ResponseWriter, r *http
 		AccessAssociationSourceType string            `json:"accessAssociationSourceType"`
 		Tags                        map[string]string `json:"tags"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
+		return
+	}
+	if req.DomainNameArn == "" || req.AccessAssociationSource == "" || req.AccessAssociationSourceType == "" {
+		AWSError(w, "BadRequestException", "domainNameArn, accessAssociationSource and accessAssociationSourceType are required", http.StatusBadRequest)
+		return
+	}
+	if req.AccessAssociationSourceType != "VPCE" {
+		AWSErrorf(w, "BadRequestException", http.StatusBadRequest, "Invalid access association source type %s", req.AccessAssociationSourceType)
+		return
+	}
+	_, key, _ := strings.Cut(req.DomainNameArn, ":/domainnames/")
+	if d, ok := apigwV1DomainNames.Get(key); !ok || d.DomainNameId == "" || d.DomainNameArn != req.DomainNameArn {
+		AWSErrorf(w, "BadRequestException", http.StatusBadRequest, "Invalid private domain name ARN %s", req.DomainNameArn)
+		return
+	}
+	arn := apigwAccessAssocARN(key, req.AccessAssociationSource)
+	if _, exists := apigwAccessAssocs.Get(arn); exists {
+		AWSErrorf(w, "ConflictException", http.StatusConflict, "Domain name access association %s already exists", arn)
 		return
 	}
 	assoc := APIGWDomainNameAccessAssociation{
-		DomainNameAccessAssociationArn: apigwAccessAssocARN(apigwRandomLower(10)),
+		DomainNameAccessAssociationArn: arn,
 		DomainNameArn:                  req.DomainNameArn,
 		AccessAssociationSource:        req.AccessAssociationSource,
 		AccessAssociationSourceType:    req.AccessAssociationSourceType,
@@ -534,10 +657,7 @@ func handleAPIGWCreateDomainNameAccessAssociation(w http.ResponseWriter, r *http
 }
 
 func handleAPIGWGetDomainNameAccessAssociations(w http.ResponseWriter, r *http.Request) {
-	all := apigwAccessAssocs.List()
-	if all == nil {
-		all = []APIGWDomainNameAccessAssociation{}
-	}
+	all := apigwOwnedAs(r, apigwAccessAssocs.List(), func(a APIGWDomainNameAccessAssociation) string { return a.DomainNameAccessAssociationArn })
 	apigwWritePage(w, r, all, func(a APIGWDomainNameAccessAssociation) string { return a.DomainNameAccessAssociationArn })
 }
 
@@ -555,8 +675,7 @@ func handleAPIGWRejectDomainNameAccessAssociation(w http.ResponseWriter, r *http
 		DomainNameAccessAssociationArn string `json:"domainNameAccessAssociationArn"`
 		DomainNameArn                  string `json:"domainNameArn"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	// Rejecting deletes the pending association.
@@ -568,6 +687,8 @@ func apigwDomainNameARN(name string) string {
 	return awsARNOf("apigateway", awsRegion(), "", fmt.Sprintf("/domainnames/%s", name))
 }
 
-func apigwAccessAssocARN(id string) string {
-	return awsRegionalARN("apigateway", fmt.Sprintf("/domainnameaccessassociations/%s", id))
+// apigwAccessAssocARN names the association of the private domain name key
+// (<name>+<id>) with a VPC endpoint.
+func apigwAccessAssocARN(domainKey, vpceID string) string {
+	return awsRegionalARN("apigateway", fmt.Sprintf("/domainnameaccessassociations/domainname/%s/vpcesource/%s", domainKey, vpceID))
 }

@@ -53,6 +53,8 @@ var placers = []string{
 	"run-instances", "start-instances", "create-fleet", "run-task", "start-task", "create-service", "update-service",
 	"create-auto-scaling-group", "update-auto-scaling-group", "set-desired-capacity", "start-instance-refresh",
 	"create-function", "update-function-configuration",
+	// An interface VPC endpoint stands a node at each of its network interfaces.
+	"CreateVpcEndpoint", "create-vpc-endpoint",
 	// Compute Engine instances and Cloud Run with VPC access.
 	"Instances.Insert", "Instances.BulkInsert", "VpcAccess", "compute instances create", "--vpc-connector", "--network=",
 	// Azure virtual machines, Container Apps environments and App Service in a virtual network.

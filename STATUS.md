@@ -137,9 +137,28 @@ Shared mechanisms, one package each:
   serve their `execute-api` stages on the `gateway` route table and
   pipeline, with Velocity mapping templates and JSONPath selections; every
   integration type, the IAM, Lambda and Amazon Cognito authorizers, resource
-  policies, gateway responses and usage plan keys, quotas, throttles and
-  metering run there, and TestInvokeMethod and TestInvokeAuthorizer run the
-  same pipeline over the API as currently defined. Google Cloud API Gateway
+  policies, gateway responses, usage plan keys, quotas, throttles and
+  metering, stage method throttles, request body validation, the stage cache cluster, payload content handling and stage access logs, execution logs and metrics run there, and TestInvokeMethod and TestInvokeAuthorizer run the
+  same pipeline over the API as currently defined. The REST API control
+  plane answered bad input, refused patches and missing identifiers with
+  the codes and messages LocalStack's recordings of the service hold,
+  validating input before any lookup (BUG-4187 lists what no recording
+  fixes), and named its resources with the IDs' recorded lengths. A
+  stage's export carried its documentation version and injected each
+  part's OpenAPI-compliant attributes into the entity it documents, an
+  entity without a part of its own inheriting from the most specific
+  general one (BUG-4116 lists what no page fixes). A stage passed every
+  request a tracing header, sampled it by AWS X-Ray's sampling rules when
+  active tracing was on, honoured an upstream sampling decision either way,
+  and recorded the sampled request's `AWS::ApiGateway::Stage` segment with
+  its integration subsegment into the AWS X-Ray slice, which served
+  sampling rules, groups, tags, `PutTraceSegments`, `BatchGetTraces` and
+  `GetTraceSummaries` with filter expressions. AWS Lambda carried the
+  caller's tracing header to the runtime, honoured its decision, sampled an
+  undecided invocation at one a second and 5% beyond under `Active`
+  tracing, and recorded the `AWS::Lambda` and `AWS::Lambda::Function`
+  segments as the execution role, which needed `xray:PutTraceSegments`
+  (BUG-4193, BUG-4194 and BUG-4196 list what remains). Google Cloud API Gateway
   serves each gateway at its `<gateway>-<hash>.<region code>.gateway.dev`
   host on the same table, with Google's `{name=**}` templates and slashes
   kept as sent: it routes by the API config's OpenAPI 2.0 or 3.0 paths,
@@ -154,7 +173,86 @@ Shared mechanisms, one package each:
   product, API and operation policies' `inbound`, `backend`, `outbound` and
   `on-error` sections with `<base/>`, named values and C# policy
   expressions; fourteen policies ran and the rest were refused at save
-  (BUG-4148).
+  (BUG-4148). Amazon API Gateway's HTTP APIs served their stages on the
+  same table: an explicit stage or `$default`, exact routes over greedy
+  `{proxy+}` ones over the `$default` route, each stage frozen at its
+  deployment and redeployed on every change when `autoDeploy` was on;
+  HTTP proxy and Lambda proxy integrations in payload formats 1.0 and 2.0,
+  the first-class Amazon EventBridge, Amazon SQS, Amazon Kinesis and AWS
+  Step Functions subtypes and the AWS AppConfig one, request and response
+  parameter mapping, CORS,
+  route throttles and the account's throttle (shared with REST APIs), JWT,
+  Lambda and IAM authorization, access logs to CloudWatch Logs that only a
+  user with the log delivery permissions turned on, and
+  `AWS/ApiGateway` metrics, and OpenAPI 3.0 import and export that build
+  and write back routes, integrations, authorizers and CORS. Custom domain
+  names served both kinds of API on their own hosts: routing rules in
+  priority order on header globs and base paths, then the API mapping with
+  the longest matching path, the empty mapping catching the rest, the
+  matched path stripped, wildcard names, and a stage taken from the path
+  when a base path mapping names none (BUG-4156 lists the details no page
+  fixes). Private integrations reached their targets through VPC links: a
+  VPC link V2 provisioned a network interface in each of its subnets
+  through API Gateway's service-linked role before turning `AVAILABLE`, and
+  deleted them with the link; an HTTP API reached an Elastic Load Balancing
+  listener or an AWS Cloud Map service's healthy instances with the stage
+  in its path, and a REST API reached the load balancer a VPC link V2's
+  `integrationTarget` names, or a VPC link V1's Network Load Balancer, with
+  the integration URI's host as `Host`. A listener of any protocol saw a
+  VPC link V2's request arrive from one of the link's interfaces, and an
+  HTTPS backend's ACM certificate passed the verification API Gateway makes
+  against the authorities it trusts (BUG-4157, BUG-4158 and BUG-4192 list
+  what remains). WebSocket APIs served their stages on the `execute-api` host
+  and through custom domain names' API mappings:
+  `$connect` authorized the opening handshake by IAM or a REQUEST Lambda
+  authorizer and its integration accepted or refused it, each text message
+  ran the route its route selection expression picked, or `$default`, a
+  route with a `$default` route response answered, AWS_PROXY, HTTP_PROXY,
+  HTTP, MOCK and AWS integrations ran with their mapping templates and
+  integration responses, `@connections` posted to, described and closed a
+  connection, `$disconnect` reported the close, and API Gateway closed a
+  connection idle for 10 minutes, open for 2 hours, or sent a binary frame
+  or a frame or message over its limits; a WebSocket stage wrote each
+  event's access log line and published its connection, message and error
+  metrics; `$connect` took a usage plan's API key, a route validated its
+  messages against its models, an integration converted payloads by its
+  `contentHandlingStrategy` and reached a VPC link V1's Network Load
+  Balancer, and an integration with caller credentials called as the
+  caller that signed the opening handshake (BUG-4159 and BUG-4160 list what
+  remains). Private REST APIs answered only through interface VPC
+  endpoints for execute-api, on the endpoint's Regional and zonal DNS names
+  with an `x-apigw-api-id` header and on the Route 53 alias of an
+  associated endpoint, under the endpoint's policy and a resource policy
+  that read `aws:SourceVpce` and `aws:SourceVpc`; such an API deployed only
+  with a resource policy, a resource policy change took effect at the next
+  deployment, its default endpoint refused every caller, and
+  endpoints reported their state in the case the service sends it, and
+  interface endpoints reported the Regional, zonal and private DNS names
+  PrivateLink documents, a multi-label service's labels reversed. Each execute-api endpoint stood a node at each of
+  its network interfaces, so a workload in the VPC reached a private API on
+  the default name its private DNS answered, by `Host`, with
+  `aws:VpcSourceIp` in the policies, and reached private custom domain
+  names through domain name access associations under the domain's policy
+  and `execute-api:viaDomainArn`, and `resourceOwner` `OTHER_ACCOUNTS`
+  listed only domain names and access associations other accounts owned. A
+  node admitted only what its network
+  interface's security groups admitted, and a group change reached it
+  before the call that made it returned (BUG-4162, BUG-4181 to BUG-4183
+  and BUG-4185 list what remains). AWS AppConfig
+  served applications, environments, configuration profiles over the hosted
+  store, Amazon S3 objects and Parameter Store parameters, hosted versions,
+  JSON Schema and AWS Lambda validators, the predefined and custom
+  deployment strategies, deployments that grow linearly or exponentially,
+  bake, roll back when a monitor's CloudWatch alarm fires and revert on
+  request, deletion protection, tags, and both the `appconfigdata` sessions
+  (with feature flags reduced to their values) and the legacy
+  `GetConfiguration`, which refused a feature flag profile. Extensions and
+  extension associations ran their actions at each action point: an AWS
+  Lambda function's reply transformed or refused a hosted version or a
+  deployment and rolled a deployment back at a tick, and Amazon SQS,
+  Amazon SNS and Amazon EventBridge received the deployment events, through
+  the AWS authored notification extensions too. Experiments stayed
+  unserved (BUG-4154).
 - **`lbplane`**: `HostRouter` fronts Cloud Run services and instances, Cloud
   Run functions, Google Cloud API Gateway's gateways, Azure API Management's gateways, Container Apps ingress, App Service sites and slots, AWS
   Lambda function URLs and Amazon API Gateway's `execute-api` hosts. Those and Amplify Hosting compute, Elastic Load

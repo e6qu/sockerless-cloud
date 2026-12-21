@@ -1492,12 +1492,18 @@ func handleDescribeVpcClassicLinkDnsSupport(w http.ResponseWriter, r *http.Reque
 		ec2Xmlns(), sim.NewUUID(), items.String())
 }
 
+// A connection joins an interface or Gateway Load Balancer endpoint to an
+// endpoint service, so its state takes their case.
+func ec2EndpointConnWireState(state string) string {
+	return ec2EndpointWireState("Interface", state)
+}
+
 func ec2VpcEndpointConnFieldsXML(c EC2VpcEndpointConnection) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<serviceId>%s</serviceId>", c.ServiceId)
 	fmt.Fprintf(&b, "<vpcEndpointId>%s</vpcEndpointId>", c.VpcEndpointId)
 	fmt.Fprintf(&b, "<vpcEndpointOwner>%s</vpcEndpointOwner>", c.VpcEndpointOwner)
-	fmt.Fprintf(&b, "<vpcEndpointState>%s</vpcEndpointState>", c.VpcEndpointState)
+	fmt.Fprintf(&b, "<vpcEndpointState>%s</vpcEndpointState>", ec2EndpointConnWireState(c.VpcEndpointState))
 	fmt.Fprintf(&b, "<creationTimestamp>%s</creationTimestamp>", c.CreationTimestamp)
 	if c.IpAddressType != "" {
 		fmt.Fprintf(&b, "<ipAddressType>%s</ipAddressType>", c.IpAddressType)
@@ -1518,7 +1524,7 @@ func handleDescribeVpcEndpointConnections(w http.ResponseWriter, r *http.Request
 		if vals, ok := filters["service-id"]; ok && !ec2StrInValues(c.ServiceId, vals) {
 			continue
 		}
-		if vals, ok := filters["vpc-endpoint-state"]; ok && !ec2StrInValues(c.VpcEndpointState, vals) {
+		if vals, ok := filters["vpc-endpoint-state"]; ok && !ec2StrInValues(ec2EndpointConnWireState(c.VpcEndpointState), vals) {
 			continue
 		}
 		results = append(results, c)
@@ -1556,7 +1562,7 @@ func ec2SetVpcEndpointConnState(w http.ResponseWriter, r *http.Request, op, newS
 				state := newState
 				endpoint, ok := ec2VpcEndpoints.Get(vpceID)
 				if ok && newState == "Available" {
-					state = ec2EndpointReadyState(endpoint.VpcEndpointType)
+					state = ec2EndpointReadyState(endpoint)
 				}
 				c.VpcEndpointState = state
 				ec2VpcEndpointConns.Put(c.VpcEndpointConnectionId, c)
@@ -1575,6 +1581,7 @@ func ec2SetVpcEndpointConnState(w http.ResponseWriter, r *http.Request, op, newS
 		}
 	}
 	elbv2RequestGatewayReconcile()
+	ec2RequestEndpointNodeReconcile()
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<%sResponse %s><requestId>%s</requestId>%s</%sResponse>`,
 		op, ec2Xmlns(), sim.NewUUID(), ec2UnsuccessfulItemsXML(unsuccessful), op)

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -711,6 +713,10 @@ func handleAPIGWv2CreateRoutingRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ruleID := apigwRandomLower(10)
+	if e := apigwv2CheckRoutingRule(domainName, ruleID, req.Priority, req.Conditions, req.Actions); e != nil {
+		e.write(w)
+		return
+	}
 	rr := APIGWv2RoutingRule{
 		RoutingRuleId:  ruleID,
 		RoutingRuleArn: awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s/routingrules/%s", domainName, ruleID)),
@@ -721,6 +727,106 @@ func handleAPIGWv2CreateRoutingRule(w http.ResponseWriter, r *http.Request) {
 	}
 	apigwv2RoutingRules.Put(apigwv2ChildKey(domainName, ruleID), rr)
 	sim.WriteJSON(w, http.StatusCreated, rr)
+}
+
+// apigwv2RoutingRuleRefusedHeaders are the headers a condition cannot
+// match; a trailing * matches a prefix.
+var apigwv2RoutingRuleRefusedHeaders = []string{
+	"access-control-*", "apigw-*", "authorization", "connection", "content-encoding", "content-length",
+	"content-location", "forwarded", "keep-alive", "origin", "proxy-authenticate", "proxy-authorization",
+	"te", "trailers", "transfer-encoding", "upgrade", "x-amz-*", "x-amzn-*", "x-apigw-api-id",
+	"x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-restapi", "via",
+}
+
+var apigwv2RoutingRuleToken = regexp.MustCompile("^[A-Za-z0-9*?!#$%&'.^_`|~-]+$")
+
+// apigwv2CheckRoutingRule holds a rule to the restrictions the developer
+// guide lists: a domain whose routing mode uses rules, a priority from 1 to
+// 1,000,000 no other rule of the domain holds, at most two header
+// conditions and one base path condition, and one action that invokes a
+// stage of a REST API.
+func apigwv2CheckRoutingRule(domainName, ruleID string, priority int, rawConditions, rawActions json.RawMessage) *apigwMappingError {
+	bad := func(msg string) *apigwMappingError {
+		return &apigwMappingError{"BadRequestException", http.StatusBadRequest, msg}
+	}
+	d, _ := apigwPublicDomain(domainName)
+	if d.RoutingMode == "" || d.RoutingMode == "BASE_PATH_MAPPING_ONLY" {
+		return bad("The domain name's routing mode is API_MAPPING_ONLY; set it to a mode that uses routing rules first")
+	}
+	if priority < 1 || priority > 1000000 {
+		return bad("Priority must be between 1 and 1000000")
+	}
+	for _, other := range apigwv2RoutingRules.ListPrefix(domainName + "/") {
+		if other.Item.RoutingRuleId != ruleID && other.Item.Priority == priority {
+			return &apigwMappingError{"ConflictException", http.StatusConflict, fmt.Sprintf("A routing rule with priority %d already exists", priority)}
+		}
+	}
+	var conditions []apigwRoutingRuleCondition
+	if len(rawConditions) > 0 && string(rawConditions) != "null" {
+		if err := json.Unmarshal(rawConditions, &conditions); err != nil {
+			return bad("Invalid conditions: " + err.Error())
+		}
+	}
+	headers, basePaths := 0, 0
+	for _, c := range conditions {
+		switch {
+		case c.MatchBasePaths != nil:
+			basePaths++
+			if len(c.MatchBasePaths.AnyOf) != 1 {
+				return bad("A base path condition holds one base path")
+			}
+			p := c.MatchBasePaths.AnyOf[0]
+			if len(p) >= 128 || !apigwMappingKeyChars.MatchString(p) {
+				return bad("A base path holds fewer than 128 letters, numbers and the characters $-_.+!*'()/")
+			}
+		case c.MatchHeaders != nil:
+			headers++
+			if len(c.MatchHeaders.AnyOf) != 1 {
+				return bad("A header condition holds one header value")
+			}
+			h := c.MatchHeaders.AnyOf[0]
+			if msg := apigwv2CheckRuleHeader(h.Header, h.ValueGlob); msg != "" {
+				return bad(msg)
+			}
+		default:
+			return bad("A condition names matchHeaders or matchBasePaths")
+		}
+	}
+	if headers > 2 || basePaths > 1 {
+		return bad("A routing rule holds at most two header conditions and one base path condition")
+	}
+	var actions []apigwRoutingRuleAction
+	if err := json.Unmarshal(rawActions, &actions); err != nil || len(actions) != 1 || actions[0].InvokeApi == nil {
+		return bad("A routing rule holds one invokeApi action")
+	}
+	invoke := actions[0].InvokeApi
+	if _, ok := apigwRestApis.Get(invoke.ApiId); !ok {
+		return &apigwMappingError{"NotFoundException", http.StatusNotFound, "Invalid API identifier specified " + invoke.ApiId}
+	}
+	if _, ok := apigwStages.Get(apigwStageKey(invoke.ApiId, invoke.Stage)); !ok {
+		return bad("Invalid stage identifier specified")
+	}
+	return nil
+}
+
+func apigwv2CheckRuleHeader(name, glob string) string {
+	lower := strings.ToLower(name)
+	for _, refused := range apigwv2RoutingRuleRefusedHeaders {
+		if lower == refused || (strings.HasSuffix(refused, "*") && strings.HasPrefix(lower, strings.TrimSuffix(refused, "*"))) {
+			return "Header " + name + " is not supported in a routing rule condition"
+		}
+	}
+	switch {
+	case len(name) >= 40 || !apigwv2RoutingRuleToken.MatchString(name) || strings.Contains(name, "*"):
+		return "A header name holds fewer than 40 RFC 7230 token characters and no wildcard"
+	case len(glob) >= 128 || !apigwv2RoutingRuleToken.MatchString(glob):
+		return "A header glob value holds fewer than 128 RFC 7230 token characters"
+	case strings.Contains(strings.Trim(glob, "*"), "*"):
+		return "A header glob value has a wildcard only at its start or end"
+	case len(glob) >= 40 && strings.HasPrefix(glob, "*") && strings.HasSuffix(glob, "*"):
+		return "An infix header glob value holds fewer than 40 characters"
+	}
+	return ""
 }
 
 func handleAPIGWv2ListRoutingRules(w http.ResponseWriter, r *http.Request) {
@@ -765,6 +871,14 @@ func handleAPIGWv2PutRoutingRule(w http.ResponseWriter, r *http.Request) {
 		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
 		return
 	}
+	if _, ok := apigwv2RoutingRules.Get(apigwv2ChildKey(domainName, ruleID)); !ok {
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid RoutingRule identifier specified %s", ruleID)
+		return
+	}
+	if e := apigwv2CheckRoutingRule(domainName, ruleID, req.Priority, req.Conditions, req.Actions); e != nil {
+		e.write(w)
+		return
+	}
 	rr := APIGWv2RoutingRule{
 		RoutingRuleId:  ruleID,
 		RoutingRuleArn: awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s/routingrules/%s", domainName, ruleID)),
@@ -787,36 +901,6 @@ func handleAPIGWv2DeleteRoutingRule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func handleAPIGWv2UpdateApi(w http.ResponseWriter, r *http.Request) {
-	apiID := sim.PathParam(r, "apiId")
-	api, ok := apigwv2Apis.Get(apiID)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	var req struct {
-		ApiKeySelectionExpression *string `json:"apiKeySelectionExpression"`
-		Name                      *string `json:"name"`
-		Description               *string `json:"description"`
-		RouteSelectionExpression  *string `json:"routeSelectionExpression"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	if req.Name != nil {
-		api.Name = *req.Name
-	}
-	if req.ApiKeySelectionExpression != nil {
-		api.ApiKeySelectionExpression = *req.ApiKeySelectionExpression
-	}
-	if req.RouteSelectionExpression != nil {
-		api.RouteKey = *req.RouteSelectionExpression
-	}
-	apigwv2Apis.Put(apiID, api)
-	sim.WriteJSON(w, http.StatusOK, api)
-}
-
 func handleAPIGWv2ResetAuthorizersCache(w http.ResponseWriter, r *http.Request) {
 	apiID := sim.PathParam(r, "apiId")
 	stageName := sim.PathParam(r, "stageName")
@@ -825,6 +909,6 @@ func handleAPIGWv2ResetAuthorizersCache(w http.ResponseWriter, r *http.Request) 
 			"Invalid Stage identifier specified %s", stageName)
 		return
 	}
-	// ResetAuthorizersCache has no output: 204.
+	apigwv2ResetAuthorizerCache(apiID)
 	w.WriteHeader(http.StatusNoContent)
 }

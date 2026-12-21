@@ -545,6 +545,13 @@ func (s *Set) stop(r *Replica) {
 	}
 }
 
+// Starting counts the replicas the set is starting and does not yet hold.
+func (s *Set) Starting() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.starting
+}
+
 // Replicas lists the replicas the set holds, running or waiting to restart,
 // oldest first.
 func (s *Set) Replicas() []*Replica {

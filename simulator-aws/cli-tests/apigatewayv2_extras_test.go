@@ -182,6 +182,7 @@ func TestAPIGatewayV2ConfigDeletesCLI(t *testing.T) {
 
 	routeOut := runCLI(t, awsCLI("apigatewayv2", "create-route",
 		"--api-id", api.APIID, "--route-key", "GET /pets",
+		"--request-parameters", `{"route.request.querystring.id":{"Required":true}}`,
 	))
 	var route struct {
 		RouteID string `json:"RouteId"`
@@ -190,6 +191,7 @@ func TestAPIGatewayV2ConfigDeletesCLI(t *testing.T) {
 
 	runCLI(t, awsCLI("apigatewayv2", "create-stage",
 		"--api-id", api.APIID, "--stage-name", "prod",
+		"--route-settings", `{"GET /pets":{"ThrottlingBurstLimit":5}}`,
 	))
 
 	runCLI(t, awsCLI("apigatewayv2", "delete-cors-configuration", "--api-id", api.APIID))
@@ -201,4 +203,6 @@ func TestAPIGatewayV2ConfigDeletesCLI(t *testing.T) {
 	runCLI(t, awsCLI("apigatewayv2", "delete-route-settings",
 		"--api-id", api.APIID, "--stage-name", "prod",
 		"--route-key", "GET /pets"))
+	assert.NotContains(t, runCLI(t, awsCLI("apigatewayv2", "get-route", "--api-id", api.APIID, "--route-id", route.RouteID)), "querystring.id")
+	assert.NotContains(t, runCLI(t, awsCLI("apigatewayv2", "get-stage", "--api-id", api.APIID, "--stage-name", "prod")), "ThrottlingBurstLimit")
 }

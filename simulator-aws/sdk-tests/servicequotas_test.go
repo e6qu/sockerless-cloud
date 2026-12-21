@@ -91,7 +91,7 @@ func TestServiceQuotas_CatalogSDK(t *testing.T) {
 		}
 	}
 	assert.Contains(t, codes, "L-7B6409FD")
-	assert.Len(t, codes, 19)
+	assert.Len(t, codes, 20)
 
 	listed, err := c.ListServiceQuotas(ctx, &servicequotas.ListServiceQuotasInput{
 		ServiceCode: aws.String("rds"), QuotaCode: aws.String("L-7B6409FD"),

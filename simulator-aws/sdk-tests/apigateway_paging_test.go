@@ -149,6 +149,7 @@ func TestAPIGateway_ModelReferencesNameDefinedModels(t *testing.T) {
 	// reference goes.
 	_, err = c.DeleteModel(ctx, &apigateway.DeleteModelInput{RestApiId: api.Id, ModelName: aws.String("Empty")})
 	requireAPIGWError[*apigwtypes.ConflictException](t, err)
+	assert.ErrorContains(t, err, "Cannot delete model 'Empty', is referenced in method request: //POST")
 	_, err = c.DeleteModel(ctx, &apigateway.DeleteModelInput{RestApiId: api.Id, ModelName: aws.String("Error")})
 	requireAPIGWError[*apigwtypes.ConflictException](t, err)
 	_, err = c.DeleteMethodResponse(ctx, &apigateway.DeleteMethodResponseInput{RestApiId: api.Id,

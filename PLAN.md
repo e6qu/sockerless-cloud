@@ -67,8 +67,8 @@ change:
    under Cloud Run, Cloud Run functions, Container Apps ingress, App Service
    and AWS Lambda function URLs; the three `frontend_forward.go` copies went.
    The container probe runner and the crash-loop back-off moved into
-   `sim/replicas` beside it (M3 item 4). BUG-3127 narrowed to API Gateway's
-   execute-api, which now has a front end to register on. BUG-3242 stayed
+   `sim/replicas` beside it (M3 item 4). API Gateway's execute-api gained a
+   front end to register on. BUG-3242 stayed
    open: the probe still runs from the simulator, not inside the instance's
    network namespace.
 3. **`sim/eventbus`.** Fan-out under Amazon EventBridge, Amazon SNS (every
@@ -309,14 +309,24 @@ SDK, CLI and Terraform tests.
    matched by path and protocol, operations by URL template, subscription
    keys at product, API and all-access scope, and the global, product, API
    and operation policies run section by section with `<base/>`, named
-   values and a C# policy expression interpreter. What remains:
+   values and a C# policy expression interpreter. Amazon API Gateway's HTTP
+   APIs serve their stages on it too — route priority, deployments and
+   automatic deployment, HTTP and Lambda proxy integrations in payload
+   formats 1.0 and 2.0, first-class AWS service integrations, parameter
+   mapping, CORS, route and account throttles, JWT, Lambda and IAM
+   authorizers, access logs, metrics and OpenAPI import and export; the
+   AWS AppConfig subtype calls the AWS AppConfig slice. What remains:
    - Azure API Management's other policies and the rest of C# (BUG-4148).
    - Google Cloud API Gateway's API keys, quotas, CORS and gRPC configs
      (BUG-4142).
-   - Amazon API Gateway's HTTP and WebSocket APIs, custom domain names and
-     VPC links (BUG-3127), and the REST data plane's stage throttles,
-     caching, body validation, content handling, logs and metrics
-     (BUG-4138, BUG-4139).
+   - Amazon API Gateway's interface endpoint transport and IPv6 (BUG-4181,
+     BUG-4182; private REST APIs reached from inside
+     a VPC, private custom domain names, WebSocket APIs, custom domain
+     names and private integrations are served), the WebSocket API
+     features BUG-4160 lists,
+     the AWS X-Ray operations BUG-4193 lists and the rest of AWS Lambda's
+     part of a trace (BUG-4196), and the HTTP data plane's forwarding headers
+     (BUG-4151).
 2. **Network path analysis `sim/netpath`** (high, medium). Amazon EC2
    Reachability Analyzer and Network Insights (`ec2_reachability.go`) match
    security group and network ACL rules with a copy of their own, while

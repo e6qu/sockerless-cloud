@@ -1,10 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim"
@@ -13,59 +11,6 @@ import (
 var errAPIGWv2EmptyBody = errors.New("the OpenAPI definition body is required")
 
 func apigwv2Now() string { return time.Now().UTC().Format(time.RFC3339) }
-
-// Fall back to a generic name for YAML or an untitled document.
-func apigwv2OpenAPITitle(body string) string {
-	var doc struct {
-		Info struct {
-			Title string `json:"title"`
-		} `json:"info"`
-	}
-	if err := json.Unmarshal([]byte(body), &doc); err == nil && doc.Info.Title != "" {
-		return doc.Info.Title
-	}
-	return "imported-api"
-}
-
-func apigwv2ExportDocument(api APIGWv2Api) []byte {
-	paths := map[string]any{}
-	for _, rt := range apigwv2Routes.List() {
-		if rt.ApiId != api.ApiId {
-			continue
-		}
-		method, path := apigwv2SplitRouteKey(rt.RouteKey)
-		entry, ok := paths[path].(map[string]any)
-		if !ok {
-			entry = map[string]any{}
-			paths[path] = entry
-		}
-		entry[method] = map[string]any{
-			"responses": map[string]any{"default": map[string]any{"description": "default response"}},
-		}
-	}
-	doc := map[string]any{
-		"openapi": "3.0.1",
-		"info": map[string]any{
-			"title":   api.Name,
-			"version": "1.0",
-		},
-		"paths": paths,
-	}
-	out, _ := json.Marshal(doc)
-	return out
-}
-
-// The catch-all "$default" maps to "/".
-func apigwv2SplitRouteKey(routeKey string) (method, path string) {
-	if routeKey == "$default" || routeKey == "" {
-		return "x-amazon-apigateway-any-method", "/"
-	}
-	parts := strings.SplitN(routeKey, " ", 2)
-	if len(parts) == 2 {
-		return strings.ToLower(parts[0]), parts[1]
-	}
-	return "x-amazon-apigateway-any-method", parts[0]
-}
 
 // restJson1 serializes members in lowerCamelCase; list wrappers use `items`.
 
@@ -176,6 +121,7 @@ func handleAPIGWv2CreateIntegrationResponse(w http.ResponseWriter, r *http.Reque
 		TemplateSelectionExpression: req.TemplateSelectionExpression,
 	}
 	apigwv2IntegrationResponses.Put(apigwv2IntegrationResponseKey(apiId, integrationId, ir.IntegrationResponseId), ir)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusCreated, ir)
 }
 
@@ -235,6 +181,7 @@ func handleAPIGWv2UpdateIntegrationResponse(w http.ResponseWriter, r *http.Reque
 		ir.TemplateSelectionExpression = *req.TemplateSelectionExpression
 	}
 	apigwv2IntegrationResponses.Put(key, ir)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusOK, ir)
 }
 
@@ -247,6 +194,7 @@ func handleAPIGWv2DeleteIntegrationResponse(w http.ResponseWriter, r *http.Reque
 			"Invalid IntegrationResponse identifier specified %s", responseId)
 		return
 	}
+	apigwv2Changed(apiId)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -282,6 +230,7 @@ func handleAPIGWv2CreateRouteResponse(w http.ResponseWriter, r *http.Request) {
 		ResponseParameters:       req.ResponseParameters,
 	}
 	apigwv2RouteResponses.Put(apigwv2RouteResponseKey(apiId, routeId, rr.RouteResponseId), rr)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusCreated, rr)
 }
 
@@ -336,6 +285,7 @@ func handleAPIGWv2UpdateRouteResponse(w http.ResponseWriter, r *http.Request) {
 		rr.ResponseParameters = req.ResponseParameters
 	}
 	apigwv2RouteResponses.Put(key, rr)
+	apigwv2Changed(apiId)
 	sim.WriteJSON(w, http.StatusOK, rr)
 }
 
@@ -348,6 +298,7 @@ func handleAPIGWv2DeleteRouteResponse(w http.ResponseWriter, r *http.Request) {
 			"Invalid RouteResponse identifier specified %s", responseId)
 		return
 	}
+	apigwv2Changed(apiId)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -361,120 +312,6 @@ func handleAPIGWv2GetModelTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, map[string]any{"value": m.Schema})
-}
-
-func handleAPIGWv2ImportApi(w http.ResponseWriter, r *http.Request) {
-	api, err := apigwv2APIFromOpenAPI(r, "")
-	if err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	apigwv2Apis.Put(api.ApiId, api)
-	sim.WriteJSON(w, http.StatusCreated, api)
-}
-
-func handleAPIGWv2ReimportApi(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	existing, ok := apigwv2Apis.Get(apiId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	api, err := apigwv2APIFromOpenAPI(r, apiId)
-	if err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
-		return
-	}
-	// Reimport replaces the definition but keeps the API's identity.
-	api.ApiId = existing.ApiId
-	api.ApiEndpoint = existing.ApiEndpoint
-	api.CreatedDate = existing.CreatedDate
-	if api.Tags == nil {
-		api.Tags = existing.Tags
-	}
-	apigwv2Apis.Put(api.ApiId, api)
-	sim.WriteJSON(w, http.StatusCreated, api)
-}
-
-// Use info.title as the name and HTTP as the protocol; reimport passes the
-// existing apiId.
-func apigwv2APIFromOpenAPI(r *http.Request, apiId string) (APIGWv2Api, error) {
-	var req struct {
-		Body string `json:"body"`
-	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		return APIGWv2Api{}, err
-	}
-	if strings.TrimSpace(req.Body) == "" {
-		return APIGWv2Api{}, errAPIGWv2EmptyBody
-	}
-	name := apigwv2OpenAPITitle(req.Body)
-	if apiId == "" {
-		apiId = apigwRandomLower(10)
-	}
-	return APIGWv2Api{
-		ApiId:        apiId,
-		Name:         name,
-		ProtocolType: "HTTP",
-		ApiEndpoint:  "https://" + apiId + ".execute-api." + awsRegion() + ".amazonaws.com",
-		CreatedDate:  apigwv2Now(),
-	}, nil
-}
-
-func handleAPIGWv2ExportApi(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	api, ok := apigwv2Apis.Get(apiId)
-	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	// ExportApiResponse has a single @httpPayload blob, so write the raw document.
-	doc := apigwv2ExportDocument(api)
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(doc)
-}
-
-func handleAPIGWv2DeleteAccessLogSettings(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	stageName := sim.PathParam(r, "stageName")
-	if _, ok := apigwv2Stages.Get(apigwv2StoreKey(apiId, stageName)); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Stage identifier specified %s", stageName)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2DeleteCorsConfiguration(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	if _, ok := apigwv2Apis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid API identifier")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2DeleteRouteRequestParameter(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	routeId := sim.PathParam(r, "routeId")
-	if _, ok := apigwv2Routes.Get(apigwv2StoreKey(apiId, routeId)); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Route identifier specified %s", routeId)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func handleAPIGWv2DeleteRouteSettings(w http.ResponseWriter, r *http.Request) {
-	apiId := sim.PathParam(r, "apiId")
-	stageName := sim.PathParam(r, "stageName")
-	if _, ok := apigwv2Stages.Get(apigwv2StoreKey(apiId, stageName)); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound,
-			"Invalid Stage identifier specified %s", stageName)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // apigwv2ListChildren lists an API's children of the parent the path names, refusing a parent the API lacks.

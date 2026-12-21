@@ -104,6 +104,13 @@ func apigwRandomLower(n int) string {
 	return strings.ToLower(strings.ReplaceAll(sim.NewUUID(), "-", ""))[:n]
 }
 
+// apigwChildID names what a REST API holds below its root resource: the AWS
+// CLI's examples record six-character resource, deployment, model,
+// authorizer and VPC link IDs beside ten-character APIs and root resources.
+func apigwChildID() string {
+	return apigwRandomLower(6)
+}
+
 func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		DomainName              string                      `json:"domainName"`
@@ -121,8 +128,7 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 		Policy                  string                      `json:"policy"`
 		RoutingMode             string                      `json:"routingMode"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	if req.DomainName == "" {
@@ -141,6 +147,13 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 	}
 	if cfg.IpAddressType == "" {
 		cfg.IpAddressType = "ipv4"
+		if endpoint == "PRIVATE" {
+			cfg.IpAddressType = "dualstack"
+		}
+	}
+	if endpoint == "PRIVATE" && cfg.IpAddressType != "dualstack" {
+		AWSError(w, "BadRequestException", "Private domain names only support the dualstack IP address type", http.StatusBadRequest)
+		return
 	}
 	now := time.Now().Unix()
 	d := APIGWv1DomainName{
@@ -184,9 +197,9 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 		d.DistributionDomainName = "d" + apigwRandomLower(13) + ".cloudfront.net"
 		d.DistributionHostedZoneId = apigwEdgeHostedZone
 		d.DomainNameArn = apigwDomainNameARN(req.DomainName)
-	case "REGIONAL", "PRIVATE":
+	case "REGIONAL":
 		if req.RegionalCertificateArn == "" {
-			AWSError(w, "BadRequestException", "A "+strings.ToLower(endpoint)+" domain name requires regionalCertificateArn", http.StatusBadRequest)
+			AWSError(w, "BadRequestException", "A regional domain name requires regionalCertificateArn", http.StatusBadRequest)
 			return
 		}
 		if msg := apigwCheckCertificate(req.RegionalCertificateArn, awsRegion()); msg != "" {
@@ -195,20 +208,31 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 		}
 		d.RegionalCertificateArn = req.RegionalCertificateArn
 		d.RegionalCertificateName = req.RegionalCertificateName
-		if endpoint == "REGIONAL" {
-			d.RegionalDomainName = fmt.Sprintf("d-%s.execute-api.%s.amazonaws.com", apigwRandomLower(10), awsRegion())
-			d.RegionalHostedZoneId = apigwRegionalHostedZones[awsRegion()]
-			d.DomainNameArn = apigwDomainNameARN(req.DomainName)
-		} else {
-			if req.Policy == "" {
-				AWSError(w, "BadRequestException", "A private domain name requires a policy", http.StatusBadRequest)
-				return
-			}
-			d.DomainNameId = apigwRandomLower(10)
-			d.Policy = req.Policy
-			key = req.DomainName + "+" + d.DomainNameId
-			d.DomainNameArn = awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s", key))
+		d.RegionalDomainName = fmt.Sprintf("d-%s.execute-api.%s.amazonaws.com", apigwRandomLower(10), awsRegion())
+		d.RegionalHostedZoneId = apigwRegionalHostedZones[awsRegion()]
+		d.DomainNameArn = apigwDomainNameARN(req.DomainName)
+	case "PRIVATE":
+		// A private endpoint takes the certificate an edge-optimized one does,
+		// from the API's own Region.
+		if req.CertificateArn == "" {
+			AWSError(w, "BadRequestException", "A private domain name requires certificateArn", http.StatusBadRequest)
+			return
 		}
+		if msg := apigwCheckCertificate(req.CertificateArn, awsRegion()); msg != "" {
+			AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+			return
+		}
+		if req.Policy == "" {
+			AWSError(w, "BadRequestException", "A private domain name requires a policy", http.StatusBadRequest)
+			return
+		}
+		d.CertificateArn = req.CertificateArn
+		d.CertificateName = req.CertificateName
+		d.CertificateUploadDate = now
+		d.DomainNameId = apigwRandomLower(10)
+		d.Policy = req.Policy
+		key = req.DomainName + "+" + d.DomainNameId
+		d.DomainNameArn = awsRegionalARN("apigateway", fmt.Sprintf("/domainnames/%s", key))
 	default:
 		AWSError(w, "BadRequestException", "Invalid endpoint type "+endpoint, http.StatusBadRequest)
 		return
@@ -224,11 +248,25 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWGetDomainNames(w http.ResponseWriter, r *http.Request) {
-	all := apigwV1DomainNames.List()
-	if all == nil {
-		all = []APIGWv1DomainName{}
-	}
+	all := apigwOwnedAs(r, apigwV1DomainNames.List(), func(d APIGWv1DomainName) string { return d.DomainNameArn })
 	apigwWritePage(w, r, all, func(d APIGWv1DomainName) string { return d.DomainName + "\x00" + d.DomainNameId })
+}
+
+// apigwOwnedAs keeps the resources the request's resourceOwner asks for:
+// OTHER_ACCOUNTS lists those another account owns, SELF and no value those
+// the caller's account owns. A public custom domain name's ARN names no
+// account; it is the caller's.
+func apigwOwnedAs[T any](r *http.Request, items []T, arnOf func(T) string) []T {
+	others := r.URL.Query().Get("resourceOwner") == "OTHER_ACCOUNTS"
+	kept := []T{}
+	for _, item := range items {
+		arn, ok := parseAWSARN(arnOf(item))
+		elsewhere := ok && arn.AccountID != "" && arn.AccountID != awsAccountID()
+		if elsewhere == others {
+			kept = append(kept, item)
+		}
+	}
+	return kept
 }
 
 func handleAPIGWGetDomainName(w http.ResponseWriter, r *http.Request) {
@@ -257,16 +295,25 @@ func handleAPIGWCreateVpcLink(w http.ResponseWriter, r *http.Request) {
 		TargetArns  []string          `json:"targetArns"`
 		Tags        map[string]string `json:"tags"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
-	if req.Name == "" || len(req.TargetArns) == 0 {
+	if req.Name == "" {
+		AWSError(w, "BadRequestException", "Name cannot be empty", http.StatusBadRequest)
+		return
+	}
+	if len(req.TargetArns) == 0 {
 		AWSError(w, "BadRequestException", "name and targetArns are required", http.StatusBadRequest)
 		return
 	}
+	for _, arn := range req.TargetArns {
+		if parts := strings.SplitN(arn, ":", 6); len(parts) < 6 || parts[0] != "arn" {
+			AWSError(w, "BadRequestException", "Invalid ARN. ARN is not well formed "+arn, http.StatusBadRequest)
+			return
+		}
+	}
 	v := APIGWv1VpcLink{
-		Id:          apigwRandomLower(6),
+		Id:          apigwChildID(),
 		Name:        req.Name,
 		Description: req.Description,
 		TargetArns:  req.TargetArns,
@@ -313,7 +360,7 @@ func handleAPIGWGetVpcLinks(w http.ResponseWriter, r *http.Request) {
 func handleAPIGWGetVpcLink(w http.ResponseWriter, r *http.Request) {
 	v, ok := apigwV1VpcLinks.Get(sim.PathParam(r, "vpcLinkId"))
 	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid VPC link identifier specified")
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Vpc Link identifier specified")
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, v)
@@ -321,7 +368,7 @@ func handleAPIGWGetVpcLink(w http.ResponseWriter, r *http.Request) {
 
 func handleAPIGWDeleteVpcLink(w http.ResponseWriter, r *http.Request) {
 	if !apigwV1VpcLinks.Delete(sim.PathParam(r, "vpcLinkId")) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid VPC link identifier specified")
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Vpc Link identifier specified")
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)

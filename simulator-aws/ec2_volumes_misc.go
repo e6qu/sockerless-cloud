@@ -882,10 +882,35 @@ func handleModifyVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	removed := ec2ParamList(r, "RemoveSubnetId")
+	addGroups, removeGroups := ec2ParamList(r, "AddSecurityGroupId"), ec2ParamList(r, "RemoveSecurityGroupId")
+	if len(addGroups) > 0 || len(removeGroups) > 0 {
+		if current.VpcEndpointType != "Interface" {
+			ec2ErrorXML(w, "InvalidParameter", "Security groups can only be modified for interface endpoints", http.StatusBadRequest)
+			return
+		}
+		for _, groupID := range addGroups {
+			if sg, ok := ec2SecurityGroups.Get(groupID); !ok || sg.VpcId != current.VpcId {
+				ec2ErrorXML(w, "InvalidGroup.NotFound", fmt.Sprintf("The security group '%s' does not exist", groupID), http.StatusBadRequest)
+				return
+			}
+		}
+	}
+	groups := slices.DeleteFunc(append(slices.Clone(current.SecurityGroupIds), addGroups...), func(g string) bool { return slices.Contains(removeGroups, g) })
+	groups = slices.Compact(slices.Sorted(slices.Values(groups)))
 	ec2VpcEndpoints.Update(id, func(ep *EC2VpcEndpoint) {
 		ep.RouteTableIds = append(ep.RouteTableIds, ec2ParamList(r, "AddRouteTableId")...)
+		ep.RouteTableIds = slices.DeleteFunc(ep.RouteTableIds, func(rt string) bool { return slices.Contains(ec2ParamList(r, "RemoveRouteTableId"), rt) })
+		if len(addGroups) > 0 || len(removeGroups) > 0 {
+			ep.SecurityGroupIds = groups
+			for _, eniID := range ep.NetworkInterfaceIds {
+				ec2NetworkInterfaces.Update(eniID, func(eni *EC2NetworkInterface) { eni.SecurityGroupIds = groups })
+			}
+		}
 		ep.SubnetIds = append(ep.SubnetIds, ec2ParamList(r, "AddSubnetId")...)
 		ep.NetworkInterfaceIds = append(ep.NetworkInterfaceIds, added...)
+		if len(added) > 0 && ep.State == "Available" {
+			ep.State = ec2EndpointReadyState(*ep)
+		}
 		if len(removed) > 0 {
 			var keep []string
 			for _, eniID := range ep.NetworkInterfaceIds {
@@ -901,8 +926,21 @@ func handleModifyVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 		if pd := r.FormValue("PolicyDocument"); pd != "" {
 			ep.PolicyDocument = pd
 		}
+		if r.FormValue("ResetPolicy") == "true" {
+			ep.PolicyDocument = ec2EndpointPolicyOrDefault(ep.VpcEndpointType, ep.ServiceName, "")
+		}
+		if v := r.FormValue("PrivateDnsEnabled"); v != "" {
+			ep.PrivateDnsEnabled = v == "true"
+		}
+		if ep.DnsLabel != "" {
+			ep.DnsEntries = ec2EndpointDNSEntries(*ep)
+		}
 	})
 	elbv2RequestGatewayReconcile()
+	ec2RequestEndpointNodeReconcile()
+	if len(addGroups) > 0 || len(removeGroups) > 0 {
+		ec2ReapplyIngress(current.VpcId)
+	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<ModifyVpcEndpointResponse %s><requestId>%s</requestId><return>true</return></ModifyVpcEndpointResponse>`,
 		ec2Xmlns(), sim.NewUUID())

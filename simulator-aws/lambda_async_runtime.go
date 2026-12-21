@@ -29,6 +29,8 @@ type LambdaAsyncInvocation struct {
 	Destination   *lambdaDestinationConfig
 	// Throttles counts the attempts the function's concurrency refused.
 	Throttles int
+	// TraceHeader is the X-Amzn-Trace-Id the Invoke request carried.
+	TraceHeader string `json:",omitempty"`
 }
 
 // lambdaAsyncThrottleBackoff is the wait before retrying an event after its
@@ -59,7 +61,7 @@ func registerLambdaAsyncInvocations(srv *sim.Server) {
 			}
 		},
 		Attempt: func(ctx context.Context, item *delivery.Item[LambdaAsyncInvocation]) delivery.Outcome {
-			response, unhandled, serviceErr := invokeLambdaViaRuntimeAPI(ctx, item.Payload.Function, item.Payload.Payload)
+			response, unhandled, serviceErr := invokeLambdaViaRuntimeAPI(lambdaWithTraceHeader(ctx, item.Payload.TraceHeader), item.Payload.Function, item.Payload.Payload)
 			if serviceErr != nil && serviceErr.Status == http.StatusTooManyRequests {
 				// "For throttling errors (429) and system errors (500-series),
 				// Lambda returns the event to the queue and attempts to run the
@@ -100,6 +102,10 @@ func lambdaEventInvokeConfig(functionName, qualifier string) (LambdaEventInvokeC
 }
 
 func lambdaInvokeAsynchronously(function LambdaFunction, payload []byte, qualifier string) string {
+	return lambdaInvokeAsynchronouslyTraced(function, payload, qualifier, "")
+}
+
+func lambdaInvokeAsynchronouslyTraced(function LambdaFunction, payload []byte, qualifier, traceHeader string) string {
 	config, configured := lambdaEventInvokeConfig(function.FunctionName, qualifier)
 	maxRetries := 2
 	maxAge := 6 * 60 * 60
@@ -123,6 +129,7 @@ func lambdaInvokeAsynchronously(function LambdaFunction, payload []byte, qualifi
 		MaxAgeSeconds: maxAge,
 		Configured:    configured,
 		Destination:   destination,
+		TraceHeader:   traceHeader,
 	})
 	return requestID
 }

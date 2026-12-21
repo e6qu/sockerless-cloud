@@ -21,7 +21,7 @@ resource "aws_route53_zone" "tf_zone" {
 
 resource "aws_acm_certificate" "tf_cert" {
   domain_name               = "api.example.test"
-  subject_alternative_names = ["http.example.test"]
+  subject_alternative_names = ["http.example.test", "ws.example.test"]
   validation_method         = "DNS"
 
   lifecycle {
@@ -56,6 +56,7 @@ resource "aws_api_gateway_domain_name" "tf_domain" {
   domain_name              = "api.example.test"
   regional_certificate_arn = aws_acm_certificate_validation.tf_cert_val.certificate_arn
   security_policy          = "TLS_1_2"
+  routing_mode             = "ROUTING_RULE_THEN_BASE_PATH_MAPPING"
 
   endpoint_configuration {
     types = ["REGIONAL"]
@@ -90,15 +91,34 @@ resource "aws_api_gateway_method" "tf_root_get" {
 }
 
 resource "aws_api_gateway_integration" "tf_root_get" {
+  rest_api_id       = aws_api_gateway_rest_api.tf_api.id
+  resource_id       = aws_api_gateway_rest_api.tf_api.root_resource_id
+  http_method       = aws_api_gateway_method.tf_root_get.http_method
+  type              = "MOCK"
+  request_templates = { "application/json" = jsonencode({ statusCode = 200 }) }
+}
+
+resource "aws_api_gateway_method_response" "tf_root_get" {
   rest_api_id = aws_api_gateway_rest_api.tf_api.id
   resource_id = aws_api_gateway_rest_api.tf_api.root_resource_id
   http_method = aws_api_gateway_method.tf_root_get.http_method
-  type        = "MOCK"
+  status_code = "200"
+}
+
+resource "aws_api_gateway_integration_response" "tf_root_get" {
+  rest_api_id = aws_api_gateway_rest_api.tf_api.id
+  resource_id = aws_api_gateway_rest_api.tf_api.root_resource_id
+  http_method = aws_api_gateway_method.tf_root_get.http_method
+  status_code = aws_api_gateway_method_response.tf_root_get.status_code
+  response_templates = {
+    "application/json" = "{\"path\": \"$context.path\", \"domain\": \"$context.domainName\", \"stage\": \"$context.stage\"}"
+  }
+  depends_on = [aws_api_gateway_integration.tf_root_get]
 }
 
 resource "aws_api_gateway_deployment" "tf_deployment" {
   rest_api_id = aws_api_gateway_rest_api.tf_api.id
-  depends_on  = [aws_api_gateway_integration.tf_root_get]
+  depends_on  = [aws_api_gateway_integration_response.tf_root_get]
 }
 
 resource "aws_api_gateway_stage" "tf_stage" {
@@ -112,6 +132,36 @@ resource "aws_api_gateway_base_path_mapping" "tf_mapping" {
   api_id      = aws_api_gateway_rest_api.tf_api.id
   stage_name  = aws_api_gateway_stage.tf_stage.stage_name
   base_path   = "orders"
+}
+
+# A request carrying x-tenant: blue* under /tenant reaches the stage before
+# any base path mapping, with /tenant stripped.
+resource "aws_apigatewayv2_routing_rule" "tf_tenant" {
+  domain_name = aws_api_gateway_domain_name.tf_domain.domain_name
+  priority    = 10
+
+  condition {
+    match_headers {
+      any_of {
+        header     = "x-tenant"
+        value_glob = "blue*"
+      }
+    }
+  }
+
+  condition {
+    match_base_paths {
+      any_of = ["tenant"]
+    }
+  }
+
+  action {
+    invoke_api {
+      api_id          = aws_api_gateway_rest_api.tf_api.id
+      stage           = aws_api_gateway_stage.tf_stage.stage_name
+      strip_base_path = true
+    }
+  }
 }
 
 resource "aws_vpc" "tf_vpc" {
@@ -171,6 +221,67 @@ resource "aws_apigatewayv2_api_mapping" "tf_http_mapping" {
   api_id      = aws_apigatewayv2_api.tf_http.id
   domain_name = aws_apigatewayv2_domain_name.tf_http_domain.id
   stage       = aws_apigatewayv2_stage.tf_http_default.id
+}
+
+resource "aws_apigatewayv2_api" "tf_ws" {
+  name                       = "tf-domain-websocket-api"
+  protocol_type              = "WEBSOCKET"
+  route_selection_expression = "$request.body.action"
+}
+
+resource "aws_apigatewayv2_integration" "tf_ws" {
+  api_id                        = aws_apigatewayv2_api.tf_ws.id
+  integration_type              = "MOCK"
+  template_selection_expression = "\\$default"
+  request_templates = {
+    "$default" = "{\"statusCode\": 200}"
+  }
+}
+
+resource "aws_apigatewayv2_integration_response" "tf_ws" {
+  api_id                        = aws_apigatewayv2_api.tf_ws.id
+  integration_id                = aws_apigatewayv2_integration.tf_ws.id
+  integration_response_key      = "$default"
+  template_selection_expression = "\\$default"
+  response_templates = {
+    "$default" = "{\"domain\":\"$context.domainName\",\"stage\":\"$context.stage\"}"
+  }
+}
+
+resource "aws_apigatewayv2_route" "tf_ws" {
+  api_id    = aws_apigatewayv2_api.tf_ws.id
+  route_key = "whoami"
+  target    = "integrations/${aws_apigatewayv2_integration.tf_ws.id}"
+}
+
+resource "aws_apigatewayv2_route_response" "tf_ws" {
+  api_id             = aws_apigatewayv2_api.tf_ws.id
+  route_id           = aws_apigatewayv2_route.tf_ws.id
+  route_response_key = "$default"
+}
+
+resource "aws_apigatewayv2_stage" "tf_ws" {
+  api_id      = aws_apigatewayv2_api.tf_ws.id
+  name        = "live"
+  auto_deploy = true
+  depends_on  = [aws_apigatewayv2_integration_response.tf_ws, aws_apigatewayv2_route_response.tf_ws]
+}
+
+resource "aws_apigatewayv2_domain_name" "tf_ws_domain" {
+  domain_name = "ws.example.test"
+
+  domain_name_configuration {
+    certificate_arn = aws_acm_certificate_validation.tf_cert_val.certificate_arn
+    endpoint_type   = "REGIONAL"
+    security_policy = "TLS_1_2"
+  }
+}
+
+resource "aws_apigatewayv2_api_mapping" "tf_ws_mapping" {
+  api_id          = aws_apigatewayv2_api.tf_ws.id
+  domain_name     = aws_apigatewayv2_domain_name.tf_ws_domain.id
+  stage           = aws_apigatewayv2_stage.tf_ws.id
+  api_mapping_key = "chat"
 }
 
 output "http_target_domain_name" {

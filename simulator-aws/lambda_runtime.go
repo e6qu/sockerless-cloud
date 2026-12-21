@@ -58,7 +58,6 @@ func newLambdaInvocation(fn LambdaFunction, payload []byte) *lambdaInvocation {
 		FunctionArn: fn.FunctionArn,
 		Payload:     payload,
 		TimeoutSec:  lambdaTimeoutSeconds(fn),
-		TraceID:     sim.NewUUID(),
 		done:        make(chan struct{}),
 		ended:       make(chan struct{}),
 	}

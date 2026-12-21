@@ -32,6 +32,10 @@ type iamUnmodelledConditionKey struct {
 }
 
 var iamUnmodelledConditionKeys = []iamUnmodelledConditionKey{
+	{"xray:ResourcePolicyName", "Declared only on xray:PutResourcePolicy and DeleteResourcePolicy, operations the AWS X-Ray slice " +
+		"does not serve (BUGS.md 4193)."},
+	{"xray:TraceSegmentDestination", "Declared only on xray:UpdateTraceSegmentDestination, an operation the AWS X-Ray slice " +
+		"does not serve (BUGS.md 4193)."},
 	{"cloudwatch:HasAccessGrant", "Declared only on cloudwatch:AssumeAccessProfile, CreateAccessGrant and CreateAccessProfile, " +
 		"operations the vendored CloudWatch model does not contain and the simulator does not serve."},
 	{"events:ContentFilterPresent", "Declared only on events:CreateSubscriber and UpdateSubscriber, operations the vendored " +
@@ -120,10 +124,12 @@ var iamUnmodelledConditionKeys = []iamUnmodelledConditionKey{
 	{"events:eventBusInvocation", "Set on PutEvents when the events arrive from another event bus rather than a " +
 		"client. The simulator routes no bus-to-bus invocation, so every PutEvents it sees is a direct call."},
 
-	{"sts:RequestContext/*", "Declared on sts:SetContext, an operation the simulator does not serve: trusted identity " +
-		"propagation needs a context provider to assert the context, and none exists here."},
-	{"sts:RequestContextProviders", "Declared on the same unserved sts:SetContext; there are no context providers to " +
-		"list."},
+	{"sts:RequestContext/*", "Declared on sts:SetContext, which the simulator does not serve, and on sts:AssumeRole, " +
+		"sts:SetSourceIdentity and sts:TagSession, where the value is read from a context assertion in AssumeRole's " +
+		"ProvidedContexts that a trusted context provider signed. Trusted identity propagation needs such a provider, " +
+		"and none exists here, so no request carries a verified context."},
+	{"sts:RequestContextProviders", "Declared with sts:RequestContext/* on the same actions; there are no context " +
+		"providers to list."},
 	{"s3:JobSuspendedCause", "The reason a batch job is suspended. The vendored S3 Control model types it as a free " +
 		"string with no enumeration, and its own documentation says a job is only suspended when it is created " +
 		"through the Amazon S3 console and is awaiting confirmation -- the value is service-written, never sent by a " +
@@ -206,6 +212,72 @@ var iamUnmodelledConditionKeys = []iamUnmodelledConditionKey{
 		"request\", but the vendored API Gateway V2 model has no endpoint-prefix member on either request: the " +
 		"nearest, DisplayContentOverrides$Endpoint, is a whole endpoint URL override, and no reference says the key " +
 		"is read from it, so a value taken from it would be a guess a policy could match on."},
+
+	{"acm-pca:ReplicaRegion", "Declared only on acm-pca:CreateCertificateAuthorityReplica, an operation the simulator " +
+		"does not serve."},
+	{"acm-pca:x509*", "Declared on acm-pca:IssueCertificate. The Service Reference gives each key's name and type only, " +
+		"and no vendored page says whether a value comes from the CSR, the template or the API passthrough, how an " +
+		"algorithm, a curve or an extended key usage is spelled, or how a validity rounds to whole days or hours; a " +
+		"value the simulator spelled would be a guess a policy could match on."},
+	{"acm:Member*", "Declared only on the member certificate and member certificate authority actions " +
+		"(DeleteMemberCertificate, RenewMemberCertificate, RevokeMemberCertificate and the rest), operations the " +
+		"simulator does not serve."},
+	{"events:EventSourceType", "Declared only on events:CreateEventSource and UpdateEventSource, operations the vendored " +
+		"EventBridge model does not contain and the simulator does not serve."},
+	{"glue:CredentialVendingMode", "Declared on glue:CreateConnection and UpdateConnection, but the vendored Glue model's " +
+		"ConnectionInput has no credential vending member and no vendored page names the value."},
+	{"glue:InstanceUrl", "Declared on glue:CreateConnection and UpdateConnection. The vendored Glue model's " +
+		"ConnectionInput has no instance URL member, and no vendored page says which connection property carries it."},
+	{"iam:WorkloadIdentity*", "Declared only on the workload identity provider and template actions, operations the " +
+		"simulator does not serve."},
+	{"iam:CertificateAuthorityAccount", "Declared only on the workload identity provider outbound signer actions, " +
+		"operations the simulator does not serve."},
+	{"iam:EnableIdentityCenterAssociation", "Declared on the OpenID Connect and SAML provider actions for the IdentityCenterInstanceArn " +
+		"member the re-vendored IAM model added. The simulator stores no IAM Identity Center association on a " +
+		"provider, so the key has no value to report."},
+	{"iam:RequestIdentityCenterInstanceArn", "Declared on the OpenID Connect and SAML provider actions for the IdentityCenterInstanceArn " +
+		"member the re-vendored IAM model added. The simulator stores no IAM Identity Center association on a " +
+		"provider, so the key has no value to report."},
+	{"iam:ResourceIdentityCenterInstanceArn", "Declared on the OpenID Connect and SAML provider actions for the IdentityCenterInstanceArn " +
+		"member the re-vendored IAM model added. The simulator stores no IAM Identity Center association on a " +
+		"provider, so the key has no value to report."},
+	{"iam:EnableIdentityPropagation", "Declared on the OpenID Connect and SAML provider actions for the ContextProvider " +
+		"member the re-vendored IAM model added. The simulator stores no context provider on an identity provider."},
+	{"iam:RequestIdentityProviderIssuers", "Declared on the OpenID Connect and SAML provider actions. No vendored page says " +
+		"which issuers a SAML provider reports or how an OpenID Connect provider's URL is spelled as one."},
+	{"iam:ResourceIdentityProviderIssuers", "Declared on the OpenID Connect and SAML provider actions. No vendored page says " +
+		"which issuers a SAML provider reports or how an OpenID Connect provider's URL is spelled as one."},
+	{"iam:RequestSigninSessionDuration", "Declared on iam:CreateRole, UpdateRole, CreateLoginProfile and " +
+		"UpdateLoginProfile for the MaxSigninSessionDuration member the re-vendored IAM model added, which the " +
+		"simulator neither stores nor applies to a console sign-in."},
+	{"kms:RecipientAttestationDocumentAgeInSeconds", "The age of the signed attestation document an enclave passes in " +
+		"the Recipient parameter. The simulator runs no Nitro enclave and mints no attestation document, so there " +
+		"is no document whose age to report."},
+	{"lambda:ExecutionStatuses", "Declared only on lambda:StopDurableExecutionsByFunction, an operation the simulator " +
+		"does not serve."},
+	{"rds:BackupRetentionPeriod", "Declared only on rds:CreateDBClusterGroup and ModifyDBClusterGroup, operations the " +
+		"simulator does not serve."},
+	{"rds:DeletionProtection", "Declared only on the DB cluster group create, modify and restore actions, operations " +
+		"the simulator does not serve."},
+	{"rds:EngineVersion", "Declared only on rds:ModifyDBClusterGroup, an operation the simulator does not serve."},
+	{"rds:VpcNetworkingEnabled", "Declared on the DB cluster create and restore actions for the EnableVPCNetworking " +
+		"member the re-vendored Amazon RDS model added, which the simulator does not serve."},
+	{"secretsmanager:CrossAccount*", "Declared on the cross-account replica actions the simulator does not serve, and " +
+		"on secretsmanager:CreateSecret for its CrossAccountPrimaryARN member, which the simulator does not serve " +
+		"either: it creates no cross-account replica."},
+	{"secretsmanager:ReplicaRestriction", "Declared only on the cross-account replica actions, which the simulator does " +
+		"not serve."},
+	{"secretsmanager:ReplicationRoleARN", "Declared only on the cross-account replica actions, which the simulator does " +
+		"not serve."},
+	{"secretsmanager:PolicyName", "Declared on the resource policy actions for the PolicyName member the re-vendored " +
+		"Secrets Manager model added. The simulator keeps one policy per secret and ignores the member, so a value " +
+		"read from it would not name the policy the request acts on."},
+	{"sts:IdentityTokenScope", "Declared on sts:GetWebIdentityToken for its Scope member and on " +
+		"sts:SetWebIdentityTokenScope, which the simulator does not serve; GetWebIdentityToken ignores Scope."},
+	{"sts:SubjectMode", "Declared on sts:GetWebIdentityToken for its SubjectMode member and on " +
+		"sts:SetWebIdentityTokenScope, which the simulator does not serve; GetWebIdentityToken ignores SubjectMode."},
+	{"sts:TokenType", "Declared on sts:GetWebIdentityToken for its TokenType member, which the simulator ignores: it " +
+		"mints no JWT-SVID."},
 
 	{"sts:RoleAuthorizedByIdp", "Set when the identity provider itself authorized the role in the token it issued. " +
 		"The simulator's web-identity federation reads the standard registered claims and the provider's " +

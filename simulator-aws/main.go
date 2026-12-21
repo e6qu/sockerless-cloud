@@ -118,6 +118,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	registerCloudWatchMetricStreamsJSON(awsRouter)
 	registerCloudWatchAnomalyInsightJSON(awsRouter)
 	registerCloudWatchMiscJSON(awsRouter)
+	registerCloudWatchMetricQueryDefinitionsJSON(awsRouter)
 	registerCloudWatchDashboardsJSON(awsRouter)
 	registerCloudMap(awsRouter, srv)
 	registerSecretsManager(awsRouter, srv)
@@ -173,6 +174,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	registerCloudWatchMetricStreamsQuery(queryRouter)
 	registerCloudWatchAnomalyInsightQuery(queryRouter)
 	registerCloudWatchMiscQuery(queryRouter)
+	registerCloudWatchMetricQueryDefinitionsQuery(queryRouter)
 	registerCloudWatchDashboardsQuery(queryRouter)
 	sfnAWSQueryRouter = queryRouter
 
@@ -246,6 +248,9 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	registerAmplify(srv)
 	registerAPIGateway(srv)
 	registerAPIGatewayV2(srv)
+	registerAppConfig(srv)
+	registerXRay(srv)
+	registerTagsRoutes(srv)
 	registerHostMetadata(srv)
 
 	registerBatch(srv)
@@ -282,6 +287,7 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 		// process left are gone, or the sweep would take them too.
 		startLambdaEnvironmentReconciler(srv)
 		startELBv2GatewayNodes(srv)
+		startEC2EndpointNodes(srv)
 		// An event source mapping's poller calls Amazon SQS or Amazon Kinesis
 		// under the function's execution role, so it starts once every slice
 		// is registered: a mapping restored from an earlier process polls at

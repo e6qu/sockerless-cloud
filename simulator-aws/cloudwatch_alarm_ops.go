@@ -117,6 +117,7 @@ func cwSetAlarmState(name, state, reason, reasonData string) bool {
 			cwMetricAlarmTransition(before, prev, state, reason, time.Now()).run()
 		}
 		ecsRequestServiceReconcileForAlarm(name)
+		appconfigAlarmTransition(name)
 		return true
 	}
 	if cwSetLogAlarmState(name, state, reason, reasonData) {

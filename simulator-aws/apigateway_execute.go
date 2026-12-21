@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,7 +20,8 @@ import (
 	"github.com/e6qu/sockerless-cloud/sim/lbplane"
 )
 
-// Amazon API Gateway's execute-api data plane for REST APIs. A stage is
+// Amazon API Gateway's execute-api data plane for REST APIs; HTTP APIs share
+// the host and apigwv2ServeExecuteAPI serves them. A REST API stage is
 // served at https://<api-id>.execute-api.<region>.amazonaws.com/<stage>/,
 // from the definition its deployment froze: the request is routed to a
 // method, authorized, mapped into the integration request, sent to the
@@ -39,16 +41,32 @@ const apigwDefaultIntegrationTimeout = 29 * time.Second
 func registerAPIGatewayExecuteAPI(srv *sim.Server) {
 	srv.WrapHandler(lbplane.HostRouter{
 		Domains: []string{apigwExecuteDomain},
-		Route: func(_ *http.Request, hostname string) (http.Handler, bool) {
+		Route: func(r *http.Request, hostname string) (http.Handler, bool) {
+			if ep, _, ok := ec2EndpointArrivedThrough(r); ok {
+				return apigwRouteThroughEndpoint(ep, hostname)
+			}
+			if ep, ok := apigwVPCEndpointHost(hostname); ok {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeVPCEndpoint(w, r, ep, hostname) }), true
+			}
 			apiID, ok := apigwExecuteAPIID(hostname)
 			if !ok {
 				return nil, false
 			}
-			api, ok := apigwRestApis.Get(apiID)
-			if !ok {
-				return nil, false
+			if api, ep, ok := apigwPrivateAlias(apiID); ok {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServePrivate(w, r, api, ep, hostname) }), true
 			}
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeExecuteAPI(w, r, api, hostname) }), true
+			if api, ok := apigwRestApis.Get(apiID); ok {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeExecuteAPI(w, r, api, hostname) }), true
+			}
+			if api, ok := apigwv2Apis.Get(apiID); ok {
+				switch api.ProtocolType {
+				case "HTTP":
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwv2ServeExecuteAPI(w, r, hostname) }), true
+				case "WEBSOCKET":
+					return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwv2ServeWebSocketAPI(w, r, hostname) }), true
+				}
+			}
+			return nil, false
 		},
 	}.Wrap)
 }
@@ -71,6 +89,7 @@ type apigwExecution struct {
 	deploymentID string
 	stage        string
 	stageVars    map[string]string
+	settings     map[string]APIGWMethodSetting
 	deployed     apigwDeployedApi
 	resourceID   string
 	resourcePath string
@@ -86,17 +105,56 @@ type apigwExecution struct {
 	body        []byte
 	pathParams  map[string]string
 	domainName  string
+	requestPath string // the path the client sent
 	sourceIP    string
 	requestID   string
 	extendedID  string
-	requestTime time.Time
-	credential  string // the access key that signed the request, if one did
+	// customDomain marks a request a custom domain name mapped; lowerHeaders
+	// marks one whose domain has multi-level mappings, which lowercase every
+	// header name.
+	customDomain bool
+	lowerHeaders bool
+	requestTime  time.Time
+	caller       apigwCaller
+	// The interface VPC endpoint a private API's request came through, and
+	// its VPC.
+	sourceVpce string
+	sourceVpc  string
+	// The caller's address in the VPC, for a request a node of the endpoint
+	// carried, and the private custom domain name that mapped the request.
+	vpcSourceIP  string
+	viaDomainArn string
 
 	// What authorization established.
 	identity           map[string]any
 	authorizer         map[string]any
 	usageIdentifierKey string
 	apiKey             *APIGWApiKey
+	// Why the request body failed its model, as
+	// $context.error.validationErrorString reports it.
+	validationError string
+	// cacheReady marks a stage whose cache cluster is available;
+	// cacheControlIgnored marks a Cache-Control header the caller had no
+	// right to send.
+	cacheReady          bool
+	cacheControlIgnored bool
+	// A cache hit's method response needs no integration; a miss's cache
+	// key and expiry are where its response goes.
+	cacheHit     bool
+	cacheKey     string
+	cacheExpires time.Time
+
+	// What the stage's logs and metrics report: the reply's status, length
+	// and latency, the integration's latency and AWS call status, and the
+	// gateway response that refused the request.
+	stageAccessLog        *APIGWAccessLogSettings
+	status                int
+	responseLength        int64
+	responseLatency       int64
+	integrationCalled     bool
+	integrationLatency    int64
+	integrationCallStatus int
+	refusal               *gateway.Refusal
 
 	// The integration request and the integration's answer.
 	endpoint      gateway.Request
@@ -107,6 +165,7 @@ type apigwExecution struct {
 	response gateway.Response
 
 	trace *gateway.Trace
+	xray  *apigwXRay
 }
 
 func (x *apigwExecution) logf(format string, args ...any) { x.trace.Logf(format, args...) }
@@ -122,7 +181,7 @@ func apigwExecuteARN(apiID, stage, method, path string) string {
 	return awsRegionalARN("execute-api", apiID+"/"+stage+"/"+method+"/"+strings.TrimPrefix(path, "/"))
 }
 
-func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestApi, hostname string) {
+func apigwNewExecution(r *http.Request, api APIGWRestApi, hostname string) *apigwExecution {
 	x := &apigwExecution{
 		api:         api,
 		header:      r.Header.Clone(),
@@ -130,6 +189,7 @@ func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestA
 		rawQuery:    r.URL.RawQuery,
 		query:       r.URL.Query(),
 		domainName:  hostname,
+		requestPath: r.URL.EscapedPath(),
 		requestID:   sim.NewUUID(),
 		extendedID:  apigwExtendedRequestID(),
 		requestTime: time.Now().UTC(),
@@ -138,13 +198,35 @@ func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestA
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		x.sourceIP = host
 	}
-	if api.DisableExecuteApiEndpoint {
+	return x
+}
+
+func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestApi, hostname string) {
+	x := apigwNewExecution(r, api, hostname)
+	if api.DisableExecuteApiEndpoint || apigwPrivate(api) {
 		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "ACCESS_DENIED", Status: http.StatusForbidden, Message: "Forbidden"})
 		return
 	}
-	escaped := r.URL.EscapedPath()
-	stage, rest, _ := strings.Cut(strings.TrimPrefix(escaped, "/"), "/")
-	stageName, _ := url.PathUnescape(stage)
+	apigwServeStage(w, r, x, "", r.URL.EscapedPath())
+}
+
+// apigwServeCustomDomainRest serves a request a custom domain name mapped to
+// a REST API stage; the default endpoint's switch does not apply to it.
+func apigwServeCustomDomainRest(w http.ResponseWriter, r *http.Request, api APIGWRestApi, hostname string, t apigwCustomTarget) {
+	x := apigwNewExecution(r, api, hostname)
+	x.customDomain, x.lowerHeaders = true, t.lowerHeaders
+	apigwServeStage(w, r, x, t.stage, t.path)
+}
+
+// apigwServeStage serves the escaped path within a stage; an empty stage
+// name means the path's first segment names the stage.
+func apigwServeStage(w http.ResponseWriter, r *http.Request, x *apigwExecution, stageName, escaped string) {
+	api := x.api
+	if stageName == "" {
+		stage, rest, _ := strings.Cut(strings.TrimPrefix(escaped, "/"), "/")
+		stageName, _ = url.PathUnescape(stage)
+		escaped = "/" + rest
+	}
 	st, ok := apigwStages.Get(apigwStageKey(api.Id, stageName))
 	if !ok || stageName == "" {
 		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "MISSING_AUTHENTICATION_TOKEN", Status: http.StatusForbidden, Message: "Forbidden"})
@@ -156,7 +238,13 @@ func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestA
 		return
 	}
 	x.stage, x.deploymentID, x.stageVars, x.deployed = stageName, st.DeploymentId, st.Variables, deployed
-	x.path = "/" + rest
+	x.settings, x.stageAccessLog = st.MethodSettings, st.AccessLogSettings
+	apigwStartTrace(x, st.TracingEnabled)
+	rec := &apigwv2Recorder{ResponseWriter: w}
+	w = rec
+	defer apigwObserve(x, rec)
+	x.cacheReady = st.CacheClusterEnabled && st.CacheClusterStatus == "AVAILABLE"
+	x.path = escaped
 	body, err := io.ReadAll(io.LimitReader(r.Body, apigwMaxPayload+1))
 	if err != nil {
 		apigwWriteGatewayResponse(w, x, &gateway.Refusal{Kind: "DEFAULT_4XX", Status: http.StatusBadRequest, Message: "Bad Request", Err: err})
@@ -175,9 +263,7 @@ func apigwServeExecuteAPI(w http.ResponseWriter, r *http.Request, api APIGWRestA
 	x.resourcePath, x.pathParams = match.Route.Template, match.Params
 	x.method = deployed.Paths[x.resourcePath][match.Route.Method]
 	x.resourceID = deployed.ResourceIds[x.resourcePath]
-	if len(r.Header.Values("Authorization")) > 0 || r.URL.Query().Has("X-Amz-Signature") {
-		x.credential = iamAccessKeyIDFromRequest(r)
-	}
+	x.caller = apigwCallerOf(r)
 	err = apigwPipeline(r).Run(r.Context(), x.trace, x)
 	if err != nil {
 		apigwWriteGatewayResponse(w, x, apigwRefusalOf(err))
@@ -193,9 +279,28 @@ func apigwPipeline(r *http.Request) gateway.Pipeline[*apigwExecution] {
 		Authorize: func(ctx context.Context, x *apigwExecution) error {
 			return apigwAuthorize(ctx, r, x)
 		},
-		TransformRequest:  apigwIntegrationRequest,
-		CallBackend:       apigwCallIntegration,
-		TransformResponse: apigwIntegrationResponse,
+		TransformRequest: func(ctx context.Context, x *apigwExecution) error {
+			if err := apigwIntegrationRequest(ctx, x); err != nil {
+				return err
+			}
+			return apigwCacheLookup(r, x)
+		},
+		CallBackend: func(ctx context.Context, x *apigwExecution) error {
+			if x.cacheHit {
+				return nil
+			}
+			return apigwCallIntegration(ctx, x)
+		},
+		TransformResponse: func(ctx context.Context, x *apigwExecution) error {
+			if x.cacheHit {
+				return nil
+			}
+			if err := apigwIntegrationResponse(ctx, x); err != nil {
+				return err
+			}
+			apigwCacheStore(x)
+			return nil
+		},
 	}
 }
 
@@ -288,7 +393,13 @@ func apigwGatewayResponseFor(responses []APIGWGatewayResponse, responseType stri
 // not complete. The API's own gateway response for the type, or its
 // default for the status class, sets the status, adds headers and renders
 // the body; without one the body is {"message": ...}.
+// apigwIAMDenial matches the refusal of an IAM or resource policy
+// evaluation, whose default body names its member Message rather than
+// message.
+var apigwIAMDenial = regexp.MustCompile(`^User: \S+ is not authorized to perform: execute-api:Invoke on resource: `)
+
 func apigwWriteGatewayResponse(w http.ResponseWriter, x *apigwExecution, refusal *gateway.Refusal) {
+	x.refusal = refusal
 	status := refusal.Status
 	x.logf("Execution failed: %s", refusal.Message)
 	header := w.Header()
@@ -297,7 +408,11 @@ func apigwWriteGatewayResponse(w http.ResponseWriter, x *apigwExecution, refusal
 			header.Add(k, v)
 		}
 	}
-	body := fmt.Sprintf(`{"message":%s}`, apigwJSONString(refusal.Message))
+	key := "message"
+	if refusal.Kind == "ACCESS_DENIED" && apigwIAMDenial.MatchString(refusal.Message) {
+		key = "Message"
+	}
+	body := fmt.Sprintf(`{%q:%s}`, key, apigwJSONString(refusal.Message))
 	if refusal.Message == "" {
 		body = `{"message":null}`
 	}
@@ -372,6 +487,8 @@ func apigwSubstitute(x *apigwExecution, tmpl string, refusal *gateway.Refusal) s
 			value, ok = apigwJSONString(refusal.Message), true
 		case ref == "context.error.responseType":
 			value, ok = refusal.Kind, true
+		case ref == "context.error.validationErrorString":
+			value, ok = x.validationError, true
 		case strings.HasPrefix(ref, "context."):
 			value, ok = apigwContextValue(x, strings.TrimPrefix(ref, "context."))
 		case strings.HasPrefix(ref, "stageVariables."):
@@ -410,6 +527,9 @@ func apigwWriteMethodResponse(w http.ResponseWriter, x *apigwExecution) {
 	}
 	header.Set("X-Amzn-RequestId", x.requestID)
 	header.Set("X-Amz-Apigw-Id", x.extendedID)
+	if x.cacheControlIgnored {
+		header.Set("Warning", apigwCacheControlWarning)
+	}
 	w.WriteHeader(x.response.Status)
 	_, _ = w.Write(x.response.Body)
 }
@@ -468,6 +588,9 @@ func apigwContext(x *apigwExecution) map[string]any {
 	if x.apiKey != nil {
 		identity["apiKey"], identity["apiKeyId"] = x.apiKey.Value, x.apiKey.Id
 	}
+	if x.sourceVpce != "" {
+		identity["vpceId"], identity["vpcId"] = x.sourceVpce, x.sourceVpc
+	}
 	authorizer := map[string]any{}
 	for k, v := range x.authorizer {
 		authorizer[k] = v
@@ -482,7 +605,7 @@ func apigwContext(x *apigwExecution) map[string]any {
 		"extendedRequestId": x.extendedID,
 		"httpMethod":        x.httpMethod,
 		"identity":          identity,
-		"path":              "/" + x.stage + x.path,
+		"path":              x.requestPath,
 		"protocol":          "HTTP/1.1",
 		"requestId":         x.requestID,
 		"requestTime":       x.requestTime.Format("02/Jan/2006:15:04:05 -0700"),

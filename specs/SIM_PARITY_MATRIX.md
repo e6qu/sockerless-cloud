@@ -17,7 +17,7 @@ lives.
 - Which slices a simulator covers is this project's choice; nothing downstream
   defines it. The inventory is exhaustive rather than consumer-driven.
 
-## AWS — 51 surfaces
+## AWS — 58 surfaces
 
 | AWS cloud slice | Per-operation inventory | External client evidence |
 |---|---|---|
@@ -27,6 +27,8 @@ lives.
 | AWS Amplify | [`aws-amplify`](SIM_SURFACE_TABLES/aws-amplify.md) | [`aws-amplify`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon API Gateway REST APIs | [`aws-apigateway`](SIM_SURFACE_TABLES/aws-apigateway.md) | [`aws-apigateway`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon API Gateway V2 APIs | [`aws-apigatewayv2`](SIM_SURFACE_TABLES/aws-apigatewayv2.md) | [`aws-apigatewayv2`](SIM_TEST_COVERAGE_MATRIX.md) |
+| AWS AppConfig | [`aws-appconfig`](SIM_SURFACE_TABLES/aws-appconfig.md) | [`aws-appconfig`](SIM_TEST_COVERAGE_MATRIX.md) |
+| AWS AppConfig Data | [`aws-appconfig_data`](SIM_SURFACE_TABLES/aws-appconfig_data.md) | [`aws-appconfig_data`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Application Auto Scaling | [`aws-application-autoscaling`](SIM_SURFACE_TABLES/aws-application-autoscaling.md) | [`aws-application-autoscaling`](SIM_TEST_COVERAGE_MATRIX.md) |
 | Amazon EC2 Auto Scaling | [`aws-autoscaling`](SIM_SURFACE_TABLES/aws-autoscaling.md) | [`aws-autoscaling`](SIM_TEST_COVERAGE_MATRIX.md) |
 | AWS Batch | [`aws-batch`](SIM_SURFACE_TABLES/aws-batch.md) | [`aws-batch`](SIM_TEST_COVERAGE_MATRIX.md) |
@@ -76,8 +78,9 @@ lives.
 | AWS Step Functions | [`aws-stepfunctions`](SIM_SURFACE_TABLES/aws-stepfunctions.md) | [`aws-stepfunctions`](SIM_TEST_COVERAGE_MATRIX.md) |
 | AWS Security Token Service (STS) | [`aws-sts`](SIM_SURFACE_TABLES/aws-sts.md) | [`aws-sts`](SIM_TEST_COVERAGE_MATRIX.md) |
 | AWS WAF | [`aws-wafv2`](SIM_SURFACE_TABLES/aws-wafv2.md) | [`aws-wafv2`](SIM_TEST_COVERAGE_MATRIX.md) |
+| AWS X-Ray | [`aws-xray`](SIM_SURFACE_TABLES/aws-xray.md) | [`aws-xray`](SIM_TEST_COVERAGE_MATRIX.md) |
 
-## Google Cloud — 67 surfaces
+## Google Cloud — 68 surfaces
 
 | Google Cloud surface | Per-operation inventory | External client evidence |
 |---|---|---|

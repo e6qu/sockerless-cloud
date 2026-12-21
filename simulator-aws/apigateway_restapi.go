@@ -31,7 +31,7 @@ var (
 
 type apigwCreateRestApiRequest struct {
 	Name                      string                      `json:"name"`
-	Description               string                      `json:"description"`
+	Description               *string                     `json:"description"`
 	Version                   string                      `json:"version"`
 	CloneFrom                 string                      `json:"cloneFrom"`
 	BinaryMediaTypes          []string                    `json:"binaryMediaTypes"`
@@ -44,6 +44,11 @@ type apigwCreateRestApiRequest struct {
 	SecurityPolicy            string                      `json:"securityPolicy"`
 	EndpointAccessMode        string                      `json:"endpointAccessMode"`
 }
+
+const (
+	apigwInvalidEndpointType = "Invalid EndpointTypes specified. Valid options are REGIONAL,EDGE,PRIVATE"
+	apigwReplaceOnly         = "Invalid patch operation specified. Must be one of: [replace]"
+)
 
 // apigwCheckRestApi checks the members CreateRestApi and UpdateRestApi share,
 // once defaults are in place.
@@ -64,15 +69,18 @@ func apigwCheckRestApi(api *APIGWRestApi) string {
 		return fmt.Sprintf("Invalid endpoint access mode specified: %s", api.EndpointAccessMode)
 	}
 	cfg := api.EndpointConfiguration
-	if len(cfg.Types) != 1 || !slices.Contains(apigwEndpointTypes, cfg.Types[0]) {
-		return "Invalid endpoint configuration: specify exactly one of REGIONAL, EDGE or PRIVATE"
+	if len(cfg.Types) > 1 {
+		return "Cannot create an api with multiple Endpoint Types."
+	}
+	if !slices.Contains(apigwEndpointTypes, cfg.Types[0]) {
+		return apigwInvalidEndpointType
 	}
 	if !slices.Contains(apigwIPAddressTypes, cfg.IpAddressType) {
-		return fmt.Sprintf("Invalid IP address type specified: %s", cfg.IpAddressType)
+		return "ipAddressType must be either ipv4 or dualstack."
 	}
 	private := cfg.Types[0] == "PRIVATE"
 	if private && cfg.IpAddressType != "dualstack" {
-		return "Private APIs only support the dualstack IP address type"
+		return "Only dualstack ipAddressType is supported for Private APIs."
 	}
 	if !private && len(cfg.VpcEndpointIds) > 0 {
 		return "VPC endpoint IDs can only be specified for PRIVATE APIs"
@@ -104,6 +112,14 @@ func apigwDefaultEndpoint(cfg *APIGWEndpointConfiguration) *APIGWEndpointConfigu
 
 // apigwDefaultRestApi fills the members API Gateway sets when a request
 // leaves them out.
+// apigwRestApiOut is the API as API Gateway answers it, its policy's quotes
+// and backslashes escaped once more inside the JSON string, which the
+// Terraform provider unquotes when it reads the policy back.
+func apigwRestApiOut(api APIGWRestApi) APIGWRestApi {
+	api.Policy = strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(api.Policy)
+	return api
+}
+
 func apigwDefaultRestApi(api *APIGWRestApi) {
 	if api.ApiKeySource == "" {
 		api.ApiKeySource = "HEADER"
@@ -113,14 +129,12 @@ func apigwDefaultRestApi(api *APIGWRestApi) {
 
 func handleAPIGWCreateRestApi(w http.ResponseWriter, r *http.Request) {
 	var req apigwCreateRestApiRequest
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	api := APIGWRestApi{
 		Id:                        apigwRandomLower(10),
 		Name:                      req.Name,
-		Description:               req.Description,
 		Version:                   req.Version,
 		CreatedDate:               time.Now().Unix(),
 		BinaryMediaTypes:          req.BinaryMediaTypes,
@@ -134,6 +148,17 @@ func handleAPIGWCreateRestApi(w http.ResponseWriter, r *http.Request) {
 		ApiStatus:                 apigwStatusAvailable,
 		Tags:                      req.Tags,
 	}
+	if req.Description != nil {
+		if *req.Description == "" {
+			AWSError(w, "BadRequestException", "Description cannot be an empty string", http.StatusBadRequest)
+			return
+		}
+		api.Description = *req.Description
+	}
+	if cfg := req.EndpointConfiguration; cfg != nil && cfg.Types != nil && len(cfg.Types) == 0 {
+		AWSError(w, "BadRequestException", "REGIONAL Configuration and EDGE Configuration cannot be both DISABLED.", http.StatusBadRequest)
+		return
+	}
 	apigwDefaultRestApi(&api)
 	if msg := apigwCheckRestApi(&api); msg != "" {
 		AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
@@ -143,7 +168,7 @@ func handleAPIGWCreateRestApi(w http.ResponseWriter, r *http.Request) {
 	if req.CloneFrom != "" {
 		var ok bool
 		if source, ok = apigwRestApis.Get(req.CloneFrom); !ok {
-			AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
+			apigwMissingApi(w, req.CloneFrom)
 			return
 		}
 	}
@@ -161,7 +186,7 @@ func handleAPIGWCreateRestApi(w http.ResponseWriter, r *http.Request) {
 		apigwPutDefaultModels(api.Id)
 	}
 	apigwRestApis.Put(api.Id, api)
-	sim.WriteJSON(w, http.StatusCreated, api)
+	sim.WriteJSON(w, http.StatusCreated, apigwRestApiOut(api))
 }
 
 // apigwCloneRestApi copies the source API's resources, methods, integrations,
@@ -174,7 +199,7 @@ func apigwCloneRestApi(src APIGWRestApi, to, toRoot string) {
 	resources := apigwResources.ListPrefix(from + "/")
 	for _, k := range resources {
 		if k.Item.Id != src.RootResourceId {
-			ids[k.Item.Id] = apigwRandomLower(10)
+			ids[k.Item.Id] = apigwChildID()
 		}
 	}
 	for _, k := range resources {
@@ -223,7 +248,7 @@ func apigwDropKeyed[T any](store sim.Store[T], api string) {
 func handleAPIGWDeleteRestApi(w http.ResponseWriter, r *http.Request) {
 	id := sim.PathParam(r, "restApiId")
 	if !apigwRestApis.Delete(id) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
+		apigwMissingApi(w, id)
 		return
 	}
 	for _, store := range apigwAllApiStores() {
@@ -241,10 +266,10 @@ func apigwPatchSegment(s string) string {
 // Gateway Developer Guide's patch-operations table admits it.
 func apigwPatchRestApi(api *APIGWRestApi, op apigwPatchOp) string {
 	path := op.Path
-	unsupported := fmt.Sprintf("Invalid patch path '%s' specified for op '%s'", path, op.Op)
+	unsupported := apigwUnsupportedPatch(op)
 	cfg := api.EndpointConfiguration
 	switch {
-	case path == "/binaryMediaTypes" || strings.HasPrefix(path, "/binaryMediaTypes/"):
+	case strings.HasPrefix(path, "/binaryMediaTypes/"):
 		mediaType := apigwPatchSegment(strings.TrimPrefix(strings.TrimPrefix(path, "/binaryMediaTypes"), "/"))
 		switch op.Op {
 		case "add":
@@ -279,14 +304,14 @@ func apigwPatchRestApi(api *APIGWRestApi, op apigwPatchOp) string {
 		}
 	case strings.HasPrefix(path, "/endpointConfiguration/types/"):
 		if op.Op != "replace" {
+			return "Invalid patch operation specified. Must be 'add'|'remove'|'replace'"
+		}
+		// The type is addressed by its name or by its index in the list.
+		if current := strings.TrimPrefix(path, "/endpointConfiguration/types/"); current != cfg.Types[0] && current != "0" {
 			return unsupported
 		}
-		current := strings.TrimPrefix(path, "/endpointConfiguration/types/")
-		if cfg.Types[0] != current {
-			return fmt.Sprintf("The API's endpoint type is %s, not %s", cfg.Types[0], current)
-		}
 		if !slices.Contains(apigwEndpointTypes, op.Value) {
-			return fmt.Sprintf("Invalid endpoint type specified: %s", op.Value)
+			return apigwInvalidEndpointType
 		}
 		if op.Value == "PRIVATE" {
 			cfg.IpAddressType = "dualstack"
@@ -318,7 +343,7 @@ func apigwPatchRestApi(api *APIGWRestApi, op apigwPatchOp) string {
 		}
 	case path == "/minimumCompressionSize":
 		if op.Op != "replace" {
-			return unsupported
+			return apigwReplaceOnly
 		}
 		if op.Value == "" {
 			api.MinimumCompressionSize = nil
@@ -326,12 +351,12 @@ func apigwPatchRestApi(api *APIGWRestApi, op apigwPatchOp) string {
 		}
 		n, err := strconv.Atoi(op.Value)
 		if err != nil {
-			return fmt.Sprintf("Invalid minimum compression size: %s", op.Value)
+			return fmt.Sprintf("Invalid minimum compression size, must be between 0 and %d", apigwMaxCompressionSize)
 		}
 		api.MinimumCompressionSize = &n
 	case path == "/disableExecuteApiEndpoint":
 		if op.Op != "replace" {
-			return unsupported
+			return apigwReplaceOnly
 		}
 		v, err := strconv.ParseBool(op.Value)
 		if err != nil {
@@ -347,8 +372,11 @@ func apigwPatchRestApi(api *APIGWRestApi, op apigwPatchOp) string {
 			"/policy":                              &api.Policy,
 			"/securityPolicy":                      &api.SecurityPolicy,
 		}[path]
-		if !ok || op.Op != "replace" {
+		if !ok {
 			return unsupported
+		}
+		if op.Op != "replace" {
+			return apigwReplaceOnly
 		}
 		*field = op.Value
 	}
@@ -359,7 +387,7 @@ func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
 	id := sim.PathParam(r, "restApiId")
 	api, ok := apigwRestApis.Get(id)
 	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
+		apigwMissingApi(w, id)
 		return
 	}
 	ops, ok := apigwReadPatches(w, r)
@@ -378,7 +406,7 @@ func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apigwRestApis.Put(id, api)
-	sim.WriteJSON(w, http.StatusOK, api)
+	sim.WriteJSON(w, http.StatusOK, apigwRestApiOut(api))
 }
 
 // apigwPutDefaultModels creates the Empty and Error models API Gateway gives
@@ -390,7 +418,7 @@ func apigwPutDefaultModels(apiId string) {
 		{Name: "Error", Description: "This is a default error schema model",
 			Schema: "{\n  \"$schema\" : \"http://json-schema.org/draft-04/schema#\",\n  \"title\" : \"Error Schema\",\n  \"type\" : \"object\",\n  \"properties\" : {\n    \"message\" : { \"type\" : \"string\" }\n  }\n}"},
 	} {
-		m.Id, m.ContentType, m.RestApiId = apigwRandomLower(6), "application/json", apiId
+		m.Id, m.ContentType, m.RestApiId = apigwChildID(), "application/json", apiId
 		apigwModels.Put(apiId+"/"+m.Name, m)
 	}
 }
