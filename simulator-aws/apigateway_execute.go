@@ -115,7 +115,7 @@ type apigwExecution struct {
 	customDomain bool
 	lowerHeaders bool
 	requestTime  time.Time
-	credential   string // the access key that signed the request, if one did
+	caller       apigwCaller
 	// The interface VPC endpoint a private API's request came through, and
 	// its VPC.
 	sourceVpce string
@@ -261,9 +261,7 @@ func apigwServeStage(w http.ResponseWriter, r *http.Request, x *apigwExecution, 
 	x.resourcePath, x.pathParams = match.Route.Template, match.Params
 	x.method = deployed.Paths[x.resourcePath][match.Route.Method]
 	x.resourceID = deployed.ResourceIds[x.resourcePath]
-	if len(r.Header.Values("Authorization")) > 0 || r.URL.Query().Has("X-Amz-Signature") {
-		x.credential = iamAccessKeyIDFromRequest(r)
-	}
+	x.caller = apigwCallerOf(r)
 	err = apigwPipeline(r).Run(r.Context(), x.trace, x)
 	if err != nil {
 		apigwWriteGatewayResponse(w, x, apigwRefusalOf(err))

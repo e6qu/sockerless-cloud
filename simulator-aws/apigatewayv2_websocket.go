@@ -48,6 +48,7 @@ type apigwWSConnection struct {
 	usageIdentifierKey string
 	iam                *lambdaURLCaller
 	apiKey             *APIGWApiKey
+	caller             apigwCaller
 
 	ws       *wsConn
 	mu       sync.Mutex
@@ -261,7 +262,7 @@ func apigwWSServeStage(w http.ResponseWriter, r *http.Request, hostname, apiID, 
 	c := &apigwWSConnection{
 		id: apigwv2RequestID(), deployed: deployed, deploymentID: stage.DeploymentId, stage: stage,
 		domainName: hostname, userAgent: r.UserAgent(), connectedAt: time.Now().UTC(),
-		header: r.Header.Clone(), query: r.URL.Query(),
+		header: r.Header.Clone(), query: r.URL.Query(), caller: apigwCallerOf(r),
 	}
 	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 		c.sourceIP = host
@@ -374,6 +375,7 @@ func apigwWSAuthorizeIAM(r *http.Request, c *apigwWSConnection) *gateway.Refusal
 	if result == sigv4NoCredential {
 		return forbidden
 	}
+	c.caller.verified = true
 	denial, allowed, registered := iamAuthorizeDenial(r, "execute-api:Invoke", c.routeARN("$connect"), nil)
 	if !registered {
 		return &gateway.Refusal{Status: http.StatusForbidden, Message: "The security token included in the request is invalid."}

@@ -389,7 +389,7 @@ func apigwv2InvokeAuthorizer(ctx context.Context, x *apigwv2Execution, a APIGWv2
 // apigwv2AuthorizeIAM verifies the request's Signature Version 4 signature
 // and the caller's IAM permission to execute-api:Invoke the route.
 func apigwv2AuthorizeIAM(r *http.Request, x *apigwv2Execution) error {
-	if x.credential == "" {
+	if x.caller.accessKeyID == "" {
 		return apigwv2Forbidden()
 	}
 	result, sigErr := sigv4Verify(r, x.body)
@@ -399,7 +399,8 @@ func apigwv2AuthorizeIAM(r *http.Request, x *apigwv2Execution) error {
 	if result == sigv4NoCredential {
 		return apigwv2Forbidden()
 	}
-	caller := lambdaURLCallerFor(x.credential)
+	x.caller.verified = true
+	caller := lambdaURLCallerFor(x.caller.accessKeyID)
 	denial, allowed, registered := iamAuthorizeDenial(r, "execute-api:Invoke", x.routeARN(), nil)
 	if !registered {
 		return apigwv2Refusal(http.StatusForbidden, "The security token included in the request is invalid.")

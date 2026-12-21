@@ -52,7 +52,7 @@ type apigwv2Execution struct {
 	// basePathMatched is the API mapping a custom domain name request
 	// matched.
 	basePathMatched string
-	credential      string
+	caller          apigwCaller
 
 	// What authorization established.
 	iam             *lambdaURLCaller
@@ -201,9 +201,7 @@ func apigwv2ServeSelected(w http.ResponseWriter, r *http.Request, x *apigwv2Exec
 		apigwv2WriteRefusal(w, x, apigwv2Refusal(http.StatusTooManyRequests, "Too Many Requests"))
 		return
 	}
-	if len(r.Header.Values("Authorization")) > 0 || r.URL.Query().Has("X-Amz-Signature") {
-		x.credential = iamAccessKeyIDFromRequest(r)
-	}
+	x.caller = apigwCallerOf(r)
 	pipeline := gateway.Pipeline[*apigwv2Execution]{
 		Authorize: func(ctx context.Context, x *apigwv2Execution) error {
 			return apigwv2Authorize(ctx, r, x)

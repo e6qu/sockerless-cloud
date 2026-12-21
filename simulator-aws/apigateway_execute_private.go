@@ -112,7 +112,7 @@ func apigwRouteThroughEndpoint(ep EC2VpcEndpoint, hostname string) (http.Handler
 // of aws:SourceIp, and one a private custom domain name mapped carries the
 // domain's execute-api:viaDomainArn.
 func apigwConditionContext(r *http.Request, x *apigwExecution, principal string) map[string][]string {
-	ctx := iamRequestConditionContext(r, x.credential, principal, "", "execute-api:Invoke")
+	ctx := iamRequestConditionContext(r, x.caller.accessKeyID, principal, "", "execute-api:Invoke")
 	if x.sourceVpce != "" {
 		ctx["aws:SourceVpce"] = []string{x.sourceVpce}
 		ctx["aws:SourceVpc"] = []string{x.sourceVpc}
@@ -144,13 +144,13 @@ func apigwEndpointPolicyFor(r *http.Request, x *apigwExecution, resource string)
 		return nil
 	}
 	principal := "anonymous"
-	if x.credential != "" {
+	if x.caller.accessKeyID != "" {
 		result, sigErr := sigv4Verify(r, x.body)
 		if sigErr != nil {
 			return &gateway.Refusal{Kind: "INVALID_SIGNATURE", Status: http.StatusForbidden, Message: sigErr.message}
 		}
 		if result != sigv4NoCredential {
-			principal = lambdaURLCallerFor(x.credential).UserArn
+			principal = lambdaURLCallerFor(x.caller.accessKeyID).UserArn
 		}
 	}
 	doc, err := parseIAMPolicy(ep.PolicyDocument)

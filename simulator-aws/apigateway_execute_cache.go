@@ -140,7 +140,7 @@ func apigwCacheControlMaxAgeZero(h http.Header) bool {
 // apigwMayInvalidateCache reports whether the request's signer holds
 // execute-api:InvalidateCache on the method.
 func apigwMayInvalidateCache(r *http.Request, x *apigwExecution) bool {
-	if x.credential == "" {
+	if x.caller.accessKeyID == "" {
 		return false
 	}
 	if result, err := sigv4Verify(r, x.body); err != nil || result != sigv4Verified {

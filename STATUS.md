@@ -198,7 +198,8 @@ Shared mechanisms, one package each:
   metrics; `$connect` took a usage plan's API key, a route validated its
   messages against its models, an integration converted payloads by its
   `contentHandlingStrategy` and reached a VPC link V1's Network Load
-  Balancer (BUG-4159 and BUG-4160 list what
+  Balancer, and an integration with caller credentials called as the
+  caller that signed the opening handshake (BUG-4159 and BUG-4160 list what
   remains). Private REST APIs answered only through interface VPC
   endpoints for execute-api, on the endpoint's Regional and zonal DNS names
   with an `x-apigw-api-id` header and on the Route 53 alias of an

@@ -2,15 +2,23 @@ package apigatewayexecute_test
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/e6qu/sockerless-cloud/simulator-aws/terraform-tests/internal/tfsim"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +29,9 @@ import (
 // response, and a POST method whose request validator checks the body
 // against a model and whose stage method settings throttle it, and a POST
 // method that converts a binary payload to text for its HTTP endpoint and
-// back, then calls the stage's invoke_url and destroys the stack.
+// back, and an IAM-authorized method whose AWS integration invokes a
+// function as the signing caller, then calls the stage's invoke_url and
+// destroys the stack.
 func TestAPIGatewayExecuteTerraform(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -35,6 +45,10 @@ func TestAPIGatewayExecuteTerraform(t *testing.T) {
 	go func() { _ = backend.Serve(ln) }()
 	t.Cleanup(func() { _ = backend.Close() })
 	t.Setenv("TF_VAR_backend", "http://"+ln.Addr().String())
+	handler, err := filepath.Abs("../../../testdata/lambda-runtime-handler")
+	require.NoError(t, err)
+	tfsim.BuildGoScratchImage(t, "sockerless-lambda-runtime-handler:aws-terraform", handler, "lambda-runtime-handler")
+	t.Setenv("TF_VAR_lambda_architecture", map[string]string{"amd64": "x86_64", "arm64": "arm64"}[runtime.GOARCH])
 
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -107,6 +121,23 @@ func TestAPIGatewayExecuteTerraform(t *testing.T) {
 	require.Equal(t, http.StatusOK, response.StatusCode, string(payload))
 	require.Equal(t, base64.StdEncoding.EncodeToString(blob), <-received, "the integration's CONVERT_TO_TEXT encodes the binary request")
 	require.Equal(t, blob, payload, "the integration response's CONVERT_TO_BINARY decodes the endpoint's text")
+
+	whoami, err := http.NewRequest(http.MethodGet, strings.Replace(invokeURL, "https://", "http://", 1)+"/whoami", nil)
+	require.NoError(t, err)
+	sum := sha256.Sum256(nil)
+	require.NoError(t, v4.NewSigner().SignHTTP(context.Background(), aws.Credentials{AccessKeyID: "test", SecretAccessKey: "test"},
+		whoami, hex.EncodeToString(sum[:]), "execute-api", "us-east-1", time.Now()))
+	response, err = client.Do(whoami)
+	require.NoError(t, err)
+	payload, err = io.ReadAll(response.Body)
+	response.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode, "the signer's own credentials invoke the function: %s", payload)
+	var echoed struct {
+		Caller string `json:"caller"`
+	}
+	require.NoError(t, json.Unmarshal(payload, &echoed), string(payload))
+	require.Regexp(t, `^arn:aws:iam::\d{12}:`, echoed.Caller)
 
 	env.Terraform(t, "plan", "-detailed-exitcode")
 	env.Terraform(t, "destroy", "-auto-approve")

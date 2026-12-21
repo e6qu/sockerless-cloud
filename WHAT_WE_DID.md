@@ -5,6 +5,23 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Integrations passed through only the caller IAM authorization verified
+
+An integration whose credentials were `arn:aws:iam::*:user/*` called its
+service as the caller, as the Smithy models' `credentials` and
+`CredentialsArn` documentation says: a REST API method, an HTTP API route
+and every event of a WebSocket API connection presented the access key and
+the session token that signed the request, or the connection's opening
+handshake, so an assumed-role session's call reached the service as that
+session. The simulator passed through only a signature IAM authorization had
+verified: an unverified `Authorization` header names an access key whose
+secret the simulator holds, and calling as that key would have let a
+request act as any principal it named. A caller-credentials integration
+without a verified caller failed as any other integration failed. The
+Terraform provider validates `aws_apigatewayv2_integration`'s
+`credentials_arn` as an account-qualified ARN, so the Terraform suite covered
+caller credentials on a REST API's `credentials` only.
+
 ## WebSocket stages answered through custom domain names
 
 A custom domain name's API mapping to a WebSocket API stage took the

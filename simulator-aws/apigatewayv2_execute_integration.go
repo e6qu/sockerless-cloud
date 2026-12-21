@@ -100,19 +100,8 @@ func apigwv2Timeout(in APIGWv2Integration) time.Duration {
 	return apigwv2HTTPDefaultTimeout * time.Millisecond
 }
 
-// apigwv2Actor is who an AWS_PROXY integration calls the service as: the
-// role its credentials name, the caller itself for arn:aws:iam::*:user/*,
-// or API Gateway's service principal acting for the route.
-func apigwv2Actor(x *apigwv2Execution) awsActor {
-	actor := awsActor{Service: "apigateway.amazonaws.com", Source: x.routeARN()}
-	switch arn := x.integration.CredentialsArn; {
-	case arn == "arn:aws:iam::*:user/*":
-		actor.AccessKeyID = x.credential
-	case arn != "":
-		actor.Role = arn
-		actor.Session = x.requestID
-	}
-	return actor
+func apigwv2Actor(x *apigwv2Execution) (awsActor, error) {
+	return apigwCredentialsActor(x.integration.CredentialsArn, x.routeARN(), x.requestID, x.caller)
 }
 
 // apigwv2LambdaPath is the Invoke path of an integration URI that is a
@@ -327,7 +316,11 @@ func apigwv2CallIntegration(ctx context.Context, x *apigwv2Execution) error {
 		return apigwv2InternalError(err)
 	}
 	x.logf("Invoking Lambda function %s", in.IntegrationUri)
-	status, header, body, err := awsCall(callCtx, apigwv2Actor(x), "lambda", http.MethodPost, path, http.Header{"Content-Type": {"application/json"}}, payload)
+	actor, err := apigwv2Actor(x)
+	if err != nil {
+		return apigwv2InternalError(err)
+	}
+	status, header, body, err := awsCall(callCtx, actor, "lambda", http.MethodPost, path, http.Header{"Content-Type": {"application/json"}}, payload)
 	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		x.integrationError = "Integration timeout"
 		return timedOut
@@ -387,14 +380,17 @@ func apigwv2CallService(ctx context.Context, x *apigwv2Execution, timedOut error
 	var status int
 	var header http.Header
 	var body []byte
-	var err error
+	actor, err := apigwv2Actor(x)
+	if err != nil {
+		return apigwv2InternalError(err)
+	}
 	if spec.rest != nil {
 		method, path := spec.rest(input)
 		x.logf("Calling %s", in.IntegrationSubtype)
-		status, header, body, err = awsCall(ctx, apigwv2Actor(x), spec.service, method, path, nil, nil)
+		status, header, body, err = awsCall(ctx, actor, spec.service, method, path, nil, nil)
 	} else {
 		x.logf("Calling %s", spec.target)
-		status, header, body, err = awsCallJSON(ctx, apigwv2Actor(x), spec.service, spec.target, spec.contentType, input)
+		status, header, body, err = awsCallJSON(ctx, actor, spec.service, spec.target, spec.contentType, input)
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		x.integrationError = "Integration timeout"

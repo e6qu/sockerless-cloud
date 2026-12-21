@@ -131,7 +131,11 @@ func apigwWSCallIntegration(ctx context.Context, e *apigwWSEvent) (gateway.Respo
 		if err != nil {
 			return gateway.Response{}, err
 		}
-		status, header, body, err := awsCall(ctx, apigwWSActor(e, in), "lambda", http.MethodPost, path, http.Header{"Content-Type": {"application/json"}}, payload)
+		actor, err := apigwWSActor(e, in)
+		if err != nil {
+			return gateway.Response{}, err
+		}
+		status, header, body, err := awsCall(ctx, actor, "lambda", http.MethodPost, path, http.Header{"Content-Type": {"application/json"}}, payload)
 		if err != nil || status >= 400 {
 			return gateway.Response{}, fmt.Errorf("invoking the Lambda function failed: %s", apigwCallFailure(status, body, err))
 		}
@@ -201,7 +205,11 @@ func apigwWSCallIntegration(ctx context.Context, e *apigwWSEvent) (gateway.Respo
 			}
 			path = "/?" + params.Encode()
 		}
-		status, header, out, err := awsCall(ctx, apigwWSActor(e, in), target.service, apigwWSMethod(in), path, http.Header{"Content-Type": {"application/json"}}, body)
+		actor, err := apigwWSActor(e, in)
+		if err != nil {
+			return gateway.Response{}, err
+		}
+		status, header, out, err := awsCall(ctx, actor, target.service, apigwWSMethod(in), path, http.Header{"Content-Type": {"application/json"}}, body)
 		if err != nil && status == 0 {
 			return gateway.Response{}, err
 		}
@@ -243,14 +251,10 @@ func apigwWSMethod(in APIGWv2Integration) string {
 	return in.IntegrationMethod
 }
 
-// apigwWSActor is who an AWS integration calls the service as: the role its
-// credentials name, or API Gateway's service principal acting for the route.
-func apigwWSActor(e *apigwWSEvent, in APIGWv2Integration) awsActor {
-	actor := awsActor{Service: "apigateway.amazonaws.com", Source: e.conn.routeARN(e.route.RouteKey)}
-	if in.CredentialsArn != "" {
-		actor.Role, actor.Session = in.CredentialsArn, e.requestID
-	}
-	return actor
+// apigwWSActor is who an integration calls a service as. Caller
+// credentials are the ones that signed the connection's opening handshake.
+func apigwWSActor(e *apigwWSEvent, in APIGWv2Integration) (awsActor, error) {
+	return apigwCredentialsActor(in.CredentialsArn, e.conn.routeARN(e.route.RouteKey), e.requestID, e.conn.caller)
 }
 
 // apigwWSTemplate picks the template a selection expression keys, falling

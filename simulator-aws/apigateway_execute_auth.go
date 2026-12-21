@@ -117,7 +117,7 @@ func apigwUnauthorized() error {
 // and evaluates the caller's identity policies for execute-api:Invoke on
 // the method. allowed false leaves the decision to the resource policy.
 func apigwAuthorizeIAM(r *http.Request, x *apigwExecution) (allowed bool, err error) {
-	if x.credential == "" {
+	if x.caller.accessKeyID == "" {
 		return false, &gateway.Refusal{Kind: "MISSING_AUTHENTICATION_TOKEN", Status: http.StatusForbidden, Message: "Missing Authentication Token"}
 	}
 	result, sigErr := sigv4Verify(r, x.body)
@@ -132,7 +132,8 @@ func apigwAuthorizeIAM(r *http.Request, x *apigwExecution) (allowed bool, err er
 	if result == sigv4NoCredential {
 		return false, &gateway.Refusal{Kind: "MISSING_AUTHENTICATION_TOKEN", Status: http.StatusForbidden, Message: "Missing Authentication Token"}
 	}
-	caller := lambdaURLCallerFor(x.credential)
+	x.caller.verified = true
+	caller := lambdaURLCallerFor(x.caller.accessKeyID)
 	x.identity = map[string]any{
 		"accessKey": caller.AccessKey,
 		"accountId": caller.AccountID,

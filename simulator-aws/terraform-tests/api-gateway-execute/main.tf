@@ -20,6 +20,10 @@ variable "backend" {
   description = "The URL of the HTTP endpoint the blobs method integrates with."
 }
 
+variable "lambda_architecture" {
+  type = string
+}
+
 resource "aws_api_gateway_rest_api" "greeter" {
   name               = "tf-execute"
   binary_media_types = ["application/octet-stream"]
@@ -109,6 +113,70 @@ resource "aws_api_gateway_integration_response" "ok" {
   depends_on = [aws_api_gateway_integration.mock]
 }
 
+resource "aws_iam_role" "function" {
+  name = "tf-execute-function"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "lambda.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+# The function grants API Gateway nothing: the caller's own credentials
+# invoke it.
+resource "aws_lambda_function" "echo" {
+  function_name = "tf-execute-echo"
+  role          = aws_iam_role.function.arn
+  package_type  = "Image"
+  image_uri     = "123456789012.dkr.ecr.us-east-1.amazonaws.com/sockerless-lambda-runtime-handler:aws-terraform"
+  architectures = [var.lambda_architecture]
+  timeout       = 30
+}
+
+resource "aws_api_gateway_resource" "whoami" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  parent_id   = aws_api_gateway_rest_api.greeter.root_resource_id
+  path_part   = "whoami"
+}
+
+resource "aws_api_gateway_method" "whoami" {
+  rest_api_id   = aws_api_gateway_rest_api.greeter.id
+  resource_id   = aws_api_gateway_resource.whoami.id
+  http_method   = "GET"
+  authorization = "AWS_IAM"
+}
+
+resource "aws_api_gateway_integration" "whoami" {
+  rest_api_id             = aws_api_gateway_rest_api.greeter.id
+  resource_id             = aws_api_gateway_resource.whoami.id
+  http_method             = aws_api_gateway_method.whoami.http_method
+  type                    = "AWS"
+  integration_http_method = "POST"
+  uri                     = aws_lambda_function.echo.invoke_arn
+  credentials             = "arn:aws:iam::*:user/*"
+  request_templates = {
+    "application/json" = "{\"caller\": \"$context.identity.userArn\"}"
+  }
+}
+
+resource "aws_api_gateway_method_response" "whoami" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  resource_id = aws_api_gateway_resource.whoami.id
+  http_method = aws_api_gateway_method.whoami.http_method
+  status_code = "200"
+}
+
+resource "aws_api_gateway_integration_response" "whoami" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  resource_id = aws_api_gateway_resource.whoami.id
+  http_method = aws_api_gateway_method.whoami.http_method
+  status_code = aws_api_gateway_method_response.whoami.status_code
+  depends_on  = [aws_api_gateway_integration.whoami]
+}
+
 resource "aws_api_gateway_model" "greeting" {
   rest_api_id  = aws_api_gateway_rest_api.greeter.id
   name         = "Greeting"
@@ -184,12 +252,13 @@ resource "aws_api_gateway_deployment" "live" {
       aws_api_gateway_integration_response.post.response_templates,
       aws_api_gateway_integration.blobs.content_handling,
       aws_api_gateway_integration_response.blobs.content_handling,
+      aws_api_gateway_integration.whoami.credentials,
     ]))
   }
   lifecycle {
     create_before_destroy = true
   }
-  depends_on = [aws_api_gateway_integration_response.ok, aws_api_gateway_integration_response.post, aws_api_gateway_integration_response.blobs, aws_api_gateway_gateway_response.missing]
+  depends_on = [aws_api_gateway_integration_response.ok, aws_api_gateway_integration_response.post, aws_api_gateway_integration_response.blobs, aws_api_gateway_integration_response.whoami, aws_api_gateway_gateway_response.missing]
 }
 
 resource "aws_api_gateway_stage" "live" {

@@ -287,20 +287,44 @@ func apigwIntegrationTimeout(in *APIGWIntegration) time.Duration {
 	return apigwDefaultIntegrationTimeout
 }
 
-// apigwIntegrationActor is who an AWS or AWS_PROXY integration calls the
-// service as: the role its credentials name, the caller itself when they
-// are arn:aws:iam::*:user/*, or API Gateway's service principal acting for
-// the method.
-func apigwIntegrationActor(x *apigwExecution, in *APIGWIntegration) awsActor {
-	actor := awsActor{Service: "apigateway.amazonaws.com", Source: x.methodARN()}
+// apigwCallerCredentials is the credentials ARN that passes the caller's own
+// identity through to the integration.
+const apigwCallerCredentials = "arn:aws:iam::*:user/*"
+
+// apigwCredentialsActor is who an integration calls a service as: the role
+// its credentials ARN names, the caller itself for apigwCallerCredentials,
+// or API Gateway's service principal acting for source.
+func apigwCredentialsActor(credentialsARN, source, session string, caller apigwCaller) (awsActor, error) {
+	actor := awsActor{Service: "apigateway.amazonaws.com", Source: source}
 	switch {
-	case in.Credentials == "arn:aws:iam::*:user/*":
-		actor.AccessKeyID = x.credential
-	case in.Credentials != "":
-		actor.Role = in.Credentials
-		actor.Session = x.requestID
+	case credentialsARN == apigwCallerCredentials:
+		if !caller.verified {
+			return awsActor{}, errors.New("the integration passes the caller's credentials through, and IAM authorization verified no caller")
+		}
+		actor.AccessKeyID, actor.SessionToken = caller.accessKeyID, caller.sessionToken
+	case credentialsARN != "":
+		actor.Role, actor.Session = credentialsARN, session
 	}
-	return actor
+	return actor, nil
+}
+
+// apigwCaller is the access key, and the session token of a temporary one,
+// that a request presents; verified marks a signature IAM authorization
+// checked.
+type apigwCaller struct {
+	accessKeyID, sessionToken string
+	verified                  bool
+}
+
+func apigwCallerOf(r *http.Request) apigwCaller {
+	if len(r.Header.Values("Authorization")) == 0 && !r.URL.Query().Has("X-Amz-Signature") {
+		return apigwCaller{}
+	}
+	token := r.Header.Get("X-Amz-Security-Token")
+	if token == "" {
+		token = r.URL.Query().Get("X-Amz-Security-Token")
+	}
+	return apigwCaller{accessKeyID: iamAccessKeyIDFromRequest(r), sessionToken: token}
 }
 
 func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
@@ -364,7 +388,11 @@ func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	x.logf("Sending request to %s", in.Uri)
-	status, header, body, err := awsCall(callCtx, apigwIntegrationActor(x, in), target.service, x.endpoint.Method, x.endpoint.URL, x.endpoint.Header, x.endpoint.Body)
+	actor, err := apigwCredentialsActor(in.Credentials, x.methodARN(), x.requestID, x.caller)
+	if err != nil {
+		return apigwConfigurationError(x, "%v", err)
+	}
+	status, header, body, err := awsCall(callCtx, actor, target.service, x.endpoint.Method, x.endpoint.URL, x.endpoint.Header, x.endpoint.Body)
 	x.integrationCallStatus = status
 	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
 		x.logf("Execution failed due to a timeout error")
