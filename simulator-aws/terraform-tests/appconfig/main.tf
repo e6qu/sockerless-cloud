@@ -57,6 +57,39 @@ resource "aws_appconfig_deployment_strategy" "immediate" {
   replicate_to                   = "NONE"
 }
 
+variable "queue_arn" {
+  type = string
+}
+
+resource "aws_appconfig_extension" "notify" {
+  name        = "tf-notify"
+  description = "deployment notices"
+  action_point {
+    point = "ON_DEPLOYMENT_COMPLETE"
+    action {
+      name = "completed"
+      uri  = var.queue_arn
+    }
+  }
+  parameter {
+    name     = "OWNER"
+    required = true
+  }
+  tags = { team = "web" }
+}
+
+resource "aws_appconfig_extension_association" "notify" {
+  extension_arn = aws_appconfig_extension.notify.arn
+  resource_arn  = aws_appconfig_application.shop.arn
+  parameters    = { OWNER = "web" }
+}
+
+resource "aws_appconfig_extension_association" "authored" {
+  extension_arn = "arn:aws:appconfig:us-east-1::extension/AWS.AppConfig.DeploymentNotificationsToSqs/1"
+  resource_arn  = aws_appconfig_environment.live.arn
+  parameters    = { queueArn = var.queue_arn }
+}
+
 resource "aws_appconfig_deployment" "v1" {
   application_id           = aws_appconfig_application.shop.id
   environment_id           = aws_appconfig_environment.live.environment_id
@@ -64,6 +97,7 @@ resource "aws_appconfig_deployment" "v1" {
   configuration_version    = aws_appconfig_hosted_configuration_version.v1.version_number
   deployment_strategy_id   = aws_appconfig_deployment_strategy.immediate.id
   description              = "first rollout"
+  depends_on               = [aws_appconfig_extension_association.notify, aws_appconfig_extension_association.authored]
 }
 
 resource "aws_iam_role" "gateway" {
@@ -121,6 +155,10 @@ output "api_endpoint" {
 
 output "deployment_state" {
   value = aws_appconfig_deployment.v1.state
+}
+
+output "extension_version" {
+  value = tostring(aws_appconfig_extension.notify.version)
 }
 
 output "application_id" {

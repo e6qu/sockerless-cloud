@@ -55,6 +55,12 @@ type appconfigDeployment struct {
 	Content     []byte
 	ContentType string
 	ProfileType string
+	// Applied are the extension associations in force when the deployment
+	// started; PreStart the PRE_START_DEPLOYMENT actions StartDeployment ran,
+	// and Invoked the actions each later event ran.
+	Applied  []appconfigApplied
+	PreStart []appconfigActionInvocation
+	Invoked  []appconfigInvoked
 }
 
 func appconfigDeploymentKey(appID, envID string, number int32) string {
@@ -203,8 +209,22 @@ func appconfigDeploymentWire(d appconfigDeployment, now time.Time) map[string]an
 	st := appconfigProgress(d, now)
 	events := make([]map[string]any, 0, len(st.Events))
 	for _, e := range st.Events {
+		invocations := []appconfigActionInvocation{}
+		if e.EventType == "DEPLOYMENT_STARTED" {
+			invocations = append(invocations, d.PreStart...)
+		}
+		if i := appconfigInvokedIndex(d, e.EventType, e.OccurredAt); i >= 0 {
+			invocations = append(invocations, d.Invoked[i].Invocations...)
+		}
 		events = append(events, map[string]any{"EventType": e.EventType, "TriggeredBy": e.TriggeredBy,
-			"Description": e.Description, "OccurredAt": appconfigTime(e.OccurredAt), "ActionInvocations": []any{}})
+			"Description": e.Description, "OccurredAt": appconfigTime(e.OccurredAt), "ActionInvocations": invocations})
+	}
+	applied := make([]appconfigApplied, 0, len(d.Applied))
+	for _, a := range d.Applied {
+		if a.Parameters == nil {
+			a.Parameters = map[string]string{}
+		}
+		applied = append(applied, a)
 	}
 	out := map[string]any{
 		"ApplicationId": d.ApplicationID, "EnvironmentId": d.EnvironmentID, "DeploymentStrategyId": d.DeploymentStrategyID,
@@ -213,7 +233,7 @@ func appconfigDeploymentWire(d appconfigDeployment, now time.Time) map[string]an
 		"ConfigurationVersion": d.ConfigurationVersion, "Description": d.Description,
 		"DeploymentDurationInMinutes": d.DeploymentDurationInMinutes, "GrowthType": d.GrowthType, "GrowthFactor": d.GrowthFactor,
 		"FinalBakeTimeInMinutes": d.FinalBakeTimeInMinutes, "State": st.State, "EventLog": events,
-		"PercentageComplete": st.Percentage, "StartedAt": appconfigTime(d.StartedAt), "AppliedExtensions": []any{},
+		"PercentageComplete": st.Percentage, "StartedAt": appconfigTime(d.StartedAt), "AppliedExtensions": applied,
 	}
 	if t := appconfigTime(st.CompletedAt); t != nil {
 		out["CompletedAt"] = t
@@ -453,6 +473,24 @@ func handleAppConfigCreateHostedVersion(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	app, _ := appconfigApps.Get(appID)
+	previous, hasPrevious := appconfigVersions.Get(appconfigVersionKey(appID, profileID, p.LatestVersion))
+	content, _, failed := appconfigPreAction(r.Context(), "PRE_CREATE_HOSTED_CONFIGURATION_VERSION",
+		appconfigActionsAt(appconfigAppliedExtensions(appID, "", profileID), "PRE_CREATE_HOSTED_CONFIGURATION_VERSION"), content,
+		func(a appconfigAction, content []byte) map[string]any {
+			payload := map[string]any{"Parameters": appconfigActionParameters(a, nil), "Type": "PreCreateHostedConfigurationVersion",
+				"ContentType": contentType, "ContentVersion": strconv.Itoa(int(p.LatestVersion + 1)), "Content": base64.StdEncoding.EncodeToString(content),
+				"Application": appconfigNamed(appID, app.Name), "ConfigurationProfile": appconfigNamed(profileID, p.Name), "Description": description}
+			if hasPrevious {
+				payload["PreviousContent"] = map[string]any{"ContentType": previous.ContentType,
+					"ContentVersion": strconv.Itoa(int(previous.VersionNumber)), "Content": base64.StdEncoding.EncodeToString(previous.Content)}
+			}
+			return payload
+		})
+	if failed != nil {
+		appconfigExtensionRefusal(w, failed)
+		return
+	}
 	appconfigMu.Lock()
 	defer appconfigMu.Unlock()
 	p, _ = appconfigProfiles.Get(appconfigKey(appID, profileID))
@@ -597,13 +635,14 @@ func handleAppConfigValidateConfiguration(w http.ResponseWriter, r *http.Request
 func handleAppConfigStartDeployment(w http.ResponseWriter, r *http.Request) {
 	appID, envID := r.PathValue("ApplicationId"), r.PathValue("EnvironmentId")
 	var req struct {
-		DeploymentStrategyId   string
-		ConfigurationProfileId string
-		ConfigurationVersion   string
-		Description            *string
-		Tags                   map[string]string
-		KmsKeyIdentifier       string
-		LatestDeploymentNumber *int32
+		DeploymentStrategyId       string
+		ConfigurationProfileId     string
+		ConfigurationVersion       string
+		Description                *string
+		Tags                       map[string]string
+		KmsKeyIdentifier           string
+		LatestDeploymentNumber     *int32
+		DynamicExtensionParameters map[string]string
 	}
 	if !appconfigReadJSON(w, r, &req) || !appconfigCheckDescription(w, req.Description) || !appconfigCheckTags(w, req.Tags) {
 		return
@@ -648,6 +687,20 @@ func handleAppConfigStartDeployment(w http.ResponseWriter, r *http.Request) {
 		}
 		d.KmsKeyID, d.KmsKeyArn = req.KmsKeyIdentifier, arn
 	}
+	app, _ := appconfigApps.Get(appID)
+	d.Applied = appconfigAppliedExtensions(appID, envID, p.ID)
+	content, invocations, failed := appconfigPreAction(r.Context(), "PRE_START_DEPLOYMENT", appconfigActionsAt(d.Applied, "PRE_START_DEPLOYMENT"), d.Content,
+		func(a appconfigAction, content []byte) map[string]any {
+			return map[string]any{"Parameters": appconfigActionParameters(a, req.DynamicExtensionParameters), "Type": "PreStartDeployment",
+				"ContentType": d.ContentType, "ContentVersion": d.ConfigurationVersion, "Content": base64.StdEncoding.EncodeToString(content),
+				"Application": appconfigNamed(appID, app.Name), "Environment": appconfigNamed(envID, env.Name),
+				"ConfigurationProfile": appconfigNamed(p.ID, p.Name), "Description": d.Description}
+		})
+	if failed != nil {
+		appconfigExtensionRefusal(w, failed)
+		return
+	}
+	d.Content, d.PreStart = content, invocations
 	appconfigMu.Lock()
 	defer appconfigMu.Unlock()
 	now := time.Now().UTC()
@@ -665,8 +718,12 @@ func handleAppConfigStartDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	d.DeploymentNumber = latest.DeploymentNumber + 1
 	d.StartedAt = now
-	appconfigDeploys.Put(appconfigDeploymentKey(appID, envID, d.DeploymentNumber), d)
+	key := appconfigDeploymentKey(appID, envID, d.DeploymentNumber)
+	appconfigDeploys.Put(key, d)
 	appconfigPutTags(appconfigDeploymentARN(appID, envID, d.DeploymentNumber), req.Tags)
+	if len(d.Applied) > 0 {
+		go appconfigOrchestrate(key)
+	}
 	appconfigWriteJSON(w, http.StatusCreated, appconfigDeploymentWire(d, now))
 }
 
@@ -752,7 +809,9 @@ func handleAppConfigStopDeployment(w http.ResponseWriter, r *http.Request) {
 		appconfigBadRequest(w, fmt.Sprintf("Deployment %d is %s and cannot be stopped.", d.DeploymentNumber, st.State))
 		return
 	}
-	appconfigDeploys.Put(appconfigDeploymentKey(d.ApplicationID, d.EnvironmentID, d.DeploymentNumber), d)
+	key := appconfigDeploymentKey(d.ApplicationID, d.EnvironmentID, d.DeploymentNumber)
+	appconfigDeploys.Put(key, d)
+	appconfigPoke(key)
 	appconfigWriteJSON(w, http.StatusAccepted, appconfigDeploymentWire(d, now))
 }
 
@@ -783,6 +842,8 @@ func appconfigAlarmTransition(alarmName string) {
 			continue
 		}
 		d.StoppedAt, d.StopTrigger, d.StopDescription = now, "CLOUDWATCH_ALARM", "Rollback initiated by "+alarm.AlarmArn
-		appconfigDeploys.Put(appconfigDeploymentKey(d.ApplicationID, d.EnvironmentID, d.DeploymentNumber), d)
+		key := appconfigDeploymentKey(d.ApplicationID, d.EnvironmentID, d.DeploymentNumber)
+		appconfigDeploys.Put(key, d)
+		appconfigPoke(key)
 	}
 }

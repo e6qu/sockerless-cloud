@@ -93,16 +93,18 @@ type appconfigAccountSettings struct {
 }
 
 var (
-	appconfigApps       sim.Store[appconfigApplication]
-	appconfigEnvs       sim.Store[appconfigEnvironment]
-	appconfigProfiles   sim.Store[appconfigProfile]
-	appconfigVersions   sim.Store[appconfigHostedVersion]
-	appconfigStrategies sim.Store[appconfigStrategy]
-	appconfigDeploys    sim.Store[appconfigDeployment]
-	appconfigSessions   sim.Store[appconfigSession]
-	appconfigTokens     sim.Store[appconfigToken]
-	appconfigTags       sim.Store[map[string]string]
-	appconfigSettings   sim.Store[appconfigAccountSettings]
+	appconfigApps         sim.Store[appconfigApplication]
+	appconfigEnvs         sim.Store[appconfigEnvironment]
+	appconfigProfiles     sim.Store[appconfigProfile]
+	appconfigVersions     sim.Store[appconfigHostedVersion]
+	appconfigStrategies   sim.Store[appconfigStrategy]
+	appconfigDeploys      sim.Store[appconfigDeployment]
+	appconfigSessions     sim.Store[appconfigSession]
+	appconfigTokens       sim.Store[appconfigToken]
+	appconfigTags         sim.Store[map[string]string]
+	appconfigSettings     sim.Store[appconfigAccountSettings]
+	appconfigExtensions   sim.Store[appconfigExtension]
+	appconfigAssociations sim.Store[appconfigAssociation]
 	// appconfigMu orders the read-modify-write sequences that span stores:
 	// version numbering, deployment numbering and token exchange.
 	appconfigMu sync.Mutex
@@ -142,6 +144,8 @@ func registerAppConfig(srv *sim.Server) {
 	appconfigTokens = sim.MakeStore[appconfigToken](srv.DB(), "appconfigdata_tokens")
 	appconfigTags = sim.MakeStore[map[string]string](srv.DB(), "appconfig_tags")
 	appconfigSettings = sim.MakeStore[appconfigAccountSettings](srv.DB(), "appconfig_settings")
+	appconfigExtensions = sim.MakeStore[appconfigExtension](srv.DB(), "appconfig_extensions")
+	appconfigAssociations = sim.MakeStore[appconfigAssociation](srv.DB(), "appconfig_extension_associations")
 
 	app := cloudTrailRESTResource("AWS::AppConfig::Application", "ApplicationId")
 	env := cloudTrailRESTResource("AWS::AppConfig::Environment", "EnvironmentId")
@@ -189,11 +193,25 @@ func registerAppConfig(srv *sim.Server) {
 	srv.HandleFunc("GET /applications/{Application}/environments/{Environment}/configurations/{Configuration}", cloudTrailRecordedREST("GetConfiguration", appconfigSource,
 		cloudTrailRESTResource("AWS::AppConfig::Application", "Application"), handleAppConfigGetConfiguration))
 
+	extension := cloudTrailRESTResource("AWS::AppConfig::Extension", "ExtensionIdentifier")
+	association := cloudTrailRESTResource("AWS::AppConfig::ExtensionAssociation", "ExtensionAssociationId")
+	srv.HandleFunc("POST /extensions", cloudTrailRecordedREST("CreateExtension", appconfigSource, nil, handleAppConfigCreateExtension))
+	srv.HandleFunc("GET /extensions", cloudTrailRecordedREST("ListExtensions", appconfigSource, nil, handleAppConfigListExtensions))
+	srv.HandleFunc("GET /extensions/{ExtensionIdentifier}", cloudTrailRecordedREST("GetExtension", appconfigSource, extension, handleAppConfigGetExtension))
+	srv.HandleFunc("PATCH /extensions/{ExtensionIdentifier}", cloudTrailRecordedREST("UpdateExtension", appconfigSource, extension, handleAppConfigUpdateExtension))
+	srv.HandleFunc("DELETE /extensions/{ExtensionIdentifier}", cloudTrailRecordedREST("DeleteExtension", appconfigSource, extension, handleAppConfigDeleteExtension))
+	srv.HandleFunc("POST /extensionassociations", cloudTrailRecordedREST("CreateExtensionAssociation", appconfigSource, nil, handleAppConfigCreateAssociation))
+	srv.HandleFunc("GET /extensionassociations", cloudTrailRecordedREST("ListExtensionAssociations", appconfigSource, nil, handleAppConfigListAssociations))
+	srv.HandleFunc("GET /extensionassociations/{ExtensionAssociationId}", cloudTrailRecordedREST("GetExtensionAssociation", appconfigSource, association, handleAppConfigGetAssociation))
+	srv.HandleFunc("PATCH /extensionassociations/{ExtensionAssociationId}", cloudTrailRecordedREST("UpdateExtensionAssociation", appconfigSource, association, handleAppConfigUpdateAssociation))
+	srv.HandleFunc("DELETE /extensionassociations/{ExtensionAssociationId}", cloudTrailRecordedREST("DeleteExtensionAssociation", appconfigSource, association, handleAppConfigDeleteAssociation))
+
 	tagsRoute("appconfig", "GET", cloudTrailRecordedREST("ListTagsForResource", appconfigSource, nil, handleAppConfigListTags))
 	tagsRoute("appconfig", "POST", cloudTrailRecordedREST("TagResource", appconfigSource, nil, handleAppConfigTagResource))
 	tagsRoute("appconfig", "DELETE", cloudTrailRecordedREST("UntagResource", appconfigSource, nil, handleAppConfigUntagResource))
 
 	registerAppConfigData(srv)
+	appconfigResumeDeployments()
 }
 
 func appconfigError(w http.ResponseWriter, status int, code, msg string) {
@@ -1081,6 +1099,16 @@ func appconfigTaggable(arn string) bool {
 		return ok
 	case len(parts) == 4 && parts[0] == "application" && parts[2] == "configurationprofile":
 		_, ok := appconfigProfiles.Get(appconfigKey(parts[1], parts[3]))
+		return ok
+	case len(parts) == 3 && parts[0] == "extension":
+		n, err := strconv.Atoi(parts[2])
+		if err != nil {
+			return false
+		}
+		_, ok := appconfigExtensions.Get(appconfigExtensionKey(parts[1], int32(n)))
+		return ok
+	case len(parts) == 2 && parts[0] == "extensionassociation":
+		_, ok := appconfigAssociations.Get(parts[1])
 		return ok
 	case len(parts) == 6 && parts[0] == "application" && parts[2] == "environment" && parts[4] == "deployment":
 		n, err := strconv.Atoi(parts[5])

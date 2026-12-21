@@ -230,7 +230,13 @@ Shared mechanisms, one package each:
   bake, roll back when a monitor's CloudWatch alarm fires and revert on
   request, deletion protection, tags, and both the `appconfigdata` sessions
   (with feature flags reduced to their values) and the legacy
-  `GetConfiguration`, which refused a feature flag profile; extensions and experiments stayed unserved (BUG-4154).
+  `GetConfiguration`, which refused a feature flag profile. Extensions and
+  extension associations ran their actions at each action point: an AWS
+  Lambda function's reply transformed or refused a hosted version or a
+  deployment and rolled a deployment back at a tick, and Amazon SQS,
+  Amazon SNS and Amazon EventBridge received the deployment events, through
+  the AWS authored notification extensions too. Experiments stayed
+  unserved (BUG-4154).
 - **`lbplane`**: `HostRouter` fronts Cloud Run services and instances, Cloud
   Run functions, Google Cloud API Gateway's gateways, Azure API Management's gateways, Container Apps ingress, App Service sites and slots, AWS
   Lambda function URLs and Amazon API Gateway's `execute-api` hosts. Those and Amplify Hosting compute, Elastic Load

@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## AWS AppConfig extensions ran their actions through the services they named
+
+The extension pages of the AWS AppConfig User Guide describe an action as a
+URI AWS AppConfig calls at an action point with the role the action names:
+an AWS Lambda function, an Amazon SQS queue, an Amazon SNS topic or the
+default Amazon EventBridge bus. The simulator called each through the
+cross-service path every other slice uses, assuming the action's role, so a
+queue policy or a role's permissions decided the delivery as they do in AWS.
+At `PRE_CREATE_HOSTED_CONFIGURATION_VERSION` and `PRE_START_DEPLOYMENT` a
+function's reply replaced the content or refused the call; at
+`AT_DEPLOYMENT_TICK` a `ROLL_BACK` directive rolled the deployment back; the
+`ON_` points invoked asynchronously. A goroutine per deployment ran its
+points, woken by the deployment's own events, never by a poll, and resumed
+after a restart. The five AWS authored extensions came from the AWS CLI's
+bundled examples, and the Terraform test created its queue through the SDK
+because the provider's queue resources wait a fixed time whatever the
+simulator answers (BUG-4191).
+
 ## Exports carried documentation parts into the entities they document
 
 `api-gateway-documenting-api-content-representation` says API Gateway

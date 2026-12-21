@@ -26,7 +26,7 @@
   other policies (BUG-4148), the interface endpoint transport and IPv6
   BUG-4181 and BUG-4182 list, and the WebSocket API
   features BUG-4160 lists; `sim/netpath` follows. AWS AppConfig's
-  extensions and experiments are BUG-4154.
+  experiments and remaining configuration sources are BUG-4154.
 
 - Scaleway deployed the Google Cloud Logging fix from v3.9.2 and verified its
   existing rows. Qualify the indexed CloudWatch metric writes with retained
