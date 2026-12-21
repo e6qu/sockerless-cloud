@@ -5,6 +5,24 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## REST stage caches answer as the caching guide describes
+
+A stage's cache cluster answers once its `cacheClusterStatus` reads
+`AVAILABLE`. The stage's `*/*` method setting caches GET methods only, and a
+method's own setting caches that method whatever its verb, as
+`api-gateway-caching` orders; a TTL of 0 caches nothing. The cache holds the
+method response, keyed by the method and the values of the integration's
+`cacheKeyParameters`, an absent value included, so a parameter outside the
+key shares its entry. A response that compresses to more than 1 MB is not
+held. A client's `Cache-Control: max-age=0` reloads the entry; with
+`requireAuthorizationForCacheControl`, only a signer holding
+`execute-api:InvalidateCache` on the method may, and the
+`unauthorizedCacheControlHeaderStrategy` decides what everyone else gets.
+FlushStageCache, disabling the cluster, resizing it and deleting the stage
+each empty the cache. UpdateStage now patches the stored stage under the
+store's lock: two Terraform `aws_api_gateway_method_settings` resources of
+one stage applied together used to lose one another's setting.
+
 ## REST stages throttle and validate bodies as the guide orders
 
 A REST API stage applies its own throttles: a method's `throttling/*`

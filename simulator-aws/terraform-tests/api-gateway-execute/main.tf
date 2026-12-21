@@ -41,6 +41,7 @@ resource "aws_api_gateway_integration" "mock" {
   request_templates = {
     "application/json" = "{\"statusCode\": 200}"
   }
+  cache_key_parameters = ["method.request.path.name"]
 }
 
 resource "aws_api_gateway_method_response" "ok" {
@@ -58,7 +59,7 @@ resource "aws_api_gateway_integration_response" "ok" {
   status_code         = aws_api_gateway_method_response.ok.status_code
   response_parameters = { "method.response.header.X-Name" = "method.request.path.name" }
   response_templates = {
-    "application/json" = "{\"greeting\": \"$stageVariables.salutation, $util.urlDecode($input.params('name'))!\"}"
+    "application/json" = "{\"greeting\": \"$stageVariables.salutation, $util.urlDecode($input.params('name'))!\", \"request\": \"$context.requestId\"}"
   }
   depends_on = [aws_api_gateway_integration.mock]
 }
@@ -131,6 +132,7 @@ resource "aws_api_gateway_deployment" "live" {
   triggers = {
     redeployment = sha1(jsonencode([
       aws_api_gateway_integration.mock.request_templates,
+      aws_api_gateway_integration.mock.cache_key_parameters,
       aws_api_gateway_integration_response.ok.response_templates,
       aws_api_gateway_gateway_response.missing.response_templates,
       aws_api_gateway_method.post.request_models,
@@ -148,6 +150,19 @@ resource "aws_api_gateway_stage" "live" {
   deployment_id = aws_api_gateway_deployment.live.id
   stage_name    = "live"
   variables     = { salutation = "Hello" }
+
+  cache_cluster_enabled = true
+  cache_cluster_size    = "0.5"
+}
+
+resource "aws_api_gateway_method_settings" "get" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  stage_name  = aws_api_gateway_stage.live.stage_name
+  method_path = "${trimprefix(aws_api_gateway_resource.name.path, "/")}/GET"
+  settings {
+    caching_enabled      = true
+    cache_ttl_in_seconds = 300
+  }
 }
 
 resource "aws_api_gateway_method_settings" "post" {

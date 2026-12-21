@@ -598,10 +598,12 @@ func apigwSplitCSV(line string) []string {
 func handleAPIGWFlushStageCache(w http.ResponseWriter, r *http.Request) {
 	apiId := sim.PathParam(r, "restApiId")
 	stageName := sim.PathParam(r, "stageName")
-	if _, ok := apigwStages.Get(apigwStageKey(apiId, stageName)); !ok {
+	key := apigwStageKey(apiId, stageName)
+	if _, ok := apigwStages.Get(key); !ok {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Stage identifier specified")
 		return
 	}
+	apigwFlushStageCache(key)
 	w.WriteHeader(http.StatusAccepted)
 }
 

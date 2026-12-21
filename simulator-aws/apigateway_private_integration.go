@@ -114,10 +114,21 @@ func apigwListenerFor(arn string, port int) (ELBv2LoadBalancer, *ELBv2Listener, 
 	if !ok {
 		return ELBv2LoadBalancer{}, nil, fmt.Errorf("load balancer or listener %s does not exist", arn)
 	}
-	for _, listener := range elbv2Listeners.Filter(func(l ELBv2Listener) bool { return l.LoadBalancerArn == arn && l.Port == port }) {
-		return lb, &listener, nil
+	listener, ok := apigwListenersByPort.Lookup(elbv2Listeners, apigwListenerPortKey(arn, port), func(l ELBv2Listener) []string {
+		return []string{apigwListenerPortKey(l.LoadBalancerArn, l.Port)}
+	})
+	if !ok {
+		return ELBv2LoadBalancer{}, nil, fmt.Errorf("load balancer %s has no listener on port %d", arn, port)
 	}
-	return ELBv2LoadBalancer{}, nil, fmt.Errorf("load balancer %s has no listener on port %d", arn, port)
+	return lb, &listener, nil
+}
+
+// apigwListenersByPort indexes the load balancer listeners by load balancer
+// and port, which every private integration request looks up.
+var apigwListenersByPort sim.GenerationIndex[ELBv2Listener]
+
+func apigwListenerPortKey(lbArn string, port int) string {
+	return lbArn + " " + strconv.Itoa(port)
 }
 
 // apigwURIPort is the port a URI names, else its scheme's.

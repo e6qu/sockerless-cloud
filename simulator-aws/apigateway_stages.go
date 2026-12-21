@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -69,19 +70,27 @@ func apigwDeploymentExists(apiId, deploymentId string) bool {
 	return ok
 }
 
-// apigwSetCacheCluster records a cache cluster change. The stage reports
-// CREATE_IN_PROGRESS or DELETE_IN_PROGRESS until the returned settle, which
-// the caller runs once it has stored the stage, provisions the cluster.
-func apigwSetCacheCluster(key string, s *APIGWStage, enabled bool) (settle func()) {
+// apigwSetCacheCluster records a cache cluster change from the size
+// prevSize. The stage reports CREATE_IN_PROGRESS or DELETE_IN_PROGRESS until
+// the returned settle, which the caller runs once it has stored the stage,
+// provisions the cluster. A resize replaces the cluster and its contents, as
+// api-gateway-caching describes.
+func apigwSetCacheCluster(key string, s *APIGWStage, enabled bool, prevSize string) (settle func()) {
 	settle = func() {}
 	if enabled && s.CacheClusterSize == "" {
 		s.CacheClusterSize = "0.5"
 	}
 	switch {
+	case enabled && s.CacheClusterEnabled && s.CacheClusterSize != prevSize:
+		apigwFlushStageCache(key)
+		s.CacheClusterStatus = "CREATE_IN_PROGRESS"
+		settle = func() { go apigwSettleCacheCluster(key, "CREATE_IN_PROGRESS", "AVAILABLE") }
 	case enabled && !s.CacheClusterEnabled:
+		apigwFlushStageCache(key)
 		s.CacheClusterStatus = "CREATE_IN_PROGRESS"
 		settle = func() { go apigwSettleCacheCluster(key, "CREATE_IN_PROGRESS", "AVAILABLE") }
 	case !enabled && s.CacheClusterEnabled:
+		apigwFlushStageCache(key)
 		s.CacheClusterStatus = "DELETE_IN_PROGRESS"
 		settle = func() { go apigwSettleCacheCluster(key, "DELETE_IN_PROGRESS", "NOT_AVAILABLE") }
 	case !enabled && s.CacheClusterStatus == "":
@@ -156,7 +165,7 @@ func handleAPIGWCreateStage(w http.ResponseWriter, r *http.Request) {
 		CreatedDate:          now,
 		LastUpdatedDate:      now,
 	}
-	settle := apigwSetCacheCluster(key, &s, req.CacheClusterEnabled)
+	settle := apigwSetCacheCluster(key, &s, req.CacheClusterEnabled, "")
 	apigwStages.Put(key, s)
 	settle()
 	sim.WriteJSON(w, http.StatusCreated, s)
@@ -188,10 +197,12 @@ func handleAPIGWGetStage(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWDeleteStage(w http.ResponseWriter, r *http.Request) {
-	if !apigwStages.Delete(apigwStageKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "stageName"))) {
+	key := apigwStageKey(sim.PathParam(r, "restApiId"), sim.PathParam(r, "stageName"))
+	if !apigwStages.Delete(key) {
 		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Stage identifier specified")
 		return
 	}
+	apigwFlushStageCache(key)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -213,18 +224,50 @@ func handleAPIGWUpdateStage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	cacheEnabled := s.CacheClusterEnabled
-	for _, op := range ops {
-		if msg := apigwPatchStage(apiId, &s, &cacheEnabled, op); msg != "" {
-			AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
-			return
+	// Patch the stored stage under the store's lock, so concurrent updates
+	// of one stage each see the others' changes.
+	var msg string
+	settle := func() {}
+	found := apigwStages.Update(key, func(stored *APIGWStage) {
+		s = apigwCloneStage(*stored)
+		cacheEnabled, prevSize := s.CacheClusterEnabled, s.CacheClusterSize
+		for _, op := range ops {
+			if msg = apigwPatchStage(apiId, &s, &cacheEnabled, op); msg != "" {
+				return
+			}
 		}
+		settle = apigwSetCacheCluster(key, &s, cacheEnabled, prevSize)
+		s.LastUpdatedDate = time.Now().Unix()
+		*stored = s
+	})
+	if !found {
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Stage identifier specified")
+		return
 	}
-	settle := apigwSetCacheCluster(key, &s, cacheEnabled)
-	s.LastUpdatedDate = time.Now().Unix()
-	apigwStages.Put(key, s)
+	if msg != "" {
+		AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+		return
+	}
 	settle()
 	sim.WriteJSON(w, http.StatusOK, s)
+}
+
+// apigwCloneStage copies a stage deeply enough that patching the copy
+// leaves the original unchanged.
+func apigwCloneStage(s APIGWStage) APIGWStage {
+	s.MethodSettings = maps.Clone(s.MethodSettings)
+	s.Variables = maps.Clone(s.Variables)
+	s.Tags = maps.Clone(s.Tags)
+	if s.AccessLogSettings != nil {
+		a := *s.AccessLogSettings
+		s.AccessLogSettings = &a
+	}
+	if s.CanarySettings != nil {
+		c := *s.CanarySettings
+		c.StageVariableOverrides = maps.Clone(c.StageVariableOverrides)
+		s.CanarySettings = &c
+	}
+	return s
 }
 
 // apigwPatchStage applies one UpdateStage operation and returns "" or the

@@ -13,10 +13,11 @@ import (
 )
 
 // TestAPIGatewayExecuteTerraform applies a REST API whose MOCK method maps
-// the request through templates and a stage variable, with a customized
-// gateway response, and a POST method whose request validator checks the
-// body against a model and whose stage method settings throttle it, then
-// calls the stage's invoke_url and destroys the stack.
+// the request through templates and a stage variable and whose answers the
+// stage's cache cluster holds by path parameter, with a customized gateway
+// response, and a POST method whose request validator checks the body
+// against a model and whose stage method settings throttle it, then calls
+// the stage's invoke_url and destroys the stack.
 func TestAPIGatewayExecuteTerraform(t *testing.T) {
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
@@ -43,10 +44,21 @@ func TestAPIGatewayExecuteTerraform(t *testing.T) {
 		return response.StatusCode, response.Header, string(body)
 	}
 
+	var greeting struct {
+		Greeting string `json:"greeting"`
+		Request  string `json:"request"`
+	}
 	status, header, body := get("/Ada")
 	require.Equal(t, http.StatusOK, status, body)
-	require.JSONEq(t, `{"greeting":"Hello, Ada!"}`, body)
+	require.NoError(t, json.Unmarshal([]byte(body), &greeting))
+	require.Equal(t, "Hello, Ada!", greeting.Greeting)
+	require.NotEmpty(t, greeting.Request)
 	require.Equal(t, "Ada", header.Get("X-Name"))
+	_, _, cached := get("/Ada")
+	require.Equal(t, body, cached, "the stage cache answers the method its settings cache")
+	_, _, other := get("/Bob")
+	require.NotEqual(t, body, other, "the path parameter is the method's cache key")
+	require.Contains(t, other, "Hello, Bob!")
 
 	status, _, body = get("/a/b")
 	require.Equal(t, http.StatusNotFound, status, body)

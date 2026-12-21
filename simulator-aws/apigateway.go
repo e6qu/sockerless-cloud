@@ -439,6 +439,7 @@ func handleAPIGWCreateDeployment(w http.ResponseWriter, r *http.Request) {
 		if req.TracingEnabled != nil {
 			stage.TracingEnabled = *req.TracingEnabled
 		}
+		prevSize := stage.CacheClusterSize
 		if req.CacheClusterSize != "" {
 			stage.CacheClusterSize = req.CacheClusterSize
 		}
@@ -446,7 +447,7 @@ func handleAPIGWCreateDeployment(w http.ResponseWriter, r *http.Request) {
 		if req.CacheClusterEnabled != nil {
 			cache = *req.CacheClusterEnabled
 		}
-		settle := apigwSetCacheCluster(stageKey, &stage, cache)
+		settle := apigwSetCacheCluster(stageKey, &stage, cache, prevSize)
 		stage.LastUpdatedDate = now
 		apigwStages.Put(stageKey, stage)
 		settle()

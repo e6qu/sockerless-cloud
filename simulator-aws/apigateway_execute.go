@@ -133,6 +133,16 @@ type apigwExecution struct {
 	// Why the request body failed its model, as
 	// $context.error.validationErrorString reports it.
 	validationError string
+	// cacheReady marks a stage whose cache cluster is available;
+	// cacheControlIgnored marks a Cache-Control header the caller had no
+	// right to send.
+	cacheReady          bool
+	cacheControlIgnored bool
+	// A cache hit's method response needs no integration; a miss's cache
+	// key and expiry are where its response goes.
+	cacheHit     bool
+	cacheKey     string
+	cacheExpires time.Time
 
 	// The integration request and the integration's answer.
 	endpoint      gateway.Request
@@ -216,6 +226,7 @@ func apigwServeStage(w http.ResponseWriter, r *http.Request, x *apigwExecution, 
 	}
 	x.stage, x.deploymentID, x.stageVars, x.deployed = stageName, st.DeploymentId, st.Variables, deployed
 	x.settings = st.MethodSettings
+	x.cacheReady = st.CacheClusterEnabled && st.CacheClusterStatus == "AVAILABLE"
 	x.path = escaped
 	body, err := io.ReadAll(io.LimitReader(r.Body, apigwMaxPayload+1))
 	if err != nil {
@@ -253,9 +264,28 @@ func apigwPipeline(r *http.Request) gateway.Pipeline[*apigwExecution] {
 		Authorize: func(ctx context.Context, x *apigwExecution) error {
 			return apigwAuthorize(ctx, r, x)
 		},
-		TransformRequest:  apigwIntegrationRequest,
-		CallBackend:       apigwCallIntegration,
-		TransformResponse: apigwIntegrationResponse,
+		TransformRequest: func(ctx context.Context, x *apigwExecution) error {
+			if err := apigwIntegrationRequest(ctx, x); err != nil {
+				return err
+			}
+			return apigwCacheLookup(r, x)
+		},
+		CallBackend: func(ctx context.Context, x *apigwExecution) error {
+			if x.cacheHit {
+				return nil
+			}
+			return apigwCallIntegration(ctx, x)
+		},
+		TransformResponse: func(ctx context.Context, x *apigwExecution) error {
+			if x.cacheHit {
+				return nil
+			}
+			if err := apigwIntegrationResponse(ctx, x); err != nil {
+				return err
+			}
+			apigwCacheStore(x)
+			return nil
+		},
 	}
 }
 
@@ -481,6 +511,9 @@ func apigwWriteMethodResponse(w http.ResponseWriter, x *apigwExecution) {
 	}
 	header.Set("X-Amzn-RequestId", x.requestID)
 	header.Set("X-Amz-Apigw-Id", x.extendedID)
+	if x.cacheControlIgnored {
+		header.Set("Warning", apigwCacheControlWarning)
+	}
 	w.WriteHeader(x.response.Status)
 	_, _ = w.Write(x.response.Body)
 }
