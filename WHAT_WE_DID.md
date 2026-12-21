@@ -5,6 +5,17 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## HTTP API stages checked the permissions to turn on access logging
+
+`http-api-logging` lists the log delivery permissions a user needs to turn
+on an HTTP API stage's access logging. CreateStage and UpdateStage checked
+the caller's identity policies for the eight delivery actions whenever the
+input named a destination, and refused a caller without them with the 400
+`BadRequestException` "Insufficient permissions to enable logging", the
+reply a Serverless Framework user reported from the service. A stage without
+access logging needed none of them. WebSocket and REST stages kept the
+account's `cloudwatchRoleArn` gate their pages describe.
+
 ## Integrations passed through only the caller IAM authorization verified
 
 An integration whose credentials were `arn:aws:iam::*:user/*` called its

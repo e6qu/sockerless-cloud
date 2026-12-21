@@ -25,7 +25,8 @@ import (
 // into the answer, under CORS and route throttling settings, and an HTTP API
 // defined by an OpenAPI body; it calls both, reads the second's export and
 // destroys the stack, reading the first's access log lines and detailed
-// metrics on the way.
+// metrics on the way, and has a user without the log delivery permissions
+// try to turn on a stage's access logging.
 func TestAPIGatewayV2ExecuteTerraform(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -111,6 +112,14 @@ func TestAPIGatewayV2ExecuteTerraform(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Len(t, listed.Metrics, 1, "detailed metrics name the route's method and resource")
+
+	gatewayOnly := env.In("gateway-only")
+	gatewayOnly.Terraform(t, "init")
+	keys := []string{"-var", "access_key=" + outputs["gateway_only_access_key"].Value, "-var", "secret_key=" + outputs["gateway_only_secret_key"].Value}
+	refused := gatewayOnly.TerraformFails(t, append([]string{"apply", "-auto-approve"}, keys...)...)
+	require.Contains(t, string(refused), "Insufficient permissions to enable logging",
+		"a user without the log delivery permissions cannot turn on a stage's access logging")
+	gatewayOnly.Terraform(t, append([]string{"destroy", "-auto-approve"}, keys...)...)
 
 	env.Terraform(t, "plan", "-detailed-exitcode", "-var", backendVar)
 	env.Terraform(t, "destroy", "-auto-approve", "-var", backendVar)

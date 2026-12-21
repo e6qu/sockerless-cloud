@@ -137,3 +137,31 @@ output "imported_endpoint" {
 output "imported_export" {
   value = data.aws_apigatewayv2_export.imported.body
 }
+
+# A user that may manage API Gateway but holds none of the log delivery
+# permissions http-api-logging requires to turn on access logging.
+resource "aws_iam_user" "gateway_only" {
+  name = "tf-v2-gateway-only"
+}
+
+resource "aws_iam_user_policy" "gateway_only" {
+  name = "gateway"
+  user = aws_iam_user.gateway_only.name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "apigateway:*", Resource = "*" }]
+  })
+}
+
+resource "aws_iam_access_key" "gateway_only" {
+  user = aws_iam_user.gateway_only.name
+}
+
+output "gateway_only_access_key" {
+  value = aws_iam_access_key.gateway_only.id
+}
+
+output "gateway_only_secret_key" {
+  value     = aws_iam_access_key.gateway_only.secret
+  sensitive = true
+}

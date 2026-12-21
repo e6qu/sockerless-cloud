@@ -1105,6 +1105,10 @@ func handleAPIGWv2CreateStage(w http.ResponseWriter, r *http.Request) {
 		apigwv2BadRequest(w, "%s", msg)
 		return
 	}
+	if req.AccessLogSettings != nil && req.AccessLogSettings.DestinationArn != "" && api.ProtocolType == "HTTP" && !apigwv2MayActivateLogging(r) {
+		apigwv2BadRequest(w, "Insufficient permissions to enable logging")
+		return
+	}
 	if s.DeploymentId != "" {
 		if s.AutoDeploy {
 			apigwv2BadRequest(w, "A stage with automatic deployment cannot name a deployment")
@@ -1120,6 +1124,22 @@ func handleAPIGWv2CreateStage(w http.ResponseWriter, r *http.Request) {
 	}
 	apigwv2Stages.Put(key, s)
 	sim.WriteJSON(w, http.StatusCreated, s)
+}
+
+// apigwv2LoggingActions are the log delivery permissions http-api-logging
+// requires of the user who turns on an HTTP API stage's access logging.
+var apigwv2LoggingActions = []string{
+	"logs:CreateLogDelivery", "logs:PutResourcePolicy", "logs:UpdateLogDelivery", "logs:DeleteLogDelivery",
+	"logs:CreateLogGroup", "logs:DescribeResourcePolicies", "logs:GetLogDelivery", "logs:ListLogDeliveries",
+}
+
+func apigwv2MayActivateLogging(r *http.Request) bool {
+	for _, action := range apigwv2LoggingActions {
+		if _, allowed, _ := iamAuthorizeDenial(r, action, "*", nil); !allowed {
+			return false
+		}
+	}
+	return true
 }
 
 func handleAPIGWv2UpdateStage(w http.ResponseWriter, r *http.Request) {
@@ -1154,6 +1174,10 @@ func handleAPIGWv2UpdateStage(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := req.apply(&s, true); msg != "" {
 		apigwv2BadRequest(w, "%s", msg)
+		return
+	}
+	if req.AccessLogSettings != nil && req.AccessLogSettings.DestinationArn != "" && api.ProtocolType == "HTTP" && !apigwv2MayActivateLogging(r) {
+		apigwv2BadRequest(w, "Insufficient permissions to enable logging")
 		return
 	}
 	s.LastUpdatedDate = apigwv2Now()

@@ -167,7 +167,8 @@ Shared mechanisms, one package each:
   Step Functions subtypes and the AWS AppConfig one, request and response
   parameter mapping, CORS,
   route throttles and the account's throttle (shared with REST APIs), JWT,
-  Lambda and IAM authorization, access logs to CloudWatch Logs and
+  Lambda and IAM authorization, access logs to CloudWatch Logs that only a
+  user with the log delivery permissions turned on, and
   `AWS/ApiGateway` metrics, and OpenAPI 3.0 import and export that build
   and write back routes, integrations, authorizers and CORS. Custom domain
   names served both kinds of API on their own hosts: routing rules in
