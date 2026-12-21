@@ -116,8 +116,7 @@ func handleAPIGWCreateBasePathMapping(w http.ResponseWriter, r *http.Request) {
 		RestApiId string `json:"restApiId"`
 		Stage     string `json:"stage"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	key := req.BasePath
@@ -226,8 +225,7 @@ func handleAPIGWv2CreateApiMapping(w http.ResponseWriter, r *http.Request) {
 		ApiMappingKey string `json:"apiMappingKey"`
 		Stage         string `json:"stage"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	if e := apigwCheckMapping(domainName, req.ApiId, req.Stage, req.ApiMappingKey, "", true); e != nil {
@@ -275,8 +273,7 @@ func handleAPIGWv2UpdateApiMapping(w http.ResponseWriter, r *http.Request) {
 		ApiMappingKey *string `json:"apiMappingKey"`
 		Stage         *string `json:"stage"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	if req.ApiId != nil {

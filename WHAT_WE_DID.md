@@ -5,6 +5,32 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## REST API refusals answer as the service's recordings do
+
+LocalStack's snapshot files record what Amazon API Gateway answers to bad
+input, and the REST API control plane now answers the same.
+
+- **Input validation precedes every lookup.** A bad patch `op`, endpoint
+  type, IP address type, integration type, documentation location type,
+  `statusCode` label or `responseType` label is a ValidationException that
+  lists every violation, in the Smithy member path's form
+  (`createRestApiInput.endpointConfiguration.types`), before the API or the
+  resource is looked up. A scalar where the body holds a string is a
+  SerializationException naming the Java class the service read it as.
+- **Patches refuse as the service does.** A replace-only member refuses any
+  other op; a replace or remove of a map entry the resource lacks is a
+  NotFoundException; an unknown path names the path; a stage patch lists the
+  paths it takes. Resource moves refuse a root resource, a cycle, a greedy
+  parent, a sibling of the same name and a second variable sibling, and carry
+  the descendants' paths with them.
+- **Identifiers read as the service words them.** A missing REST API is
+  `Invalid API identifier specified <account>:<id>`; a missing resource,
+  method or integration is checked in that order, each with its own message.
+
+The surface-table generator now follows a wrapper nested inside another to
+the handler it wraps, so a registration such as
+`cloudTrailRecordedREST(…, apigwValidated("Op", handleX))` names `handleX`.
+
 ## Recordings of the service settle details the pages left open
 
 The API Gateway, AWS AppConfig and VPC endpoint rows listed details no

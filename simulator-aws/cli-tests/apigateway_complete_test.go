@@ -59,7 +59,7 @@ func TestAPIGatewayCompleteCLIUpdateLifecycle(t *testing.T) {
 		"--http-method", "GET", "--status-code", "200"))
 	runCLI(t, awsCLI("apigateway", "update-method-response", "--rest-api-id", api.ID, "--resource-id", res.ID,
 		"--http-method", "GET", "--status-code", "200",
-		"--patch-operations", "op=replace,path=/responseModels/application~1json,value=Empty"))
+		"--patch-operations", "op=add,path=/responseModels/application~1json,value=Empty"))
 
 	runCLI(t, awsCLI("apigateway", "put-integration", "--rest-api-id", api.ID, "--resource-id", res.ID,
 		"--http-method", "GET", "--type", "MOCK"))

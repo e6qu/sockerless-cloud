@@ -113,12 +113,11 @@ func handleAPIGWCreateStage(w http.ResponseWriter, r *http.Request) {
 		TracingEnabled       bool                 `json:"tracingEnabled"`
 		Tags                 map[string]string    `json:"tags"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	if _, ok := apigwRestApis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
+		apigwMissingApi(w, apiId)
 		return
 	}
 	if req.StageName == "" || req.DeploymentId == "" {
@@ -166,7 +165,7 @@ func handleAPIGWCreateStage(w http.ResponseWriter, r *http.Request) {
 func handleAPIGWListStages(w http.ResponseWriter, r *http.Request) {
 	apiId := sim.PathParam(r, "restApiId")
 	if _, ok := apigwRestApis.Get(apiId); !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
+		apigwMissingApi(w, apiId)
 		return
 	}
 	deploymentId := r.URL.Query().Get("deploymentId")
@@ -282,30 +281,22 @@ func apigwPatchStage(apiId string, s *APIGWStage, cacheEnabled *bool, op apigwPa
 		}
 	case path == "/accessLogSettings" && op.Op == "remove":
 		s.AccessLogSettings = nil
-	case segs[0] == "accessLogSettings" && len(segs) == 2 && (segs[1] == "destinationArn" || segs[1] == "format"):
-		switch {
-		case settable:
-			if s.AccessLogSettings == nil {
-				s.AccessLogSettings = &APIGWAccessLogSettings{}
-			}
-			if segs[1] == "destinationArn" {
-				s.AccessLogSettings.DestinationArn = op.Value
-			} else {
-				s.AccessLogSettings.Format = op.Value
-			}
-		case op.Op == "remove":
-			if s.AccessLogSettings != nil {
-				if segs[1] == "destinationArn" {
-					s.AccessLogSettings.DestinationArn = ""
-				} else {
-					s.AccessLogSettings.Format = ""
-				}
-				if *s.AccessLogSettings == (APIGWAccessLogSettings{}) {
-					s.AccessLogSettings = nil
-				}
-			}
-		default:
-			return apigwStagePatchError(op)
+	case segs[0] == "accessLogSettings" && op.Op == "remove":
+		return apigwNoMethodSetting(strings.TrimPrefix(path, "/"))
+	case segs[0] == "accessLogSettings" && settable:
+		if len(segs) != 2 || (segs[1] != "destinationArn" && segs[1] != "format") {
+			return "Invalid accessLogSettings path. Must be one of : [/accessLogSettings/destinationArn, /accessLogSettings/format]"
+		}
+		if op.Value == "" {
+			return "Access Log value must not be empty"
+		}
+		if s.AccessLogSettings == nil {
+			s.AccessLogSettings = &APIGWAccessLogSettings{}
+		}
+		if segs[1] == "destinationArn" {
+			s.AccessLogSettings.DestinationArn = op.Value
+		} else {
+			s.AccessLogSettings.Format = op.Value
 		}
 	case path == "/canarySettings" && op.Op == "remove":
 		s.CanarySettings = nil
@@ -313,16 +304,42 @@ func apigwPatchStage(apiId string, s *APIGWStage, cacheEnabled *bool, op apigwPa
 		return apigwPatchCanary(apiId, s, segs[1:], op)
 	case len(segs) >= 4 && replace:
 		return apigwPatchMethodSetting(s, path, op.Value)
-	case len(segs) >= 2 && op.Op == "remove":
+	case len(segs) == 2 && op.Op == "remove" && !apigwStageMembers[segs[0]]:
 		mkey := strings.TrimPrefix(path, "/")
 		if _, ok := s.MethodSettings[mkey]; !ok {
-			return apigwStagePatchError(op)
+			return apigwNoMethodSetting(mkey)
 		}
 		delete(s.MethodSettings, mkey)
-	default:
+	case apigwStageMembers[segs[0]] || len(segs) >= 4:
 		return apigwStagePatchError(op)
+	default:
+		return "Invalid method setting path: " + path + ". Must be one of: " + apigwStagePatchPaths
 	}
 	return ""
+}
+
+// apigwStageMembers are the stage members a patch path can name first.
+var apigwStageMembers = map[string]bool{
+	"deploymentId": true, "description": true, "cacheClusterEnabled": true, "cacheClusterSize": true,
+	"clientCertificateId": true, "accessLogSettings": true, "documentationVersion": true, "tracingEnabled": true,
+	"variables": true, "canarySettings": true,
+}
+
+// apigwStagePatchPaths is the list API Gateway's refusal of an unknown stage
+// path gives, as the service writes it.
+const apigwStagePatchPaths = "[/deploymentId, /description, /cacheClusterEnabled, /cacheClusterSize, /clientCertificateId, /accessLogSettings, " +
+	"/accessLogSettings/destinationArn, /accessLogSettings/format, /{resourcePath}/{httpMethod}/metrics/enabled, " +
+	"/{resourcePath}/{httpMethod}/logging/dataTrace, /{resourcePath}/{httpMethod}/logging/loglevel, " +
+	"/{resourcePath}/{httpMethod}/throttling/burstLimit/{resourcePath}/{httpMethod}/throttling/rateLimit/{resourcePath}/{httpMethod}/caching/ttlInSeconds, " +
+	"/{resourcePath}/{httpMethod}/caching/enabled, /{resourcePath}/{httpMethod}/caching/dataEncrypted, " +
+	"/{resourcePath}/{httpMethod}/caching/requireAuthorizationForCacheControl, " +
+	"/{resourcePath}/{httpMethod}/caching/unauthorizedCacheControlHeaderStrategy, /*/*/metrics/enabled, /*/*/logging/dataTrace, " +
+	"/*/*/logging/loglevel, /*/*/throttling/burstLimit /*/*/throttling/rateLimit /*/*/caching/ttlInSeconds, /*/*/caching/enabled, " +
+	"/*/*/caching/dataEncrypted, /*/*/caching/requireAuthorizationForCacheControl, " +
+	"/*/*/caching/unauthorizedCacheControlHeaderStrategy, /variables/{variable_name}, /tracingEnabled]"
+
+func apigwNoMethodSetting(key string) string {
+	return "Cannot remove method setting " + key + " because there is no method setting for this method "
 }
 
 func apigwPatchCanary(apiId string, s *APIGWStage, segs []string, op apigwPatchOp) string {

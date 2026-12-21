@@ -80,7 +80,7 @@ func TestRDSAuroraClusterSnapshotsCarryTheClusterEngine(t *testing.T) {
 	}
 	bg.Await()
 	if copy, _ := rdsClusterSnapshots.Get("aurora-snapshots-copy"); copy.Status != "available" || !bytes.Equal(copy.MasterUserSecret, cluster.MasterUserSecret) {
-		t.Fatalf("copy %q, want available with the source's credential", copy.Status)
+		t.Fatalf("copy %q (%s), want available with the source's credential", copy.Status, copy.StatusReason)
 	}
 
 	wrongEngine := rdsFormCall(t, handleRDSRestoreClusterFromSnapshot, url.Values{

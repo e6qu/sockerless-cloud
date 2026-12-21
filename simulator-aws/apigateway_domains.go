@@ -121,8 +121,7 @@ func handleAPIGWCreateDomainName(w http.ResponseWriter, r *http.Request) {
 		Policy                  string                      `json:"policy"`
 		RoutingMode             string                      `json:"routingMode"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	if req.DomainName == "" {
@@ -275,13 +274,22 @@ func handleAPIGWCreateVpcLink(w http.ResponseWriter, r *http.Request) {
 		TargetArns  []string          `json:"targetArns"`
 		Tags        map[string]string `json:"tags"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
-	if req.Name == "" || len(req.TargetArns) == 0 {
+	if req.Name == "" {
+		AWSError(w, "BadRequestException", "Name cannot be empty", http.StatusBadRequest)
+		return
+	}
+	if len(req.TargetArns) == 0 {
 		AWSError(w, "BadRequestException", "name and targetArns are required", http.StatusBadRequest)
 		return
+	}
+	for _, arn := range req.TargetArns {
+		if parts := strings.SplitN(arn, ":", 6); len(parts) < 6 || parts[0] != "arn" {
+			AWSError(w, "BadRequestException", "Invalid ARN. ARN is not well formed "+arn, http.StatusBadRequest)
+			return
+		}
 	}
 	v := APIGWv1VpcLink{
 		Id:          apigwRandomLower(6),
@@ -331,7 +339,7 @@ func handleAPIGWGetVpcLinks(w http.ResponseWriter, r *http.Request) {
 func handleAPIGWGetVpcLink(w http.ResponseWriter, r *http.Request) {
 	v, ok := apigwV1VpcLinks.Get(sim.PathParam(r, "vpcLinkId"))
 	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid VPC link identifier specified")
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Vpc Link identifier specified")
 		return
 	}
 	sim.WriteJSON(w, http.StatusOK, v)
@@ -339,7 +347,7 @@ func handleAPIGWGetVpcLink(w http.ResponseWriter, r *http.Request) {
 
 func handleAPIGWDeleteVpcLink(w http.ResponseWriter, r *http.Request) {
 	if !apigwV1VpcLinks.Delete(sim.PathParam(r, "vpcLinkId")) {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid VPC link identifier specified")
+		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Vpc Link identifier specified")
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)

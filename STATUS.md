@@ -139,7 +139,11 @@ Shared mechanisms, one package each:
   integration type, the IAM, Lambda and Amazon Cognito authorizers, resource
   policies, gateway responses and usage plan keys, quotas, throttles and
   metering run there, and TestInvokeMethod and TestInvokeAuthorizer run the
-  same pipeline over the API as currently defined. Google Cloud API Gateway
+  same pipeline over the API as currently defined. The REST API control
+  plane answered bad input, refused patches and missing identifiers with
+  the codes and messages LocalStack's recordings of the service hold,
+  validating input before any lookup (BUG-4187 lists what no recording
+  fixes). Google Cloud API Gateway
   serves each gateway at its `<gateway>-<hash>.<region code>.gateway.dev`
   host on the same table, with Google's `{name=**}` templates and slashes
   kept as sent: it routes by the API config's OpenAPI 2.0 or 3.0 paths,

@@ -860,7 +860,7 @@ func handleAPIGWPutRestApi(w http.ResponseWriter, r *http.Request) {
 	id := sim.PathParam(r, "restApiId")
 	api, ok := apigwRestApis.Get(id)
 	if !ok {
-		AWSErrorf(w, "NotFoundException", http.StatusNotFound, "Invalid Rest API identifier specified")
+		apigwMissingApi(w, id)
 		return
 	}
 	mode := r.URL.Query().Get("mode")

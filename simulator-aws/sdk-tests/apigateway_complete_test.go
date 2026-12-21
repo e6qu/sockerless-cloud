@@ -72,7 +72,7 @@ func TestAPIGateway_UpdateLifecycle(t *testing.T) {
 	upMR, err := c.UpdateMethodResponse(ctx, &apigateway.UpdateMethodResponseInput{
 		RestApiId: aws.String(apiId), ResourceId: aws.String(resId), HttpMethod: aws.String("GET"),
 		StatusCode:      aws.String("200"),
-		PatchOperations: []apigwtypes.PatchOperation{apigwPatch("/responseModels/application~1json", "Empty")},
+		PatchOperations: []apigwtypes.PatchOperation{apigwPatchOp(apigwtypes.OpAdd, "/responseModels/application~1json", "Empty")},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "Empty", upMR.ResponseModels["application/json"])

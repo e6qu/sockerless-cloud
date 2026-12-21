@@ -146,7 +146,7 @@ func handleAPIGWImportDocumentationParts(w http.ResponseWriter, r *http.Request)
 	}
 	doc, err := apigwParseOpenAPI(apigwReadRawBody(r))
 	if err != nil {
-		AWSError(w, "BadRequestException", "Invalid OpenAPI input: "+err.Error(), http.StatusBadRequest)
+		AWSError(w, "BadRequestException", "Unable to build importer with provided input.", http.StatusBadRequest)
 		return
 	}
 	documentation := doc.Documentation
@@ -170,8 +170,7 @@ func handleAPIGWCreateDocumentationPart(w http.ResponseWriter, r *http.Request) 
 		Location   APIGWDocumentationPartLocation `json:"location"`
 		Properties string                         `json:"properties"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	loc, refusal := apigwNormalizeDocLocation(req.Location)
@@ -204,8 +203,7 @@ func handleAPIGWCreateDocumentationVersion(w http.ResponseWriter, r *http.Reques
 		StageName            string `json:"stageName"`
 		Description          string `json:"description"`
 	}
-	if err := sim.ReadJSON(r, &req); err != nil {
-		AWSError(w, "BadRequestException", err.Error(), http.StatusBadRequest)
+	if !apigwReadJSON(w, r, &req) {
 		return
 	}
 	if req.DocumentationVersion == "" {
