@@ -21,7 +21,7 @@
 - **M6 of `PLAN.md`: the rest of the API gateway runner.** `sim/gateway`
   serves Amazon API Gateway's REST and HTTP APIs, Google Cloud API
   Gateway's gateways and Azure API Management's `gatewayUrl`. Serve the
-  REST content handling BUG-4138 lists next, then Google Cloud API Gateway's
+  REST logs, metrics and traces BUG-4139 lists next, then Google Cloud API Gateway's
   API keys, quotas, CORS and gRPC configs (BUG-4142), API Management's
   other policies (BUG-4148), the interface endpoint transport and IPv6
   BUG-4181 and BUG-4182 list, and the WebSocket API

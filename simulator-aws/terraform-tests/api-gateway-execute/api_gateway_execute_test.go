@@ -1,8 +1,11 @@
 package apigatewayexecute_test
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,9 +19,23 @@ import (
 // the request through templates and a stage variable and whose answers the
 // stage's cache cluster holds by path parameter, with a customized gateway
 // response, and a POST method whose request validator checks the body
-// against a model and whose stage method settings throttle it, then calls
-// the stage's invoke_url and destroys the stack.
+// against a model and whose stage method settings throttle it, and a POST
+// method that converts a binary payload to text for its HTTP endpoint and
+// back, then calls the stage's invoke_url and destroys the stack.
 func TestAPIGatewayExecuteTerraform(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	received := make(chan string, 1)
+	backend := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received <- string(body)
+		w.Header().Set("Content-Type", "text/plain")
+		_, _ = w.Write(body)
+	})}
+	go func() { _ = backend.Serve(ln) }()
+	t.Cleanup(func() { _ = backend.Close() })
+	t.Setenv("TF_VAR_backend", "http://"+ln.Addr().String())
+
 	env := tfsim.Start(t, ".")
 	env.Terraform(t, "init")
 	env.Terraform(t, "apply", "-auto-approve")
@@ -80,6 +97,16 @@ func TestAPIGatewayExecuteTerraform(t *testing.T) {
 	require.JSONEq(t, `{"message": "Invalid request body"}`, body)
 	status, _ = post(`{"salutation": "Hey"}`)
 	require.Equal(t, http.StatusTooManyRequests, status, "the method's stage throttle bursts to 2")
+
+	blob := []byte{0x00, 0xff, 0x10, 0x80}
+	response, err := client.Post(strings.Replace(invokeURL, "https://", "http://", 1)+"/blobs", "application/octet-stream", bytes.NewReader(blob))
+	require.NoError(t, err)
+	payload, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, response.StatusCode, string(payload))
+	require.Equal(t, base64.StdEncoding.EncodeToString(blob), <-received, "the integration's CONVERT_TO_TEXT encodes the binary request")
+	require.Equal(t, blob, payload, "the integration response's CONVERT_TO_BINARY decodes the endpoint's text")
 
 	env.Terraform(t, "plan", "-detailed-exitcode")
 	env.Terraform(t, "destroy", "-auto-approve")

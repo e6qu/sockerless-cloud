@@ -138,7 +138,7 @@ Shared mechanisms, one package each:
   pipeline, with Velocity mapping templates and JSONPath selections; every
   integration type, the IAM, Lambda and Amazon Cognito authorizers, resource
   policies, gateway responses, usage plan keys, quotas, throttles and
-  metering, stage method throttles, request body validation and the stage cache cluster run there, and TestInvokeMethod and TestInvokeAuthorizer run the
+  metering, stage method throttles, request body validation, the stage cache cluster and payload content handling run there, and TestInvokeMethod and TestInvokeAuthorizer run the
   same pipeline over the API as currently defined. The REST API control
   plane answered bad input, refused patches and missing identifiers with
   the codes and messages LocalStack's recordings of the service hold,

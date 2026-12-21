@@ -200,8 +200,12 @@ func apigwIntegrationRequest(_ context.Context, x *apigwExecution) error {
 // behavior allows.
 func apigwRequestBody(x *apigwExecution, in *APIGWIntegration) ([]byte, string, apigwRequestOverrides, error) {
 	contentType := apigwMediaType(x.header.Get("Content-Type"))
-	if tmpl, ok := apigwPickTemplate(in.RequestTemplates, contentType); ok {
-		out, overrides, err := apigwRenderRequestTemplate(x, tmpl, x.body)
+	payload, binary, err := apigwConvertPayload(x, x.body, apigwIsBinary(x.api, contentType), in.ContentHandling)
+	if err != nil {
+		return nil, "", apigwRequestOverrides{}, err
+	}
+	if tmpl, ok := apigwPickTemplate(in.RequestTemplates, contentType); ok && !binary {
+		out, overrides, err := apigwRenderRequestTemplate(x, tmpl, payload)
 		if err != nil {
 			return nil, "", overrides, apigwConfigurationError(x, "Unable to transform request: %v", err)
 		}
@@ -214,7 +218,41 @@ func apigwRequestBody(x *apigwExecution, in *APIGWIntegration) ([]byte, string, 
 	if passthrough == "NEVER" || (passthrough == "WHEN_NO_TEMPLATES" && len(in.RequestTemplates) > 0) {
 		return nil, "", apigwRequestOverrides{}, &gateway.Refusal{Kind: "UNSUPPORTED_MEDIA_TYPE", Status: http.StatusUnsupportedMediaType, Message: "Unsupported Media Type"}
 	}
-	return x.body, x.header.Get("Content-Type"), apigwRequestOverrides{}, nil
+	return payload, x.header.Get("Content-Type"), apigwRequestOverrides{}, nil
+}
+
+// apigwConvertPayload converts a payload as the tables of
+// api-gateway-payload-encodings-workflow order: CONVERT_TO_BINARY
+// base64-decodes a text payload, CONVERT_TO_TEXT base64-encodes a binary
+// one, and a payload already in the target form passes unchanged. binary
+// reports a payload that is binary afterwards, which no mapping template
+// reads.
+func apigwConvertPayload(x *apigwExecution, payload []byte, isBinary bool, target string) (out []byte, binary bool, err error) {
+	switch {
+	case target == "CONVERT_TO_BINARY" && !isBinary:
+		decoded, err := base64.StdEncoding.DecodeString(string(payload))
+		if err != nil {
+			return nil, false, apigwConfigurationError(x, "Unable to base64 decode the body: %v", err)
+		}
+		return decoded, true, nil
+	case target == "CONVERT_TO_TEXT" && isBinary:
+		return []byte(base64.StdEncoding.EncodeToString(payload)), false, nil
+	}
+	return payload, isBinary, nil
+}
+
+// apigwResponseTarget is the form an integration response converts the
+// payload to: its contentHandling, else binary when the first media type
+// the request accepts is one of the API's binary media types.
+func apigwResponseTarget(x *apigwExecution, contentHandling string) string {
+	if contentHandling != "" {
+		return contentHandling
+	}
+	accept, _, _ := strings.Cut(x.header.Get("Accept"), ",")
+	if apigwIsBinary(x.api, accept) {
+		return "CONVERT_TO_BINARY"
+	}
+	return "CONVERT_TO_TEXT"
 }
 
 var apigwIntegrationClients = map[bool]*http.Client{
@@ -551,7 +589,10 @@ func apigwIntegrationResponse(_ context.Context, x *apigwExecution) error {
 			header.Set(name, value)
 		}
 	}
-	body := x.integration.Body
+	body, binary, err := apigwConvertPayload(x, x.integration.Body, apigwIsBinary(x.api, x.integration.Header.Get("Content-Type")), apigwResponseTarget(x, chosen.ContentHandling))
+	if err != nil {
+		return err
+	}
 	var contentType string
 	accept := apigwMediaType(x.header.Get("Accept"))
 	tmplType := ""
@@ -563,8 +604,11 @@ func apigwIntegrationResponse(_ context.Context, x *apigwExecution) error {
 		tmplType = keys[0]
 	}
 	overrides := apigwOverrides{}
+	if binary {
+		tmplType = ""
+	}
 	if tmplType != "" {
-		out, err := apigwRenderResponseTemplate(x, chosen.ResponseTemplates[tmplType], x.integration.Body, &overrides)
+		out, err := apigwRenderResponseTemplate(x, chosen.ResponseTemplates[tmplType], body, &overrides)
 		if err != nil {
 			return apigwConfigurationError(x, "Unable to transform response: %v", err)
 		}

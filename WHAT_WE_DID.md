@@ -5,6 +5,20 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## REST payloads convert as the payload encodings workflow tabulates
+
+A non-proxy REST integration converts payloads by the tables of
+`api-gateway-payload-encodings-workflow`. A request is binary when its
+`Content-Type` is one of the API's `binaryMediaTypes`; the integration's
+`contentHandling` base64-decodes a text request (`CONVERT_TO_BINARY`, a
+500 when it is not base64) or base64-encodes a binary one
+(`CONVERT_TO_TEXT`, which mapping templates then read through
+`$input.body`), and otherwise passes it as it came. A response converts to
+the integration response's `contentHandling`, or else to binary exactly
+when the request's first `Accept` media type is a binary media type, so a
+binary endpoint answer reaches a text `Accept` base64-encoded. No mapping
+template reads a payload that stays binary.
+
 ## REST stage caches answer as the caching guide describes
 
 A stage's cache cluster answers once its `cacheClusterStatus` reads

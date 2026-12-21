@@ -15,8 +15,53 @@ provider "aws" {
   skip_requesting_account_id  = true
 }
 
+variable "backend" {
+  type        = string
+  description = "The URL of the HTTP endpoint the blobs method integrates with."
+}
+
 resource "aws_api_gateway_rest_api" "greeter" {
-  name = "tf-execute"
+  name               = "tf-execute"
+  binary_media_types = ["application/octet-stream"]
+}
+
+resource "aws_api_gateway_resource" "blobs" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  parent_id   = aws_api_gateway_rest_api.greeter.root_resource_id
+  path_part   = "blobs"
+}
+
+resource "aws_api_gateway_method" "blobs" {
+  rest_api_id   = aws_api_gateway_rest_api.greeter.id
+  resource_id   = aws_api_gateway_resource.blobs.id
+  http_method   = "POST"
+  authorization = "NONE"
+}
+
+resource "aws_api_gateway_integration" "blobs" {
+  rest_api_id             = aws_api_gateway_rest_api.greeter.id
+  resource_id             = aws_api_gateway_resource.blobs.id
+  http_method             = aws_api_gateway_method.blobs.http_method
+  type                    = "HTTP"
+  integration_http_method = "POST"
+  uri                     = "${var.backend}/blobs"
+  content_handling        = "CONVERT_TO_TEXT"
+}
+
+resource "aws_api_gateway_method_response" "blobs" {
+  rest_api_id = aws_api_gateway_rest_api.greeter.id
+  resource_id = aws_api_gateway_resource.blobs.id
+  http_method = aws_api_gateway_method.blobs.http_method
+  status_code = "200"
+}
+
+resource "aws_api_gateway_integration_response" "blobs" {
+  rest_api_id      = aws_api_gateway_rest_api.greeter.id
+  resource_id      = aws_api_gateway_resource.blobs.id
+  http_method      = aws_api_gateway_method.blobs.http_method
+  status_code      = aws_api_gateway_method_response.blobs.status_code
+  content_handling = "CONVERT_TO_BINARY"
+  depends_on       = [aws_api_gateway_integration.blobs]
 }
 
 resource "aws_api_gateway_resource" "name" {
@@ -137,12 +182,14 @@ resource "aws_api_gateway_deployment" "live" {
       aws_api_gateway_gateway_response.missing.response_templates,
       aws_api_gateway_method.post.request_models,
       aws_api_gateway_integration_response.post.response_templates,
+      aws_api_gateway_integration.blobs.content_handling,
+      aws_api_gateway_integration_response.blobs.content_handling,
     ]))
   }
   lifecycle {
     create_before_destroy = true
   }
-  depends_on = [aws_api_gateway_integration_response.ok, aws_api_gateway_integration_response.post, aws_api_gateway_gateway_response.missing]
+  depends_on = [aws_api_gateway_integration_response.ok, aws_api_gateway_integration_response.post, aws_api_gateway_integration_response.blobs, aws_api_gateway_gateway_response.missing]
 }
 
 resource "aws_api_gateway_stage" "live" {
