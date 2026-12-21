@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.13.0](https://github.com/e6qu/sockerless-cloud/compare/v3.12.0...v3.13.0) (2026-12-21)
+
+
+### Features
+
+* **aws:** serve Amazon API Gateway HTTP APIs on sim/gateway ([#428](https://github.com/e6qu/sockerless-cloud/issues/428)) ([bb13659](https://github.com/e6qu/sockerless-cloud/commit/bb13659ce19fd6da32cde35083ef427586aba899))
+
 ## [3.12.0](https://github.com/e6qu/sockerless-cloud/compare/v3.11.0...v3.12.0) (2026-12-19)
 
 
