@@ -180,7 +180,13 @@ func TestAppConfig_HostedConfigurationLifecycle(t *testing.T) {
 	gotDep, err := c.GetDeployment(ctx, &appconfig.GetDeploymentInput{ApplicationId: appID, EnvironmentId: env.Id, DeploymentNumber: aws.Int32(1)})
 	require.NoError(t, err)
 	assert.Equal(t, float32(100), aws.ToFloat32(gotDep.PercentageComplete))
+	var descriptions []string
+	for _, e := range gotDep.EventLog {
+		descriptions = append(descriptions, aws.ToString(e.Description))
+	}
+	assert.Equal(t, []string{"Deployment completed", "Deployment bake time started", "Configuration available to 100.00% of clients", "Deployment started"}, descriptions)
 	assert.Equal(t, appconfigtypes.DeploymentEventTypeDeploymentCompleted, gotDep.EventLog[0].EventType)
+	assert.Equal(t, appconfigtypes.DeploymentEventTypeBakeTimeStarted, gotDep.EventLog[1].EventType)
 	deps, err := c.ListDeployments(ctx, &appconfig.ListDeploymentsInput{ApplicationId: appID, EnvironmentId: env.Id})
 	require.NoError(t, err)
 	require.Len(t, deps.Items, 1)
@@ -300,6 +306,8 @@ func TestAppConfig_AlarmRollsBackAndRevert(t *testing.T) {
 		DeploymentStrategyId: aws.String(strategyID), ConfigurationProfileId: profile.Id, ConfigurationVersion: aws.String("2")})
 	var conflict *appconfigtypes.ConflictException
 	require.ErrorAs(t, err, &conflict)
+	assert.Equal(t, "Environment "+aws.ToString(monitored.Id)+" currently has a state of DEPLOYING. The current deployment must finish before a new deployment can be started.",
+		aws.ToString(conflict.Message))
 
 	session, err := data.StartConfigurationSession(ctx, &appconfigdata.StartConfigurationSessionInput{
 		ApplicationIdentifier: app.Id, EnvironmentIdentifier: monitored.Id, ConfigurationProfileIdentifier: aws.String("mode"),
@@ -385,6 +393,9 @@ func TestAppConfig_FeatureFlags(t *testing.T) {
 	var evaluated map[string]map[string]any
 	require.NoError(t, json.Unmarshal(out.Configuration, &evaluated))
 	assert.Equal(t, map[string]map[string]any{"checkout": {"enabled": true, "limit": float64(5)}, "banner": {"enabled": false}}, evaluated)
+	_, err = c.GetConfiguration(ctx, &appconfig.GetConfigurationInput{Application: app.Id, Environment: env.Id,
+		Configuration: profile.Id, ClientId: aws.String("host-1")})
+	require.ErrorAs(t, err, &invalid)
 
 	_, err = data.StartConfigurationSession(ctx, &appconfigdata.StartConfigurationSessionInput{
 		ApplicationIdentifier: app.Id, EnvironmentIdentifier: aws.String("nowhere"), ConfigurationProfileIdentifier: profile.Id})

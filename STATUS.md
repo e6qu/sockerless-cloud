@@ -194,9 +194,10 @@ Shared mechanisms, one package each:
   with an `x-apigw-api-id` header and on the Route 53 alias of an
   associated endpoint, under the endpoint's policy and a resource policy
   that read `aws:SourceVpce` and `aws:SourceVpc`; such an API deployed only
-  with a resource policy, its default endpoint refused every caller, and
+  with a resource policy, a resource policy change took effect at the next
+  deployment, its default endpoint refused every caller, and
   interface endpoints reported the Regional, zonal and private DNS names
-  PrivateLink documents. Each execute-api endpoint stood a node at each of
+  PrivateLink documents, a multi-label service's labels reversed. Each execute-api endpoint stood a node at each of
   its network interfaces, so a workload in the VPC reached a private API on
   the default name its private DNS answered, by `Host`, with
   `aws:VpcSourceIp` in the policies, and reached private custom domain
@@ -212,7 +213,7 @@ Shared mechanisms, one package each:
   bake, roll back when a monitor's CloudWatch alarm fires and revert on
   request, deletion protection, tags, and both the `appconfigdata` sessions
   (with feature flags reduced to their values) and the legacy
-  `GetConfiguration`; extensions and experiments stayed unserved (BUG-4154).
+  `GetConfiguration`, which refused a feature flag profile; extensions and experiments stayed unserved (BUG-4154).
 - **`lbplane`**: `HostRouter` fronts Cloud Run services and instances, Cloud
   Run functions, Google Cloud API Gateway's gateways, Azure API Management's gateways, Container Apps ingress, App Service sites and slots, AWS
   Lambda function URLs and Amazon API Gateway's `execute-api` hosts. Those and Amplify Hosting compute, Elastic Load

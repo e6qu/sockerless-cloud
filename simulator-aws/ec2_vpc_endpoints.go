@@ -218,19 +218,28 @@ func handleDeleteVpcEndpoints(w http.ResponseWriter, r *http.Request) {
 </DeleteVpcEndpointsResponse>`, ec2Xmlns(), sim.NewUUID(), unsuccessful.String())
 }
 
-// ec2EndpointDefaultPolicy is the policy AWS attaches to an endpoint of an AWS
-// service created without one, which grants full access.
-const ec2EndpointDefaultPolicy = `{"Statement":[{"Effect":"Allow","Principal":"*","Action":"*","Resource":"*"}]}`
+// AWS attaches a full-access policy to an endpoint of an AWS service created
+// without one, and reads it back in a different form for each endpoint type.
+const (
+	ec2GatewayEndpointDefaultPolicy   = `{"Version":"2008-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"*","Resource":"*"}]}`
+	ec2InterfaceEndpointDefaultPolicy = "{\n  \"Statement\": [\n    {\n      \"Action\": \"*\", \n      \"Effect\": \"Allow\", \n      \"Principal\": \"*\", \n      \"Resource\": \"*\"\n    }\n  ]\n}"
+)
 
 // ec2EndpointPolicyOrDefault is the policy an endpoint holds: the one it was
 // given, else the default for a gateway or interface endpoint of an AWS
 // service. A Gateway Load Balancer endpoint and an endpoint of another
 // account's endpoint service take no policy.
 func ec2EndpointPolicyOrDefault(endpointType, serviceName, policy string) string {
-	if policy != "" || (endpointType != "Gateway" && endpointType != "Interface") || !strings.HasPrefix(serviceName, "com.amazonaws.") {
+	if policy != "" || !strings.HasPrefix(serviceName, "com.amazonaws.") {
 		return policy
 	}
-	return ec2EndpointDefaultPolicy
+	switch endpointType {
+	case "Gateway":
+		return ec2GatewayEndpointDefaultPolicy
+	case "Interface":
+		return ec2InterfaceEndpointDefaultPolicy
+	}
+	return policy
 }
 
 // The xmlNames of ec2.smithy.json#VpcEndpoint.
@@ -350,6 +359,11 @@ func ec2EndpointDNSEntries(ep EC2VpcEndpoint) []EC2DnsEntry {
 	}
 	if ep.PrivateDnsEnabled && publicName != "" {
 		entries = append(entries, EC2DnsEntry{DnsName: publicName, HostedZoneId: ep.PrivateDnsHostedZoneId})
+		// An API's default name sits under the service's: execute-api has a
+		// second private DNS name, its wildcard.
+		if serviceID == "execute-api" {
+			entries = append(entries, EC2DnsEntry{DnsName: "*." + publicName, HostedZoneId: ep.PrivateDnsHostedZoneId})
+		}
 	}
 	return entries
 }
@@ -370,7 +384,12 @@ func ec2EndpointServiceDNS(serviceName string) (serviceID, publicName string) {
 		return rest, ""
 	}
 	if code, ok := strings.CutPrefix(serviceName, "com.amazonaws."+awsRegion()+"."); ok {
-		return code, code + "." + awsRegion() + ".amazonaws.com"
+		// A service named in several labels is addressed with them reversed:
+		// com.amazonaws.<region>.ecr.api answers at api.ecr.<region>.
+		labels := strings.Split(code, ".")
+		slices.Reverse(labels)
+		id := strings.Join(labels, ".")
+		return id, id + "." + awsRegion() + ".amazonaws.com"
 	}
 	return serviceName, ""
 }

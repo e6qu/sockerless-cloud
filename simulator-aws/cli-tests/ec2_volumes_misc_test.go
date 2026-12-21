@@ -245,7 +245,7 @@ func TestEC2CLI_LaunchTemplateDnsEni(t *testing.T) {
 	if mod != "True" {
 		t.Fatalf("modify-vpc-endpoint: got %q, want True", mod)
 	}
-	if policy := q("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", ep, "--query", "VpcEndpoints[0].PolicyDocument", "--output", "text"); !strings.Contains(policy, `"Action":"*"`) {
+	if policy := q("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", ep, "--query", "VpcEndpoints[0].PolicyDocument", "--output", "text"); policy != `{"Version":"2008-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"*","Resource":"*"}]}` {
 		t.Fatalf("an endpoint created without a policy holds the default full-access policy, got %q", policy)
 	}
 	runCLI(t, awsCLI("ec2", "modify-vpc-endpoint", "--vpc-endpoint-id", ep, "--remove-route-table-ids", rt,
@@ -267,6 +267,10 @@ func TestEC2CLI_LaunchTemplateDnsEni(t *testing.T) {
 	}
 	if v := groups(); v != defaultGroup {
 		t.Fatalf("an interface endpoint created without groups: got %q, want the VPC's default group %q", v, defaultGroup)
+	}
+	if policy := q("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", iface, "--query", "VpcEndpoints[0].PolicyDocument", "--output", "text"); policy !=
+		"{\n  \"Statement\": [\n    {\n      \"Action\": \"*\", \n      \"Effect\": \"Allow\", \n      \"Principal\": \"*\", \n      \"Resource\": \"*\"\n    }\n  ]\n}" {
+		t.Fatalf("an interface endpoint created without a policy reads back the default policy's interface form, got %q", policy)
 	}
 	runCLI(t, awsCLI("ec2", "modify-vpc-endpoint", "--vpc-endpoint-id", iface,
 		"--add-security-group-ids", other, "--remove-security-group-ids", defaultGroup))

@@ -610,6 +610,24 @@ func apigwCheckAuthorizer(a *APIGWAuthorizer) string {
 // operations to it, checks the result and stores it.
 func apigwPatchHandler[T any](store sim.Store[T], key func(*http.Request) string, missing string, status int,
 	patch func(*T, apigwPatchOp) string, check func(*T) string, view func(T) any) http.HandlerFunc {
+	return apigwPatchRefusingHandler(store, key, missing, status, func(item *T, op apigwPatchOp) *apigwRefusal {
+		if msg := patch(item, op); msg != "" {
+			return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest, Message: msg}
+		}
+		return nil
+	}, check, view)
+}
+
+// apigwRefusal is a patch operation's refusal when it is not a
+// BadRequestException.
+type apigwRefusal struct {
+	Code    string
+	Status  int
+	Message string
+}
+
+func apigwPatchRefusingHandler[T any](store sim.Store[T], key func(*http.Request) string, missing string, status int,
+	patch func(*T, apigwPatchOp) *apigwRefusal, check func(*T) string, view func(T) any) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		k := key(r)
 		item, ok := store.Get(k)
@@ -622,8 +640,8 @@ func apigwPatchHandler[T any](store sim.Store[T], key func(*http.Request) string
 			return
 		}
 		for _, op := range ops {
-			if msg := patch(&item, op); msg != "" {
-				AWSError(w, "BadRequestException", msg, http.StatusBadRequest)
+			if refusal := patch(&item, op); refusal != nil {
+				AWSError(w, refusal.Code, refusal.Message, refusal.Status)
 				return
 			}
 		}

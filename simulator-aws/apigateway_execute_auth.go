@@ -108,13 +108,16 @@ func apigwResourcePolicy(r *http.Request, x *apigwExecution, identityAllows bool
 	if arn, ok := x.identity["userArn"].(string); ok && arn != "" {
 		principal = arn
 	}
-	if strings.TrimSpace(x.api.Policy) == "" {
+	// A stage holds the policy its deployment froze: a policy change takes
+	// effect at the next deployment.
+	policy := x.deployed.Api.Policy
+	if strings.TrimSpace(policy) == "" {
 		if apigwPrivate(x.api) || x.method.AuthorizationType == "AWS_IAM" && !identityAllows {
 			return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s", principal, x.methodARN()))
 		}
 		return nil
 	}
-	doc, err := parseIAMPolicy(apigwExpandPolicy(x.api.Policy, x.api.Id))
+	doc, err := parseIAMPolicy(apigwExpandPolicy(policy, x.api.Id))
 	if err != nil {
 		return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s", principal, x.methodARN()))
 	}
@@ -122,7 +125,7 @@ func apigwResourcePolicy(r *http.Request, x *apigwExecution, identityAllows bool
 	decision, _ := iamEvalDecisionForPrincipal([]iamPolicyDoc{doc}, "execute-api:Invoke", x.methodARN(), principal, ctx)
 	switch {
 	case decision == "explicitDeny":
-		return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s with an explicit deny", principal, x.methodARN()))
+		return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s with an explicit deny in a resource-based policy", principal, x.methodARN()))
 	case decision == "allowed", identityAllows:
 		return nil
 	}
@@ -215,7 +218,7 @@ func apigwAuthorizeLambda(ctx context.Context, x *apigwExecution) error {
 	case "allowed":
 		return nil
 	case "explicitDeny":
-		return apigwAccessDenied("User is not authorized to access this resource with an explicit deny")
+		return apigwAccessDenied("User is not authorized to access this resource with an explicit deny in an identity-based policy")
 	}
 	return apigwAccessDenied("User is not authorized to access this resource")
 }

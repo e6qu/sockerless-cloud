@@ -72,7 +72,7 @@ func TestAPIGateway_PrivateAPI(t *testing.T) {
 	other := endpoint(false, subnets[0])
 	associatedID := aws.ToString(associated.VpcEndpointId)
 
-	require.Len(t, associated.DnsEntries, 4)
+	require.Len(t, associated.DnsEntries, 5)
 	regional := aws.ToString(associated.DnsEntries[0].DnsName)
 	assert.Regexp(t, "^"+regexp.QuoteMeta(associatedID)+`-[a-z0-9]{8}\.execute-api\.us-east-1\.vpce\.amazonaws\.com$`, regional)
 	label := strings.TrimSuffix(regional, ".execute-api.us-east-1.vpce.amazonaws.com")
@@ -83,6 +83,8 @@ func TestAPIGateway_PrivateAPI(t *testing.T) {
 	assert.Equal(t, zone, aws.ToString(associated.DnsEntries[1].HostedZoneId))
 	assert.Equal(t, zone, aws.ToString(associated.DnsEntries[2].HostedZoneId))
 	assert.NotEqual(t, zone, aws.ToString(associated.DnsEntries[3].HostedZoneId), "the private name comes from the hidden private hosted zone")
+	assert.Equal(t, "*.execute-api.us-east-1.amazonaws.com", aws.ToString(associated.DnsEntries[4].DnsName), "execute-api's second private name")
+	assert.Equal(t, aws.ToString(associated.DnsEntries[3].HostedZoneId), aws.ToString(associated.DnsEntries[4].HostedZoneId))
 	require.Len(t, other.DnsEntries, 2, "an endpoint without private DNS has no private name")
 	otherRegional := aws.ToString(other.DnsEntries[0].DnsName)
 
@@ -164,6 +166,17 @@ func TestAPIGateway_PrivateAPI(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, narrowed.status)
 	assert.JSONEq(t, fmt.Sprintf(`{"Message":"User: anonymous is not authorized to perform: execute-api:Invoke on resource: %s"}`, resource), narrowed.body,
 		"the endpoint's policy allows only POST")
+
+	_, err = e.ModifyVpcEndpoint(ctx, &ec2.ModifyVpcEndpointInput{
+		VpcEndpointId: aws.String(associatedID),
+		PolicyDocument: aws.String(fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"execute-api:Invoke","Resource":"*"},`+
+			`{"Effect":"Deny","Principal":"*","Action":"execute-api:Invoke","Resource":"arn:aws:execute-api:us-east-1:*:%s/prod/GET/*"}]}`, apiID)),
+	})
+	require.NoError(t, err)
+	denied := apigwInvokeHost(t, regional, "/prod", byID)
+	assert.Equal(t, http.StatusForbidden, denied.status)
+	assert.JSONEq(t, fmt.Sprintf(`{"Message":"User: anonymous is not authorized to perform: execute-api:Invoke on resource: %s with an explicit deny in a VPC endpoint policy"}`, resource), denied.body,
+		"an endpoint policy's explicit deny names the endpoint policy")
 
 	_, err = e.ModifyVpcEndpoint(ctx, &ec2.ModifyVpcEndpointInput{VpcEndpointId: aws.String(associatedID), RemoveSubnetIds: []string{subnets[1]}, PrivateDnsEnabled: aws.Bool(false)})
 	require.NoError(t, err)

@@ -162,7 +162,7 @@ func apigwEndpointPolicyFor(r *http.Request, x *apigwExecution, resource string)
 	case "allowed":
 		return nil
 	case "explicitDeny":
-		return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s with an explicit deny", principal, resource))
+		return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s with an explicit deny in a VPC endpoint policy", principal, resource))
 	}
 	return apigwAccessDenied(fmt.Sprintf("User: %s is not authorized to perform: execute-api:Invoke on resource: %s", principal, resource))
 }

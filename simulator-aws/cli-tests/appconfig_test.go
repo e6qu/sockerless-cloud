@@ -50,7 +50,10 @@ func TestAppConfigCLI(t *testing.T) {
 		"--deployment-strategy-id", strategy.Id, "--configuration-profile-id", profile.Id, "--configuration-version", "1",
 		"--output", "json")), &deployment)
 	assert.Equal(t, "COMPLETE", deployment.State)
-	runCLI(t, awsCLI("appconfig", "get-deployment", "--application-id", app.Id, "--environment-id", env.Id, "--deployment-number", "1"))
+	var events []string
+	parseJSON(t, runCLI(t, awsCLI("appconfig", "get-deployment", "--application-id", app.Id, "--environment-id", env.Id, "--deployment-number", "1",
+		"--query", "EventLog[].Description", "--output", "json")), &events)
+	assert.Equal(t, []string{"Deployment completed", "Deployment bake time started", "Configuration available to 100.00% of clients", "Deployment started"}, events)
 	var deployments struct{ Items []struct{ State string } }
 	parseJSON(t, runCLI(t, awsCLI("appconfig", "list-deployments", "--application-id", app.Id, "--environment-id", env.Id, "--output", "json")), &deployments)
 	require.Len(t, deployments.Items, 1)
@@ -73,6 +76,13 @@ func TestAppConfigCLI(t *testing.T) {
 	served, err := os.ReadFile(latest)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"theme":"dark"}`, string(served))
+
+	var flags struct{ Id string }
+	parseJSON(t, runCLI(t, awsCLI("appconfig", "create-configuration-profile", "--application-id", app.Id, "--name", "flags",
+		"--location-uri", "hosted", "--type", "AWS.AppConfig.FeatureFlags", "--output", "json")), &flags)
+	refused := runCLIExpectError(t, awsCLI("appconfig", "get-configuration", "--application", app.Id, "--environment", env.Id,
+		"--configuration", flags.Id, "--client-id", "cli-host", filepath.Join(dir, "legacy.json")))
+	assert.Contains(t, refused, "BadRequestException")
 
 	var settings struct {
 		DeletionProtection struct{ ProtectionPeriodInMinutes int }

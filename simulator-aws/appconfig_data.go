@@ -271,6 +271,10 @@ func handleAppConfigGetConfiguration(w http.ResponseWriter, r *http.Request) {
 		appconfigNotFound(w, missing+" not found", missing)
 		return
 	}
+	if profile.Type == appconfigFeatureFlags {
+		appconfigBadRequest(w, fmt.Sprintf("Configuration profile %s holds feature flags, which only GetLatestConfiguration returns.", profile.ID))
+		return
+	}
 	now := time.Now().UTC()
 	d, deployed := appconfigServed(env, profile, client, now)
 	if !deployed {

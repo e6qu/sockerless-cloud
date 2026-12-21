@@ -238,8 +238,10 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 		PatchOperations: []apigwtypes.PatchOperation{{Op: apigwtypes.OpReplace, Path: aws.String("/policy"), Value: aws.String(apiPolicy("198.51.100.0/24"))}},
 	})
 	require.NoError(t, err)
+	require.Equal(t, int32(0), run(expect(200, "http://"+privateHost+"/prod")), "a stage holds the policy its deployment froze")
+	apigwDeploy(t, c, private, "prod", nil)
 	require.Equal(t, int32(0), run(
 		expect(403, "http://"+privateHost+"/prod"),
 		expect(403, "http://"+domainName+"/v1"),
-	), "a resource policy naming another range refuses the task")
+	), "a resource policy naming another range refuses the task once deployed")
 }

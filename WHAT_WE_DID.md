@@ -5,6 +5,40 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Recordings of the service settle details the pages left open
+
+The API Gateway, AWS AppConfig and VPC endpoint rows listed details no
+vendored page fixed. Many of them were settled without capturing anything:
+LocalStack's snapshot files hold responses recorded against AWS, the AWS
+CLI's examples print real output, and the API Reference's examples are
+recordings too. Emulators' own code is no evidence, only a pointer to where
+evidence lives. Those files are vendored like any page and the simulator
+matches them.
+
+- **AWS AppConfig.** Deployment events read as the API Reference's
+  `GetDeployment` example records them: "Configuration available to 25.00% of
+  clients", and "Deployment bake time started" even for a bake of no time.
+  A second deployment is refused as a published capture words it, naming
+  the environment's ID and state. The legacy `GetConfiguration` refuses a
+  feature flag profile, as the feature flag reference says.
+- **Amazon API Gateway.** DeleteModel names the method request it refuses
+  for as `//ANY`. Removing a stage a usage plan lacks answers a
+  NotFoundException naming the API, stage and plan, and naming none answers
+  "Invalid API Stage specified". A resource policy takes effect at the next
+  deployment, as the resource policy page says: a stage serves the policy
+  its deployment froze. An explicit deny names the policy it came from: a
+  resource-based policy, a VPC endpoint policy, or the identity-based policy
+  a Lambda authorizer returned.
+- **VPC endpoints.** A Gateway endpoint's default policy reads back compact
+  with `"Version":"2008-10-17"`, an interface endpoint's pretty-printed with
+  sorted keys and no version, as the AWS CLI's examples show. A service named
+  in several labels takes them reversed in its endpoint names
+  (`com.amazonaws.<region>.ecr.api` answers at `api.ecr`). An execute-api
+  endpoint with private DNS lists its wildcard name too.
+- **Patch refusals.** UpdateUsagePlan's patch operations can refuse with a
+  NotFoundException as well as a BadRequestException, through a patch
+  handler that takes a refusal's code and status.
+
 ## Interface endpoint nodes hold their security groups in force
 
 An endpoint node stood at its network interface whatever the interface's

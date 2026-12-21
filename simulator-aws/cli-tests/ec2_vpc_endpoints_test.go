@@ -34,6 +34,11 @@ func TestEC2CLI_VpcEndpointsRoundTrip(t *testing.T) {
 		t.Fatal("interface endpoint id empty")
 	}
 
+	if names := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-vpc-endpoints", "--vpc-endpoint-ids", iface,
+		"--query", "VpcEndpoints[0].DnsEntries[-1].DnsName", "--output", "text"))); names != "api.ecr.us-east-1.amazonaws.com" {
+		t.Fatalf("an ecr.api endpoint's private DNS name = %q, want api.ecr.us-east-1.amazonaws.com", names)
+	}
+
 	gotType := strings.TrimSpace(runCLI(t, awsCLI("ec2", "describe-vpc-endpoints",
 		"--vpc-endpoint-ids", iface, "--query", "VpcEndpoints[0].VpcEndpointType", "--output", "text")))
 	if gotType != "Interface" {

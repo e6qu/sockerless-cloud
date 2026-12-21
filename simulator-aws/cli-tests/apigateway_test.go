@@ -283,6 +283,9 @@ func TestAPIGateway_ApiKeysUsagePlansCLI(t *testing.T) {
 		"--usage-plan-id", plan.ID,
 		"--patch-operations", "op=replace,path=/description,value=plan-cli-updated",
 	)), "plan-cli-updated")
+	assert.Contains(t, runCLIExpectError(t, awsCLI("apigateway", "update-usage-plan", "--usage-plan-id", plan.ID,
+		"--patch-operations", "op=remove,path=/apiStages,value=nosuchapi:dev")),
+		"Invalid API Stage {api: nosuchapi, stage: dev} specified for usageplan "+plan.ID)
 
 	upkOut := runCLI(t, awsCLI("apigateway", "create-usage-plan-key",
 		"--usage-plan-id", plan.ID, "--key-id", key.ID, "--key-type", "API_KEY",

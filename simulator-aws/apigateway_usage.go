@@ -318,6 +318,25 @@ func apigwPatchLimit(t *APIGWThrottleSettings, member string, op apigwPatchOp) s
 	return ""
 }
 
+// apigwPatchUsagePlanStages applies one UpdateUsagePlan patch operation,
+// answering the removal of a stage the plan lacks with a NotFoundException.
+func apigwPatchUsagePlanStages(up *APIGWUsagePlan, op apigwPatchOp) *apigwRefusal {
+	if op.Path == "/apiStages" && op.Op == "remove" {
+		apiID, stage, ok := strings.Cut(op.Value, ":")
+		if !ok || apiID == "" || stage == "" {
+			return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest, Message: "Invalid API Stage specified"}
+		}
+		if !slices.ContainsFunc(up.ApiStages, func(s APIGWApiStage) bool { return s.ApiId == apiID && s.Stage == stage }) {
+			return &apigwRefusal{Code: "NotFoundException", Status: http.StatusNotFound,
+				Message: fmt.Sprintf("Invalid API Stage {api: %s, stage: %s} specified for usageplan %s", apiID, stage, up.Id)}
+		}
+	}
+	if msg := apigwPatchUsagePlan(up, op); msg != "" {
+		return &apigwRefusal{Code: "BadRequestException", Status: http.StatusBadRequest, Message: msg}
+	}
+	return nil
+}
+
 // apigwPatchApiStages adds or removes an `apiId:stageName` stage, or changes
 // the method throttles of one: a method throttle's key is its resource path
 // and HTTP method, `/pets/GET`.

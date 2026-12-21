@@ -87,6 +87,16 @@ func TestAPIGateway_UsagePlanPatches(t *testing.T) {
 
 	got = patch(apigwPatchOp(apigwtypes.OpRemove, "/apiStages", apiStage))
 	assert.Empty(t, got.ApiStages)
+	_, err = c.UpdateUsagePlan(ctx, &apigateway.UpdateUsagePlanInput{UsagePlanId: aws.String(upID),
+		PatchOperations: []apigwtypes.PatchOperation{apigwPatchOp(apigwtypes.OpRemove, "/apiStages", apiStage)}})
+	requireAPIGWError[*apigwtypes.NotFoundException](t, err)
+	assert.ErrorContains(t, err, "Invalid API Stage {api: "+apiID+", stage: "+stage+"} specified for usageplan "+upID)
+	for _, value := range []string{"", "fakevalue"} {
+		_, err = c.UpdateUsagePlan(ctx, &apigateway.UpdateUsagePlanInput{UsagePlanId: aws.String(upID),
+			PatchOperations: []apigwtypes.PatchOperation{apigwPatchOp(apigwtypes.OpRemove, "/apiStages", value)}})
+		requireAPIGWError[*apigwtypes.BadRequestException](t, err)
+		assert.ErrorContains(t, err, "Invalid API Stage specified")
+	}
 
 	for _, op := range []apigwtypes.PatchOperation{
 		apigwPatchOp(apigwtypes.OpRemove, "/name", ""),

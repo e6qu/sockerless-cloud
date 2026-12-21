@@ -58,10 +58,11 @@ func TestAPIGatewayPrivateAPICLI(t *testing.T) {
 	for _, entry := range endpoint.VpcEndpoint.DNSEntries {
 		names = append(names, entry.DNSName)
 	}
-	require.Len(t, names, 3)
+	require.Len(t, names, 4)
 	assert.Regexp(t, "^"+vpceID+`-[a-z0-9]{8}\.execute-api\.us-east-1\.vpce\.amazonaws\.com$`, names[0])
 	assert.Equal(t, strings.Replace(names[0], ".execute-api.", "-us-east-1a.execute-api.", 1), names[1])
 	assert.Equal(t, "execute-api.us-east-1.amazonaws.com", names[2])
+	assert.Equal(t, "*.execute-api.us-east-1.amazonaws.com", names[3])
 
 	var api struct {
 		ID             string `json:"id"`

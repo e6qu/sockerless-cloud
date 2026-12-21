@@ -20,6 +20,7 @@ import (
 	ciptypes "github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider/types"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	lambdatypes "github.com/aws/aws-sdk-go-v2/service/lambda/types"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/e6qu/sockerless-cloud/testutil/uniquename"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -579,7 +580,7 @@ func TestAPIGateway_ExecuteLambdaProxyAndAuthorizer(t *testing.T) {
 	assert.JSONEq(t, `{"message":"Unauthorized"}`, noToken.body)
 	denied := call("deny")
 	assert.Equal(t, http.StatusForbidden, denied.status)
-	assert.JSONEq(t, `{"message":"User is not authorized to access this resource with an explicit deny"}`, denied.body)
+	assert.JSONEq(t, `{"message":"User is not authorized to access this resource with an explicit deny in an identity-based policy"}`, denied.body)
 
 	served := call("allow")
 	require.Equal(t, http.StatusCreated, served.status, served.body)
@@ -596,4 +597,31 @@ func TestAPIGateway_ExecuteLambdaProxyAndAuthorizer(t *testing.T) {
 	assert.Equal(t, "user-7", aws.ToString(tested.PrincipalId))
 	assert.Contains(t, aws.ToString(tested.Policy), `"Effect":"Allow"`)
 	assert.Equal(t, []string{"gold"}, tested.Authorization["tier"])
+}
+
+// TestAPIGateway_ResourcePolicyTakesEffectAtDeployment changes a REST API's
+// resource policy: the stage keeps the policy its deployment froze until the
+// API is deployed again, and the new policy's explicit deny then refuses the
+// caller in the words that name a resource-based policy.
+func TestAPIGateway_ResourcePolicyTakesEffectAtDeployment(t *testing.T) {
+	t.Parallel()
+	c := apigwClient()
+	allow := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"execute-api:Invoke","Resource":"execute-api:/*"}]}`
+	apiID := apigwMockAPI(t, c, &apigwtypes.EndpointConfiguration{Types: []apigwtypes.EndpointType{apigwtypes.EndpointTypeRegional}}, allow)
+	require.Equal(t, http.StatusOK, apigwInvoke(t, apiID, http.MethodGet, "/prod", "", nil).status)
+
+	deny := `{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"execute-api:Invoke","Resource":"execute-api:/*"},` +
+		`{"Effect":"Deny","Principal":"*","Action":"execute-api:Invoke","Resource":"execute-api:/*/GET/*"}]}`
+	_, err := c.UpdateRestApi(ctx, &apigateway.UpdateRestApiInput{RestApiId: aws.String(apiID),
+		PatchOperations: []apigwtypes.PatchOperation{{Op: apigwtypes.OpReplace, Path: aws.String("/policy"), Value: aws.String(deny)}}})
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusOK, apigwInvoke(t, apiID, http.MethodGet, "/prod", "", nil).status, "the stage holds its deployment's policy")
+
+	apigwDeploy(t, c, apiID, "prod", nil)
+	refused := apigwInvoke(t, apiID, http.MethodGet, "/prod", "", nil)
+	assert.Equal(t, http.StatusForbidden, refused.status)
+	identity, err := stsClient().GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
+	require.NoError(t, err)
+	assert.JSONEq(t, fmt.Sprintf(`{"Message":"User: anonymous is not authorized to perform: execute-api:Invoke on resource: arn:aws:execute-api:us-east-1:%s:%s/prod/GET/ with an explicit deny in a resource-based policy"}`,
+		aws.ToString(identity.Account), apiID), refused.body)
 }

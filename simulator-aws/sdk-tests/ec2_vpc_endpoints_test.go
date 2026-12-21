@@ -1,6 +1,7 @@
 package aws_sdk_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -72,7 +73,10 @@ func TestEC2_VpcEndpointsRoundTrip(t *testing.T) {
 	assert.Equal(t, sgID, aws.ToString(ifaceEP.Groups[0].GroupId))
 	require.NotEmpty(t, ifaceEP.NetworkInterfaceIds)
 	require.NotEmpty(t, ifaceEP.DnsEntries)
-	assert.NotEmpty(t, aws.ToString(ifaceEP.DnsEntries[0].DnsName))
+	// A service named in several labels takes them reversed in its names.
+	assert.True(t, strings.HasSuffix(aws.ToString(ifaceEP.DnsEntries[0].DnsName), ".api.ecr.us-east-1.vpce.amazonaws.com"),
+		aws.ToString(ifaceEP.DnsEntries[0].DnsName))
+	assert.Equal(t, "api.ecr.us-east-1.amazonaws.com", aws.ToString(ifaceEP.DnsEntries[len(ifaceEP.DnsEntries)-1].DnsName))
 	ifaceID := aws.ToString(ifaceEP.VpcEndpointId)
 
 	d, err := c.DescribeVpcEndpoints(ctx, &ec2.DescribeVpcEndpointsInput{

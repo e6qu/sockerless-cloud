@@ -759,8 +759,8 @@ func handleAPIGWGetUsagePlan(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleAPIGWUpdateUsagePlan(w http.ResponseWriter, r *http.Request) {
-	apigwPatchHandler(apigwUsagePlans, func(r *http.Request) string { return sim.PathParam(r, "usagePlanId") },
-		"Invalid Usage Plan ID specified", http.StatusOK, apigwPatchUsagePlan, apigwNoCheck[APIGWUsagePlan],
+	apigwPatchRefusingHandler(apigwUsagePlans, func(r *http.Request) string { return sim.PathParam(r, "usagePlanId") },
+		"Invalid Usage Plan ID specified", http.StatusOK, apigwPatchUsagePlanStages, apigwNoCheck[APIGWUsagePlan],
 		func(up APIGWUsagePlan) any { return up })(w, r)
 }
 
@@ -923,14 +923,14 @@ func apigwModelReference(apiId, modelName string) string {
 	}
 	for _, k := range apigwMethods.ListPrefix(apiId + "/") {
 		if slices.Contains(slices.Collect(maps.Values(k.Item.RequestModels)), modelName) {
-			return fmt.Sprintf("method request: %s %s", k.Item.HttpMethod, path(k.Item.ResourceId))
+			return fmt.Sprintf("method request: %s/%s", path(k.Item.ResourceId), k.Item.HttpMethod)
 		}
 	}
 	for _, k := range apigwMethodResponses.ListPrefix(apiId + "/") {
 		if slices.Contains(slices.Collect(maps.Values(k.Item.ResponseModels)), modelName) {
 			// The key reads <restApiId>/<resourceId>/<httpMethod>/<statusCode>.
 			parts := strings.Split(k.ID, "/")
-			return fmt.Sprintf("method response: %s %s %s", parts[2], path(parts[1]), parts[3])
+			return fmt.Sprintf("method response: %s/%s %s", path(parts[1]), parts[2], parts[3])
 		}
 	}
 	return ""

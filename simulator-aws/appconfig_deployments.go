@@ -119,16 +119,15 @@ func appconfigProgress(d appconfigDeployment, now time.Time) appconfigStatus {
 		}
 		st.Percentage = s.percent
 		st.Events = append(st.Events, appconfigEvent{EventType: "PERCENTAGE_UPDATED", TriggeredBy: "APPCONFIG",
-			Description: fmt.Sprintf("Configuration available to %.2f%% of targets", s.percent), OccurredAt: d.StartedAt.Add(s.at)})
+			Description: fmt.Sprintf("Configuration available to %.2f%% of clients", s.percent), OccurredAt: d.StartedAt.Add(s.at)})
 	}
 	duration := time.Duration(d.DeploymentDurationInMinutes) * time.Minute
 	bake := time.Duration(d.FinalBakeTimeInMinutes) * time.Minute
 	if elapsed >= duration {
-		if bake > 0 {
-			st.State = "BAKING"
-			st.Events = append(st.Events, appconfigEvent{EventType: "BAKE_TIME_STARTED", TriggeredBy: "APPCONFIG",
-				Description: fmt.Sprintf("Deployment bake time started, monitoring for %d minutes", d.FinalBakeTimeInMinutes), OccurredAt: d.StartedAt.Add(duration)})
-		}
+		// The bake time starts even when it lasts no time at all.
+		st.State = "BAKING"
+		st.Events = append(st.Events, appconfigEvent{EventType: "BAKE_TIME_STARTED", TriggeredBy: "APPCONFIG",
+			Description: "Deployment bake time started", OccurredAt: d.StartedAt.Add(duration)})
 		if elapsed >= duration+bake {
 			st.State = "COMPLETE"
 			st.CompletedAt = d.StartedAt.Add(duration + bake)
@@ -660,7 +659,8 @@ func handleAppConfigStartDeployment(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasLatest && appconfigDeploymentActive(latest, now) {
 		appconfigError(w, http.StatusConflict, "ConflictException",
-			fmt.Sprintf("Deployment %d to environment %s is in progress. Only one deployment can run in an environment at a time.", latest.DeploymentNumber, env.Name))
+			fmt.Sprintf("Environment %s currently has a state of %s. The current deployment must finish before a new deployment can be started.",
+				env.ID, appconfigEnvironmentState(env, now)))
 		return
 	}
 	d.DeploymentNumber = latest.DeploymentNumber + 1
