@@ -5,6 +5,23 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Exports carried documentation parts into the entities they document
+
+`api-gateway-documenting-api-content-representation` says API Gateway
+propagates a part's OpenAPI-compliant attributes and extensions into the
+exported entity definitions and drops the rest, and that an entity with no
+part of its own inherits from the part whose general location pattern
+matches it, the most specific path first and then the most specific status
+code. GetExport applied the stage's documentation version that way after
+building the document: the API part's `info` merged into the document's, a
+`RESOURCE` part reached the OpenAPI 3.0 path item, `METHOD`, parameter,
+request body, response and response header parts reached the operation and
+its members, inheriting by path prefix, and `MODEL` and `AUTHORIZER` parts
+reached the schema and security scheme of their name. Only the types the
+page's table marks inheritable inherited, so a resource never took its
+parent's summary. Which attributes count as compliant for each type the page
+shows only by example, so BUGS.md records that reading.
+
 ## HTTP API stages checked the permissions to turn on access logging
 
 `http-api-logging` lists the log delivery permissions a user needs to turn

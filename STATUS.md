@@ -143,7 +143,11 @@ Shared mechanisms, one package each:
   plane answered bad input, refused patches and missing identifiers with
   the codes and messages LocalStack's recordings of the service hold,
   validating input before any lookup (BUG-4187 lists what no recording
-  fixes), and named its resources with the IDs' recorded lengths. Google Cloud API Gateway
+  fixes), and named its resources with the IDs' recorded lengths. A
+  stage's export carried its documentation version and injected each
+  part's OpenAPI-compliant attributes into the entity it documents, an
+  entity without a part of its own inheriting from the most specific
+  general one (BUG-4116 lists what no page fixes). Google Cloud API Gateway
   serves each gateway at its `<gateway>-<hash>.<region code>.gateway.dev`
   host on the same table, with Google's `{name=**}` templates and slashes
   kept as sent: it routes by the API config's OpenAPI 2.0 or 3.0 paths,

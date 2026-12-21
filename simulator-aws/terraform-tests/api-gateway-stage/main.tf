@@ -105,6 +105,12 @@ resource "aws_api_gateway_documentation_version" "tf_v1" {
   depends_on  = [aws_api_gateway_documentation_part.tf_get]
 }
 
+data "aws_api_gateway_export" "tf_documented" {
+  rest_api_id = aws_api_gateway_rest_api.tf_api.id
+  stage_name  = aws_api_gateway_stage.tf_prod.stage_name
+  export_type = "oas30"
+}
+
 resource "aws_api_gateway_client_certificate" "tf_backend" {
   description = "orders backend"
 }
@@ -185,6 +191,10 @@ output "stage_arn" {
 
 output "invoke_url" {
   value = aws_api_gateway_stage.tf_prod.invoke_url
+}
+
+output "exported_get_description" {
+  value = jsondecode(data.aws_api_gateway_export.tf_documented.body).paths["/"].get.description
 }
 
 output "api_id" {
