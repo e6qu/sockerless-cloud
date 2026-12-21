@@ -239,7 +239,7 @@ func apigwWSCallIntegration(ctx context.Context, e *apigwWSEvent) (gateway.Respo
 // which apigateway-websocket-api-integration-requests offers a WebSocket API.
 func apigwWSClient(c *apigwWSConnection, in APIGWv2Integration, uri string) (*http.Client, error) {
 	if in.ConnectionType != "VPC_LINK" {
-		return apigwv2HTTPClient, nil
+		return apigwIntegrationClient(false)
 	}
 	return apigwPrivateClient(uri, in.ConnectionId, "", c.stage.StageVariables, false)
 }

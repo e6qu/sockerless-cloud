@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -33,8 +34,12 @@ type apigwPrivateRoute struct {
 
 // client is the one a private integration's request travels by. serverName is the name the backend's certificate must carry; insecure
 // skips that check where the integration's tlsConfig asks.
-func (p apigwPrivateRoute) client(serverName string, insecure bool) *http.Client {
-	tlsConfig := &tls.Config{ServerName: serverName, InsecureSkipVerify: insecure} //nolint:gosec // the integration's tlsConfig asks for it
+func (p apigwPrivateRoute) client(serverName string, insecure bool) (*http.Client, error) {
+	roots, err := apigwTrustedRoots()
+	if err != nil {
+		return nil, err
+	}
+	tlsConfig := &tls.Config{ServerName: serverName, RootCAs: roots, InsecureSkipVerify: insecure} //nolint:gosec // the integration's tlsConfig asks for it
 	var transport http.RoundTripper
 	switch {
 	case p.listener != nil && !elbv2ListenerIsStream(*p.listener) && !elbv2ListenerIsTLS(*p.listener):
@@ -44,8 +49,16 @@ func (p apigwPrivateRoute) client(serverName string, insecure bool) *http.Client
 		if p.listener != nil {
 			address = elbv2ListenerProxyAddress(p.listener.Arn)
 		}
+		listener, source := p.listener, p.source
 		transport = &http.Transport{
 			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				if listener != nil && source != "" {
+					client, err := apigwLinkClient(source)
+					if err != nil {
+						return nil, err
+					}
+					return elbv2ListenerDialFrom(ctx, listener.Arn, client)
+				}
 				if address == "" {
 					return nil, errors.New("the load balancer listener is not accepting connections")
 				}
@@ -59,7 +72,17 @@ func (p apigwPrivateRoute) client(serverName string, insecure bool) *http.Client
 	return &http.Client{
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, nil
+}
+
+// apigwLinkClient is the address and ephemeral port a connection leaves a
+// VPC link's network interface from.
+func apigwLinkClient(source string) (netip.AddrPort, error) {
+	addr, err := netip.ParseAddr(source)
+	if err != nil {
+		return netip.AddrPort{}, fmt.Errorf("VPC link interface address %q: %w", source, err)
 	}
+	return netip.AddrPortFrom(addr, uint16(32768+rand.IntN(28232))), nil
 }
 
 // elbv2InProcessListener serves a request on an HTTP listener the way the
@@ -76,7 +99,11 @@ func (t elbv2InProcessListener) RoundTrip(req *http.Request) (*http.Response, er
 		return nil, fmt.Errorf("listener %s speaks %s, not TLS", t.listener.Arn, t.listener.Protocol)
 	}
 	in := req.Clone(req.Context())
-	in.RemoteAddr = net.JoinHostPort(t.source, strconv.Itoa(32768+rand.IntN(28232)))
+	client, err := apigwLinkClient(t.source)
+	if err != nil {
+		return nil, err
+	}
+	in.RemoteAddr = client.String()
 	in.RequestURI = req.URL.RequestURI()
 	if in.Body == nil {
 		in.Body = http.NoBody
@@ -271,5 +298,5 @@ func apigwPrivateClient(endpoint, connectionID, integrationTarget string, stageV
 	if err != nil {
 		return nil, err
 	}
-	return route.client(target.Hostname(), insecure), nil
+	return route.client(target.Hostname(), insecure)
 }

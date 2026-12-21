@@ -132,9 +132,9 @@ func apigwGroupIDs(groups []ec2types.GroupIdentifier) []string {
 }
 
 // TestAPIGatewayV2_PrivateIntegrations reaches an Application Load
-// Balancer's listener and an AWS Cloud Map service through a VPC link V2. The
-// request carries the stage in its path, and the load balancer sees it come
-// from one of the link's network interfaces. Deleting the link deletes its
+// Balancer's HTTP and HTTPS listeners and an AWS Cloud Map service through a
+// VPC link V2. The request carries the stage in its path, and the load
+// balancer sees it come from one of the link's network interfaces. Deleting the link deletes its
 // interfaces.
 func TestAPIGatewayV2_PrivateIntegrations(t *testing.T) {
 	t.Parallel()
@@ -198,6 +198,41 @@ func TestAPIGatewayV2_PrivateIntegrations(t *testing.T) {
 	echo = apigwPrivateEcho(t, served)
 	assert.Equal(t, "cloud-map", echo["backend"], "the service ARN's query selects the instances DiscoverInstances returns")
 	assert.Equal(t, "/orders", echo["path"], "overwrite:path with $request.path drops the stage")
+
+	// An HTTPS listener presents an ACM certificate, which API Gateway trusts
+	// as it trusts the Amazon authorities that sign ACM certificates; the
+	// listener, too, sees the request come from one of the link's interfaces.
+	const secureName = "orders.vpclink-v2.test"
+	certArn := issueDNSValidatedCertificate(t, secureName, "vpclink-v2.test.")
+	elb := elbv2Client()
+	httpListener, err := elb.DescribeListeners(ctx, &elbv2.DescribeListenersInput{ListenerArns: []string{listenerArn}})
+	require.NoError(t, err)
+	var secureListener string
+	elbv2CreateListenerOnFreePort(t, func(port int32) error {
+		out, err := elb.CreateListener(ctx, &elbv2.CreateListenerInput{
+			LoadBalancerArn: httpListener.Listeners[0].LoadBalancerArn, Protocol: elbtypes.ProtocolEnumHttps, Port: aws.Int32(port),
+			Certificates:   []elbtypes.Certificate{{CertificateArn: aws.String(certArn)}},
+			DefaultActions: httpListener.Listeners[0].DefaultActions,
+		})
+		if err == nil {
+			secureListener = aws.ToString(out.Listeners[0].ListenerArn)
+		}
+		return err
+	})
+	secure, err := c.CreateIntegration(ctx, &apigatewayv2.CreateIntegrationInput{
+		ApiId: aws.String(apiID), IntegrationType: apigwv2types.IntegrationTypeHttpProxy, IntegrationMethod: aws.String("ANY"),
+		ConnectionType: apigwv2types.ConnectionTypeVpcLink, ConnectionId: aws.String(linkID),
+		IntegrationUri: aws.String(secureListener), PayloadFormatVersion: aws.String("1.0"),
+		TlsConfig: &apigwv2types.TlsConfigInput{ServerNameToVerify: aws.String(secureName)},
+	})
+	require.NoError(t, err)
+	apigwv2Route(t, c, apiID, "GET /secure", aws.ToString(secure.IntegrationId), nil)
+	served = apigwInvoke(t, apiID, http.MethodGet, "/test/secure", "", nil)
+	require.Equal(t, http.StatusOK, served.status, served.body)
+	echo = apigwPrivateEcho(t, served)
+	assert.Equal(t, "alb", echo["backend"])
+	assert.True(t, strings.HasPrefix(echo["host"], secureName+":"), "the request carries the name the certificate covers: %s", echo["host"])
+	assert.Contains(t, linkAddresses, echo["xff"], "the HTTPS listener sees the VPC link's interface as the client")
 
 	_, err = c.DeleteVpcLink(ctx, &apigatewayv2.DeleteVpcLinkInput{VpcLinkId: aws.String(linkID)})
 	require.NoError(t, err)

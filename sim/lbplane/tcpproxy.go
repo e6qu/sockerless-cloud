@@ -30,6 +30,7 @@ type TCPProxy struct {
 	Address string
 	admit   atomic.Pointer[func(client netip.Addr, target string) error]
 	ln      net.Listener
+	in      *inlet
 	target  ProxyTarget
 	done    chan struct{}
 	once    sync.Once
@@ -49,7 +50,8 @@ func StartTCPProxy(listenAddress string, target ProxyTarget) (*TCPProxy, error) 
 	if err != nil {
 		return nil, err
 	}
-	return ServeTCPProxy(ln, target)
+	in := newInlet(ln)
+	return serveTCPProxy(in, in, target)
 }
 
 // StartTLSProxy binds listenAddress, terminates TLS with config, and proxies the
@@ -62,11 +64,13 @@ func StartTLSProxy(listenAddress string, config *tls.Config, target ProxyTarget)
 	if err != nil {
 		return nil, err
 	}
-	return ServeTCPProxy(tls.NewListener(ln, config), target)
+	in := newInlet(ln)
+	return serveTCPProxy(tls.NewListener(in, config), in, target)
 }
 
-// ServeTCPProxy proxies the connections ln accepts and owns ln from then on.
-func ServeTCPProxy(ln net.Listener, target ProxyTarget) (*TCPProxy, error) {
+// serveTCPProxy proxies the connections ln accepts, which include those in
+// takes from DialFrom, and owns ln from then on.
+func serveTCPProxy(ln net.Listener, in *inlet, target ProxyTarget) (*TCPProxy, error) {
 	if target == nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("proxy target resolver is required")
@@ -74,6 +78,7 @@ func ServeTCPProxy(ln net.Listener, target ProxyTarget) (*TCPProxy, error) {
 	p := &TCPProxy{
 		Address: ln.Addr().String(),
 		ln:      ln,
+		in:      in,
 		target:  target,
 		done:    make(chan struct{}),
 		conns:   map[net.Conn]struct{}{},
@@ -88,6 +93,13 @@ func ServeTCPProxy(ln net.Listener, target ProxyTarget) (*TCPProxy, error) {
 // the proxy serves.
 func (p *TCPProxy) SetAdmit(admit func(client netip.Addr, target string) error) {
 	p.admit.Store(&admit)
+}
+
+// DialFrom connects to the proxy as a client at client, an address the
+// caller stands at but cannot bind: the proxy resolves, admits and forwards
+// the connection as one from that address.
+func (p *TCPProxy) DialFrom(ctx context.Context, client netip.AddrPort) (net.Conn, error) {
+	return p.in.dialFrom(ctx, client)
 }
 
 // Close stops the proxy and returns once no handler is still running. It

@@ -208,7 +208,9 @@ func apigwv2PrivateRequest(ctx context.Context, x *apigwv2Execution) error {
 	if serverName != "" {
 		target.Host = serverName
 	}
-	x.client = route.client(serverName, false)
+	if x.client, err = route.client(serverName, false); err != nil {
+		return fail(err)
+	}
 	apigwv2MapHTTPRequest(x, target)
 	return nil
 }
@@ -269,8 +271,6 @@ func apigwv2MapHTTPRequest(x *apigwv2Execution, target *url.URL) {
 	x.endpoint = gateway.Request{Method: method, URL: target.String(), Header: header, Body: x.body}
 }
 
-var apigwv2HTTPClient = apigwIntegrationClient(false)
-
 func apigwv2CallIntegration(ctx context.Context, x *apigwv2Execution) error {
 	in := x.integration
 	began := time.Now()
@@ -283,9 +283,12 @@ func apigwv2CallIntegration(ctx context.Context, x *apigwv2Execution) error {
 	timedOut := apigwv2Refusal(http.StatusServiceUnavailable, "Service Unavailable")
 	if in.IntegrationType == "HTTP_PROXY" {
 		x.logf("Sending request to %s", x.endpoint.URL)
-		client := apigwv2HTTPClient
-		if x.client != nil {
-			client = x.client
+		client := x.client
+		if client == nil {
+			var err error
+			if client, err = apigwIntegrationClient(false); err != nil {
+				return apigwv2InternalError(err)
+			}
 		}
 		resp, err := gateway.CallHTTP(ctx, client, x.endpoint, timeout, apigwv2MaxPayload)
 		if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"math/rand/v2"
@@ -35,7 +36,10 @@ var (
 type elbv2ListenerProxy struct {
 	lbArn   string
 	address string
-	closer  interface{ Close() error }
+	server  interface {
+		Close() error
+		DialFrom(context.Context, netip.AddrPort) (net.Conn, error)
+	}
 }
 
 // UDP is not a stream.
@@ -130,7 +134,7 @@ func elbv2StartListenerProxy(listener ELBv2Listener) error {
 			elbv2LoadBalancerHosts.Release(listener.LoadBalancerArn)
 			return fmt.Errorf("bind HTTPS listener %s on %s: %w", listenerArn, bindAddr, err)
 		}
-		proxy.address, proxy.closer = srv.Address, srv
+		proxy.address, proxy.server = srv.Address, srv
 	case tlsConfig != nil:
 		tcp, err := lbplane.StartTLSProxy(bindAddr, tlsConfig, resolver)
 		if err != nil {
@@ -138,7 +142,7 @@ func elbv2StartListenerProxy(listener ELBv2Listener) error {
 			return fmt.Errorf("bind TLS listener %s on %s: %w", listenerArn, bindAddr, err)
 		}
 		tcp.SetAdmit(admit)
-		proxy.address, proxy.closer = tcp.Address, tcp
+		proxy.address, proxy.server = tcp.Address, tcp
 	default:
 		tcp, err := lbplane.StartTCPProxy(bindAddr, resolver)
 		if err != nil {
@@ -146,7 +150,7 @@ func elbv2StartListenerProxy(listener ELBv2Listener) error {
 			return fmt.Errorf("start NLB TCP proxy for listener %s on %s: %w", listenerArn, bindAddr, err)
 		}
 		tcp.SetAdmit(admit)
-		proxy.address, proxy.closer = tcp.Address, tcp
+		proxy.address, proxy.server = tcp.Address, tcp
 	}
 	elbv2ListenerProxies[listenerArn] = proxy
 	return nil
@@ -161,7 +165,7 @@ func elbv2StopListenerProxy(listenerArn string) {
 	if entry == nil {
 		return
 	}
-	_ = entry.closer.Close()
+	_ = entry.server.Close()
 	elbv2LoadBalancerHosts.Release(entry.lbArn)
 }
 
@@ -175,6 +179,19 @@ func elbv2ListenerProxyAddress(listenerArn string) string {
 		return ""
 	}
 	return entry.address
+}
+
+// elbv2ListenerDialFrom connects to a running stream or TLS listener as a
+// client at client: an address in the load balancer's VPC, such as a VPC
+// link's network interface, that the simulator's host cannot bind.
+func elbv2ListenerDialFrom(ctx context.Context, listenerArn string, client netip.AddrPort) (net.Conn, error) {
+	elbv2ListenerProxyMu.Lock()
+	entry := elbv2ListenerProxies[listenerArn]
+	elbv2ListenerProxyMu.Unlock()
+	if entry == nil {
+		return nil, errors.New("the load balancer listener is not accepting connections")
+	}
+	return entry.server.DialFrom(ctx, client)
 }
 
 // Resolves each load balancer's DNS name, as DescribeLoadBalancers returns it,

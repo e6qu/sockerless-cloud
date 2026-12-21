@@ -5,6 +5,23 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A VPC link's connection reached every listener from the link's interface
+
+A Network Load Balancer, a TLS listener and an Application Load Balancer's
+HTTPS listener run as sockets on the simulator's host, which cannot bind a
+VPC link V2's interface address, so a connection API Gateway dialed to them
+arrived from the host. `sim/lbplane`'s proxies and HTTPS server took a
+connection an in-process caller dialed with `DialFrom`, at the address the
+caller declared, beside what their sockets accepted; API Gateway dialed
+every listener that way, so the resolver's flow, the target groups'
+admission and `X-Forwarded-For` saw the link's interface. The test that
+proved it also showed that API Gateway refused every HTTPS backend
+presenting an ACM certificate: `apigateway-supported-certificate-authorities`
+lists the Amazon authorities that sign ACM certificates, so API Gateway's
+HTTP, HTTP proxy and private integrations trusted the simulator's ACM
+certificate authority beside the host's roots. The other services that call
+HTTPS endpoints still do not (BUG-4192).
+
 ## AWS AppConfig extensions ran their actions through the services they named
 
 The extension pages of the AWS AppConfig User Guide describe an action as a

@@ -1,11 +1,13 @@
 package lbplane
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -60,6 +62,7 @@ func ListenerTLSConfig(defaultCert *tls.Certificate, sniCerts []*tls.Certificate
 type HTTPSServer struct {
 	Address string
 	srv     *http.Server
+	in      *inlet
 	done    chan struct{}
 }
 
@@ -73,6 +76,7 @@ func StartHTTPSServer(listenAddress string, config *tls.Config, handler http.Han
 	if err != nil {
 		return nil, err
 	}
+	in := newInlet(raw)
 	s := &HTTPSServer{
 		Address: raw.Addr().String(),
 		srv: &http.Server{
@@ -80,14 +84,21 @@ func StartHTTPSServer(listenAddress string, config *tls.Config, handler http.Han
 			ReadHeaderTimeout: 30 * time.Second,
 			IdleTimeout:       idleTimeout,
 		},
+		in:   in,
 		done: make(chan struct{}),
 	}
 	go func() {
 		defer close(s.done)
 		// Serve returns only once Close has closed the listener.
-		_ = s.srv.Serve(tls.NewListener(raw, config))
+		_ = s.srv.Serve(tls.NewListener(in, config))
 	}()
 	return s, nil
+}
+
+// DialFrom connects to the server as a client at client, an address the
+// caller stands at but cannot bind.
+func (s *HTTPSServer) DialFrom(ctx context.Context, client netip.AddrPort) (net.Conn, error) {
+	return s.in.dialFrom(ctx, client)
 }
 
 // Close stops the server, closing its connections, and returns once it has

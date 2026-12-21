@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/e6qu/sockerless-cloud/sim/gateway"
@@ -255,29 +257,74 @@ func apigwResponseTarget(x *apigwExecution, contentHandling string) string {
 	return "CONVERT_TO_TEXT"
 }
 
-var apigwIntegrationClients = map[bool]*http.Client{
-	false: apigwIntegrationClient(false),
-	true:  apigwIntegrationClient(true),
+// apigwClients holds the HTTP integration clients, one per verification mode,
+// built once the simulator's ACM certificate authority exists.
+var apigwClients struct {
+	sync.Mutex
+	roots      *x509.CertPool
+	byInsecure map[bool]*http.Client
+}
+
+// apigwTrustedRoots is the pool API Gateway verifies an HTTPS backend's
+// certificate against: apigateway-supported-certificate-authorities lists the
+// public authorities, the Amazon ones that sign ACM certificates among them,
+// for which the simulator's ACM certificate authority stands.
+func apigwTrustedRoots() (*x509.CertPool, error) {
+	apigwClients.Lock()
+	defer apigwClients.Unlock()
+	return apigwTrustedRootsLocked()
+}
+
+func apigwTrustedRootsLocked() (*x509.CertPool, error) {
+	if apigwClients.roots != nil {
+		return apigwClients.roots, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, err
+	}
+	ca, err := acmManagedCertificateAuthority()
+	if err != nil {
+		return nil, err
+	}
+	cert, err := x509.ParseCertificate(ca.CertificateDER)
+	if err != nil {
+		return nil, err
+	}
+	pool.AddCert(cert)
+	apigwClients.roots = pool
+	return pool, nil
 }
 
 // apigwIntegrationClient sends HTTP integration requests. API Gateway passes
 // a redirect on to the caller instead of following it.
-func apigwIntegrationClient(insecure bool) *http.Client {
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          100,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: time.Second,
+func apigwIntegrationClient(insecure bool) (*http.Client, error) {
+	apigwClients.Lock()
+	defer apigwClients.Unlock()
+	if client, ok := apigwClients.byInsecure[insecure]; ok {
+		return client, nil
 	}
-	if insecure {
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // the integration's tlsConfig asks for it
+	roots, err := apigwTrustedRootsLocked()
+	if err != nil {
+		return nil, err
 	}
-	return &http.Client{
-		Transport:     transport,
+	client := &http.Client{
+		Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+			TLSClientConfig:       &tls.Config{RootCAs: roots, InsecureSkipVerify: insecure}, //nolint:gosec // the integration's tlsConfig asks for it
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	if apigwClients.byInsecure == nil {
+		apigwClients.byInsecure = map[bool]*http.Client{}
+	}
+	apigwClients.byInsecure[insecure] = client
+	return client, nil
 }
 
 func apigwIntegrationTimeout(in *APIGWIntegration) time.Duration {
@@ -354,7 +401,10 @@ func apigwCallIntegration(ctx context.Context, x *apigwExecution) error {
 	case "HTTP", "HTTP_PROXY":
 		x.logf("Sending request to %s", x.endpoint.URL)
 		insecure := in.TlsConfig != nil && in.TlsConfig.InsecureSkipVerification
-		client := apigwIntegrationClients[insecure]
+		client, err := apigwIntegrationClient(insecure)
+		if err != nil {
+			return err
+		}
 		if in.ConnectionType == "VPC_LINK" {
 			private, err := apigwPrivateClient(x.endpoint.URL, in.ConnectionId, in.IntegrationTarget, x.stageVars, insecure)
 			if err != nil {
