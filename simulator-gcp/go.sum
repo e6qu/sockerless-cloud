@@ -104,6 +104,8 @@ github.com/e6qu/sockerless-cloud/sim v0.0.0-20261220232738-761cfab8893e h1:3Y2WI
 github.com/e6qu/sockerless-cloud/sim v0.0.0-20261220232738-761cfab8893e/go.mod h1:OS50s2Mh/NRHQukx/kGd5/tCsQdN4dUutsFMbro9zws=
 github.com/e6qu/sockerless-cloud/sim v0.0.0-20261221095702-53ad54f14079 h1:OskL1uHBfn5Uz6ceRqODcAsBAKQHN4cJmO6NbiUlouI=
 github.com/e6qu/sockerless-cloud/sim v0.0.0-20261221095702-53ad54f14079/go.mod h1:OS50s2Mh/NRHQukx/kGd5/tCsQdN4dUutsFMbro9zws=
+github.com/e6qu/sockerless-cloud/sim v0.0.0-20261222085904-f0bc848f3df2 h1:OgsWmiIP4U7uQjF6ocyf0BHOSnGrRhHd2jXUr2BAGEg=
+github.com/e6qu/sockerless-cloud/sim v0.0.0-20261222085904-f0bc848f3df2/go.mod h1:OS50s2Mh/NRHQukx/kGd5/tCsQdN4dUutsFMbro9zws=
 github.com/e6qu/sockerless-cloud/ui-auth v0.0.0-20261212020749-3ed3fb67fa7f h1:yx5SikGbMsnp6VQVchu3MEv/FV5UFLgKYb49L3jtzXs=
 github.com/e6qu/sockerless-cloud/ui-auth v0.0.0-20261212020749-3ed3fb67fa7f/go.mod h1:qEKkv8JS4Y9gF5fZivA92dB+BFUcr9Xr+VAJAB4HoG4=
 github.com/emmansun/gmsm v0.45.5 h1:Y7sM6hcQgppGKNvWGHcGXPI0xKxU98ktxvPJ7h6XSRc=
