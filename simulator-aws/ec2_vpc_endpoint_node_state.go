@@ -13,10 +13,11 @@ import (
 )
 
 // A node holds its network interface's security groups in force in its own
-// namespace. It long-polls the simulator for their ingress stages; a change
-// to a group's rules, to its members or to the interface's groups answers the
-// poll, and the change that made it returns once every node of the VPC holds
-// it, as a microVM guest's tap filter does.
+// namespace and serves its endpoint's certificates. It long-polls the
+// simulator for both; a change to a group's rules, to its members, to the
+// interface's groups or to the endpoint's certificates answers the poll, and
+// the change that made it returns once every node of the VPC holds it, as a
+// microVM guest's tap filter does.
 
 // ec2EndpointIngressApplyLimit bounds how long a change waits for the nodes
 // of its VPC to hold it.
@@ -40,7 +41,7 @@ func registerEC2EndpointNodeState(srv *sim.Server) {
 // stages of its interface's groups once they differ from the version the node
 // holds, or after a while unchanged.
 func handleEC2EndpointNodeState(w http.ResponseWriter, r *http.Request) {
-	_, eni, ok := ec2EndpointArrivedThrough(r)
+	ep, eni, ok := ec2EndpointArrivedThrough(r)
 	if !ok {
 		http.Error(w, "only an interface endpoint node asks here, for itself", http.StatusUnauthorized)
 		return
@@ -58,7 +59,11 @@ func handleEC2EndpointNodeState(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such network interface", http.StatusNotFound)
 			return
 		}
-		state := ec2EndpointIngressState(current)
+		state, err := ec2EndpointNodeState(ep, current)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 		if state.Version != held {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(state)
@@ -76,12 +81,21 @@ func handleEC2EndpointNodeState(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ec2EndpointIngressState is what a node at the interface enforces.
-func ec2EndpointIngressState(eni EC2NetworkInterface) vpce.State {
-	stages := ec2IngressStages(eni.SecurityGroupIds)
-	data, _ := json.Marshal(stages)
+// ec2EndpointNodeState is what a node of ep at the interface enforces and
+// serves.
+func ec2EndpointNodeState(ep EC2VpcEndpoint, eni EC2NetworkInterface) (vpce.State, error) {
+	certs, err := ec2EndpointNodeCertificates(ep)
+	if err != nil {
+		return vpce.State{}, err
+	}
+	state := vpce.State{Ingress: ec2IngressStages(eni.SecurityGroupIds), Certificates: certs}
+	data, err := json.Marshal(state)
+	if err != nil {
+		return vpce.State{}, err
+	}
 	sum := sha256.Sum256(data)
-	return vpce.State{Version: hex.EncodeToString(sum[:8]), Ingress: stages}
+	state.Version = hex.EncodeToString(sum[:8])
+	return state, nil
 }
 
 func ec2EndpointIngressSignal() <-chan struct{} {
@@ -107,9 +121,9 @@ func ec2EndpointIngressForget(interfaceID string) {
 	delete(ec2EndpointIngressHeld, interfaceID)
 }
 
-// ec2ReapplyEndpointIngress answers every node's poll and waits until each
-// running node of the VPC holds its interface's current groups.
-func ec2ReapplyEndpointIngress(vpcID string) {
+// ec2ReapplyEndpointNodeState answers every node's poll and waits until each
+// running node of the VPC, or of every VPC for "", holds its current state.
+func ec2ReapplyEndpointNodeState(vpcID string) {
 	ec2EndpointIngressMu.Lock()
 	close(ec2EndpointIngressChanged)
 	ec2EndpointIngressChanged = make(chan struct{})
@@ -131,13 +145,13 @@ func ec2ReapplyEndpointIngress(vpcID string) {
 	}
 }
 
-// ec2EndpointIngressHeldByVPC reports whether every serving node of the VPC
-// holds its interface's current state.
+// ec2EndpointIngressHeldByVPC reports whether every serving node of the VPC,
+// or of every VPC for "", holds its current state.
 func ec2EndpointIngressHeldByVPC(vpcID string) bool {
 	ec2EndpointNodesMu.Lock()
-	var interfaces []string
+	interfaces := map[string]string{}
 	for id, node := range ec2EndpointNodes {
-		if node.design.vpcID != vpcID || node.handle == nil {
+		if (vpcID != "" && node.design.vpcID != vpcID) || node.handle == nil {
 			continue
 		}
 		select {
@@ -145,15 +159,20 @@ func ec2EndpointIngressHeldByVPC(vpcID string) bool {
 			continue
 		default:
 		}
-		interfaces = append(interfaces, id)
+		interfaces[id] = node.design.endpointID
 	}
 	ec2EndpointNodesMu.Unlock()
-	for _, id := range interfaces {
+	for id, endpointID := range interfaces {
 		eni, ok := ec2NetworkInterfaces.Get(id)
-		if !ok {
+		ep, found := ec2VpcEndpoints.Get(endpointID)
+		if !ok || !found {
 			continue
 		}
-		want := ec2EndpointIngressState(eni).Version
+		state, err := ec2EndpointNodeState(ep, eni)
+		if err != nil {
+			return false
+		}
+		want := state.Version
 		ec2EndpointIngressMu.Lock()
 		held := ec2EndpointIngressHeld[id]
 		ec2EndpointIngressMu.Unlock()

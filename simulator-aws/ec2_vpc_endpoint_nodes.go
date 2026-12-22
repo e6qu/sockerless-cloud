@@ -22,8 +22,8 @@ import (
 
 // An interface endpoint of a service whose data plane the simulator serves
 // stands a node at each of its network interfaces: a sidecar on the VPC's
-// network at the interface's address, which carries what a caller sends
-// there to the simulator with a token naming the interface. A request a node
+// network at the interface's address, which terminates the caller's TLS and
+// carries the request to the simulator with a token naming the interface. A request a node
 // carries is a request through the endpoint, from the caller's address, so
 // the endpoint's names, private DNS and the Host a caller sends all reach
 // the service as they do in a VPC.
@@ -36,11 +36,10 @@ const (
 )
 
 // ec2EndpointServicePorts are the ports a node of an endpoint of the service
-// listens on: Amazon API Gateway's execute-api serves HTTP, which the node
-// carries on the simulator's own scheme.
+// serves TLS on: Amazon API Gateway's execute-api serves HTTPS alone.
 func ec2EndpointServicePorts(serviceName string) []int {
 	if serviceName == "com.amazonaws."+awsRegion()+".execute-api" {
-		return []int{80}
+		return []int{443}
 	}
 	return nil
 }
@@ -324,6 +323,19 @@ func ec2EndpointDNSRecords() []dns.RR {
 	return out
 }
 
+// ec2EndpointAddresses are the private addresses of ep's network interfaces.
+func ec2EndpointAddresses(ep EC2VpcEndpoint) []net.IP {
+	var ips []net.IP
+	for _, id := range ep.NetworkInterfaceIds {
+		if eni, ok := ec2NetworkInterfaces.Get(id); ok {
+			if ip := net.ParseIP(eni.PrivateIpAddress).To4(); ip != nil {
+				ips = append(ips, ip)
+			}
+		}
+	}
+	return ips
+}
+
 func ec2EndpointARecords(owner string, ips []net.IP) []dns.RR {
 	out := make([]dns.RR, 0, len(ips))
 	for _, ip := range ips {
@@ -350,14 +362,7 @@ func ec2EndpointPrivateDNSZones(vpcID string) []dnsserver.Zone {
 		if publicName == "" {
 			continue
 		}
-		var ips []net.IP
-		for _, id := range ep.NetworkInterfaceIds {
-			if eni, ok := ec2NetworkInterfaces.Get(id); ok {
-				if ip := net.ParseIP(eni.PrivateIpAddress).To4(); ip != nil {
-					ips = append(ips, ip)
-				}
-			}
-		}
+		ips := ec2EndpointAddresses(ep)
 		apex := dns.CanonicalName(publicName)
 		var records []dns.RR
 		for _, set := range r53ApexRecords(apex) {

@@ -4,13 +4,16 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/nftables"
@@ -26,14 +29,21 @@ const endpointIngressTable = "sockerless_vpce_ingress"
 // endpointStatePollWait outlasts the simulator's hold on an unchanged state.
 const endpointStatePollWait = (vpce.StateWaitSeconds + 10) * time.Second
 
-// endpointIngress follows the node's state from the simulator and holds the
-// security groups of the node's network interface in force in its namespace.
+// endpointIngress follows the node's state from the simulator, holds the
+// security groups of the node's network interface in force in its namespace,
+// and keeps the certificates the node serves.
 type endpointIngress struct {
 	upstream *url.URL
 	token    string
 	client   *http.Client
 	program  func([][]netrules.PacketRule) error
 	version  string
+	certs    atomic.Pointer[[]endpointCertificate]
+}
+
+type endpointCertificate struct {
+	names  []string
+	config *tls.Config
 }
 
 func newEndpointIngress(upstream *url.URL, token string, program func([][]netrules.PacketRule) error) *endpointIngress {
@@ -47,11 +57,65 @@ func (e *endpointIngress) apply(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	certs := make([]endpointCertificate, 0, len(state.Certificates))
+	for _, c := range state.Certificates {
+		pair, err := tls.X509KeyPair([]byte(c.ChainPEM), []byte(c.KeyPEM))
+		if err != nil {
+			return fmt.Errorf("certificate for %v: %w", c.Names, err)
+		}
+		certs = append(certs, endpointCertificate{names: c.Names, config: &tls.Config{
+			Certificates: []tls.Certificate{pair},
+			MinVersion:   c.TLS.MinVersion,
+			MaxVersion:   c.TLS.MaxVersion,
+			CipherSuites: c.TLS.CipherSuites,
+			NextProtos:   c.TLS.NextProtos,
+		}})
+	}
+	if len(certs) == 0 {
+		return errors.New("the state carries no certificate to serve")
+	}
+	e.certs.Store(&certs)
 	if err := e.program(state.Ingress); err != nil {
 		return fmt.Errorf("program the network interface's security groups: %w", err)
 	}
 	e.version = state.Version
 	return nil
+}
+
+// configFor is the handshake of the certificate that names the client's
+// server name exactly, else of one whose wildcard covers it, else of the
+// first.
+func (e *endpointIngress) configFor(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+	held := e.certs.Load()
+	if held == nil || len(*held) == 0 {
+		return nil, errors.New("no certificate")
+	}
+	name := strings.ToLower(strings.TrimSuffix(hello.ServerName, "."))
+	for _, wildcard := range []bool{false, true} {
+		for _, c := range *held {
+			for _, n := range c.names {
+				n = strings.ToLower(n)
+				if strings.HasPrefix(n, "*.") == wildcard && certificateNameCovers(n, name) {
+					return c.config, nil
+				}
+			}
+		}
+	}
+	return (*held)[0].config, nil
+}
+
+// certificateNameCovers matches name as RFC 6125 does: exactly, or under a
+// wildcard that stands for its whole first label.
+func certificateNameCovers(pattern, name string) bool {
+	if pattern == name {
+		return true
+	}
+	suffix, ok := strings.CutPrefix(pattern, "*.")
+	if !ok {
+		return false
+	}
+	first, rest, ok := strings.Cut(name, ".")
+	return ok && first != "" && rest == suffix
 }
 
 // follow applies each state the simulator answers with until ctx ends.
@@ -71,7 +135,7 @@ func (e *endpointIngress) follow(ctx context.Context, out io.Writer) {
 			continue
 		}
 		if e.version != held {
-			fmt.Fprintf(out, "sidecar: endpoint: security groups at state %s\n", e.version)
+			fmt.Fprintf(out, "sidecar: endpoint: security groups and certificates at state %s\n", e.version)
 		}
 	}
 }

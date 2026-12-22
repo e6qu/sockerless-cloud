@@ -19,7 +19,8 @@ const endpointServingPrefix = "sidecar: endpoint serving"
 
 // InterfaceEndpointNodeSpec places the node that stands at one network
 // interface of an interface endpoint: on the endpoint's network at the
-// interface's address, listening on the ports the endpoint's service serves.
+// interface's address, serving TLS on the ports the endpoint's service
+// serves with the certificates of the state it polls the simulator for.
 type InterfaceEndpointNodeSpec struct {
 	Name    string
 	Network string

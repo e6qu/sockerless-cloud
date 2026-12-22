@@ -186,7 +186,17 @@ func handleAPIGWCreateRestApi(w http.ResponseWriter, r *http.Request) {
 		apigwPutDefaultModels(api.Id)
 	}
 	apigwRestApis.Put(api.Id, api)
+	apigwPrivateAPIChanged(api)
 	sim.WriteJSON(w, http.StatusCreated, apigwRestApiOut(api))
+}
+
+// apigwPrivateAPIChanged has the interface endpoint nodes take a change to a
+// private API, whose names they serve under its security policy, before the
+// change answers.
+func apigwPrivateAPIChanged(apis ...APIGWRestApi) {
+	if slices.ContainsFunc(apis, apigwPrivate) {
+		ec2ReapplyEndpointNodeState("")
+	}
 }
 
 // apigwCloneRestApi copies the source API's resources, methods, integrations,
@@ -247,6 +257,7 @@ func apigwDropKeyed[T any](store sim.Store[T], api string) {
 
 func handleAPIGWDeleteRestApi(w http.ResponseWriter, r *http.Request) {
 	id := sim.PathParam(r, "restApiId")
+	deleted, _ := apigwRestApis.Get(id)
 	if !apigwRestApis.Delete(id) {
 		apigwMissingApi(w, id)
 		return
@@ -254,6 +265,7 @@ func handleAPIGWDeleteRestApi(w http.ResponseWriter, r *http.Request) {
 	for _, store := range apigwAllApiStores() {
 		store.drop(id)
 	}
+	apigwPrivateAPIChanged(deleted)
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -390,6 +402,7 @@ func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
 		apigwMissingApi(w, id)
 		return
 	}
+	before := api
 	ops, ok := apigwReadPatches(w, r)
 	if !ok {
 		return
@@ -406,6 +419,7 @@ func handleAPIGWUpdateRestApi(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apigwRestApis.Put(id, api)
+	apigwPrivateAPIChanged(before, api)
 	sim.WriteJSON(w, http.StatusOK, apigwRestApiOut(api))
 }
 

@@ -42,18 +42,14 @@ func registerAPIGatewayExecuteAPI(srv *sim.Server) {
 	srv.WrapHandler(lbplane.HostRouter{
 		Domains: []string{apigwExecuteDomain},
 		Route: func(r *http.Request, hostname string) (http.Handler, bool) {
+			// An endpoint's names and an API's Route 53 alias lead to the
+			// endpoint's private addresses, which only its nodes answer at.
 			if ep, _, ok := ec2EndpointArrivedThrough(r); ok {
 				return apigwRouteThroughEndpoint(ep, hostname)
-			}
-			if ep, ok := apigwVPCEndpointHost(hostname); ok {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeVPCEndpoint(w, r, ep, hostname) }), true
 			}
 			apiID, ok := apigwExecuteAPIID(hostname)
 			if !ok {
 				return nil, false
-			}
-			if api, ep, ok := apigwPrivateAlias(apiID); ok {
-				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServePrivate(w, r, api, ep, hostname) }), true
 			}
 			if api, ok := apigwRestApis.Get(apiID); ok {
 				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { apigwServeExecuteAPI(w, r, api, hostname) }), true

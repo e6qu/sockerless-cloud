@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -22,11 +23,12 @@ import (
 // sidecar.StartInterfaceEndpointNode waits for it.
 const endpointServingPrefix = "sidecar: endpoint serving"
 
-// serveEndpoint stands at a network interface of an interface VPC endpoint
-// and carries each HTTP request on to the simulator as the service the
-// endpoint fronts receives it: with the Host the caller sent, the caller's
-// address, and the token that names the interface. SIDECAR_ENDPOINT_LISTEN
-// lists the addresses it listens on.
+// serveEndpoint stands at a network interface of an interface VPC endpoint,
+// serves TLS there with the certificates of its state and the handshakes
+// their policies allow, and carries each HTTP request on to the simulator as
+// the service the endpoint fronts receives it: with the Host the caller
+// sent, the caller's address, and the token that names the interface. SIDECAR_ENDPOINT_LISTEN lists the addresses it
+// listens on.
 func serveEndpoint(ctx context.Context, out io.Writer) error {
 	return serveEndpointWith(ctx, out, programEndpointIngress)
 }
@@ -71,11 +73,12 @@ func serveEndpointWith(ctx context.Context, out io.Writer, program func([][]netr
 	server := &http.Server{
 		Handler:           proxyHandler(config{httpUpstream: upstream, token: token}),
 		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         &tls.Config{GetConfigForClient: ingress.configFor},
 	}
 	var wg sync.WaitGroup
 	for _, l := range listeners {
 		wg.Add(1)
-		go func() { defer wg.Done(); _ = server.Serve(l) }()
+		go func() { defer wg.Done(); _ = server.ServeTLS(l, "", "") }()
 	}
 	fmt.Fprintf(out, "%s %s -> %s\n", endpointServingPrefix, strings.Join(bound, ","), upstream)
 	wg.Add(1)

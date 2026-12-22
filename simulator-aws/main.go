@@ -28,6 +28,7 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 	"github.com/e6qu/sockerless-cloud/sim/audit"
+	"github.com/e6qu/sockerless-cloud/sim/simca"
 )
 
 func main() {
@@ -137,6 +138,13 @@ func buildSimulatorWithOptions(cfg sim.Config, options simulatorBuildOptions) (*
 	registerKMS(awsRouter, srv)
 	registerDynamoDB(awsRouter, srv, options.startBackgroundEvaluators)
 	registerACM(awsRouter, srv)
+	// The managed certificate authority stands for the Amazon roots every
+	// image's bundle carries, so every workload trusts what it signs.
+	managedCA, err := acmManagedCertificateAuthority()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("AWS Certificate Manager's certificate authority: %w", err)
+	}
+	sim.SetWorkloadRoots([]byte(simca.CertificatePEM(managedCA.CertificateDER)))
 	registerWAFv2(awsRouter, srv)
 	registerEventBridge(awsRouter, srv)
 	registerKinesis(awsRouter, srv)

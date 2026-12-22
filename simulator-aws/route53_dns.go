@@ -105,7 +105,7 @@ func route53Catalog(q dnsserver.Query) dnsserver.View {
 	if v, ok := r53ResolverVPCs.Load(q.Network); ok {
 		vpcID, _ = v.(string)
 	}
-	resources := slices.Concat(elbv2DNSRecords(), ec2EndpointDNSRecords())
+	resources := slices.Concat(elbv2DNSRecords(), ec2EndpointDNSRecords(), apigwPrivateAliasDNSRecords())
 	view := dnsserver.View{
 		Names: slices.Concat(workloadHostAliasRecords(), resources, ec2ProvidedDNSRecords(vpcID)),
 		Zones: ec2EndpointPrivateDNSZones(vpcID),

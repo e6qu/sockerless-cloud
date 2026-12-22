@@ -11,8 +11,10 @@
 // A function places a workload when it names an API or CLI verb that boots
 // one onto a cloud network, or calls a function in its suite that does. Two
 // placing functions of one suite whose RFC 1918 ranges overlap fail the check.
-// A function that only reads or configures the control plane may share its
-// range with anything.
+// A function a placing function calls holds its ranges for every caller, so
+// a fixture that counts its callers' ranges out of a block names the block as
+// a literal and the block counts as its own. A function that only reads or
+// configures the control plane may share its range with anything.
 //
 // Run from the repository root; -fix renumbers the later function of each
 // collision onto a second octet nothing in its suite uses:
@@ -64,7 +66,10 @@ var placers = []string{
 	"vnetConfiguration", "virtualNetworkSubnetId",
 }
 
-var cidr = regexp.MustCompile(`\b(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})/(1[6-9]|2[0-9])\b`)
+// cidr matches a network range; one wider than /16 counts only as the block
+// a fixture parses with netip.MustParsePrefix to count ranges out of, since a
+// wider literal elsewhere is a rule's source, not a network.
+var cidr = regexp.MustCompile(`\b(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})/([89]|[12][0-9])\b`)
 
 type function struct {
 	name   string
@@ -135,6 +140,17 @@ func check(dir string, fix bool) ([]string, error) {
 				}
 			}
 			seen := map[netip.Prefix]bool{}
+			blocks := map[*ast.BasicLit]bool{}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok && len(call.Args) == 1 {
+					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "MustParsePrefix" {
+						if lit, ok := call.Args[0].(*ast.BasicLit); ok {
+							blocks[lit] = true
+						}
+					}
+				}
+				return true
+			})
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				switch v := n.(type) {
 				case *ast.Ident:
@@ -148,7 +164,11 @@ func check(dir string, fix bool) ([]string, error) {
 						return true
 					}
 					for _, m := range cidr.FindAllString(s, -1) {
-						if p, err := netip.ParsePrefix(m); err == nil && !seen[p.Masked()] {
+						p, err := netip.ParsePrefix(m)
+						if err != nil || (p.Bits() < 16 && !blocks[v]) {
+							continue
+						}
+						if !seen[p.Masked()] {
 							seen[p.Masked()] = true
 							entry.ranges = append(entry.ranges, p.Masked())
 						}
@@ -181,6 +201,21 @@ func check(dir string, fix bool) ([]string, error) {
 			}
 		}
 	}
+	reached := map[*function]bool{}
+	var reach func(fn *function)
+	reach = func(fn *function) {
+		for call := range fn.calls {
+			if callee, ok := byName[call]; ok && callee != fn && !reached[callee] {
+				reached[callee] = true
+				reach(callee)
+			}
+		}
+	}
+	for _, fn := range functions {
+		if fn.places {
+			reach(fn)
+		}
+	}
 	placing := 0
 	for _, fn := range functions {
 		if fn.places {
@@ -210,7 +245,7 @@ func check(dir string, fix bool) ([]string, error) {
 	edits := map[string][]edit{}
 	var claimed []*function
 	for _, fn := range functions {
-		if !fn.places || len(fn.ranges) == 0 {
+		if (!fn.places && !reached[fn]) || len(fn.ranges) == 0 {
 			continue
 		}
 		renumber := map[int]int{}

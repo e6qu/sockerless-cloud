@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1127,8 +1128,16 @@ func createAndStartContainer(ctx context.Context, cli *client.Client, cfg Contai
 		imageRef = inspect.ID
 	}
 
+	trustBinds, trustEnv, err := workloadTrustBinds(ctx, cli, imageRef, cfg.Binds, cfg.Env)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+
 	var env []string
 	for k, v := range cfg.Env {
+		env = append(env, k+"="+v)
+	}
+	for k, v := range trustEnv {
 		env = append(env, k+"="+v)
 	}
 
@@ -1159,7 +1168,7 @@ func createAndStartContainer(ctx context.Context, cli *client.Client, cfg Contai
 	}
 
 	hostCfg := &container.HostConfig{
-		Binds:      selinuxRelabelBinds(cfg.Binds),
+		Binds:      selinuxRelabelBinds(append(slices.Clone(cfg.Binds), trustBinds...)),
 		ExtraHosts: cfg.ExtraHosts,
 	}
 	for _, resolver := range cfg.DNS {
