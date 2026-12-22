@@ -5,6 +5,59 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## Endpoint names answer only inside the VPC
+
+An interface endpoint's DNS names and the Route 53 alias a private API
+gains for each associated endpoint resolve to the endpoint's private
+addresses: the alias through records the simulator's resolver answers
+wherever the query comes from, as the API Gateway guide says it generates
+them. Only the endpoint's nodes answer there, so the simulator's own
+listener routes those names and the alias only for a request a node
+carried, and a caller outside every VPC reaches nothing by them. The SDK,
+CLI and Terraform private API tests call from an Amazon ECS task in the
+endpoint's VPC: `apigwVPCCaller` runs a task whose shell runs each check
+and whose exit code names the first that failed, and the CLI and Terraform
+tests run the same through `run-task` and a task definition.
+
+## A runtime's own trust store takes the roots too
+
+The system bundles reach OpenSSL, curl and Go, but not every runtime reads
+them. `sim.ComposeWorkloadTrust` composes each store a runtime reads in
+place of the system's: certifi's, botocore's and pip's bundles under each
+Python installation (botocore reads its own when certifi is absent, as on
+AWS Lambda's Python runtime), the certifi and botocore bundles a
+workload's own binds vendor, as function code and Lambda layers do, and
+the `cacerts` of the Java runtime `JAVA_HOME` or `java` on the `PATH`
+names. A keystore keeps its format and every entry byte for byte: a JKS
+file takes trusted certificate entries and a fresh digest, and a PKCS #12
+file takes a safe of certificate bags carrying the JDK's trusted key usage
+attribute, its MAC computed again under the JDK's password. Re-encoding
+through a PKCS #12 library renamed every entry after its subject, and
+same-subject roots overwrote each other. Node.js reads its compiled-in
+roots and the file `NODE_EXTRA_CA_CERTS` names, and AWS Lambda's Node.js
+bootstrap sets that only in some partitions, so an image carrying `node`
+gets it pointed at the composed system bundle unless the workload or
+image sets it. A Firecracker guest takes the same stores seeded into its
+root filesystem, and the node agent resolves a seed's path through the
+links the image keeps, an absolute target from the guest's root, so no
+link leads a write out of the guest's tree. Exporting an image's whole
+filesystem to search it took 25 seconds for AWS Lambda's Python image, so
+the composition stats the paths each runtime uses instead.
+
+## A name's security policy shapes its handshake
+
+A node carries a TLS policy with each certificate: versions, TLS 1.2 and
+earlier cipher suites, and the ALPN protocols. It picks the certificate,
+and with it the handshake, per client hello, preferring an exact name to
+a wildcard. Simulator AWS maps each security policy to the versions and
+suites the vendored Supported security policies page lists. A private
+custom domain name takes its own policy; each private API's default and
+alias names take the API's; and the endpoint's names take TLS_1_2, the
+default for private APIs. ALPN offers only HTTP/1.1, since a private API
+answers HTTP/2 as HTTP/1.1. A private API's create, update, import or
+delete reaches the nodes before the call answers, as an association or
+domain change does.
+
 ## A fixture that counts ranges names its block
 
 The Amazon ECS and EC2 Auto Scaling fixtures of the SDK suite counted their

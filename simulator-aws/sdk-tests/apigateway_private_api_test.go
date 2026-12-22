@@ -20,8 +20,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// apigwInvokeHost sends a request to an execute-api host other than an API's
-// default endpoint.
+// apigwInvokeHost sends a request from outside every VPC to an execute-api
+// host other than an API's default endpoint.
 func apigwInvokeHost(t *testing.T, host, path string, header map[string]string) apigwInvocation {
 	t.Helper()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+path, nil)
@@ -38,7 +38,8 @@ func apigwInvokeHost(t *testing.T, host, path string, header map[string]string) 
 // its Regional, zonal and private DNS names; the API deploys only once it
 // has a resource policy; and it answers on the endpoint's names with an
 // x-apigw-api-id header and on the Route 53 alias of its associated
-// endpoint, never on its default endpoint. The resource policy admits only
+// endpoint to an Amazon ECS task in the VPC, never on its default endpoint
+// and never to a caller outside the VPC. The resource policy admits only
 // the endpoint its aws:SourceVpce condition names, and the endpoint's own
 // policy narrows what the endpoint may invoke.
 func TestAPIGateway_PrivateAPI(t *testing.T) {
@@ -131,41 +132,35 @@ func TestAPIGateway_PrivateAPI(t *testing.T) {
 	require.NoError(t, err)
 	apigwDeploy(t, c, apiID, "prod", nil)
 
-	byID := map[string]string{"x-apigw-api-id": apiID}
-	for name, host := range map[string]string{
-		"Route 53 alias":    apiID + "-" + associatedID + ".execute-api.us-east-1.amazonaws.com",
-		"Regional DNS name": regional,
-		"zonal DNS name":    aws.ToString(associated.DnsEntries[2].DnsName),
-	} {
-		got := apigwInvokeHost(t, host, "/prod", byID)
-		assert.Equal(t, http.StatusOK, got.status, "%s: %s", name, got.body)
-		assert.JSONEq(t, fmt.Sprintf(`{"api":%q,"vpce":%q,"vpc":%q}`, apiID, associatedID, vpcID), got.body, name)
-	}
-
 	public := apigwInvoke(t, apiID, http.MethodGet, "/prod", "", nil)
 	assert.Equal(t, http.StatusForbidden, public.status)
 	assert.JSONEq(t, `{"message":"Forbidden"}`, public.body, "a private API's default endpoint refuses every caller")
-
-	unnamed := apigwInvokeHost(t, regional, "/prod", nil)
-	assert.Equal(t, http.StatusForbidden, unnamed.status, "an endpoint name without x-apigw-api-id names no API")
+	outside := apigwInvokeHost(t, regional, "/prod", map[string]string{"x-apigw-api-id": apiID})
+	assert.NotEqual(t, http.StatusOK, outside.status, "an endpoint's name reaches no API from outside its VPC: %s", outside.body)
+	assert.NotContains(t, outside.body, associatedID)
 
 	identity, err := stsClient().GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	require.NoError(t, err)
 	resource := "arn:aws:execute-api:us-east-1:" + aws.ToString(identity.Account) + ":" + apiID + "/prod/GET/"
-	wrongEndpoint := apigwInvokeHost(t, otherRegional, "/prod", byID)
-	assert.Equal(t, http.StatusForbidden, wrongEndpoint.status)
-	assert.JSONEq(t, fmt.Sprintf(`{"Message":"User: anonymous is not authorized to perform: execute-api:Invoke on resource: %s"}`, resource), wrongEndpoint.body,
-		"the resource policy admits only the endpoint its condition names")
+	notAuthorized := `"Message":"User: anonymous is not authorized to perform: execute-api:Invoke on resource: ` + resource
+	byID := "-H 'x-apigw-api-id: " + apiID + "' "
+	answered := fmt.Sprintf(`{"api":%q,"vpce":%q,"vpc":%q}`, apiID, associatedID, vpcID)
+	run := apigwVPCCaller(t, ecsClient(), subnets[0])
+	require.Equal(t, int32(0), run(
+		apigwExpectAnswer(200, answered, "https://"+apiID+"-"+associatedID+".execute-api.us-east-1.amazonaws.com/prod"),
+		apigwExpectAnswer(200, answered, byID+"https://"+regional+"/prod"),
+		apigwExpectAnswer(200, answered, byID+"https://"+aws.ToString(associated.DnsEntries[2].DnsName)+"/prod"),
+		apigwExpectStatus(403, "https://"+regional+"/prod"),
+		apigwExpectAnswer(403, notAuthorized+`"}`, byID+"https://"+otherRegional+"/prod"),
+	), "the Route 53 alias, the Regional and zonal names answer; an endpoint name without x-apigw-api-id names no API; "+
+		"the resource policy admits only the endpoint its condition names (exit 10+n names the nth call)")
 
 	_, err = e.ModifyVpcEndpoint(ctx, &ec2.ModifyVpcEndpointInput{
 		VpcEndpointId:  aws.String(associatedID),
 		PolicyDocument: aws.String(fmt.Sprintf(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":"*","Action":"execute-api:Invoke","Resource":"arn:aws:execute-api:us-east-1:*:%s/prod/POST/*"}]}`, apiID)),
 	})
 	require.NoError(t, err)
-	narrowed := apigwInvokeHost(t, regional, "/prod", byID)
-	assert.Equal(t, http.StatusForbidden, narrowed.status)
-	assert.JSONEq(t, fmt.Sprintf(`{"Message":"User: anonymous is not authorized to perform: execute-api:Invoke on resource: %s"}`, resource), narrowed.body,
-		"the endpoint's policy allows only POST")
+	require.Equal(t, int32(0), run(apigwExpectAnswer(403, notAuthorized+`"}`, byID+"https://"+regional+"/prod")), "the endpoint's policy allows only POST")
 
 	_, err = e.ModifyVpcEndpoint(ctx, &ec2.ModifyVpcEndpointInput{
 		VpcEndpointId: aws.String(associatedID),
@@ -173,9 +168,7 @@ func TestAPIGateway_PrivateAPI(t *testing.T) {
 			`{"Effect":"Deny","Principal":"*","Action":"execute-api:Invoke","Resource":"arn:aws:execute-api:us-east-1:*:%s/prod/GET/*"}]}`, apiID)),
 	})
 	require.NoError(t, err)
-	denied := apigwInvokeHost(t, regional, "/prod", byID)
-	assert.Equal(t, http.StatusForbidden, denied.status)
-	assert.JSONEq(t, fmt.Sprintf(`{"Message":"User: anonymous is not authorized to perform: execute-api:Invoke on resource: %s with an explicit deny in a VPC endpoint policy"}`, resource), denied.body,
+	require.Equal(t, int32(0), run(apigwExpectAnswer(403, notAuthorized+` with an explicit deny in a VPC endpoint policy"}`, byID+"https://"+regional+"/prod")),
 		"an endpoint policy's explicit deny names the endpoint policy")
 
 	_, err = e.ModifyVpcEndpoint(ctx, &ec2.ModifyVpcEndpointInput{VpcEndpointId: aws.String(associatedID), RemoveSubnetIds: []string{subnets[1]}, PrivateDnsEnabled: aws.Bool(false)})

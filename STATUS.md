@@ -241,13 +241,21 @@ Shared mechanisms, one package each:
   alone, presenting by server name a certificate AWS Certificate
   Manager's managed authority signed for execute-api's names or the
   certificate of a private custom domain name the endpoint had an access
-  association with, and an association or domain change reached it before
-  the call returned. Every workload container trusted the managed
-  authority through its image's own CA bundles, which
-  `sim.SetWorkloadRoots` appended it to and bound read-only over the
-  image's, so a caller in the VPC verified the node as it verifies AWS
-  (BUG-4162, BUG-4181 to BUG-4183, BUG-4185, BUG-4197 and BUG-4198 list
-  what remains). AWS AppConfig
+  association with, under the TLS versions and cipher suites the name's
+  security policy lists and with HTTP/1.1 alone offered, and an
+  association, domain or private API change reached it before the call
+  returned. An endpoint's names and the Route 53 alias of an associated
+  private API resolved to the endpoint's private addresses, through alias
+  records the simulator's resolver answered, and only a node answered
+  there. Every workload trusted the managed authority through its image's
+  own trust stores, which `sim.ComposeWorkloadTrust` added it to: the
+  system bundles, the certifi, botocore and pip bundles of each Python
+  installation and of the workload's own binds, and Java's `cacerts` in
+  its JKS or PKCS #12 format, bound read-only into a container or seeded
+  into a Firecracker guest's root filesystem, and Node.js through
+  `NODE_EXTRA_CA_CERTS`; so a caller in the VPC verified the node as it
+  verifies AWS (BUG-4162, BUG-4182, BUG-4183, BUG-4185, BUG-4197 and
+  BUG-4198 list what remains). AWS AppConfig
   served applications, environments, configuration profiles over the hosted
   store, Amazon S3 objects and Parameter Store parameters, hosted versions,
   JSON Schema and AWS Lambda validators, the predefined and custom

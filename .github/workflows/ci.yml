@@ -846,9 +846,11 @@ jobs:
           # exit codes and stop codes, a managed EBS volume served to the
           # guest from a share container, ECS Exec sessions in the task's
           # working directory, a service's tasks behind a load balancer, and
-          # the service lifecycle.
+          # the service lifecycle; and a private API called over HTTPS from a
+          # guest, which trusts the simulator's authority through the trust
+          # stores seeded into its root filesystem.
           - suite: ecs-microvm
-            run: '^TestECS_(MultiContainerTaskSharesLocalhost|RunTask_AwsvpcAttachesElasticNetworkInterface|StopCodeUserInitiated|ExitCodeNilWhileRunning|RunTaskContainerOverridesApplyToRuntimeSDK|TaskDefinitionSecretsInjected|RunTask_RunningDoesNotWaitForTheApplication|ManagedEBSVolumeIsTheTasksOwnSDK|TaskVolumeIsSharedByItsContainersAndItsOwn|ExecDataChannelHandshake|ExecRunsInTaskWorkingDirectory)$'
+            run: '^(TestECS_(MultiContainerTaskSharesLocalhost|RunTask_AwsvpcAttachesElasticNetworkInterface|StopCodeUserInitiated|ExitCodeNilWhileRunning|RunTaskContainerOverridesApplyToRuntimeSDK|TaskDefinitionSecretsInjected|RunTask_RunningDoesNotWaitForTheApplication|ManagedEBSVolumeIsTheTasksOwnSDK|TaskVolumeIsSharedByItsContainersAndItsOwn|ExecDataChannelHandshake|ExecRunsInTaskWorkingDirectory)|TestAPIGateway_PrivateAPI)$'
             placement: ecs:FARGATE=microvm
             deadline: 420s
           - suite: ecs-services-microvm

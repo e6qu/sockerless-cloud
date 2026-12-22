@@ -42,8 +42,8 @@ type endpointIngress struct {
 }
 
 type endpointCertificate struct {
-	names []string
-	cert  *tls.Certificate
+	names  []string
+	config *tls.Config
 }
 
 func newEndpointIngress(upstream *url.URL, token string, program func([][]netrules.PacketRule) error) *endpointIngress {
@@ -63,7 +63,13 @@ func (e *endpointIngress) apply(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("certificate for %v: %w", c.Names, err)
 		}
-		certs = append(certs, endpointCertificate{names: c.Names, cert: &pair})
+		certs = append(certs, endpointCertificate{names: c.Names, config: &tls.Config{
+			Certificates: []tls.Certificate{pair},
+			MinVersion:   c.TLS.MinVersion,
+			MaxVersion:   c.TLS.MaxVersion,
+			CipherSuites: c.TLS.CipherSuites,
+			NextProtos:   c.TLS.NextProtos,
+		}})
 	}
 	if len(certs) == 0 {
 		return errors.New("the state carries no certificate to serve")
@@ -76,22 +82,26 @@ func (e *endpointIngress) apply(ctx context.Context) error {
 	return nil
 }
 
-// certificate is the certificate whose names cover the client's server name,
-// or the first.
-func (e *endpointIngress) certificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+// configFor is the handshake of the certificate that names the client's
+// server name exactly, else of one whose wildcard covers it, else of the
+// first.
+func (e *endpointIngress) configFor(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 	held := e.certs.Load()
 	if held == nil || len(*held) == 0 {
 		return nil, errors.New("no certificate")
 	}
 	name := strings.ToLower(strings.TrimSuffix(hello.ServerName, "."))
-	for _, c := range *held {
-		for _, n := range c.names {
-			if certificateNameCovers(strings.ToLower(n), name) {
-				return c.cert, nil
+	for _, wildcard := range []bool{false, true} {
+		for _, c := range *held {
+			for _, n := range c.names {
+				n = strings.ToLower(n)
+				if strings.HasPrefix(n, "*.") == wildcard && certificateNameCovers(n, name) {
+					return c.config, nil
+				}
 			}
 		}
 	}
-	return (*held)[0].cert, nil
+	return (*held)[0].config, nil
 }
 
 // certificateNameCovers matches name as RFC 6125 does: exactly, or under a

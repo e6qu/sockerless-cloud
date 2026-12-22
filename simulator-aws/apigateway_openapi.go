@@ -775,6 +775,7 @@ func apigwAllApiStores() []apigwPerApiStore {
 // API with its warnings, or BadRequestException listing what failed, with
 // every store as it was before.
 func apigwRunImport(w http.ResponseWriter, r *http.Request, api APIGWRestApi, body []byte, overwrite bool, status int) {
+	before := api
 	doc, err := apigwParseOpenAPI(apigwResolveAWSVariables(body))
 	if err != nil {
 		AWSError(w, "BadRequestException", "Invalid OpenAPI input: "+err.Error(), http.StatusBadRequest)
@@ -825,6 +826,7 @@ func apigwRunImport(w http.ResponseWriter, r *http.Request, api APIGWRestApi, bo
 	sort.Strings(im.warnings)
 	api.Warnings = im.warnings
 	apigwRestApis.Put(api.Id, api)
+	apigwPrivateAPIChanged(before, api)
 	sim.WriteJSON(w, status, apigwRestApiOut(api))
 }
 

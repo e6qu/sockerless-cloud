@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/miekg/dns"
+
 	"github.com/e6qu/sockerless-cloud/sim/gateway"
 )
 
@@ -50,6 +52,27 @@ func apigwPrivateAlias(label string) (APIGWRestApi, EC2VpcEndpoint, bool) {
 		return APIGWRestApi{}, EC2VpcEndpoint{}, false
 	}
 	return api, ep, true
+}
+
+// apigwPrivateAliasDNSRecords are the Route 53 alias records API Gateway
+// generates for each association of a private API with a served interface
+// endpoint, <api-id>-<vpce-id>.execute-api.<region>.amazonaws.com, which
+// answer with the endpoint's addresses wherever the query comes from.
+func apigwPrivateAliasDNSRecords() []dns.RR {
+	var out []dns.RR
+	for _, api := range apigwRestApis.List() {
+		if !apigwPrivate(api) {
+			continue
+		}
+		for _, vpceID := range api.EndpointConfiguration.VpcEndpointIds {
+			ep, ok := ec2VpcEndpoints.Get(vpceID)
+			if !ok || !ec2EndpointServed(ep) || !ec2EndpointLive(ep) {
+				continue
+			}
+			out = append(out, ec2EndpointARecords(api.Id+"-"+vpceID+".execute-api."+awsRegion()+".amazonaws.com", ec2EndpointAddresses(ep))...)
+		}
+	}
+	return out
 }
 
 // apigwServeVPCEndpoint serves a request to an endpoint's own DNS name, which

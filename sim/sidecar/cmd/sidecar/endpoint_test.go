@@ -53,10 +53,11 @@ func endpointTestCertificate(t *testing.T, root *x509.Certificate, rootKey crypt
 // against an in-process upstream and checks that a request reaches it over
 // TLS with the Host its caller sent, the caller's address and the node's own
 // token, whatever token and address the caller claimed. The node presents
-// the certificate whose names cover the caller's server name, the first for
-// any other, holds its interface's security groups in force before it
-// serves, and takes both again each time the simulator answers its state
-// poll with another state.
+// the certificate that names the caller's server name exactly, else one whose
+// wildcard covers it, the first for any other, with the handshake that
+// certificate's policy allows; holds its interface's security groups in force
+// before it serves; and takes both again each time the simulator answers its
+// state poll with another state.
 func TestServeEndpointCarriesTheCallersHostAndAddress(t *testing.T) {
 	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -67,7 +68,12 @@ func TestServeEndpointCarriesTheCallersHostAndAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := endpointTestCertificate(t, root.Cert, rootKey, "*.execute-api.us-east-1.amazonaws.com", "*.execute-api.us-east-1.vpce.amazonaws.com")
+	service.TLS = vpce.TLSPolicy{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS13, NextProtos: []string{"http/1.1"}}
 	domain := endpointTestCertificate(t, root.Cert, rootKey, "orders.example.com")
+	domain.TLS = vpce.TLSPolicy{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384}}
+	api := service
+	api.Names = []string{"a1b2c3.execute-api.us-east-1.amazonaws.com"}
+	api.TLS = vpce.TLSPolicy{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13}
 	first := [][]netrules.PacketRule{{{Protocol: "tcp", SourceCIDR: "10.1.0.0/16", FromPort: 443, ToPort: 443}}}
 	second := [][]netrules.PacketRule{{}}
 	changed := make(chan struct{})
@@ -85,7 +91,7 @@ func TestServeEndpointCarriesTheCallersHostAndAddress(t *testing.T) {
 				case <-r.Context().Done():
 					return
 				}
-				state = vpce.State{Version: "2", Ingress: second, Certificates: []vpce.Certificate{service, domain}}
+				state = vpce.State{Version: "2", Ingress: second, Certificates: []vpce.Certificate{service, domain, api}}
 			}
 			if r.URL.Query().Get("version") == "2" {
 				<-r.Context().Done()
@@ -129,19 +135,22 @@ func TestServeEndpointCarriesTheCallersHostAndAddress(t *testing.T) {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(root.Cert)
-	// dial reaches addr as serverName, verifying the node against roots.
-	dial := func(addr, serverName string) (*http.Response, error) {
+	// dialWith reaches addr as serverName over HTTP/2 where the node offers
+	// it, verifying the node against roots, with versions the client allows.
+	dialWith := func(addr, serverName string, minVersion, maxVersion uint16) (*http.Response, error) {
 		req, _ := http.NewRequest(http.MethodGet, "https://"+serverName+"/prod/pets?limit=2", nil)
 		req.Header.Set(tokenHeader, "forged")
 		req.Header.Set(clientHeader, "10.9.9.9")
 		client := &http.Client{Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{RootCAs: roots},
+			TLSClientConfig:   &tls.Config{RootCAs: roots, MinVersion: minVersion, MaxVersion: maxVersion},
+			ForceAttemptHTTP2: true,
 			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, network, addr)
 			},
 		}}
 		return client.Do(req)
 	}
+	dial := func(addr, serverName string) (*http.Response, error) { return dialWith(addr, serverName, 0, 0) }
 	for _, addr := range bound {
 		resp, err := dial(addr, "a1b2c3.execute-api.us-east-1.amazonaws.com")
 		if err != nil {
@@ -168,6 +177,24 @@ func TestServeEndpointCarriesTheCallersHostAndAddress(t *testing.T) {
 		t.Fatalf("the node serves the domain's certificate once its state carries it: %v", err)
 	}
 	_ = resp.Body.Close()
+	if resp.TLS.Version != tls.VersionTLS12 || resp.TLS.CipherSuite != tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 {
+		t.Fatalf("the domain's handshake took %s with %s, want its policy's TLS 1.2 suite",
+			tls.VersionName(resp.TLS.Version), tls.CipherSuiteName(resp.TLS.CipherSuite))
+	}
+	if _, err := dialWith(bound[0], "orders.example.com", tls.VersionTLS13, 0); err == nil {
+		t.Fatal("the domain's policy admitted TLS 1.3")
+	}
+	resp, err = dial(bound[0], "vpce-0a1b-2c3d.execute-api.us-east-1.vpce.amazonaws.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.TLS.NegotiatedProtocol != "http/1.1" || resp.ProtoMajor != 1 {
+		t.Fatalf("a client offering HTTP/2 negotiated %q and spoke %s", resp.TLS.NegotiatedProtocol, resp.Proto)
+	}
+	if _, err := dialWith(bound[0], "a1b2c3.execute-api.us-east-1.amazonaws.com", 0, tls.VersionTLS12); err == nil {
+		t.Fatal("the wildcard's policy answered a name another certificate names exactly")
+	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("serveEndpoint: %v", err)

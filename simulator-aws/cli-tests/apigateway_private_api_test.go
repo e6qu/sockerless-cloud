@@ -19,9 +19,9 @@ import (
 // execute-api with create-vpc-endpoint, waits for it to leave pending, and
 // creates a private REST API associated with it with create-rest-api.
 // create-deployment refuses the API until update-rest-api attaches a
-// resource policy; once deployed, the API answers on its Route 53 alias and
-// on the endpoint's Regional DNS name, and its default endpoint refuses
-// every caller.
+// resource policy; once deployed, the API answers an Amazon ECS task in the
+// VPC on its Route 53 alias and on the endpoint's Regional DNS name, and its
+// default endpoint refuses every caller.
 func TestAPIGatewayPrivateAPICLI(t *testing.T) {
 	t.Parallel()
 	q := func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) }
@@ -88,29 +88,62 @@ func TestAPIGatewayPrivateAPICLI(t *testing.T) {
 	q("apigateway", "update-rest-api", "--rest-api-id", api.ID, "--patch-operations", "op=replace,path=/policy,value="+string(value))
 	q("apigateway", "create-deployment", "--rest-api-id", api.ID, "--stage-name", "prod")
 
+	// The names lead to the endpoint's private addresses, so the calls come
+	// from an Amazon ECS task in the endpoint's VPC; its exit code reports
+	// which check failed.
+	cluster := uniquename.New("cli-private-api")
+	runCLI(t, awsCLI("ecs", "create-cluster", "--cluster-name", cluster))
+	t.Cleanup(func() { runCLIIgnore(awsCLI("ecs", "delete-cluster", "--cluster", cluster)) })
+	t.Cleanup(func() { stopCLITasksInSubnet(t, cluster, subnet) })
+	checks := []string{
+		fmt.Sprintf(`[ "$(curl -s --max-time 20 https://%s-%s.execute-api.us-east-1.amazonaws.com/prod)" = '{"stage": "prod"}' ]`, api.ID, vpceID),
+		fmt.Sprintf(`[ "$(curl -s --max-time 20 -H 'x-apigw-api-id: %s' https://%s/prod)" = '{"stage": "prod"}' ]`, api.ID, names[0]),
+		fmt.Sprintf(`[ "$(curl -s -o /dev/null -w '%%{http_code}' --max-time 20 https://%s/prod)" = 403 ]`, names[0]),
+	}
+	for i := range checks {
+		checks[i] += fmt.Sprintf(" || exit %d", 10+i)
+	}
+	container, err := json.Marshal([]map[string]any{{
+		"name": "caller", "image": "mirror.gcr.io/amazon/aws-cli:2.27.49",
+		"entryPoint": []string{"sh", "-c"}, "command": []string{strings.Join(checks, "\n")},
+	}})
+	require.NoError(t, err)
+	var definition struct {
+		TaskDefinition struct{ TaskDefinitionArn string } `json:"taskDefinition"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("ecs", "register-task-definition", "--family", cluster,
+		"--requires-compatibilities", "FARGATE", "--network-mode", "awsvpc", "--cpu", "256", "--memory", "512",
+		"--container-definitions", string(container), "--output", "json")), &definition)
+	var started struct {
+		Tasks []struct{ TaskArn string } `json:"tasks"`
+	}
+	parseJSON(t, runCLI(t, awsCLI("ecs", "run-task", "--cluster", cluster, "--task-definition", definition.TaskDefinition.TaskDefinitionArn,
+		"--launch-type", "FARGATE", "--network-configuration", "awsvpcConfiguration={subnets=["+subnet+"]}", "--output", "json")), &started)
+	require.Len(t, started.Tasks, 1)
+	cleanupCLIECSTask(t, cluster, started.Tasks[0].TaskArn)
+	var stopped struct {
+		Tasks []struct {
+			StoppedReason string
+			Containers    []struct{ ExitCode *int }
+		} `json:"tasks"`
+	}
+	parseJSON(t, waitECSTaskStoppedCLI(t, cluster, started.Tasks[0].TaskArn), &stopped)
+	require.Len(t, stopped.Tasks, 1)
+	require.NotEmpty(t, stopped.Tasks[0].Containers)
+	require.NotNil(t, stopped.Tasks[0].Containers[0].ExitCode, stopped.Tasks[0].StoppedReason)
+	assert.Zero(t, *stopped.Tasks[0].Containers[0].ExitCode,
+		"the Route 53 alias and the Regional name with x-apigw-api-id answer in the VPC, and the Regional name alone names no API (exit 10+n names the nth check)")
+
 	proxy, err := url.Parse(baseURL)
 	require.NoError(t, err)
 	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxy)}}
-	get := func(host string, header map[string]string) (int, string) {
-		request, err := http.NewRequest(http.MethodGet, "http://"+host+"/prod", nil)
-		require.NoError(t, err)
-		for k, v := range header {
-			request.Header.Set(k, v)
-		}
-		response, err := client.Do(request)
-		require.NoError(t, err)
-		defer response.Body.Close()
-		body, err := io.ReadAll(response.Body)
-		require.NoError(t, err)
-		return response.StatusCode, string(body)
-	}
-	status, body := get(api.ID+"-"+vpceID+".execute-api.us-east-1.amazonaws.com", nil)
-	require.Equal(t, http.StatusOK, status, body)
-	assert.JSONEq(t, `{"stage":"prod"}`, body)
-	status, body = get(names[0], map[string]string{"x-apigw-api-id": api.ID})
-	require.Equal(t, http.StatusOK, status, body)
-	assert.JSONEq(t, `{"stage":"prod"}`, body)
-	status, body = get(api.ID+".execute-api.us-east-1.amazonaws.com", nil)
-	assert.Equal(t, http.StatusForbidden, status)
-	assert.JSONEq(t, `{"message":"Forbidden"}`, body)
+	request, err := http.NewRequest(http.MethodGet, "http://"+api.ID+".execute-api.us-east-1.amazonaws.com/prod", nil)
+	require.NoError(t, err)
+	response, err := client.Do(request)
+	require.NoError(t, err)
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, response.StatusCode)
+	assert.JSONEq(t, `{"message":"Forbidden"}`, string(body), "a private API's default endpoint refuses every caller")
 }

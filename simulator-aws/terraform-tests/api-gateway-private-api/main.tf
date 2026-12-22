@@ -173,6 +173,51 @@ resource "aws_api_gateway_domain_name_access_association" "orders" {
   domain_name_arn                = aws_api_gateway_domain_name.orders.arn
 }
 
+# The endpoint's names and the API's Route 53 alias lead to the endpoint's
+# private addresses, so an Amazon ECS task in the VPC makes the calls; its
+# exit code names the first check that failed.
+resource "aws_ecs_cluster" "callers" {
+  name = "tf-private-api-callers"
+}
+
+locals {
+  api_alias = "${aws_api_gateway_rest_api.private.id}-${aws_vpc_endpoint.execute_api.id}.execute-api.us-east-1.amazonaws.com"
+  answered  = "'\"vpce\": \"${aws_vpc_endpoint.execute_api.id}\", \"stage\": \"prod\"'"
+  vpce_name = aws_vpc_endpoint.execute_api.dns_entry[0].dns_name
+  checks = [
+    "curl -s --max-time 20 https://${local.api_alias}/prod | grep -qF ${local.answered}",
+    "curl -s --max-time 20 -H 'x-apigw-api-id: ${aws_api_gateway_rest_api.private.id}' https://${local.vpce_name}/prod | grep -qF ${local.answered}",
+    "curl -s --max-time 20 https://${aws_api_gateway_rest_api.private.id}.execute-api.us-east-1.amazonaws.com/prod | grep -qF ${local.answered}",
+    "curl -s --max-time 20 -H 'Host: ${aws_api_gateway_domain_name.orders.domain_name}' https://${local.vpce_name}/v1 | grep -qF ${local.answered}",
+  ]
+}
+
+resource "aws_ecs_task_definition" "caller" {
+  family                   = "tf-private-api-caller"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = "256"
+  memory                   = "512"
+  container_definitions = jsonencode([{
+    name       = "caller"
+    image      = "mirror.gcr.io/amazon/aws-cli:2.27.49"
+    entryPoint = ["sh", "-c"]
+    command    = [join("\n", [for i, c in local.checks : "${c} || exit ${10 + i}"])]
+  }])
+}
+
+output "cluster" {
+  value = aws_ecs_cluster.callers.name
+}
+
+output "caller_task_definition" {
+  value = aws_ecs_task_definition.caller.arn
+}
+
+output "subnet_id" {
+  value = aws_subnet.a.id
+}
+
 output "domain_name_arn" {
   value = aws_api_gateway_domain_name.orders.arn
 }

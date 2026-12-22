@@ -50,6 +50,68 @@ func apigwMockAPI(t *testing.T, c *apigateway.Client, endpoint *apigwtypes.Endpo
 	return apiID
 }
 
+// apigwVPCCaller returns a function that runs an Amazon ECS task in subnet
+// whose shell runs the prelude, then each check in turn, and returns the
+// task's exit code: 0 when every check held, 10+n when the nth did not.
+func apigwVPCCaller(t *testing.T, ecsc *ecs.Client, subnet string, prelude ...string) func(checks ...string) int32 {
+	t.Helper()
+	cluster := uniquename.New("vpc-caller")
+	_, err := ecsc.CreateCluster(ctx, &ecs.CreateClusterInput{ClusterName: aws.String(cluster)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = ecsc.DeleteCluster(ctx, &ecs.DeleteClusterInput{Cluster: aws.String(cluster)}) })
+	t.Cleanup(func() { stopECSTasksInSubnet(t, ecsc, subnet) })
+	return func(checks ...string) int32 {
+		t.Helper()
+		script := append(append([]string{}, prelude...),
+			`status() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }`,
+			`answer() { want=$1; shift; got=$(curl -s -w ' %{http_code}' --max-time 20 "$@"); echo "$got"; [ "${got##* }" = "$want" ]; }`,
+		)
+		for i, check := range checks {
+			script = append(script, fmt.Sprintf("%s || exit %d", check, 10+i))
+		}
+		definition, err := ecsc.RegisterTaskDefinition(ctx, &ecs.RegisterTaskDefinitionInput{
+			Family:                  aws.String(cluster),
+			NetworkMode:             ecstypes.NetworkModeAwsvpc,
+			RequiresCompatibilities: []ecstypes.Compatibility{ecstypes.CompatibilityFargate},
+			Cpu:                     aws.String("256"),
+			Memory:                  aws.String("512"),
+			ContainerDefinitions: []ecstypes.ContainerDefinition{{
+				Name:       aws.String("caller"),
+				Image:      aws.String("mirror.gcr.io/amazon/aws-cli:2.27.49"),
+				EntryPoint: []string{"sh", "-c"},
+				Command:    []string{strings.Join(script, "\n")},
+			}},
+		})
+		require.NoError(t, err)
+		started, err := ecsc.RunTask(ctx, &ecs.RunTaskInput{
+			Cluster: aws.String(cluster), TaskDefinition: definition.TaskDefinition.TaskDefinitionArn,
+			LaunchType: ecstypes.LaunchTypeFargate,
+			NetworkConfiguration: &ecstypes.NetworkConfiguration{
+				AwsvpcConfiguration: &ecstypes.AwsVpcConfiguration{Subnets: []string{subnet}},
+			},
+		})
+		require.NoError(t, err)
+		require.Len(t, started.Tasks, 1)
+		taskArn := aws.ToString(started.Tasks[0].TaskArn)
+		cleanupECSTask(t, ecsc, cluster, taskArn)
+		task := waitTaskStopped(t, ecsc, cluster, taskArn)
+		require.NotEmpty(t, task.Containers)
+		require.NotNil(t, task.Containers[0].ExitCode, "%s", aws.ToString(task.StoppedReason))
+		return aws.ToInt32(task.Containers[0].ExitCode)
+	}
+}
+
+// apigwExpectStatus is the check that curl, given args, answers status.
+func apigwExpectStatus(status int, args string) string {
+	return fmt.Sprintf(`[ "$(status %s)" = %d ]`, args, status)
+}
+
+// apigwExpectAnswer is the check that curl, given args, answers status with
+// a body that holds want, which must hold no single quote.
+func apigwExpectAnswer(status int, want, args string) string {
+	return fmt.Sprintf(`answer %d %s | grep -qF -- '%s'`, status, args, want)
+}
+
 // TestAPIGateway_PrivateAPIFromInsideTheVPC runs an Amazon ECS task in a
 // VPC whose execute-api interface endpoint has private DNS on, and calls a
 // private REST API from it over HTTPS as a VPC caller does, trusting the
@@ -75,7 +137,6 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 	require.NoError(t, err)
 	vpcID := aws.ToString(vpc.Vpc.VpcId)
 	subnet := aws.ToString(createSubnetFor(t, e, vpc.Vpc.VpcId, "10.50.1.0/24"))
-	t.Cleanup(func() { stopECSTasksInSubnet(t, ecsc, subnet) })
 	created, err := e.CreateVpcEndpoint(ctx, &ec2.CreateVpcEndpointInput{
 		VpcId: aws.String(vpcID), ServiceName: aws.String("com.amazonaws.us-east-1.execute-api"),
 		VpcEndpointType: ec2types.VpcEndpointTypeInterface, SubnetIds: []string{subnet}, PrivateDnsEnabled: aws.Bool(true),
@@ -153,54 +214,10 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 		_, _ = r53.DeleteHostedZone(ctx, &route53.DeleteHostedZoneInput{Id: aws.String(zoneID)})
 	})
 
-	cluster := uniquename.New("private-api-vpc")
-	_, err = ecsc.CreateCluster(ctx, &ecs.CreateClusterInput{ClusterName: aws.String(cluster)})
-	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = ecsc.DeleteCluster(ctx, &ecs.DeleteClusterInput{Cluster: aws.String(cluster)}) })
 	privateHost := private + ".execute-api.us-east-1.amazonaws.com"
-	// Each check exits with its own status, so a failure names the call.
-	run := func(checks ...string) int32 {
-		t.Helper()
-		script := []string{
-			"cat > /tmp/domain.pem <<'PEM'\n" + strings.TrimSpace(aws.ToString(domainPEM.Certificate)) + "\nPEM",
-			`status() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }`,
-		}
-		for i, check := range checks {
-			script = append(script, fmt.Sprintf("%s || exit %d", check, 10+i))
-		}
-		definition, err := ecsc.RegisterTaskDefinition(ctx, &ecs.RegisterTaskDefinitionInput{
-			Family:                  aws.String(cluster),
-			NetworkMode:             ecstypes.NetworkModeAwsvpc,
-			RequiresCompatibilities: []ecstypes.Compatibility{ecstypes.CompatibilityFargate},
-			Cpu:                     aws.String("256"),
-			Memory:                  aws.String("512"),
-			ContainerDefinitions: []ecstypes.ContainerDefinition{{
-				Name:       aws.String("caller"),
-				Image:      aws.String("mirror.gcr.io/amazon/aws-cli:2.27.49"),
-				EntryPoint: []string{"sh", "-c"},
-				Command:    []string{strings.Join(script, "\n")},
-			}},
-		})
-		require.NoError(t, err)
-		started, err := ecsc.RunTask(ctx, &ecs.RunTaskInput{
-			Cluster: aws.String(cluster), TaskDefinition: definition.TaskDefinition.TaskDefinitionArn,
-			LaunchType: ecstypes.LaunchTypeFargate,
-			NetworkConfiguration: &ecstypes.NetworkConfiguration{
-				AwsvpcConfiguration: &ecstypes.AwsVpcConfiguration{Subnets: []string{subnet}},
-			},
-		})
-		require.NoError(t, err)
-		require.Len(t, started.Tasks, 1)
-		taskArn := aws.ToString(started.Tasks[0].TaskArn)
-		cleanupECSTask(t, ecsc, cluster, taskArn)
-		task := waitTaskStopped(t, ecsc, cluster, taskArn)
-		require.NotEmpty(t, task.Containers)
-		require.NotNil(t, task.Containers[0].ExitCode, "%s", aws.ToString(task.StoppedReason))
-		return aws.ToInt32(task.Containers[0].ExitCode)
-	}
-	expect := func(status int, args string) string {
-		return fmt.Sprintf(`[ "$(status %s)" = %d ]`, args, status)
-	}
+	run := apigwVPCCaller(t, ecsc, subnet,
+		"cat > /tmp/domain.pem <<'PEM'\n"+strings.TrimSpace(aws.ToString(domainPEM.Certificate))+"\nPEM")
+	expect := apigwExpectStatus
 
 	require.Equal(t, int32(0), run(
 		expect(200, "https://"+privateHost+"/prod"),
@@ -255,4 +272,21 @@ func TestAPIGateway_PrivateAPIFromInsideTheVPC(t *testing.T) {
 		expect(403, "https://"+privateHost+"/prod"),
 		expect(403, "--cacert /tmp/domain.pem https://"+domainName+"/v1"),
 	), "a resource policy naming another range refuses the task once deployed")
+
+	// The task's curl speaks TLS 1.2 at most and offers HTTP/2. Under a
+	// TLS 1.3 policy the API's own names refuse its handshake, while the
+	// endpoint's names keep the TLS_1_2 a private API defaults to and the
+	// domain name its own policy, and reach the resource policy.
+	_, err = c.UpdateRestApi(ctx, &apigateway.UpdateRestApiInput{RestApiId: aws.String(private), PatchOperations: []apigwtypes.PatchOperation{
+		{Op: apigwtypes.OpReplace, Path: aws.String("/securityPolicy"), Value: aws.String("SecurityPolicy_TLS13_1_3_2025_09")},
+		{Op: apigwtypes.OpReplace, Path: aws.String("/endpointAccessMode"), Value: aws.String("BASIC")},
+	}})
+	require.NoError(t, err)
+	require.Equal(t, int32(0), run(
+		fmt.Sprintf(`[ "$(curl -s -o /dev/null -w '%%{http_version}' --http2 --max-time 20 -H 'x-apigw-api-id: %s' https://%s/prod)" = 1.1 ]`, private, regional),
+		`[ "$(status https://`+privateHost+`/prod)" = 000 ]`,
+		expect(403, fmt.Sprintf("-H 'x-apigw-api-id: %s' https://%s/prod", private, regional)),
+		expect(403, "--cacert /tmp/domain.pem https://"+domainName+"/v1"),
+	), "a private API answers HTTP/2 as HTTP/1.1, and each name takes its own security policy: "+
+		"a refused handshake answers 000, the resource policy 403 (exit 10+n names the nth call)")
 }

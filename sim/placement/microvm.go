@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -85,6 +87,10 @@ func (b *MicroVMBackend) Place(ctx context.Context, w Workload, sink sim.LogSink
 	if err != nil {
 		return nil, err
 	}
+	seeds, err := trustSeeds(ctx, cli, w, image)
+	if err != nil {
+		return nil, err
+	}
 	subnet, err := networkPrefix(ctx, cli, w.Network)
 	if err != nil {
 		return nil, err
@@ -147,7 +153,7 @@ func (b *MicroVMBackend) Place(ctx context.Context, w Workload, sink sim.LogSink
 			Routes:       guestRoutes(w.Routes),
 		},
 		StopGrace:     w.CancelGracePeriod,
-		Seed:          seedFiles(w),
+		Seed:          seeds,
 		Mounts:        mounts,
 		ExtraNetworks: extra,
 		Ingress:       agentIngress(w.Ingress),
@@ -220,6 +226,10 @@ func (b *MicroVMBackend) PlaceMember(ctx context.Context, owner string, w Worklo
 	if err != nil {
 		return fail(err)
 	}
+	seeds, err := trustSeeds(ctx, cli, w, image)
+	if err != nil {
+		return fail(err)
+	}
 	spec := nodeagent.MemberSpec{
 		Name:       name,
 		Labels:     sim.OwnershipLabels(w.Labels),
@@ -228,7 +238,7 @@ func (b *MicroVMBackend) PlaceMember(ctx context.Context, owner string, w Worklo
 		Env:        image.env,
 		WorkingDir: image.workingDir,
 		User:       image.user,
-		Seed:       seedFiles(w),
+		Seed:       seeds,
 		StopGrace:  w.CancelGracePeriod,
 		Mounts:     mounts,
 	}
@@ -304,6 +314,34 @@ func seedFiles(w Workload) []nodeagent.SeedFile {
 		out = append(out, nodeagent.SeedFile{Path: f.Path, Mode: f.Mode, Data: f.Data})
 	}
 	return out
+}
+
+// trustSeeds returns the workload's seed files with the image's trust
+// stores, the workload roots added, beside them, and sets the environment a
+// Node.js runtime reads them by. A file the workload seeds itself stays its
+// own.
+func trustSeeds(ctx context.Context, cli *client.Client, w Workload, image imageDetails) ([]nodeagent.SeedFile, error) {
+	trust, err := sim.ComposeWorkloadTrust(ctx, cli, image.id, w.Binds, w.Env)
+	if err != nil {
+		return nil, err
+	}
+	seeds := seedFiles(w)
+	for _, f := range trust.Files {
+		if f.Bound || slices.ContainsFunc(seeds, func(s nodeagent.SeedFile) bool { return s.Path == f.Path }) {
+			continue
+		}
+		data, err := os.ReadFile(f.HostPath)
+		if err != nil {
+			return nil, err
+		}
+		seeds = append(seeds, nodeagent.SeedFile{Path: f.Path, Mode: 0o644, Data: data})
+	}
+	for k, v := range trust.Env {
+		if _, set := image.env[k]; !set {
+			image.env[k] = v
+		}
+	}
+	return seeds, nil
 }
 
 // Restart boots a kept guest again on its root filesystem.

@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -354,7 +355,10 @@ func buildImage(ctx context.Context, archive io.Reader, tree, image string, file
 		return fmt.Errorf("extract root filesystem: %w", err)
 	}
 	for _, f := range files {
-		target := filepath.Join(tree, filepath.FromSlash(strings.TrimPrefix(f.Path, "/")))
+		target, err := pathInTree(tree, f.Path)
+		if err != nil {
+			return fmt.Errorf("seed %s: %w", f.Path, err)
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
@@ -370,6 +374,45 @@ func buildImage(ctx context.Context, archive io.Reader, tree, image string, file
 		_ = os.MkdirAll(filepath.Join(tree, dir), 0o755)
 	}
 	return createExt4(ctx, tree, image)
+}
+
+// pathInTree returns where the guest path p lies in tree, following each
+// symbolic link the image keeps on the way as the guest would, an absolute
+// target from the tree's root, so that no link leads out of the tree.
+func pathInTree(tree, p string) (string, error) {
+	pending := strings.Split(strings.Trim(path.Clean("/"+p), "/"), "/")
+	var at []string
+	for links := 0; len(pending) > 0; {
+		part := pending[0]
+		pending = pending[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			if len(at) > 0 {
+				at = at[:len(at)-1]
+			}
+			continue
+		}
+		next := filepath.Join(append([]string{tree}, append(at, part)...)...)
+		info, err := os.Lstat(next)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+			at = append(at, part)
+			continue
+		}
+		if links++; links > 40 {
+			return "", fmt.Errorf("%s links too deep", p)
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return "", err
+		}
+		if path.IsAbs(target) {
+			at = nil
+		}
+		pending = append(strings.Split(strings.Trim(target, "/"), "/"), pending...)
+	}
+	return filepath.Join(append([]string{tree}, at...)...), nil
 }
 
 func (g *guest) guestConfig() []byte {

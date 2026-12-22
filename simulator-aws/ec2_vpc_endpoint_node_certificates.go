@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -49,13 +50,32 @@ func ec2EndpointServiceCertificate(serviceName string) (vpce.Certificate, error)
 }
 
 // ec2EndpointNodeCertificates are the certificates a node of ep serves, the
-// service's first.
+// service's first. For execute-api each private API's names take the API's
+// security policy and each associated private custom domain name its own.
 func ec2EndpointNodeCertificates(ep EC2VpcEndpoint) ([]vpce.Certificate, error) {
 	service, err := ec2EndpointServiceCertificate(ep.ServiceName)
 	if err != nil {
 		return nil, err
 	}
+	if ep.ServiceName != "com.amazonaws."+awsRegion()+".execute-api" {
+		return []vpce.Certificate{service}, nil
+	}
+	service.TLS = apigwPrivateHandshake("")
 	certs := []vpce.Certificate{service}
+	apis := apigwRestApis.List()
+	slices.SortFunc(apis, func(a, b APIGWRestApi) int { return strings.Compare(a.Id, b.Id) })
+	for _, api := range apis {
+		if !apigwPrivate(api) {
+			continue
+		}
+		named := service
+		named.Names = []string{api.Id + ".execute-api." + awsRegion() + ".amazonaws.com"}
+		if slices.Contains(api.EndpointConfiguration.VpcEndpointIds, ep.VpcEndpointId) {
+			named.Names = append(named.Names, api.Id+"-"+ep.VpcEndpointId+".execute-api."+awsRegion()+".amazonaws.com")
+		}
+		named.TLS = apigwPrivateHandshake(api.SecurityPolicy)
+		certs = append(certs, named)
+	}
 	for _, d := range apigwPrivateDomainsOf(ep) {
 		stored, ok := acmCertificates.Get(acmARNToID(d.CertificateArn))
 		if !ok || stored.CertificateBody == "" || stored.PrivateKey == "" {
@@ -65,7 +85,10 @@ func ec2EndpointNodeCertificates(ep EC2VpcEndpoint) ([]vpce.Certificate, error) 
 		if !strings.HasSuffix(chain, "\n") {
 			chain += "\n"
 		}
-		certs = append(certs, vpce.Certificate{Names: []string{d.DomainName}, ChainPEM: chain + stored.CertificateChain, KeyPEM: stored.PrivateKey})
+		certs = append(certs, vpce.Certificate{
+			Names: []string{d.DomainName}, ChainPEM: chain + stored.CertificateChain, KeyPEM: stored.PrivateKey,
+			TLS: apigwPrivateHandshake(d.SecurityPolicy),
+		})
 	}
 	return certs, nil
 }

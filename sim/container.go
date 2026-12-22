@@ -1128,13 +1128,16 @@ func createAndStartContainer(ctx context.Context, cli *client.Client, cfg Contai
 		imageRef = inspect.ID
 	}
 
-	trustBinds, err := workloadTrustBinds(ctx, cli, imageRef, cfg.Binds)
+	trustBinds, trustEnv, err := workloadTrustBinds(ctx, cli, imageRef, cfg.Binds, cfg.Env)
 	if err != nil {
 		return "", time.Time{}, err
 	}
 
 	var env []string
 	for k, v := range cfg.Env {
+		env = append(env, k+"="+v)
+	}
+	for k, v := range trustEnv {
 		env = append(env, k+"="+v)
 	}
 
