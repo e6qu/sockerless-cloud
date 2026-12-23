@@ -6,7 +6,7 @@ require (
 	github.com/aws/aws-sdk-go-v2 v1.51.1
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.22.2
-	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.19
+	github.com/aws/aws-sdk-go-v2/feature/rds/auth v1.7.20
 	github.com/aws/aws-sdk-go-v2/service/acm v1.56.1
 	github.com/aws/aws-sdk-go-v2/service/acmpca v1.60.2
 	github.com/aws/aws-sdk-go-v2/service/amplify v1.51.2
@@ -57,7 +57,8 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/ssm v1.86.2
 	github.com/aws/aws-sdk-go-v2/service/sts v1.57.2
 	github.com/aws/aws-sdk-go-v2/service/wafv2 v1.91.2
-	github.com/aws/smithy-go v1.31.2
+	github.com/aws/aws-sdk-go-v2/service/xray v1.48.2
+	github.com/aws/smithy-go v1.32.0
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/e6qu/sockerless-cloud/testutil v0.1.0
@@ -96,7 +97,6 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/signin v1.16.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/sso v1.41.2 // indirect
 	github.com/aws/aws-sdk-go-v2/service/ssooidc v1.46.2 // indirect
-	github.com/aws/aws-sdk-go-v2/service/xray v1.48.2 // indirect
 	github.com/beevik/etree v1.8.1 // indirect
 	github.com/docker/cli v29.7.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.8 // indirect

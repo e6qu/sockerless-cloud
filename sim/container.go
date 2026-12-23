@@ -85,6 +85,9 @@ type ContainerConfig struct {
 	// the network's range: the address the cloud API reports for the
 	// workload's interface. Empty lets the engine pick one.
 	IPv4Address string
+	// IPv6Address is the fixed IPv6 address the container takes on a
+	// dual-stack Network. Empty gives it none there.
+	IPv6Address string
 	// MACAddress is the hardware address of the workload's interface on
 	// Network, as the cloud assigns it to the interface. Empty lets the
 	// engine pick one.
@@ -1226,6 +1229,23 @@ func createAndStartContainer(ctx context.Context, cli *client.Client, cfg Contai
 			}
 			endpoint.IPAMConfig = &network.EndpointIPAMConfig{IPv4Address: addr}
 		}
+		var ipv6 netip.Addr
+		if cfg.IPv6Address != "" {
+			addr, err := netip.ParseAddr(cfg.IPv6Address)
+			if err != nil || !addr.Is6() || addr.Is4In6() {
+				return "", time.Time{}, fmt.Errorf("container network address %q is not an IPv6 address", cfg.IPv6Address)
+			}
+			if endpoint.IPAMConfig == nil {
+				endpoint.IPAMConfig = &network.EndpointIPAMConfig{}
+			}
+			endpoint.IPAMConfig.IPv6Address = addr
+			ipv6 = addr
+		}
+		options, err := endpointIPv6Options(ctx, cfg.Network, ipv6)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		endpoint.DriverOpts = options
 		if cfg.MACAddress != "" {
 			mac, err := net.ParseMAC(cfg.MACAddress)
 			if err != nil {
@@ -1276,7 +1296,7 @@ func createAndStartContainer(ctx context.Context, cli *client.Client, cfg Contai
 				return "", time.Time{}, fmt.Errorf("join %s at %q: %w", join.Network, join.IPv4Address, err)
 			}
 		}
-		if err := connectContainerToNetwork(resp.ID, join.Network, nil, at, -1); err != nil {
+		if err := connectContainerToNetwork(resp.ID, join.Network, nil, at, netip.Addr{}, -1); err != nil {
 			removeCreated(ctx, cli, resp.ID)
 			return "", time.Time{}, fmt.Errorf("join %s: %w", join.Network, err)
 		}
@@ -1759,6 +1779,7 @@ func RemoveDockerNetworkContext(ctx context.Context, name string) error {
 		}
 		_, removeErr := cli.NetworkRemove(ctx, name, client.NetworkRemoveOptions{})
 		if removeErr == nil || cerrdefs.IsNotFound(removeErr) {
+			networkIPv6.Delete(name)
 			return nil
 		}
 		networkRemoveRefused(name)
@@ -1782,10 +1803,15 @@ func ConnectContainerToNetwork(containerName, networkName string, aliases []stri
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err := cli.NetworkConnect(ctx, networkName, client.NetworkConnectOptions{
+	options, err := endpointIPv6Options(ctx, networkName, netip.Addr{})
+	if err != nil {
+		return err
+	}
+	_, err = cli.NetworkConnect(ctx, networkName, client.NetworkConnectOptions{
 		Container: containerName,
 		EndpointConfig: &network.EndpointSettings{
-			Aliases: aliases,
+			Aliases:    aliases,
+			DriverOpts: options,
 		},
 	})
 	return err

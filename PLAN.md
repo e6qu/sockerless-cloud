@@ -319,8 +319,8 @@ SDK, CLI and Terraform tests.
    - Azure API Management's other policies and the rest of C# (BUG-4148).
    - Google Cloud API Gateway's API keys, quotas, CORS and gRPC configs
      (BUG-4142).
-   - The IPv6 of Amazon API Gateway's interface endpoint names (BUG-4182;
-     private REST APIs reached over HTTPS only from inside a VPC, under
+   - IPv6-only interface endpoints and subnets (BUG-4200; private REST APIs
+     reached over HTTPS, over IPv4 or IPv6, only from inside a VPC, under
      each name's security policy, private custom domain names, WebSocket
      APIs, custom domain names and private integrations are served), the
      TLS details crypto/tls cannot serve (BUG-4198), the WebSocket API

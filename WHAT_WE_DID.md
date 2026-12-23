@@ -5,6 +5,29 @@ them being relearned. `CHANGELOG.md` dates each release, `BUGS.md` holds the
 open bugs (resolved ones live in git history), `STATUS.md` is the snapshot and
 `PLAN.md` the roadmap.
 
+## A dual-stack VPC holds only the IPv6 addresses its interfaces hold
+
+A VPC with an IPv6 block stands on a dual-stack engine network over its
+IPv4 range and its IPv6 blocks. The engine adds no range to a network it
+made, so `sim.EnsureCloudNetwork` recreates a network whose resource gained
+or lost an IPv6 range and reattaches what was on it at the addresses it
+held. A cloud interface holds only the IPv6 addresses assigned to it, so a
+container given none turns IPv6 off on its interface through the endpoint
+sysctl `net.ipv6.conf.IFNAME.disable_ipv6`, and the engine then releases
+the address it assigned; `ContainerConfig.IPv6Address` names the one a
+workload holds. Amazon EC2 draws interface addresses from a subnet's /64,
+past its first four and before its last, as it does for IPv4. An interface
+endpoint's IP address type picks the families its interfaces take, its DNS
+record IP type the A and AAAA records its names answer, and a subnet
+configuration designates the addresses; an endpoint node listens at both
+addresses and filters each family in an nftables table of its own, because
+the inet family that would hold both needs an IPv6 kernel a node at an IPv4
+address alone does not. The data-plane test calls a private API over IPv6
+from an Amazon ECS task, so it runs on an engine whose kernel has IPv6, as
+CI's does; the control plane, the DNS answers and the Terraform stack run on
+any engine. `withRoute53Resolver` swaps in a fresh Amazon API Gateway store
+too, since the resolver answers private APIs' alias names.
+
 ## Endpoint names answer only inside the VPC
 
 An interface endpoint's DNS names and the Route 53 alias a private API

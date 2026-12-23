@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -46,6 +47,10 @@ func ec2NetworkInterfaceMatchesFilters(eni EC2NetworkInterface, filters map[stri
 			}
 		case "private-ip-address", "addresses.private-ip-address":
 			if !ec2StrInValues(eni.PrivateIpAddress, vals) && !ec2AnyStrInValues(eni.SecondaryPrivateIps, vals) {
+				return false
+			}
+		case "ipv6-addresses.ipv6-address":
+			if !ec2AnyStrInValues(eni.Ipv6Addresses, vals) {
 				return false
 			}
 		case "group-id":
@@ -103,7 +108,9 @@ func eniFieldsXML(eni EC2NetworkInterface) string {
 	}
 	associations := ec2InterfaceAddressAssociations(eni.NetworkInterfaceId)
 	var privateIPs strings.Builder
-	fmt.Fprintf(&privateIPs, "<item><privateIpAddress>%s</privateIpAddress><primary>true</primary>%s</item>", eni.PrivateIpAddress, associations[eni.PrivateIpAddress])
+	if eni.PrivateIpAddress != "" {
+		fmt.Fprintf(&privateIPs, "<item><privateIpAddress>%s</privateIpAddress><primary>true</primary>%s</item>", eni.PrivateIpAddress, associations[eni.PrivateIpAddress])
+	}
 	for _, ip := range eni.SecondaryPrivateIps {
 		fmt.Fprintf(&privateIPs, "<item><privateIpAddress>%s</privateIpAddress><primary>false</primary>%s</item>", ip, associations[ip])
 	}
@@ -133,10 +140,11 @@ func eniFieldsXML(eni EC2NetworkInterface) string {
     <privateIpAddressesSet>%s</privateIpAddressesSet>
     %s
     %s
+    %s
     %s`,
 		eni.NetworkInterfaceId, eni.SubnetId, eni.VpcId, awsAvailabilityZone(), eni.Description, eni.OwnerId, eni.RequesterManaged, status,
 		ec2InterfaceMAC(eni.NetworkInterfaceId), eni.PrivateIpAddress, ec2PrivateDNSName(eni.PrivateIpAddress), sourceDest, ifaceType, groups.String(),
-		privateIPs.String(), associations[eni.PrivateIpAddress], attachment, writeTagSetXML(eni.Tags))
+		privateIPs.String(), eniIPv6XML(eni), associations[eni.PrivateIpAddress], attachment, writeTagSetXML(eni.Tags))
 }
 
 // A standalone network interface starts available with source/dest check on.
@@ -148,7 +156,7 @@ func handleCreateNetworkInterface(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	privateIP := r.FormValue("PrivateIpAddress")
-	if privateIP == "" {
+	if privateIP == "" && !subnet.Ipv6Native {
 		ip, err := AllocateSubnetIP(subnetID)
 		if err != nil {
 			ec2ErrorXML(w, "InsufficientFreeAddressesInSubnet", fmt.Sprintf("failed to allocate ENI private IP: %v", err), http.StatusBadRequest)
@@ -156,11 +164,18 @@ func handleCreateNetworkInterface(w http.ResponseWriter, r *http.Request) {
 		}
 		privateIP = ip
 	}
+	ipv6, prefixes, code, err := ec2InterfaceIPv6Request(r, subnet)
+	if err != nil {
+		ec2ErrorXML(w, code, err.Error(), http.StatusBadRequest)
+		return
+	}
 	eni := EC2NetworkInterface{
 		NetworkInterfaceId: ec2ID("eni"),
 		SubnetId:           subnetID,
 		VpcId:              subnet.VpcId,
 		PrivateIpAddress:   privateIP,
+		Ipv6Addresses:      ipv6,
+		Ipv6Prefixes:       prefixes,
 		Status:             "available",
 		Description:        r.FormValue("Description"),
 		SecurityGroupIds:   ec2ParamList(r, "SecurityGroupId"),
@@ -356,4 +371,58 @@ func ec2DeleteNatGatewayInterfaces(natgw EC2NatGateway) {
 			ec2NetworkInterfaces.Delete(a.NetworkInterfaceId)
 		}
 	}
+}
+
+// ec2InterfaceIPv6Request reads the IPv6 addresses and prefixes a request
+// creating an interface names or counts. A subnet that assigns IPv6
+// addresses on creation gives an interface one when the request asks for
+// none.
+func ec2InterfaceIPv6Request(r *http.Request, subnet EC2Subnet) (addrs, prefixes []string, code string, err error) {
+	var named []string
+	for i := 1; ; i++ {
+		v := r.FormValue(fmt.Sprintf("Ipv6Addresses.%d.Ipv6Address", i))
+		if v == "" {
+			break
+		}
+		named = append(named, v)
+	}
+	count := ec2AtoiOr(r.FormValue("Ipv6AddressCount"), 0)
+	var namedPrefixes []string
+	for i := 1; ; i++ {
+		v := r.FormValue(fmt.Sprintf("Ipv6Prefix.%d.Ipv6Prefix", i))
+		if v == "" {
+			break
+		}
+		namedPrefixes = append(namedPrefixes, v)
+	}
+	prefixCount := ec2AtoiOr(r.FormValue("Ipv6PrefixCount"), 0)
+	if len(named) == 0 && count == 0 && len(namedPrefixes) == 0 && prefixCount == 0 && (subnet.AssignIpv6AddressOnCreation || subnet.Ipv6Native) {
+		count = 1
+	}
+	if addrs, err = ec2ClaimSubnetIPv6(subnet.SubnetId, named, ""); len(named) > 0 && err != nil {
+		return nil, nil, "InvalidParameterValue", err
+	}
+	if count > 0 {
+		more, err := AllocateSubnetIPv6(subnet.SubnetId, count, addrs...)
+		if err != nil {
+			return nil, nil, "InvalidParameterValue", err
+		}
+		addrs = append(addrs, more...)
+	}
+	block, blockErr := ec2SubnetIPv6Block(subnet.SubnetId)
+	for _, p := range namedPrefixes {
+		prefix, err := netip.ParsePrefix(p)
+		if err != nil || blockErr != nil || prefix.Bits() != 80 || !block.Contains(prefix.Addr()) {
+			return nil, nil, "InvalidParameterValue", fmt.Errorf("the IPv6 prefix %s is not a /80 inside the subnet's IPv6 CIDR block", p)
+		}
+		prefixes = append(prefixes, prefix.Masked().String())
+	}
+	if prefixCount > 0 {
+		more, err := AllocateSubnetIPv6Prefixes(subnet.SubnetId, prefixCount)
+		if err != nil {
+			return nil, nil, "InvalidParameterValue", err
+		}
+		prefixes = append(prefixes, more...)
+	}
+	return addrs, prefixes, "", nil
 }

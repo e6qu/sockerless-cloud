@@ -1521,7 +1521,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon EC2 network interface
             cloud: aws
-            tf_packages: "./network-interface ./nat-gateway-regional ./eip-pools"
+            tf_packages: "./network-interface ./nat-gateway-regional ./eip-pools ./vpc-endpoint-ipv6"
             timeout_minutes: 12
           - suite: aws tutorial
             cloud: aws

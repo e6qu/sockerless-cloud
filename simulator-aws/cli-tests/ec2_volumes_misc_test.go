@@ -1,9 +1,12 @@
 package aws_cli_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // aws CLI 2.26.6 lacks copy-volumes, import-volume,
@@ -289,21 +292,22 @@ func TestEC2CLI_Ipv6Credit(t *testing.T) {
 	t.Parallel()
 	q := func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) }
 
-	vpc := q("ec2", "create-vpc", "--cidr-block", "10.224.0.0/16",
-		"--query", "Vpc.VpcId", "--output", "text")
-	subnet := q("ec2", "create-subnet", "--vpc-id", vpc, "--cidr-block", "10.224.1.0/24",
-		"--query", "Subnet.SubnetId", "--output", "text")
+	_, subnet, _ := cliDualStackSubnet(t, "10.224")
 	eni := q("ec2", "create-network-interface", "--subnet-id", subnet,
 		"--query", "NetworkInterface.NetworkInterfaceId", "--output", "text")
 
-	assigned := q("ec2", "assign-ipv6-addresses", "--network-interface-id", eni, "--ipv6-address-count", "2",
-		"--query", "AssignedIpv6Addresses", "--output", "json")
-	addrs := strings.Count(assigned, "\"")
-	if addrs != 4 { // two addresses carry four quote characters
-		t.Fatalf("assign-ipv6-addresses: expected 2 addresses, got %q", assigned)
+	var assigned []string
+	require.NoError(t, json.Unmarshal([]byte(q("ec2", "assign-ipv6-addresses", "--network-interface-id", eni, "--ipv6-address-count", "2",
+		"--query", "AssignedIpv6Addresses", "--output", "json")), &assigned))
+	require.Len(t, assigned, 2)
+	held := q("ec2", "describe-network-interfaces", "--network-interface-ids", eni,
+		"--query", "NetworkInterfaces[0].Ipv6Addresses[].Ipv6Address", "--output", "text")
+	for _, a := range assigned {
+		require.Contains(t, held, a)
 	}
-	runCLI(t, awsCLI("ec2", "unassign-ipv6-addresses", "--network-interface-id", eni,
-		"--ipv6-addresses", "2600:1f18:1::1"))
+	unassigned := q("ec2", "unassign-ipv6-addresses", "--network-interface-id", eni,
+		"--ipv6-addresses", assigned[0], "--query", "UnassignedIpv6Addresses", "--output", "text")
+	require.Equal(t, assigned[0], unassigned)
 	runCLI(t, awsCLI("ec2", "unassign-private-ip-addresses", "--network-interface-id", eni,
 		"--private-ip-addresses", "10.224.1.55"))
 

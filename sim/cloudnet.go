@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +30,10 @@ type CloudNetwork struct {
 	Name string
 	// CIDR is the resource's IPv4 range.
 	CIDR netip.Prefix
+	// IPv6 are the resource's IPv6 ranges, which make the network dual
+	// stack. A workload on it takes an IPv6 address only where it names one,
+	// as a cloud interface holds only the IPv6 addresses assigned to it.
+	IPv6 []netip.Prefix
 	// Gateway is the address the cloud's router answers on; the zero value
 	// takes the first host of CIDR, where Amazon VPC, Google Cloud VPC and
 	// Azure Virtual Network all put it.
@@ -56,7 +62,7 @@ var cloudNetworkMu sync.Mutex
 // network of a dead simulator run still holds is reclaimed first; a range a
 // live or foreign network holds fails with ErrAddressRangeInUse. Returns the
 // engine network's ID.
-func EnsureCloudNetwork(ctx context.Context, spec CloudNetwork) (string, error) {
+func EnsureCloudNetwork(ctx context.Context, spec CloudNetwork) (_ string, err error) {
 	cloudNetworkMu.Lock()
 	defer cloudNetworkMu.Unlock()
 	cli := DockerClient()
@@ -68,8 +74,34 @@ func EnsureCloudNetwork(ctx context.Context, spec CloudNetwork) (string, error) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	for _, block := range spec.IPv6 {
+		if !block.IsValid() || !block.Addr().Is6() || block.Addr().Is4In6() {
+			return "", fmt.Errorf("cloud network %s: %q is not an IPv6 range", spec.Name, block)
+		}
+	}
+	var reattach []reattachment
 	if existing, err := cli.NetworkInspect(ctx, spec.Name, client.NetworkInspectOptions{}); err == nil {
-		return existing.Network.ID, nil
+		if sameIPv6Ranges(existing.Network.IPAM.Config, spec.IPv6) {
+			networkIPv6.Store(spec.Name, existing.Network.EnableIPv6)
+			return existing.Network.ID, nil
+		}
+		// The engine adds no range to a network it made, so a network whose
+		// resource gained or lost an IPv6 range is made again, and what was
+		// on it comes back at the addresses it held.
+		if reattach, err = detachAll(ctx, spec.Name, existing.Network.Containers); err != nil {
+			return "", fmt.Errorf("cloud network %s: recreate with its IPv6 ranges: %w", spec.Name, err)
+		}
+		if _, err := cli.NetworkRemove(ctx, spec.Name, client.NetworkRemoveOptions{}); err != nil && !cerrdefs.IsNotFound(err) {
+			return "", fmt.Errorf("cloud network %s: recreate with its IPv6 ranges: %w", spec.Name, err)
+		}
+		networkIPv6.Delete(spec.Name)
+		defer func() {
+			for _, r := range reattach {
+				if connectErr := r.connect(spec.Name); connectErr != nil {
+					err = errors.Join(err, fmt.Errorf("cloud network %s: reattach %s: %w", spec.Name, r.container, connectErr))
+				}
+			}
+		}()
 	}
 	gateway := spec.Gateway
 	if !gateway.IsValid() {
@@ -84,10 +116,16 @@ func EnsureCloudNetwork(ctx context.Context, spec CloudNetwork) (string, error) 
 		if spec.MTU > 0 {
 			options = map[string]string{"com.docker.network.driver.mtu": strconv.Itoa(spec.MTU)}
 		}
+		configs := []network.IPAMConfig{config}
+		for _, block := range spec.IPv6 {
+			configs = append(configs, network.IPAMConfig{Subnet: block.Masked()})
+		}
+		ipv6 := len(spec.IPv6) > 0
 		resp, err := cli.NetworkCreate(ctx, spec.Name, client.NetworkCreateOptions{
-			Driver: "bridge",
+			Driver:     "bridge",
+			EnableIPv6: &ipv6,
 			IPAM: &network.IPAM{
-				Config: []network.IPAMConfig{config},
+				Config: configs,
 			},
 			Options: options,
 			Labels:  simulatorLabels(spec.Labels),
@@ -95,6 +133,7 @@ func EnsureCloudNetwork(ctx context.Context, spec CloudNetwork) (string, error) 
 		if err != nil {
 			return "", err
 		}
+		networkIPv6.Store(spec.Name, ipv6)
 		return resp.ID, nil
 	}
 	id, err := create()
@@ -102,6 +141,7 @@ func EnsureCloudNetwork(ctx context.Context, spec CloudNetwork) (string, error) 
 		return id, nil
 	}
 	if existing, inspectErr := cli.NetworkInspect(ctx, spec.Name, client.NetworkInspectOptions{}); inspectErr == nil {
+		networkIPv6.Store(spec.Name, existing.Network.EnableIPv6)
 		return existing.Network.ID, nil
 	}
 	if !addressRangeInUseError(err) {
@@ -421,7 +461,7 @@ func ownerIsDead(labels map[string]string) bool {
 // network at a fixed IPv4 address inside the network's range, with the given
 // DNS aliases.
 func ConnectContainerToNetworkAt(containerName, networkName string, aliases []string, ipv4 netip.Addr) error {
-	return connectContainerToNetwork(containerName, networkName, aliases, ipv4, 0)
+	return connectContainerToNetwork(containerName, networkName, aliases, ipv4, netip.Addr{}, 0)
 }
 
 // ConnectContainerToNetworkBehindGateway connects a container to a network
@@ -430,7 +470,7 @@ func ConnectContainerToNetworkAt(containerName, networkName string, aliases []st
 // network name, and a container that bridges guests onto the networks it
 // joins must keep its default route on the network it started on.
 func ConnectContainerToNetworkBehindGateway(containerName, networkName string, ipv4 netip.Addr) error {
-	return connectContainerToNetwork(containerName, networkName, nil, ipv4, -1)
+	return connectContainerToNetwork(containerName, networkName, nil, ipv4, netip.Addr{}, -1)
 }
 
 // DisconnectContainerFromNetwork takes a container off an engine network it
@@ -449,22 +489,143 @@ func DisconnectContainerFromNetwork(ctx context.Context, containerID, networkNam
 	return nil
 }
 
-func connectContainerToNetwork(containerName, networkName string, aliases []string, ipv4 netip.Addr, gwPriority int) error {
+func connectContainerToNetwork(containerName, networkName string, aliases []string, ipv4, ipv6 netip.Addr, gwPriority int) error {
 	cli := DockerClient()
 	if err := RequireContainerRuntime("connecting a container to a network"); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err := cli.NetworkConnect(ctx, networkName, client.NetworkConnectOptions{
+	options, err := endpointIPv6Options(ctx, networkName, ipv6)
+	if err != nil {
+		return err
+	}
+	_, err = cli.NetworkConnect(ctx, networkName, client.NetworkConnectOptions{
 		Container: containerName,
 		EndpointConfig: &network.EndpointSettings{
 			Aliases:    aliases,
-			IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: ipv4},
+			IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: ipv4, IPv6Address: ipv6},
 			GwPriority: gwPriority,
+			DriverOpts: options,
 		},
 	})
 	return err
+}
+
+// networkIPv6 records, by engine network name, whether the network is dual
+// stack.
+var networkIPv6 sync.Map
+
+// endpointIPv6Options are the driver options of an endpoint on network: on
+// a dual-stack network, an endpoint given no IPv6 address turns IPv6 off on
+// its interface, and the engine then releases the IPv6 address it assigned.
+// A workload holds only the IPv6 addresses its cloud interface holds.
+func endpointIPv6Options(ctx context.Context, name string, ipv6 netip.Addr) (map[string]string, error) {
+	if ipv6.IsValid() {
+		return nil, nil
+	}
+	dual, ok := networkIPv6.Load(name)
+	if !ok {
+		cli := DockerClient()
+		inspected, err := cli.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+		if err != nil {
+			if cerrdefs.IsNotFound(err) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("inspect network %s: %w", name, err)
+		}
+		dual = inspected.Network.EnableIPv6
+		networkIPv6.Store(name, dual)
+	}
+	if on, _ := dual.(bool); on {
+		return map[string]string{"com.docker.network.endpoint.sysctls": "net.ipv6.conf.IFNAME.disable_ipv6=1"}, nil
+	}
+	return nil, nil
+}
+
+// reattachment is a container's place on a network about to be recreated.
+type reattachment struct {
+	container string
+	endpoint  network.EndpointSettings
+}
+
+func detachAll(ctx context.Context, name string, attached map[string]network.EndpointResource) ([]reattachment, error) {
+	cli := DockerClient()
+	var out []reattachment
+	for id := range attached {
+		inspected, err := cli.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+		if err != nil {
+			if cerrdefs.IsNotFound(err) {
+				continue
+			}
+			return out, fmt.Errorf("inspect %s: %w", id, err)
+		}
+		var ep *network.EndpointSettings
+		if inspected.Container.NetworkSettings != nil {
+			ep = inspected.Container.NetworkSettings.Networks[name]
+		}
+		if ep == nil {
+			continue
+		}
+		ipam := network.EndpointIPAMConfig{IPv4Address: ep.IPAddress}
+		if ep.IPAMConfig != nil {
+			ipam = *ep.IPAMConfig
+			if !ipam.IPv4Address.IsValid() {
+				ipam.IPv4Address = ep.IPAddress
+			}
+		}
+		r := reattachment{container: id, endpoint: network.EndpointSettings{
+			Aliases:    ep.Aliases,
+			IPAMConfig: &ipam,
+			MacAddress: ep.MacAddress,
+			GwPriority: ep.GwPriority,
+			DriverOpts: ep.DriverOpts,
+		}}
+		if _, err := cli.NetworkDisconnect(ctx, name, client.NetworkDisconnectOptions{Container: id, Force: true}); err != nil && !cerrdefs.IsNotFound(err) {
+			return out, fmt.Errorf("disconnect %s: %w", id, err)
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+// connect puts the container back on the recreated network, with IPv6 off
+// on its interface unless it held a fixed IPv6 address.
+func (r reattachment) connect(name string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	endpoint := r.endpoint
+	options, err := endpointIPv6Options(ctx, name, endpoint.IPAMConfig.IPv6Address)
+	if err != nil {
+		return err
+	}
+	if options != nil {
+		endpoint.DriverOpts = maps.Clone(endpoint.DriverOpts)
+		if endpoint.DriverOpts == nil {
+			endpoint.DriverOpts = map[string]string{}
+		}
+		maps.Copy(endpoint.DriverOpts, options)
+	}
+	_, err = DockerClient().NetworkConnect(ctx, name, client.NetworkConnectOptions{Container: r.container, EndpointConfig: &endpoint})
+	return err
+}
+
+func sameIPv6Ranges(configs []network.IPAMConfig, want []netip.Prefix) bool {
+	var have []netip.Prefix
+	for _, c := range configs {
+		if c.Subnet.Addr().Is6() {
+			have = append(have, c.Subnet.Masked())
+		}
+	}
+	if len(have) != len(want) {
+		return false
+	}
+	for _, w := range want {
+		if !slices.Contains(have, w.Masked()) {
+			return false
+		}
+	}
+	return true
 }
 
 // ContainerNetworkAddresses is a container's IPv4 address on each engine

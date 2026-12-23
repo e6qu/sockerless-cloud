@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -35,7 +36,7 @@ func serveEndpoint(ctx context.Context, out io.Writer) error {
 
 // serveEndpointWith serves with program holding the interface's security
 // groups in force.
-func serveEndpointWith(ctx context.Context, out io.Writer, program func([][]netrules.PacketRule) error) error {
+func serveEndpointWith(ctx context.Context, out io.Writer, program func(stages [][]netrules.PacketRule, ipv6 bool) error) error {
 	listen := strings.Split(os.Getenv("SIDECAR_ENDPOINT_LISTEN"), ",")
 	upstream, err := url.Parse(os.Getenv("SIDECAR_HTTP_UPSTREAM"))
 	if err != nil || upstream.Scheme == "" || upstream.Host == "" {
@@ -46,6 +47,13 @@ func serveEndpointWith(ctx context.Context, out io.Writer, program func([][]netr
 		return errors.New("SIDECAR_TOKEN is empty")
 	}
 	ingress := newEndpointIngress(upstream, token, program)
+	for _, addr := range listen {
+		if host, _, err := net.SplitHostPort(addr); err == nil {
+			if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() {
+				ingress.ipv6 = true
+			}
+		}
+	}
 	if err := ingress.apply(ctx); err != nil {
 		return err
 	}
@@ -60,7 +68,15 @@ func serveEndpointWith(ctx context.Context, out io.Writer, program func([][]netr
 		if addr == "" {
 			continue
 		}
-		l, err := net.Listen("tcp4", addr)
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil {
+			return fmt.Errorf("listen %s: %w", addr, err)
+		}
+		network := "tcp4"
+		if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() {
+			network = "tcp6"
+		}
+		l, err := net.Listen(network, addr)
 		if err != nil {
 			return fmt.Errorf("listen %s: %w", addr, err)
 		}

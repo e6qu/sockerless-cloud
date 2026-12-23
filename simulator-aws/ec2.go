@@ -347,8 +347,13 @@ type EC2NetworkInterface struct {
 	SourceDestDisabled  bool
 	Description         string
 	SecondaryPrivateIps []string
-	SecurityGroupIds    []string
-	InterfaceType       string
+	Ipv6Addresses       []string
+	Ipv6Prefixes        []string
+	// DenyAllIgwTraffic marks an interface whose IPv6 addresses the internet
+	// cannot reach, as an endpoint network interface's.
+	DenyAllIgwTraffic bool
+	SecurityGroupIds  []string
+	InterfaceType     string
 	// RequesterManaged marks an interface an AWS service created on the
 	// account's behalf, such as a NAT gateway's.
 	RequesterManaged bool

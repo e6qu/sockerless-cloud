@@ -71,9 +71,16 @@ var ErrNoNetwork = errors.New("a microVM workload needs a network the agent join
 // than run the workload without them.
 var ErrBindMounts = errors.New("a microVM workload's bind names nothing a guest can mount")
 
+// The backend returns ErrNoIPv6 for a workload that names an IPv6 address:
+// the agent bridges a guest onto an engine network over IPv4 alone.
+var ErrNoIPv6 = errors.New("a microVM guest takes no IPv6 address")
+
 func (b *MicroVMBackend) Place(ctx context.Context, w Workload, sink sim.LogSink) (Handle, error) {
 	if w.Network == "" || w.IPv4Address == "" {
 		return nil, ErrNoNetwork
+	}
+	if w.IPv6Address != "" {
+		return nil, ErrNoIPv6
 	}
 	agentAddr, ok := b.agent.AddressOn(w.Network)
 	if !ok {

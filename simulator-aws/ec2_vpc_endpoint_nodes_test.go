@@ -60,3 +60,53 @@ func TestRoute53AnswersInterfaceEndpointNames(t *testing.T) {
 		t.Fatalf("without private DNS the VPC recurses for the API's name: %v", resp)
 	}
 }
+
+// A dual-stack endpoint's names answer A, AAAA or both as its DNS record IP
+// type says, the endpoint's own names and its private DNS names alike.
+func TestEndpointNamesAnswerByDNSRecordIPType(t *testing.T) {
+	t.Setenv(route53UpstreamOverride, "127.0.0.1:1")
+	srv := withRoute53Resolver(t)
+	ec2Subnets.Put("subnet-a", EC2Subnet{SubnetId: "subnet-a", VpcId: "vpc-1", AvailabilityZone: "us-east-1a"})
+	ec2NetworkInterfaces.Put("eni-a", EC2NetworkInterface{NetworkInterfaceId: "eni-a", SubnetId: "subnet-a", VpcId: "vpc-1",
+		PrivateIpAddress: "10.0.1.4", Ipv6Addresses: []string{"2600:1f00:1:100::4"}})
+	ec2VpcEndpoints.Put("vpce-1", EC2VpcEndpoint{
+		VpcEndpointId: "vpce-1", VpcEndpointType: "Interface", VpcId: "vpc-1", State: "Available",
+		ServiceName: "com.amazonaws." + awsRegion() + ".execute-api", PrivateDnsEnabled: true,
+		DnsLabel: "vpce-1-abcd1234", NetworkInterfaceIds: []string{"eni-a"}, SubnetIds: []string{"subnet-a"},
+		IpAddressType: "dualstack",
+	})
+	aaaa := func(resp *dns.Msg) []string {
+		var out []string
+		for _, rr := range resp.Answer {
+			if r, ok := rr.(*dns.AAAA); ok {
+				out = append(out, r.AAAA.String())
+			}
+		}
+		return out
+	}
+	regional := "vpce-1-abcd1234.execute-api." + awsRegion() + ".vpce.amazonaws.com"
+	private := "execute-api." + awsRegion() + ".amazonaws.com"
+	v4, v6 := []string{"10.0.1.4"}, []string{"2600:1f00:1:100::4"}
+	for _, tc := range []struct {
+		recordType  string
+		a, aaaaWant []string
+	}{
+		{"dualstack", v4, v6},
+		{"ipv4", v4, nil},
+		{"ipv6", nil, v6},
+		{"service-defined", v4, nil},
+	} {
+		ec2VpcEndpoints.Update("vpce-1", func(ep *EC2VpcEndpoint) { ep.DnsOptions.DnsRecordIpType = tc.recordType })
+		for _, ask := range []func(uint16) *dns.Msg{
+			func(q uint16) *dns.Msg { return askRoute53(t, srv, regional, q) },
+			func(q uint16) *dns.Msg { return askRoute53Network(t, srv, "vpc-1-net", private, q) },
+		} {
+			if got := onlyA(t, ask(dns.TypeA)); !slices.Equal(got, tc.a) {
+				t.Fatalf("%s: A answers %v, want %v", tc.recordType, got, tc.a)
+			}
+			if got := aaaa(ask(dns.TypeAAAA)); !slices.Equal(got, tc.aaaaWant) {
+				t.Fatalf("%s: AAAA answers %v, want %v", tc.recordType, got, tc.aaaaWant)
+			}
+		}
+	}
+}
