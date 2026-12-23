@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.14.0](https://github.com/e6qu/sockerless-cloud/compare/v3.13.0...v3.14.0) (2026-12-22)
+
+
+### Features
+
+* **aws:** serve interface endpoint nodes over HTTPS under a CA every workload trusts ([#430](https://github.com/e6qu/sockerless-cloud/issues/430)) ([870b41b](https://github.com/e6qu/sockerless-cloud/commit/870b41ba5ba23c7e5b372922ba75625189161358))
+
 ## [3.13.0](https://github.com/e6qu/sockerless-cloud/compare/v3.12.0...v3.13.0) (2026-12-21)
 
 
