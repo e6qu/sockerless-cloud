@@ -57,11 +57,20 @@ func ec2LastAddress(block netip.Prefix) netip.Addr {
 func ec2SubnetIPv6InUse(subnetID string) ([]netip.Addr, []netip.Prefix) {
 	var addrs []netip.Addr
 	var prefixes []netip.Prefix
+	add := func(a string) {
+		if addr, err := netip.ParseAddr(a); err == nil {
+			addrs = append(addrs, addr)
+		}
+	}
+	for _, a := range lambdaSubnetAllocations(subnetID, func(vpc *LambdaVpcConfig) []string { return vpc.SubnetIPv6Allocations }) {
+		add(a)
+	}
+	for _, a := range lambdaRuntimeIPv6Held(subnetID) {
+		add(a)
+	}
 	for _, eni := range ec2NetworkInterfaces.Filter(func(e EC2NetworkInterface) bool { return e.SubnetId == subnetID }) {
 		for _, a := range eni.Ipv6Addresses {
-			if addr, err := netip.ParseAddr(a); err == nil {
-				addrs = append(addrs, addr)
-			}
+			add(a)
 		}
 		for _, p := range eni.Ipv6Prefixes {
 			if prefix, err := netip.ParsePrefix(p); err == nil {

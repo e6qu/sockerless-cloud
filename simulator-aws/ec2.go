@@ -542,6 +542,9 @@ func ec2AllocatedSubnetIPv4(subnetID string) map[string]struct{} {
 			}
 		}
 	}
+	for _, ip := range lambdaSubnetAllocations(subnetID, func(vpc *LambdaVpcConfig) []string { return vpc.SubnetIPv4Allocations }) {
+		add(ip)
+	}
 	if ec2NatGateways != nil {
 		for _, gateway := range ec2NatGateways.List() {
 			for _, zone := range gateway.Zones {

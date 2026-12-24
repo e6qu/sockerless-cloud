@@ -65,6 +65,9 @@ type LambdaVpcConfig struct {
 	// address of the Hyperplane ENI Lambda creates in that subnet, which Lambda's API
 	// does not expose.
 	SubnetIPv4Allocations []string `json:"SubnetIPv4Allocations,omitempty"`
+	// SubnetIPv6Allocations holds, when Ipv6AllowedForDualStack is on, the
+	// IPv6 address of the Hyperplane ENI in each subnet, in the same order.
+	SubnetIPv6Allocations []string `json:"SubnetIPv6Allocations,omitempty"`
 }
 
 type lambdaVpcConfigConfiguration struct {
@@ -86,42 +89,91 @@ func lambdaVpcConfiguration(vpc *LambdaVpcConfig) *lambdaVpcConfigConfiguration 
 	}
 }
 
-func prepareLambdaVpcConfig(vpc *LambdaVpcConfig) ([]string, string, error) {
+// lambdaSubnetAllocations is every address of the subnet a function's
+// Hyperplane ENIs hold, as which picks them.
+func lambdaSubnetAllocations(subnetID string, which func(*LambdaVpcConfig) []string) []string {
+	if lambdaFunctions == nil {
+		return nil
+	}
+	var out []string
+	for _, fn := range lambdaFunctions.List() {
+		if fn.VpcConfig == nil {
+			continue
+		}
+		held := which(fn.VpcConfig)
+		for i, s := range fn.VpcConfig.SubnetIds {
+			if s == subnetID && i < len(held) && held[i] != "" {
+				out = append(out, held[i])
+			}
+		}
+	}
+	return out
+}
+
+// lambdaVpcAllocation is what Lambda's Hyperplane ENIs hold: an address in
+// each subnet, an IPv6 one too when the function allows IPv6, and the VPC.
+type lambdaVpcAllocation struct {
+	ipv4, ipv6 []string
+	vpcID      string
+}
+
+func (a lambdaVpcAllocation) apply(vpc *LambdaVpcConfig) {
+	vpc.SubnetIPv4Allocations, vpc.SubnetIPv6Allocations, vpc.VpcId = a.ipv4, a.ipv6, a.vpcID
+}
+
+// The Lambda guide's IPv6 support section: with Ipv6AllowedForDualStack on,
+// "all of the subnets that are connected to the function must be dual-stack
+// subnets".
+func prepareLambdaVpcConfig(vpc *LambdaVpcConfig) (lambdaVpcAllocation, error) {
 	if vpc == nil || len(vpc.SubnetIds) == 0 {
-		return nil, "", nil
+		return lambdaVpcAllocation{}, nil
 	}
 	var vpcID string
 	for _, subnetID := range vpc.SubnetIds {
 		subnet, ok := ec2Subnets.Get(subnetID)
 		if !ok {
-			return nil, "", fmt.Errorf("subnet %q not found", subnetID)
+			return lambdaVpcAllocation{}, fmt.Errorf("subnet %q not found", subnetID)
 		}
 		if vpcID == "" {
 			vpcID = subnet.VpcId
 			continue
 		}
 		if subnet.VpcId != vpcID {
-			return nil, "", fmt.Errorf("subnets must belong to the same VPC")
+			return lambdaVpcAllocation{}, fmt.Errorf("subnets must belong to the same VPC")
 		}
 	}
 	for _, securityGroupID := range vpc.SecurityGroupIds {
 		group, ok := ec2SecurityGroups.Get(securityGroupID)
 		if !ok {
-			return nil, "", fmt.Errorf("security group %q not found", securityGroupID)
+			return lambdaVpcAllocation{}, fmt.Errorf("security group %q not found", securityGroupID)
 		}
 		if group.VpcId != vpcID {
-			return nil, "", fmt.Errorf("security group %q and subnet do not belong to the same VPC", securityGroupID)
+			return lambdaVpcAllocation{}, fmt.Errorf("security group %q and subnet do not belong to the same VPC", securityGroupID)
 		}
 	}
-	allocations := make([]string, 0, len(vpc.SubnetIds))
+	if vpc.Ipv6AllowedForDualStack {
+		for _, subnetID := range vpc.SubnetIds {
+			if subnet, _ := ec2Subnets.Get(subnetID); subnet.Ipv6CidrBlock == "" || subnet.CidrBlock == "" {
+				return lambdaVpcAllocation{}, fmt.Errorf("Ipv6AllowedForDualStack requires every subnet to be a dual-stack subnet; %s is not", subnetID)
+			}
+		}
+	}
+	out := lambdaVpcAllocation{vpcID: vpcID}
 	for _, subnetID := range vpc.SubnetIds {
 		ip, err := AllocateSubnetIP(subnetID)
 		if err != nil {
-			return nil, "", err
+			return lambdaVpcAllocation{}, err
 		}
-		allocations = append(allocations, ip)
+		out.ipv4 = append(out.ipv4, ip)
+		if vpc.Ipv6AllowedForDualStack {
+			ip6, err := AllocateSubnetIPv6(subnetID, 1)
+			if err != nil {
+				return lambdaVpcAllocation{}, err
+			}
+			out.ipv6 = append(out.ipv6, ip6[0])
+		}
 	}
-	return allocations, vpcID, nil
+	return out, nil
 }
 
 type LambdaFunctionCode struct {
@@ -582,13 +634,12 @@ func handleLambdaCreateFunction(w http.ResponseWriter, r *http.Request) {
 	// Lambda allocates a Hyperplane ENI per subnet; validate each subnet and allocate its IP up front.
 	vpcConfig := req.VpcConfig
 	if vpcConfig != nil {
-		ips, vpcID, vpcErr := prepareLambdaVpcConfig(vpcConfig)
+		allocation, vpcErr := prepareLambdaVpcConfig(vpcConfig)
 		if vpcErr != nil {
 			AWSError(w, "InvalidParameterValueException", vpcErr.Error(), http.StatusBadRequest)
 			return
 		}
-		vpcConfig.SubnetIPv4Allocations = ips
-		vpcConfig.VpcId = vpcID
+		allocation.apply(vpcConfig)
 	}
 
 	fn := LambdaFunction{
@@ -919,11 +970,10 @@ func handleLambdaUpdateFunctionConfiguration(w http.ResponseWriter, r *http.Requ
 
 	// Lambda re-allocates Hyperplane ENIs when SubnetIds change; validate the new
 	// subnets before applying any update.
-	var newAllocations []string
-	var newVpcID string
+	var newAllocation lambdaVpcAllocation
 	if req.VpcConfig != nil {
 		var vpcErr error
-		newAllocations, newVpcID, vpcErr = prepareLambdaVpcConfig(req.VpcConfig)
+		newAllocation, vpcErr = prepareLambdaVpcConfig(req.VpcConfig)
 		if vpcErr != nil {
 			AWSError(w, "InvalidParameterValueException", vpcErr.Error(), http.StatusBadRequest)
 			return
@@ -969,8 +1019,7 @@ func handleLambdaUpdateFunctionConfiguration(w http.ResponseWriter, r *http.Requ
 			fn.Role = *req.Role
 		}
 		if req.VpcConfig != nil {
-			req.VpcConfig.SubnetIPv4Allocations = newAllocations
-			req.VpcConfig.VpcId = newVpcID
+			newAllocation.apply(req.VpcConfig)
 			fn.VpcConfig = req.VpcConfig
 		}
 		if req.Layers != nil {

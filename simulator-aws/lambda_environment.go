@@ -205,6 +205,7 @@ func startLambdaEnvironment(ctx context.Context, fn LambdaFunction, kind funcrt.
 		ExtraHosts:   env.network.extraHosts,
 		Network:      env.network.network,
 		IPv4Address:  env.network.eniAddress,
+		IPv6Address:  env.network.eniAddress6,
 		DNS:          env.network.dns,
 		Sandbox:      SandboxLambda,
 		Binds:        binds,

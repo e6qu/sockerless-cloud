@@ -39,6 +39,13 @@ the guest has none. The agent's filter at the guest's tap reads a rule's
 family from its source, matches the protocol of a rule without one in both
 families, and admits neighbour discovery as it admits ARP.
 
+An AWS Lambda function with `Ipv6AllowedForDualStack` takes an IPv6 address
+in each subnet beside the IPv4 one its Hyperplane interface holds there, and
+its execution environment holds it; a function without the option, which is
+off by default, holds no IPv6. The option needs every subnet the function
+joins to be dual stack, as the Lambda guide's IPv6 support section says, and
+the subnet counts the addresses a function's interfaces hold as in use.
+
 ## Endpoint names answer only inside the VPC
 
 An interface endpoint's DNS names and the Route 53 alias a private API
