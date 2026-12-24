@@ -70,3 +70,35 @@ func TestEC2CLI_VpcEndpointIPAddressTypeAndDNSOptions(t *testing.T) {
 	runCLIExpectError(t, awsCLI("ec2", "create-vpc-endpoint", "--vpc-id", vpc, "--vpc-endpoint-type", "Interface",
 		"--service-name", "com.amazonaws.us-east-1.ecr.api", "--ip-address-type", "dualstack", "--subnet-ids", v4only))
 }
+
+// TestEC2CLI_RunInstancesTakesIPv6Addresses launches instances in a
+// dual-stack subnet with run-instances, counting an address for one and
+// naming a primary address through --network-interfaces for another, and
+// reads them back with describe-instances.
+func TestEC2CLI_RunInstancesTakesIPv6Addresses(t *testing.T) {
+	t.Parallel()
+	q := func(args ...string) string { return strings.TrimSpace(runCLI(t, awsCLI(args...))) }
+	_, subnet, v6 := cliDualStackSubnet(t, "10.226")
+	ami := ec2AmazonLinuxAMI(t)
+	counted := q("ec2", "run-instances", "--image-id", ami, "--instance-type", "t3.micro", "--subnet-id", subnet,
+		"--ipv6-address-count", "1", "--query", "Instances[0].InstanceId", "--output", "text")
+	terminateCLIInstanceOnCleanup(t, counted)
+	b := v6.Addr().As16()
+	b[15] = 0x41
+	named := netip.AddrFrom16(b).String()
+	primary := q("ec2", "run-instances", "--image-id", ami, "--instance-type", "t3.micro", "--enable-primary-ipv6",
+		"--network-interfaces", `[{"DeviceIndex":0,"SubnetId":"`+subnet+`","Ipv6Addresses":[{"Ipv6Address":"`+named+`"}]}]`,
+		"--query", "Instances[0].InstanceId", "--output", "text")
+	terminateCLIInstanceOnCleanup(t, primary)
+	runCLI(t, awsCLI("ec2", "wait", "instance-running", "--instance-ids", counted, primary))
+
+	got := q("ec2", "describe-instances", "--instance-ids", counted,
+		"--query", "Reservations[0].Instances[0].NetworkInterfaces[0].Ipv6Addresses[0].Ipv6Address", "--output", "text")
+	if addr, err := netip.ParseAddr(got); err != nil || !v6.Contains(addr) {
+		t.Fatalf("counted instance's IPv6 address = %q, want one in %s", got, v6)
+	}
+	if got := q("ec2", "describe-instances", "--instance-ids", primary,
+		"--query", "Reservations[0].Instances[0].[Ipv6Address,NetworkInterfaces[0].Ipv6Addresses[0].IsPrimaryIpv6]", "--output", "text"); strings.Join(strings.Fields(got), " ") != named+" True" {
+		t.Fatalf("primary instance's IPv6 = %q, want %q and primary", got, named)
+	}
+}

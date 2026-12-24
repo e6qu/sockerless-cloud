@@ -71,16 +71,9 @@ var ErrNoNetwork = errors.New("a microVM workload needs a network the agent join
 // than run the workload without them.
 var ErrBindMounts = errors.New("a microVM workload's bind names nothing a guest can mount")
 
-// The backend returns ErrNoIPv6 for a workload that names an IPv6 address:
-// the agent bridges a guest onto an engine network over IPv4 alone.
-var ErrNoIPv6 = errors.New("a microVM guest takes no IPv6 address")
-
 func (b *MicroVMBackend) Place(ctx context.Context, w Workload, sink sim.LogSink) (Handle, error) {
 	if w.Network == "" || w.IPv4Address == "" {
 		return nil, ErrNoNetwork
-	}
-	if w.IPv6Address != "" {
-		return nil, ErrNoIPv6
 	}
 	agentAddr, ok := b.agent.AddressOn(w.Network)
 	if !ok {
@@ -107,6 +100,10 @@ func (b *MicroVMBackend) Place(ctx context.Context, w Workload, sink sim.LogSink
 		return nil, fmt.Errorf("address %q is not inside %s", w.IPv4Address, subnet)
 	}
 	gateway := subnet.Masked().Addr().Next().String()
+	address6, gateway6, err := guestIPv6(ctx, cli, w.Network, w.IPv6Address)
+	if err != nil {
+		return nil, err
+	}
 	id := guestID(w)
 	mounts, err := b.shares.mountsFor(ctx, w, id, gateway, agentAddr.String(), b.agent.ContainerID(), sink)
 	if err != nil {
@@ -154,6 +151,8 @@ func (b *MicroVMBackend) Place(ctx context.Context, w Workload, sink sim.LogSink
 			AgentAddress: agentAddr.String(),
 			Address:      netip.PrefixFrom(addr, subnet.Bits()).String(),
 			Gateway:      gateway,
+			Address6:     address6,
+			Gateway6:     gateway6,
 			DefaultRoute: w.Gateway,
 			MAC:          primaryMAC(w, b.macPrefix, addr, id),
 			DNS:          w.DNS,
@@ -546,6 +545,34 @@ func guestID(w Workload) string {
 		id = id[:64]
 	}
 	return id
+}
+
+// guestIPv6 is the guest's IPv6 address on the network in CIDR notation and
+// the network's IPv6 gateway, from the network's IPv6 range holding it; a
+// workload with no IPv6 address has neither.
+func guestIPv6(ctx context.Context, cli *client.Client, network, address string) (string, string, error) {
+	if address == "" {
+		return "", "", nil
+	}
+	addr, err := netip.ParseAddr(address)
+	if err != nil || !addr.Is6() || addr.Is4In6() {
+		return "", "", fmt.Errorf("IPv6 address %q is not an IPv6 address", address)
+	}
+	info, err := cli.NetworkInspect(ctx, network, client.NetworkInspectOptions{})
+	if err != nil {
+		return "", "", fmt.Errorf("inspect network %s: %w", network, err)
+	}
+	for _, cfg := range info.Network.IPAM.Config {
+		if !cfg.Subnet.IsValid() || !cfg.Subnet.Addr().Is6() || !cfg.Subnet.Contains(addr) {
+			continue
+		}
+		gateway := cfg.Gateway
+		if !gateway.IsValid() {
+			gateway = cfg.Subnet.Masked().Addr().Next()
+		}
+		return netip.PrefixFrom(addr, cfg.Subnet.Bits()).String(), gateway.String(), nil
+	}
+	return "", "", fmt.Errorf("IPv6 address %s is inside no IPv6 range of network %s", addr, network)
 }
 
 func networkPrefix(ctx context.Context, cli *client.Client, network string) (netip.Prefix, error) {

@@ -44,7 +44,8 @@ func ec2InstanceXML(inst EC2Instance) string {
 		groups.WriteString("")
 	}
 	var ni strings.Builder
-	if _, attached := ec2NetworkInterfaces.Get(inst.NetworkInterfaceId); attached && inst.NetworkInterfaceId != "" {
+	eni, attached := ec2NetworkInterfaces.Get(inst.NetworkInterfaceId)
+	if attached && inst.NetworkInterfaceId != "" {
 		fmt.Fprintf(&ni, `<networkInterfaceSet><item>
       <networkInterfaceId>%s</networkInterfaceId>
       <subnetId>%s</subnetId>
@@ -56,11 +57,11 @@ func ec2InstanceXML(inst EC2Instance) string {
       <privateIpAddress>%s</privateIpAddress>
       <privateDnsName>%s</privateDnsName>
       <sourceDestCheck>true</sourceDestCheck>
-      <groupSet>%s</groupSet>
+      <groupSet>%s</groupSet>%s
       <attachment><attachmentId>eni-attach-%s</attachmentId><deviceIndex>0</deviceIndex><status>attached</status><attachTime>%s</attachTime><deleteOnTermination>true</deleteOnTermination></attachment>
     </item></networkInterfaceSet>`,
 			inst.NetworkInterfaceId, inst.SubnetId, inst.VpcId, ec2Owner(), ec2InterfaceMAC(inst.NetworkInterfaceId), inst.PrivateIpAddress,
-			ec2PrivateDNSName(inst.PrivateIpAddress), groups.String(), inst.NetworkInterfaceId, inst.LaunchTime)
+			ec2PrivateDNSName(inst.PrivateIpAddress), groups.String(), ec2InstanceInterfaceIPv6XML(eni), inst.NetworkInterfaceId, inst.LaunchTime)
 	} else {
 		ni.WriteString("<networkInterfaceSet/>")
 	}
@@ -157,7 +158,7 @@ func ec2InstanceXML(inst EC2Instance) string {
   </item>`,
 		inst.InstanceId, inst.ImageId, instanceStateCode(inst.State), inst.State,
 		ec2PrivateDNSName(inst.PrivateIpAddress), dnsNameXML, reasonXML, keyNameXML, inst.AmiLaunchIndex, inst.InstanceType, inst.LaunchTime,
-		ec2PlacementXML(inst), monitoringState, inst.SubnetId, inst.VpcId, inst.PrivateIpAddress, publicXML, inst.SourceDestCheck, groups.String(), stateReasonXML,
+		ec2PlacementXML(inst), monitoringState, inst.SubnetId, inst.VpcId, inst.PrivateIpAddress, publicXML+ec2InstancePrimaryIPv6XML(eni), inst.SourceDestCheck, groups.String(), stateReasonXML,
 		inst.Architecture, inst.RootDeviceName, inst.RootDeviceName, rootVolumeID, rootAttachTime, rootDeleteOnTermination,
 		ec2InstanceLifecycleXML(inst), inst.EbsOptimized, iamXML, metaXML, cpuXML+ec2InstanceCapacityReservationXML(inst)+ec2InstanceBootXML(inst),
 		writeTagSetXML(inst.Tags), ni.String())
@@ -742,4 +743,30 @@ func handleDescribeInstanceTypeOfferings(w http.ResponseWriter, r *http.Request)
   <requestId>%s</requestId>
   <instanceTypeOfferingSet>%s</instanceTypeOfferingSet>
 </DescribeInstanceTypeOfferingsResponse>`, ec2Xmlns(), sim.NewUUID(), items.String())
+}
+
+// An instance's interface lists its IPv6 addresses and prefixes as an
+// InstanceNetworkInterface does, without the interface's own ipv6Native and
+// denyAllIgwTraffic.
+func ec2InstanceInterfaceIPv6XML(eni EC2NetworkInterface) string {
+	var b strings.Builder
+	b.WriteString("<ipv6AddressesSet>")
+	for i, a := range eni.Ipv6Addresses {
+		fmt.Fprintf(&b, "<item><ipv6Address>%s</ipv6Address><isPrimaryIpv6>%t</isPrimaryIpv6></item>", a, eni.PrimaryIpv6 && i == 0)
+	}
+	b.WriteString("</ipv6AddressesSet><ipv6PrefixSet>")
+	for _, p := range eni.Ipv6Prefixes {
+		fmt.Fprintf(&b, "<item><ipv6Prefix>%s</ipv6Prefix></item>", p)
+	}
+	b.WriteString("</ipv6PrefixSet>")
+	return b.String()
+}
+
+// The instance's ipv6Address is its primary interface's primary IPv6
+// address, which only EnablePrimaryIpv6 makes.
+func ec2InstancePrimaryIPv6XML(eni EC2NetworkInterface) string {
+	if !eni.PrimaryIpv6 || len(eni.Ipv6Addresses) == 0 {
+		return ""
+	}
+	return "\n    <ipv6Address>" + eni.Ipv6Addresses[0] + "</ipv6Address>"
 }

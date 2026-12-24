@@ -61,6 +61,8 @@ type guestNetwork struct {
 	AgentAddress string   `json:"agentAddress"`
 	Address      string   `json:"address"`
 	Gateway      string   `json:"gateway"`
+	Address6     string   `json:"address6"`
+	Gateway6     string   `json:"gateway6"`
 	DefaultRoute string   `json:"defaultRoute"`
 	MAC          string   `json:"mac"`
 	DNS          []string `json:"dns"`
@@ -430,6 +432,8 @@ func (g *guest) guestConfig() []byte {
 		"mounts":     g.spec.Mounts,
 		"interfaces": g.interfaces(),
 		"routes":     g.spec.Network.Routes,
+		"address6":   g.spec.Network.Address6,
+		"gateway6":   g.spec.Network.Gateway6,
 	}
 	data, _ := json.Marshal(cfg)
 	return data

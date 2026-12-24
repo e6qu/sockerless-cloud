@@ -180,15 +180,7 @@ func ec2ClaimSubnetIPv6(subnetID string, requested []string, except string) ([]s
 
 func eniIPv6XML(eni EC2NetworkInterface) string {
 	var b strings.Builder
-	b.WriteString("<ipv6AddressesSet>")
-	for _, a := range eni.Ipv6Addresses {
-		fmt.Fprintf(&b, "<item><ipv6Address>%s</ipv6Address><isPrimaryIpv6>false</isPrimaryIpv6></item>", a)
-	}
-	b.WriteString("</ipv6AddressesSet><ipv6PrefixSet>")
-	for _, p := range eni.Ipv6Prefixes {
-		fmt.Fprintf(&b, "<item><ipv6Prefix>%s</ipv6Prefix></item>", p)
-	}
-	b.WriteString("</ipv6PrefixSet>")
+	b.WriteString(ec2InstanceInterfaceIPv6XML(eni))
 	if len(eni.Ipv6Addresses) > 0 {
 		fmt.Fprintf(&b, "<ipv6Address>%s</ipv6Address>", eni.Ipv6Addresses[0])
 	}

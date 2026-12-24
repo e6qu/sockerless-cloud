@@ -28,6 +28,17 @@ CI's does; the control plane, the DNS answers and the Terraform stack run on
 any engine. `withRoute53Resolver` swaps in a fresh Amazon API Gateway store
 too, since the resolver answers private APIs' alias names.
 
+A workload placed behind a holder, as every routed one is, takes its IPv6
+address on the holder, whose namespace it shares. An Amazon EC2 instance takes
+the IPv6 addresses `RunInstances` counts or names, or the one its subnet
+assigns on creation, and holds the first. A microVM guest holds it as well:
+the node agent bridges guests at the layer below addresses, so IPv6 frames
+already reach them, and the guest's init adds the address and an IPv6
+default route through the network's IPv6 gateway, or turns IPv6 off when
+the guest has none. The agent's filter at the guest's tap reads a rule's
+family from its source, matches the protocol of a rule without one in both
+families, and admits neighbour discovery as it admits ARP.
+
 ## Endpoint names answer only inside the VPC
 
 An interface endpoint's DNS names and the Route 53 alias a private API

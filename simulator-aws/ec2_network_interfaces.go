@@ -373,29 +373,41 @@ func ec2DeleteNatGatewayInterfaces(natgw EC2NatGateway) {
 	}
 }
 
-// ec2InterfaceIPv6Request reads the IPv6 addresses and prefixes a request
-// creating an interface names or counts. A subnet that assigns IPv6
-// addresses on creation gives an interface one when the request asks for
-// none.
+// ec2IPv6Keys names where a request carries an interface's IPv6 addresses:
+// CreateNetworkInterface and RunInstances' NetworkInterface.N list them under
+// Ipv6Addresses, RunInstances' own parameters under Ipv6Address.
+type ec2IPv6Keys struct {
+	prefix, addressList string
+	// named is false for a further instance of one RunInstances call, which
+	// takes the count but not the addresses the call names.
+	named bool
+}
+
 func ec2InterfaceIPv6Request(r *http.Request, subnet EC2Subnet) (addrs, prefixes []string, code string, err error) {
-	var named []string
-	for i := 1; ; i++ {
-		v := r.FormValue(fmt.Sprintf("Ipv6Addresses.%d.Ipv6Address", i))
+	return ec2IPv6Request(r, ec2IPv6Keys{addressList: "Ipv6Addresses", named: true}, subnet)
+}
+
+// ec2IPv6Request reads the IPv6 addresses and prefixes a request creating an
+// interface names or counts. A subnet that assigns IPv6 addresses on
+// creation gives an interface one when the request asks for none.
+func ec2IPv6Request(r *http.Request, keys ec2IPv6Keys, subnet EC2Subnet) (addrs, prefixes []string, code string, err error) {
+	var named, namedPrefixes []string
+	for i := 1; keys.named; i++ {
+		v := r.FormValue(fmt.Sprintf("%s%s.%d.Ipv6Address", keys.prefix, keys.addressList, i))
 		if v == "" {
 			break
 		}
 		named = append(named, v)
 	}
-	count := ec2AtoiOr(r.FormValue("Ipv6AddressCount"), 0)
-	var namedPrefixes []string
-	for i := 1; ; i++ {
-		v := r.FormValue(fmt.Sprintf("Ipv6Prefix.%d.Ipv6Prefix", i))
+	for i := 1; keys.named; i++ {
+		v := r.FormValue(fmt.Sprintf("%sIpv6Prefix.%d.Ipv6Prefix", keys.prefix, i))
 		if v == "" {
 			break
 		}
 		namedPrefixes = append(namedPrefixes, v)
 	}
-	prefixCount := ec2AtoiOr(r.FormValue("Ipv6PrefixCount"), 0)
+	count := ec2AtoiOr(r.FormValue(keys.prefix+"Ipv6AddressCount"), 0)
+	prefixCount := ec2AtoiOr(r.FormValue(keys.prefix+"Ipv6PrefixCount"), 0)
 	if len(named) == 0 && count == 0 && len(namedPrefixes) == 0 && prefixCount == 0 && (subnet.AssignIpv6AddressOnCreation || subnet.Ipv6Native) {
 		count = 1
 	}

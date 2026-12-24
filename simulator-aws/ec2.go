@@ -349,6 +349,9 @@ type EC2NetworkInterface struct {
 	SecondaryPrivateIps []string
 	Ipv6Addresses       []string
 	Ipv6Prefixes        []string
+	// PrimaryIpv6 makes the first of Ipv6Addresses the interface's primary
+	// IPv6 address, which RunInstances' EnablePrimaryIpv6 asks for.
+	PrimaryIpv6 bool
 	// DenyAllIgwTraffic marks an interface whose IPv6 addresses the internet
 	// cannot reach, as an endpoint network interface's.
 	DenyAllIgwTraffic bool
