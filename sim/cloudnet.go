@@ -79,6 +79,11 @@ func EnsureCloudNetwork(ctx context.Context, spec CloudNetwork) (_ string, err e
 			return "", fmt.Errorf("cloud network %s: %q is not an IPv6 range", spec.Name, block)
 		}
 	}
+	if len(spec.IPv6) > 0 {
+		if err := requireDualStackEngine(ctx); err != nil {
+			return "", fmt.Errorf("cloud network %s: %w", spec.Name, err)
+		}
+	}
 	var reattach []reattachment
 	if existing, err := cli.NetworkInspect(ctx, spec.Name, client.NetworkInspectOptions{}); err == nil {
 		if sameIPv6Ranges(existing.Network.IPAM.Config, spec.IPv6) {
@@ -541,6 +546,53 @@ func endpointIPv6Options(ctx context.Context, name string, ipv6 netip.Addr) (map
 		return map[string]string{"com.docker.network.endpoint.sysctls": "net.ipv6.conf.IFNAME.disable_ipv6=1"}, nil
 	}
 	return nil, nil
+}
+
+// ErrDualStackEngine marks an engine that cannot hold a dual-stack cloud
+// network: one where a workload holds only the IPv6 addresses its cloud
+// interface holds.
+var ErrDualStackEngine = errors.New("the container engine cannot hold a dual-stack cloud network")
+
+// dualStackEngineMajor is the first Docker Engine release that drops the IPv6
+// address of an interface its endpoint sysctl turns IPv6 off on before it
+// advertises the interface's addresses; an older one fails the container's
+// start with "failed to advertise addresses".
+const dualStackEngineMajor = 29
+
+var dualStackEngine struct {
+	once sync.Once
+	err  error
+}
+
+func requireDualStackEngine(ctx context.Context) error {
+	dualStackEngine.once.Do(func() {
+		info, err := DockerClient().ServerVersion(ctx, client.ServerVersionOptions{})
+		if err != nil {
+			dualStackEngine.err = fmt.Errorf("read the container engine's version: %w", err)
+			return
+		}
+		var components []string
+		for _, c := range info.Components {
+			components = append(components, c.Name)
+		}
+		dualStackEngine.err = dualStackEngineRefusal(info.Version, components)
+	})
+	return dualStackEngine.err
+}
+
+// dualStackEngineRefusal names why an engine of version, made of components,
+// cannot hold a dual-stack cloud network, or is nil when it can.
+func dualStackEngineRefusal(version string, components []string) error {
+	for _, c := range components {
+		if strings.EqualFold(c, "Podman Engine") {
+			return fmt.Errorf("%w: Podman %s is not one the simulator holds them on; run Docker Engine %d or later", ErrDualStackEngine, version, dualStackEngineMajor)
+		}
+	}
+	major, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), ".")
+	if n, err := strconv.Atoi(major); err != nil || n < dualStackEngineMajor {
+		return fmt.Errorf("%w: Docker Engine %s keeps the IPv6 address of an interface whose IPv6 is off; run Docker Engine %d or later", ErrDualStackEngine, version, dualStackEngineMajor)
+	}
+	return nil
 }
 
 // reattachment is a container's place on a network about to be recreated.

@@ -15,7 +15,12 @@ held. A cloud interface holds only the IPv6 addresses assigned to it, so a
 container given none turns IPv6 off on its interface through the endpoint
 sysctl `net.ipv6.conf.IFNAME.disable_ipv6`, and the engine then releases
 the address it assigned; `ContainerConfig.IPv6Address` names the one a
-workload holds. Amazon EC2 draws interface addresses from a subnet's /64,
+workload holds. Only Docker Engine 29 and later release it before they
+advertise the interface's addresses; an older engine fails the container's
+start on "failed to advertise addresses", so `sim.EnsureCloudNetwork`
+refuses a dual-stack network on any other engine with `ErrDualStackEngine`,
+and CI's AWS jobs replace the runner's Docker 28 with the release
+`scripts/install-docker-engine.sh` pins. Amazon EC2 draws interface addresses from a subnet's /64,
 past its first four and before its last, as it does for IPv4. An interface
 endpoint's IP address type picks the families its interfaces take, its DNS
 record IP type the A and AAAA records its names answer, and a subnet
