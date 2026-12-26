@@ -23,7 +23,12 @@ and CI's AWS jobs replace the runner's Docker 28 with the release
 `scripts/install-docker-engine.sh` pins. The vendored Amazon ECS model's `SettingName`
 enum omits `dualStackIPv6`, the account setting the ECS networking pages
 make a condition of a task's IPv6 address, so `ecs.supplement.json` adds it
-and the spec check keeps validating `Setting.name`. Amazon EC2 draws interface addresses from a subnet's /64,
+and the spec check keeps validating `Setting.name`. The Go cache warm job runs for pull
+requests too, building only when no entry restores at all, and the
+simulator shards wait for it: the cache had evicted main's entry, and the
+shard that carries the module unit tests then compiled every AWS SDK cold
+and ran past its job limit. The `gcloud components install` step retries
+a download the CDN cuts short, five times, as its `curl` does. Amazon EC2 draws interface addresses from a subnet's /64,
 past its first four and before its last, as it does for IPv4. An interface
 endpoint's IP address type picks the families its interfaces take, its DNS
 record IP type the A and AAAA records its names answer, and a subnet
