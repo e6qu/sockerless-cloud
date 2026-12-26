@@ -24,9 +24,9 @@ require (
 	cloud.google.com/go/storage v1.72.0
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/e6qu/sockerless-cloud/testutil v0.1.0
-	github.com/emmansun/gmsm v0.45.6
+	github.com/emmansun/gmsm v0.45.7
 	github.com/go-sql-driver/mysql v1.11.0
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.0
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/api v0.319.0

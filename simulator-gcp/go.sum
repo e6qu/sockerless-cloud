@@ -90,12 +90,6 @@ github.com/docker/go-units v0.5.0 h1:69rxXcBk27SvSaaxTtLh/8llcHD8vYHT7WSdRZ/jvr4
 github.com/docker/go-units v0.5.0/go.mod h1:fgPhTUdO+D/Jk86RDLlptpiXQzgHJF7gydDDbaIK4Dk=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
-github.com/e6qu/sockerless-cloud/sim v0.0.0-20261223075956-e5dfbd534f8c h1:2nk7gG3OtwIohSMvtBnRVgI/qOXUVVaVEw/kVWzuOig=
-github.com/e6qu/sockerless-cloud/sim v0.0.0-20261223075956-e5dfbd534f8c/go.mod h1:OS50s2Mh/NRHQukx/kGd5/tCsQdN4dUutsFMbro9zws=
-github.com/e6qu/sockerless-cloud/sim v0.0.0-20261224124954-dfca9e877325 h1:n3C4v3alP5Aw0tgyP8Yq7GEZiQVpEANEWLZsg4zQFGw=
-github.com/e6qu/sockerless-cloud/sim v0.0.0-20261224124954-dfca9e877325/go.mod h1:inGrHifhSi//1b+VvlXJhb6cnPTmgDrZJ91qc++LrLI=
-github.com/e6qu/sockerless-cloud/sim v0.0.0-20261224133614-1ac046172c8c h1:EdUALmYriumx3ypuaikWx+ffo4gD4vj1UbXuSfhgJCE=
-github.com/e6qu/sockerless-cloud/sim v0.0.0-20261224133614-1ac046172c8c/go.mod h1:inGrHifhSi//1b+VvlXJhb6cnPTmgDrZJ91qc++LrLI=
 github.com/e6qu/sockerless-cloud/sim v0.0.0-20261226152731-5ce21156bfac h1:KzPIhof+FhLc17CGQPUs+l/Pa//BC95nEKhqIwhcYl8=
 github.com/e6qu/sockerless-cloud/sim v0.0.0-20261226152731-5ce21156bfac/go.mod h1:inGrHifhSi//1b+VvlXJhb6cnPTmgDrZJ91qc++LrLI=
 github.com/e6qu/sockerless-cloud/ui-auth v0.0.0-20261212020749-3ed3fb67fa7f h1:yx5SikGbMsnp6VQVchu3MEv/FV5UFLgKYb49L3jtzXs=
@@ -138,10 +132,10 @@ github.com/jackc/pgpassfile v1.0.0 h1:/6Hmqy13Ss2zCq62VdNG8tM1wchn8zjSGOBJ6icpsI
 github.com/jackc/pgpassfile v1.0.0/go.mod h1:CEx0iS5ambNFdcRtxPj5JhEz+xB6uRky5eyVu/W2HEg=
 github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 h1:iCEnooe7UlwOQYpKFhBabPMi4aNAfoODPEFNiAnClxo=
 github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761/go.mod h1:5TJZWKEWniPve33vlWYSoGYefn3gLQRzjfDlhSJ9ZKM=
-github.com/jackc/pgx/v5 v5.13.0 h1:Hl08k64maU0nrRyVUEbwCnK6/gT0EhMrtAqBHz9/gA4=
-github.com/jackc/pgx/v5 v5.13.0/go.mod h1:u2Fi6no03HCSBYE+ZVdLxbwdu3xyi2vU+K/YNJioSds=
-github.com/jackc/puddle/v2 v2.2.3 h1:f8HoREISb3l5eO9coPgK7U3hKLhWGokOFVcThl5jrao=
-github.com/jackc/puddle/v2 v2.2.3/go.mod h1:vriiEXHvEE654aYKXXjOvZM39qJ0q+azkZFrfEOc3H4=
+github.com/jackc/pgx/v5 v5.14.0 h1:lUBykEtjruICdHLlCsSaoOwFXAlfEwW8uFVt4Dx2fCs=
+github.com/jackc/pgx/v5 v5.14.0/go.mod h1:qiaVQ70oHE0/CapxyxP581O/3zeQQt46TktA7LId0mk=
+github.com/jackc/puddle/v2 v2.2.4 h1:N6Mz6EGB9DL0bz3OEfxJ7eoOpjRHnnjpOh+G8kbLoG8=
+github.com/jackc/puddle/v2 v2.2.4/go.mod h1:vriiEXHvEE654aYKXXjOvZM39qJ0q+azkZFrfEOc3H4=
 github.com/json-iterator/go v1.1.12 h1:PV8peI4a0ysnczrg+LtxykD8LfKY9ML6u2jnxaEnrnM=
 github.com/json-iterator/go v1.1.12/go.mod h1:e30LSqwooZae/UwlEbR2852Gd8hjQvJoHmT4TnhNGBo=
 github.com/klauspost/compress v1.21.0 h1:sGk6j2IOVftytfzKQhHFlCqk29knNsn5S4tp4k0vNGw=
