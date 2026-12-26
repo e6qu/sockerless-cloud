@@ -650,7 +650,18 @@ jobs:
           # TestFirestore_DifferentialVsEmulator; the step above provides the
           # Java runtime it runs on. The alpha and beta tracks are the ones the
           # gcloud suite's commands name; installed here, no test installs them.
-          "$HOME/google-cloud-sdk/bin/gcloud" components install cloud-firestore-emulator alpha beta --quiet
+          # The installer neither resumes nor retries a download the CDN cuts
+          # short, and rolls back what it staged, so it gets the curl above's
+          # five attempts.
+          for attempt in 1 2 3 4 5; do
+            if "$HOME/google-cloud-sdk/bin/gcloud" components install cloud-firestore-emulator alpha beta --quiet; then
+              break
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
       # The runner image ships an Azure CLI that lags Microsoft's releases;
       # install the newest, as the AWS CLI and gcloud steps above do.
       - name: Install Azure CLI
