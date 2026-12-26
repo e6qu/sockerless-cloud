@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.15.0](https://github.com/e6qu/sockerless-cloud/compare/v3.14.0...v3.15.0) (2026-12-26)
+
+
+### Features
+
+* dual-stack VPCs and interface endpoint IPv6 and DNS options ([#433](https://github.com/e6qu/sockerless-cloud/issues/433)) ([52e279d](https://github.com/e6qu/sockerless-cloud/commit/52e279dd3bcf2b04dc53940390cf5c0e2d82b2c5))
+
 ## [3.14.0](https://github.com/e6qu/sockerless-cloud/compare/v3.13.0...v3.14.0) (2026-12-22)
 
 
