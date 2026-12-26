@@ -101,6 +101,9 @@ type ecsRunTaskInput struct {
 	StartedBy            string
 	ContainerInstanceArn string
 	ContainerInstanceKey string
+	// Principal launches the tasks; its dualStackIPv6 account setting
+	// decides whether their interfaces take IPv6 addresses.
+	Principal string
 }
 
 func ecsTaskArn(clusterName, taskID string) string {
@@ -211,6 +214,7 @@ func handleECSRunTask(w http.ResponseWriter, r *http.Request) {
 		Overrides:            req.Overrides,
 		VolumeConfigurations: req.VolumeConfigurations,
 		NetworkConfiguration: req.NetworkConfiguration,
+		Principal:            awsCallerArn(r),
 	}
 	tasks, failures, rerr := runECSTasks(r.Context(), in)
 	if rerr != nil {
@@ -321,7 +325,7 @@ func runECSTasks(ctx context.Context, in ecsRunTaskInput) ([]ECSTask, []ecsFailu
 
 		// Only awsvpc tasks get an ENI and per-container networkInterfaces.
 		eniID := sim.NewUUID()
-		var privateIP, subnetID string
+		var privateIP, subnetID, ipv6 string
 		if networkMode == ecsNetworkModeAwsvpc {
 			ip, ipErr := AllocateSubnetIP(requestedSubnet)
 			if ipErr != nil {
@@ -329,6 +333,13 @@ func runECSTasks(ctx context.Context, in ecsRunTaskInput) ([]ECSTask, []ecsFailu
 			}
 			privateIP = ip
 			subnetID = requestedSubnet
+			if ecsTaskTakesIPv6(in.Principal, subnetID) {
+				addrs, err := AllocateSubnetIPv6(subnetID, 1)
+				if err != nil {
+					return nil, nil, &ecsRequestError{"InvalidParameterException", err.Error(), http.StatusBadRequest}
+				}
+				ipv6 = addrs[0]
+			}
 		}
 		createdAt := ecsEpochSeconds()
 
@@ -346,6 +357,7 @@ func runECSTasks(ctx context.Context, in ecsRunTaskInput) ([]ECSTask, []ecsFailu
 				c.NetworkInterfaces = []ECSNetworkInterface{{
 					AttachmentId:       eniID,
 					PrivateIpv4Address: privateIP,
+					Ipv6Address:        ipv6,
 				}}
 			}
 			containers = append(containers, c)
@@ -383,7 +395,7 @@ func runECSTasks(ctx context.Context, in ecsRunTaskInput) ([]ECSTask, []ecsFailu
 			VolumeHosts:          taskVolumeHosts,
 		}
 		if networkMode == ecsNetworkModeAwsvpc {
-			attachment, eniErr := ecsCreateTaskNetworkInterface(taskID, eniID, subnetID, privateIP, ecsTaskSecurityGroups(subnetID, in.NetworkConfiguration.AwsvpcConfiguration.SecurityGroups))
+			attachment, eniErr := ecsCreateTaskNetworkInterface(taskID, eniID, subnetID, privateIP, ipv6, ecsTaskSecurityGroups(subnetID, in.NetworkConfiguration.AwsvpcConfiguration.SecurityGroups))
 			if eniErr != nil {
 				return nil, nil, &ecsRequestError{"InvalidParameterException", eniErr.Error(), http.StatusBadRequest}
 			}

@@ -65,8 +65,8 @@ its evidence. Each correction pins the exact upstream value it replaces, so a
 re-vendor that changes that value fails the loader instead of silently
 applying a stale correction. An AWS correction widens a pattern, adds an enum
 value or replaces a success status. The supplements are:
-- AWS: `acm`, `cloudwatch`, `cloudwatch-logs`, `dynamodb`, `eventbridge`,
-  `lambda`, `s3` and `ssm`;
+- AWS: `acm`, `appconfig`, `cloudwatch`, `cloudwatch-logs`, `dynamodb`, `ecs`,
+  `eventbridge`, `lambda` and `s3`;
 - Google Cloud: `cloudrun-v2` and `discovery-v1`.
 
 ## What is generated, and what isn't

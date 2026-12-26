@@ -26,6 +26,7 @@ type EC2VpcEndpoint struct {
 	PrivateDnsEnabled   bool
 	RequesterManaged    bool
 	IpAddressType       string
+	DnsOptions          EC2VpcEndpointDnsOptions
 	NetworkInterfaceIds []string
 	DnsEntries          []EC2DnsEntry
 	// DnsLabel is the first label of the endpoint's Regional DNS name,
@@ -73,6 +74,12 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 
 	id := ec2ID("vpce")
 	subnetIds := ec2ParamList(r, "SubnetId")
+	ipRequest := ec2ReadEndpointIPRequest(r)
+	for _, cfg := range ipRequest.SubnetConfigurations {
+		if cfg.SubnetId != "" && !slices.Contains(subnetIds, cfg.SubnetId) {
+			subnetIds = append(subnetIds, cfg.SubnetId)
+		}
+	}
 	routeTableIds := ec2ParamList(r, "RouteTableId")
 	sgIds := ec2ParamList(r, "SecurityGroupId")
 	if endpointType == "Interface" && len(sgIds) == 0 {
@@ -99,7 +106,8 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 		SecurityGroupIds:  sgIds,
 		PrivateDnsEnabled: r.FormValue("PrivateDnsEnabled") == "true",
 		RequesterManaged:  false,
-		IpAddressType:     r.FormValue("IpAddressType"),
+		IpAddressType:     ipRequest.IpAddressType,
+		DnsOptions:        EC2VpcEndpointDnsOptions{DnsRecordIpType: ipRequest.DnsRecordIpType},
 		OwnerId:           ec2Owner(),
 		CreationTimestamp: time.Now().UTC().Format(time.RFC3339),
 		PayerResponsibilities: []EC2PayerResponsibilityEntry{{
@@ -113,22 +121,46 @@ func handleCreateVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 	// subnet and a DNS entry; gateway endpoints, programmed into route tables,
 	// get neither. A Gateway Load Balancer endpoint's address is the next hop
 	// a route naming the endpoint goes to.
+	if ipRequest.PrivateDnsOnly != nil {
+		ep.DnsOptions.PrivateDnsOnlyForInboundResolverEndpoint = *ipRequest.PrivateDnsOnly
+	}
+	if err := ec2CheckPrivateDNSOnly(ep); err != nil {
+		ec2ErrorXML(w, "InvalidParameter", err.Error(), http.StatusBadRequest)
+		return
+	}
 	if endpointType == "Interface" || endpointType == "GatewayLoadBalancer" {
 		interfaceType := "vpc_endpoint"
 		if endpointType == "GatewayLoadBalancer" {
 			interfaceType = elbv2EndpointInterfaceType
 		}
 		for _, subnetID := range subnetIds {
-			subnet, ok := ec2Subnets.Get(subnetID)
-			if !ok || subnet.VpcId != vpcId {
-				ec2RemoveEndpointInterfaces(ep)
+			if subnet, ok := ec2Subnets.Get(subnetID); !ok || subnet.VpcId != vpcId {
 				ec2ErrorXML(w, "InvalidSubnetID.NotFound", fmt.Sprintf("The subnet ID '%s' does not exist", subnetID), http.StatusBadRequest)
 				return
 			}
-			eni, err := elbv2CreateManagedInterface(subnetID, "VPC Endpoint Interface "+id, interfaceType, sgIds)
+		}
+		if ep.IpAddressType == "" {
+			ep.IpAddressType = "ipv4"
+		}
+		if err := ec2CheckEndpointIPAddressType(serviceName, ep.IpAddressType, subnetIds); err != nil {
+			ec2ErrorXML(w, "InvalidParameter", err.Error(), http.StatusBadRequest)
+			return
+		}
+		if endpointType == "Interface" {
+			if ep.DnsOptions.DnsRecordIpType == "" {
+				ep.DnsOptions.DnsRecordIpType = ep.IpAddressType
+			}
+			if err := ec2CheckEndpointDNSRecordType(ep.IpAddressType, ep.DnsOptions.DnsRecordIpType); err != nil {
+				ec2ErrorXML(w, "InvalidParameter", err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		for _, subnetID := range subnetIds {
+			cfg, _ := ec2EndpointSubnetConfiguration(ipRequest.SubnetConfigurations, subnetID)
+			eni, err := ec2CreateEndpointInterface(id, subnetID, interfaceType, ep.IpAddressType, cfg, sgIds)
 			if err != nil {
 				ec2RemoveEndpointInterfaces(ep)
-				ec2ErrorXML(w, "InsufficientFreeAddressesInSubnet", err.Error(), http.StatusBadRequest)
+				ec2ErrorXML(w, "InvalidParameterValue", err.Error(), http.StatusBadRequest)
 				return
 			}
 			ep.NetworkInterfaceIds = append(ep.NetworkInterfaceIds, eni.NetworkInterfaceId)
@@ -259,6 +291,7 @@ func vpcEndpointFieldsXML(ep EC2VpcEndpoint) string {
 	if ep.IpAddressType != "" {
 		fmt.Fprintf(&b, "<ipAddressType>%s</ipAddressType>", ep.IpAddressType)
 	}
+	b.WriteString(vpceDnsOptionsXML(ep))
 	fmt.Fprintf(&b, "<privateDnsEnabled>%t</privateDnsEnabled>", ep.PrivateDnsEnabled)
 	fmt.Fprintf(&b, "<requesterManaged>%t</requesterManaged>", ep.RequesterManaged)
 	b.WriteString(vpceIDSetXML("networkInterfaceIdSet", ep.NetworkInterfaceIds))

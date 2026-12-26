@@ -333,6 +333,7 @@ func ecsServiceRunInput(service ECSService, count int) (ecsRunTaskInput, error) 
 		VolumeConfigurations: volumes,
 		NetworkConfiguration: network,
 		StartedBy:            ecsServicePrimaryStartedBy(service),
+		Principal:            service.CreatedBy,
 	}, nil
 }
 

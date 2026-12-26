@@ -22,14 +22,15 @@ func withRoute53Resolver(t *testing.T) *dnsserver.Server {
 	t.Cleanup(func() { r53Zones, r53ZoneVPCs, r53DNS = zones, vpcs, server })
 	r53Zones = sim.MakeStore[r53StoredZone](nil, "route53_zones")
 	r53ZoneVPCs = sim.MakeStore[[]R53VPC](nil, "route53_zone_vpcs")
-	// The resolver answers load balancers', instances' and interface
-	// endpoints' DNS names too.
+	// The resolver answers load balancers', instances', interface endpoints'
+	// and private APIs' DNS names too.
 	swapInFreshStore(t, &elbv2LoadBalancers)
 	swapInFreshStore(t, &ec2VpcEndpoints)
 	swapInFreshStore(t, &ec2Subnets)
 	swapInFreshStore(t, &ec2Vpcs)
 	swapInFreshStore(t, &ec2NetworkInterfaces)
 	swapInFreshStore(t, &ec2Instances)
+	swapInFreshStore(t, &apigwRestApis)
 	srv, err := dnsserver.Start(route53DNSConfig("127.0.0.1", "0"))
 	if err != nil {
 		t.Fatal(err)

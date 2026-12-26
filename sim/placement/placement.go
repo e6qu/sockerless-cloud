@@ -275,7 +275,7 @@ var ErrOwnNetwork = errors.New("a member names its own network; it joins the own
 
 // memberShape checks that w names no network of its own.
 func memberShape(w Workload) error {
-	if w.NetworkMode != "" || w.Network != "" || w.IPv4Address != "" || len(w.NetworkAliases) > 0 || len(w.ExtraHosts) > 0 || len(w.PublishPorts) > 0 {
+	if w.NetworkMode != "" || w.Network != "" || w.IPv4Address != "" || w.IPv6Address != "" || len(w.NetworkAliases) > 0 || len(w.ExtraHosts) > 0 || len(w.PublishPorts) > 0 {
 		return fmt.Errorf("%w: %s", ErrOwnNetwork, w.Name)
 	}
 	return nil

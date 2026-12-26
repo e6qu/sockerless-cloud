@@ -830,14 +830,15 @@ jobs:
           # The instance tests again, with Amazon EC2 placed on Firecracker
           # guests through the node agent on the runner's KVM: the AMI's
           # image, user data, metadata, console, stop and start on the kept
-          # root disk, CreateImage's capture of it, and Run Command.
+          # root disk, CreateImage's capture of it, Run Command, and a
+          # dual-stack instance reached at its IPv6 address.
           # A guest shard's setup also loads the base images and builds the
           # node agent image, six minutes of a fifteen-minute job, so its
           # Go deadline is shorter than the suite's: a shard that hangs then
           # still ends with named stacks and the simulator's own dump, where
           # the job's limit would have cancelled it with neither.
           - suite: ec2-microvm
-            run: '^TestEC2(_(InstanceRunsUserDataAndReadsItsMetadata|StopKeepsTheRootDiskAndCreateImageCapturesIt|InstancesOfVPCsSharingACIDRCannotCoexist|RunInstancesRefusesAnArchitectureMismatch|ImportImageFromAnOCIReferenceBoots|ConsoleOutput|SecurityGroupFiltersWhatAnInstanceReceives|NatGatewayCarriesAPrivateSubnetsConnections|RegionalNatGatewayCarriesEachZonesConnections)|InstanceSurvivesSimulatorRestart_SDK)$'
+            run: '^TestEC2(_(InstanceRunsUserDataAndReadsItsMetadata|StopKeepsTheRootDiskAndCreateImageCapturesIt|InstancesOfVPCsSharingACIDRCannotCoexist|RunInstancesRefusesAnArchitectureMismatch|ImportImageFromAnOCIReferenceBoots|ConsoleOutput|SecurityGroupFiltersWhatAnInstanceReceives|NatGatewayCarriesAPrivateSubnetsConnections|RegionalNatGatewayCarriesEachZonesConnections|DualStackInstancesHoldTheirIPv6Addresses)|InstanceSurvivesSimulatorRestart_SDK)$'
             placement: ec2=microvm
             deadline: 420s
           # Amazon ECS Fargate tasks again, each awsvpc task in one guest at
@@ -848,9 +849,9 @@ jobs:
           # working directory, a service's tasks behind a load balancer, and
           # the service lifecycle; and a private API called over HTTPS from a
           # guest, which trusts the simulator's authority through the trust
-          # stores seeded into its root filesystem.
+          # stores seeded into its root filesystem, over IPv4 and over IPv6.
           - suite: ecs-microvm
-            run: '^(TestECS_(MultiContainerTaskSharesLocalhost|RunTask_AwsvpcAttachesElasticNetworkInterface|StopCodeUserInitiated|ExitCodeNilWhileRunning|RunTaskContainerOverridesApplyToRuntimeSDK|TaskDefinitionSecretsInjected|RunTask_RunningDoesNotWaitForTheApplication|ManagedEBSVolumeIsTheTasksOwnSDK|TaskVolumeIsSharedByItsContainersAndItsOwn|ExecDataChannelHandshake|ExecRunsInTaskWorkingDirectory)|TestAPIGateway_PrivateAPI)$'
+            run: '^(TestECS_(MultiContainerTaskSharesLocalhost|RunTask_AwsvpcAttachesElasticNetworkInterface|StopCodeUserInitiated|ExitCodeNilWhileRunning|RunTaskContainerOverridesApplyToRuntimeSDK|TaskDefinitionSecretsInjected|RunTask_RunningDoesNotWaitForTheApplication|ManagedEBSVolumeIsTheTasksOwnSDK|TaskVolumeIsSharedByItsContainersAndItsOwn|ExecDataChannelHandshake|ExecRunsInTaskWorkingDirectory)|TestAPIGateway_PrivateAPI(OverIPv6)?)$'
             placement: ecs:FARGATE=microvm
             deadline: 420s
           - suite: ecs-services-microvm
@@ -879,6 +880,9 @@ jobs:
           key: sim-go-${{ runner.os }}-${{ runner.arch }}-aws-${{ hashFiles('go.work', '**/go.sum') }}
           restore-keys: |
             sim-go-${{ runner.os }}-${{ runner.arch }}-aws-
+      # A dual-stack VPC needs Docker Engine 29, and the runner carries 28.
+      # The engine restarts, so this precedes every image load and container.
+      - uses: ./.github/actions/install-docker-engine
       # Free disk, then start the image loads and builds, before anything
       # compiles, so they run alongside the compile steps below rather than
       # after them — but never free the Go caches. The cache
@@ -1292,6 +1296,9 @@ jobs:
             --output /tmp/session-manager-plugin.deb https://s3.amazonaws.com/session-manager-downloads/plugin/latest/ubuntu_64bit/session-manager-plugin.deb
           sudo dpkg -i /tmp/session-manager-plugin.deb
           session-manager-plugin --version
+      # A dual-stack VPC needs Docker Engine 29, and the runner carries 28.
+      # The engine restarts, so this precedes every image load and container.
+      - uses: ./.github/actions/install-docker-engine
       - name: Free AWS CLI runner disk on a small runner
         # A 72 GB ubuntu-24.04 runner fills while the Amazon RDS shards pull
         # their engine images and build AWSAuthenticationPlugin; the
@@ -1521,7 +1528,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws Amazon EC2 network interface
             cloud: aws
-            tf_packages: "./network-interface ./nat-gateway-regional ./eip-pools"
+            tf_packages: "./network-interface ./nat-gateway-regional ./eip-pools ./vpc-endpoint-ipv6"
             timeout_minutes: 12
           - suite: aws tutorial
             cloud: aws
@@ -1553,7 +1560,7 @@ jobs:
             timeout_minutes: 12
           - suite: aws AWS Lambda concurrency
             cloud: aws
-            tf_packages: "./lambda-concurrency ./cloudwatch-anomaly ./servicequotas ./rbin-rule ./secrets-rotation ./cloudtrail-delivery ./lambda-s3-code"
+            tf_packages: "./lambda-concurrency ./lambda-vpc-ipv6 ./cloudwatch-anomaly ./servicequotas ./rbin-rule ./secrets-rotation ./cloudtrail-delivery ./lambda-s3-code"
             timeout_minutes: 12
           - suite: aws Amazon CloudWatch composite alarm
             cloud: aws
@@ -1669,6 +1676,10 @@ jobs:
       - uses: ./.github/actions/install-go
         with:
           cache: 'true'
+      # A dual-stack VPC needs Docker Engine 29, and the runner carries 28.
+      # The engine restarts, so this precedes every image load and container.
+      - uses: ./.github/actions/install-docker-engine
+        if: matrix.cloud == 'aws'
       - name: Free Terraform runner disk on a small runner
         # A 72 GB ubuntu-24.04 runner fills while it loads a cloud's whole
         # base-image archive; the preinstalled SDKs nothing here uses hold the

@@ -1,0 +1,17 @@
+name: Install Docker Engine
+description: >-
+  Replaces the runner's Docker Engine with the release
+  scripts/install-docker-engine.sh pins, restoring the verified release archive
+  from the Actions cache. Run it before anything loads images or starts
+  containers: restarting the engine stops every container.
+runs:
+  using: composite
+  steps:
+    - name: Restore the Docker Engine release archive
+      uses: actions/cache@v6.1.0
+      with:
+        path: ~/.cache/sockerless/docker-engine
+        key: docker-engine-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/install-docker-engine.sh') }}
+    - name: Install Docker Engine
+      shell: bash
+      run: DOCKER_ENGINE_ARCHIVE_DIR="$HOME/.cache/sockerless/docker-engine" bash scripts/install-docker-engine.sh

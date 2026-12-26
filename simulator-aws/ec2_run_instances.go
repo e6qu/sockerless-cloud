@@ -431,8 +431,19 @@ func runInstances(w http.ResponseWriter, r *http.Request) (EC2RunInstancesToken,
 			}
 			privateIP = ip
 		}
+		ipv6, ipv6Prefixes, code, err := ec2IPv6Request(r, ec2RunInstancesIPv6Keys(r, i == 0), subnet)
+		if err != nil {
+			ec2HostCapacityMu.Unlock()
+			if i < minCount {
+				ec2ErrorXML(w, code, err.Error(), http.StatusBadRequest)
+				return EC2RunInstancesToken{}, false
+			}
+			break
+		}
 		spec := base
 		spec.PrivateIP = privateIP
+		spec.Ipv6Addresses, spec.Ipv6Prefixes = ipv6, ipv6Prefixes
+		spec.PrimaryIpv6 = r.FormValue("EnablePrimaryIpv6") == "true" || r.FormValue("NetworkInterface.1.PrimaryIpv6") == "true"
 		spec.AmiLaunchIndex = i
 		ec2CapacityMu.Lock()
 		crID, capProblem := ec2ClaimCapacity(targeting, instanceType, subnet.AvailabilityZone, placement.Tenancy)
@@ -562,6 +573,9 @@ type EC2InstanceCreateSpec struct {
 	MetadataInstanceTags     string
 	MetadataHttpProtocolIpv6 string
 	Placement                EC2Placement
+	Ipv6Addresses            []string
+	Ipv6Prefixes             []string
+	PrimaryIpv6              bool
 }
 
 func ec2CreateInstance(spec EC2InstanceCreateSpec) (EC2Instance, error) {
@@ -647,6 +661,9 @@ func ec2CreateInstance(spec EC2InstanceCreateSpec) (EC2Instance, error) {
 		SubnetId:            spec.SubnetId,
 		VpcId:               spec.Subnet.VpcId,
 		PrivateIpAddress:    spec.PrivateIP,
+		Ipv6Addresses:       spec.Ipv6Addresses,
+		Ipv6Prefixes:        spec.Ipv6Prefixes,
+		PrimaryIpv6:         spec.PrimaryIpv6 && len(spec.Ipv6Addresses) > 0,
 		Status:              "in-use",
 		AttachmentId:        "eni-attach-" + eniID,
 		InstanceId:          instanceID,
@@ -678,4 +695,14 @@ func ec2CreateInstance(spec EC2InstanceCreateSpec) (EC2Instance, error) {
 	rootVolume.HostPath = EBSVolumeHostDir(rootVolumeID)
 	ec2Volumes.Put(rootVolumeID, rootVolume)
 	return inst, nil
+}
+
+// A request that describes its primary interface in NetworkInterface.1 names
+// that interface's IPv6 addresses there, and one that does not names them in
+// RunInstances' own parameters.
+func ec2RunInstancesIPv6Keys(r *http.Request, first bool) ec2IPv6Keys {
+	if r.FormValue("NetworkInterface.1.DeviceIndex") != "" || r.FormValue("NetworkInterface.1.SubnetId") != "" {
+		return ec2IPv6Keys{prefix: "NetworkInterface.1.", addressList: "Ipv6Addresses", named: first}
+	}
+	return ec2IPv6Keys{addressList: "Ipv6Address", named: first}
 }

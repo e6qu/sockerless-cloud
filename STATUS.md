@@ -254,8 +254,16 @@ Shared mechanisms, one package each:
   its JKS or PKCS #12 format, bound read-only into a container or seeded
   into a Firecracker guest's root filesystem, and Node.js through
   `NODE_EXTRA_CA_CERTS`; so a caller in the VPC verified the node as it
-  verifies AWS (BUG-4162, BUG-4182, BUG-4183, BUG-4185, BUG-4197 and
-  BUG-4198 list what remains). AWS AppConfig
+  verifies AWS. A VPC with an IPv6 block stood on a dual-stack engine
+  network, recreated with its workloads reattached when the block came or
+  went; an interface endpoint's IP address type, DNS options and subnet
+  configurations addressed its network interfaces from their subnets' IPv4
+  and IPv6 ranges, its nodes listened and filtered at both, and its names
+  answered A, AAAA or both as its DNS record IP type said. An Amazon ECS
+  task whose principal had `dualStackIPv6` on and whose subnet assigned IPv6
+  took its interface's IPv6 address, and every other workload stood with
+  IPv6 off (BUG-4162, BUG-4183, BUG-4185, BUG-4197 to BUG-4202 list what
+  remains). AWS AppConfig
   served applications, environments, configuration profiles over the hosted
   store, Amazon S3 objects and Parameter Store parameters, hosted versions,
   JSON Schema and AWS Lambda validators, the predefined and custom

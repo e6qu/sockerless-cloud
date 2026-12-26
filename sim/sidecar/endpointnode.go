@@ -25,7 +25,10 @@ type InterfaceEndpointNodeSpec struct {
 	Name    string
 	Network string
 	Address netip.Addr
-	Ports   []int
+	// Address6 is the interface's IPv6 address on a dual-stack network, if
+	// it holds one.
+	Address6 netip.Addr
+	Ports    []int
 	// HTTPUpstream is the simulator's HTTP origin as the node reaches it.
 	HTTPUpstream string
 	// Token is the credential the simulator minted for this node; it names
@@ -54,6 +57,13 @@ func StartInterfaceEndpointNode(ctx context.Context, spec InterfaceEndpointNodeS
 	listen := make([]string, 0, len(spec.Ports))
 	for _, port := range spec.Ports {
 		listen = append(listen, net.JoinHostPort(spec.Address.String(), strconv.Itoa(port)))
+		if spec.Address6.IsValid() {
+			listen = append(listen, net.JoinHostPort(spec.Address6.String(), strconv.Itoa(port)))
+		}
+	}
+	var address6 string
+	if spec.Address6.IsValid() {
+		address6 = spec.Address6.String()
 	}
 	labels := map[string]string{"sockerless-sim-endpoint-node": spec.Network}
 	for k, v := range spec.Labels {
@@ -68,6 +78,7 @@ func StartInterfaceEndpointNode(ctx context.Context, spec InterfaceEndpointNodeS
 		Name:         spec.Name,
 		Network:      spec.Network,
 		IPv4Address:  spec.Address.String(),
+		IPv6Address:  address6,
 		Args:         []string{"endpoint"},
 		ExtraHosts:   spec.ExtraHosts,
 		Labels:       labels,

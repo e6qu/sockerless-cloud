@@ -89,6 +89,11 @@ jobs and AWS Amplify builds, and refuses to start without one.
 operation that would run a workload. `GET /health` reports `runtime` and
 `capabilities.workloadExecution`.
 
+A workload in a VPC with an IPv6 block needs Docker Engine 29 or later. An
+interface without an IPv6 address holds none there, and an older engine fails
+such a container's start. On another engine the simulator refuses to stand
+the VPC's network up and names the version it needs.
+
 The variables every simulator shares (`SIM_LISTEN_ADDR`, `SIM_AWS_PORT`,
 `SIM_PERSIST`, `SIM_DATA_DIR`, `SIM_PLACEMENT`, `SIM_TLS_*`, `SIM_LOG_LEVEL`,
 the console's OpenID Connect set) are in

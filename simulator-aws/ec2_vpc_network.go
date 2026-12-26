@@ -44,6 +44,7 @@ func ec2EnsureVPCNetwork(ctx context.Context, vpcID string) (awsWorkloadNetwork,
 	if _, err := sim.EnsureCloudNetwork(ctx, sim.CloudNetwork{
 		Name:   name,
 		CIDR:   cidr,
+		IPv6:   ec2VpcIpv6Blocks(vpcID),
 		MTU:    ec2VPCMTU,
 		Labels: map[string]string{"sockerless-sim-vpc": vpcID},
 	}); err != nil {
@@ -93,4 +94,14 @@ func ec2RemoveVPCNetwork(ctx context.Context, vpcID string) error {
 		return err
 	}
 	return sim.RemoveDockerNetworkContext(ctx, name)
+}
+
+// ec2ReshapeVPCNetwork gives a VPC's live engine network the IPv6 ranges the
+// VPC now holds; a VPC whose network is not up gets them when it comes up.
+func ec2ReshapeVPCNetwork(ctx context.Context, vpcID string) error {
+	if _, up := ec2VPCNetworkUp(vpcID); !up {
+		return nil
+	}
+	_, err := ec2EnsureVPCNetwork(ctx, vpcID)
+	return err
 }

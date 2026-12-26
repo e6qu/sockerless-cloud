@@ -71,7 +71,7 @@ func ec2BuildIngressPacketRules(securityGroupIDs []string) []netrules.PacketRule
 }
 
 // The /32s of every network interface, instance and live Amazon ECS task in
-// the group.
+// the group, and the /128s of the interfaces' IPv6 addresses.
 func ec2SGMemberCIDRs(groupID string) []string {
 	seen := map[string]bool{}
 	add := func(ip string) {
@@ -84,6 +84,9 @@ func ec2SGMemberCIDRs(groupID string) []string {
 		for _, id := range eni.SecurityGroupIds {
 			if id == groupID {
 				add(eni.PrivateIpAddress)
+				for _, ip := range eni.Ipv6Addresses {
+					seen[ip+"/128"] = true
+				}
 				break
 			}
 		}

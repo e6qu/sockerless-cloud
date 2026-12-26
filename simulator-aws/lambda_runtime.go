@@ -343,17 +343,37 @@ func (s *runtimeAPISidecar) handleInitError(w http.ResponseWriter, r *http.Reque
 var (
 	lambdaRuntimeIPMu     sync.Mutex
 	lambdaRuntimeIPLeases = map[string]bool{}
+	// lambdaRuntimeIPv6Leases maps each IPv6 address an extra execution
+	// environment holds to its subnet, for the subnet's in-use addresses. Its
+	// own lock lets an allocation under lambdaRuntimeIPMu read it.
+	lambdaRuntimeIPv6Mu     sync.Mutex
+	lambdaRuntimeIPv6Leases = map[string]string{}
 )
+
+func lambdaRuntimeIPv6Held(subnetID string) []string {
+	lambdaRuntimeIPv6Mu.Lock()
+	defer lambdaRuntimeIPv6Mu.Unlock()
+	var out []string
+	for addr, subnet := range lambdaRuntimeIPv6Leases {
+		if subnet == subnetID {
+			out = append(out, addr)
+		}
+	}
+	return out
+}
 
 type lambdaInvocationNetwork struct {
 	network string
 	// eniAddress is the execution environment's elastic network interface
 	// IPv4 address, which it takes on the VPC's network.
-	eniAddress     string
+	eniAddress string
+	// eniAddress6 is its IPv6 address, when the function allows IPv6.
+	eniAddress6    string
 	dns            []string
 	runtimeAPIAddr string
 	extraHosts     []string
 	leasedIP       string
+	leasedIP6      string
 }
 
 func (n *lambdaInvocationNetwork) cleanup() {
@@ -365,11 +385,24 @@ func (n *lambdaInvocationNetwork) cleanup() {
 		delete(lambdaRuntimeIPLeases, n.leasedIP)
 		lambdaRuntimeIPMu.Unlock()
 	}
+	if n.leasedIP6 != "" {
+		lambdaRuntimeIPv6Mu.Lock()
+		delete(lambdaRuntimeIPv6Leases, n.leasedIP6)
+		lambdaRuntimeIPv6Mu.Unlock()
+	}
 }
 
-func acquireLambdaRuntimeIP(vpc *LambdaVpcConfig) (subnetID, privateIP string, err error) {
+// lambdaRuntimeAddress is where one execution environment stands: a
+// Hyperplane ENI's addresses, or ones drawn beside them.
+type lambdaRuntimeAddress struct {
+	subnetID, ipv4, ipv6 string
+	// drawnIPv6 marks an IPv6 address drawn for this environment alone.
+	drawnIPv6 bool
+}
+
+func acquireLambdaRuntimeIP(vpc *LambdaVpcConfig) (lambdaRuntimeAddress, error) {
 	if vpc == nil || len(vpc.SubnetIds) == 0 {
-		return "", "", fmt.Errorf("AWS Lambda VPC configuration has no subnet")
+		return lambdaRuntimeAddress{}, fmt.Errorf("AWS Lambda VPC configuration has no subnet")
 	}
 	lambdaRuntimeIPMu.Lock()
 	defer lambdaRuntimeIPMu.Unlock()
@@ -380,19 +413,34 @@ func acquireLambdaRuntimeIP(vpc *LambdaVpcConfig) (subnetID, privateIP string, e
 		ip := vpc.SubnetIPv4Allocations[i]
 		if ip != "" && !lambdaRuntimeIPLeases[ip] {
 			lambdaRuntimeIPLeases[ip] = true
-			return subnetID, ip, nil
+			out := lambdaRuntimeAddress{subnetID: subnetID, ipv4: ip}
+			if i < len(vpc.SubnetIPv6Allocations) {
+				out.ipv6 = vpc.SubnetIPv6Allocations[i]
+			}
+			return out, nil
 		}
 	}
 	// A Hyperplane ENI serves many connections, but concurrent containers each need
 	// their own interface address on the local network, so allocate one from the
 	// configured subnet.
-	subnetID = vpc.SubnetIds[0]
+	subnetID := vpc.SubnetIds[0]
 	ip, err := AllocateSubnetIP(subnetID)
 	if err != nil {
-		return "", "", err
+		return lambdaRuntimeAddress{}, err
+	}
+	out := lambdaRuntimeAddress{subnetID: subnetID, ipv4: ip}
+	if vpc.Ipv6AllowedForDualStack {
+		ip6, err := AllocateSubnetIPv6(subnetID, 1)
+		if err != nil {
+			return lambdaRuntimeAddress{}, err
+		}
+		out.ipv6, out.drawnIPv6 = ip6[0], true
+		lambdaRuntimeIPv6Mu.Lock()
+		lambdaRuntimeIPv6Leases[ip6[0]] = subnetID
+		lambdaRuntimeIPv6Mu.Unlock()
 	}
 	lambdaRuntimeIPLeases[ip] = true
-	return subnetID, ip, nil
+	return out, nil
 }
 
 // prepareLambdaInvocationNetwork decides where an execution environment
@@ -414,15 +462,18 @@ func prepareLambdaInvocationNetwork(fn LambdaFunction, sidecar *runtimeAPISideca
 		return out, nil
 	}
 
-	subnetID, privateIP, err := acquireLambdaRuntimeIP(fn.VpcConfig)
+	at, err := acquireLambdaRuntimeIP(fn.VpcConfig)
 	if err != nil {
 		return nil, err
 	}
-	out.leasedIP = privateIP
-	subnet, ok := ec2Subnets.Get(subnetID)
+	out.leasedIP = at.ipv4
+	if at.drawnIPv6 {
+		out.leasedIP6 = at.ipv6
+	}
+	subnet, ok := ec2Subnets.Get(at.subnetID)
 	if !ok {
 		out.cleanup()
-		return nil, fmt.Errorf("AWS Lambda VPC subnet %s no longer exists", subnetID)
+		return nil, fmt.Errorf("AWS Lambda VPC subnet %s no longer exists", at.subnetID)
 	}
 
 	network, err := ec2EnsureVPCNetwork(context.Background(), subnet.VpcId)
@@ -432,7 +483,7 @@ func prepareLambdaInvocationNetwork(fn LambdaFunction, sidecar *runtimeAPISideca
 	}
 	out.network = network.Name
 	out.dns = network.DNS()
-	out.eniAddress = privateIP
+	out.eniAddress, out.eniAddress6 = at.ipv4, at.ipv6
 	return out, nil
 }
 

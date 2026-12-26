@@ -152,6 +152,9 @@ func imdsListing(inst EC2Instance) string {
 	if inst.PublicIpAddress != "" {
 		entries = append(entries, "public-ipv4")
 	}
+	if _, ok := imdsIPv6(inst); ok {
+		entries = append(entries, "ipv6")
+	}
 	if _, _, ok := ec2InstanceProfileRole(inst); ok {
 		entries = append(entries, "iam/")
 	}
@@ -214,10 +217,23 @@ func imdsInterfaceKeys(inst EC2Instance, eni EC2NetworkInterface) map[string]str
 	}
 	if subnet, ok := ec2Subnets.Get(eni.SubnetId); ok {
 		keys["subnet-ipv4-cidr-block"] = subnet.CidrBlock
+		if subnet.Ipv6CidrBlock != "" {
+			keys["subnet-ipv6-cidr-blocks"] = subnet.Ipv6CidrBlock
+		}
 	}
 	if vpc, ok := ec2Vpcs.Get(eni.VpcId); ok {
 		keys["vpc-ipv4-cidr-block"] = vpc.CidrBlock
 		keys["vpc-ipv4-cidr-blocks"] = vpc.CidrBlock
+		if blocks := ec2VpcIpv6Blocks(eni.VpcId); len(blocks) > 0 {
+			var lines []string
+			for _, b := range blocks {
+				lines = append(lines, b.String())
+			}
+			keys["vpc-ipv6-cidr-blocks"] = strings.Join(lines, "\n")
+		}
+	}
+	if len(eni.Ipv6Addresses) > 0 {
+		keys["ipv6s"] = strings.Join(eni.Ipv6Addresses, "\n")
 	}
 	if associations := imdsPublicAddresses(inst, eni); len(associations) > 0 {
 		public := sortedKeys(associations)
@@ -346,6 +362,7 @@ func registerEC2IMDS(srv *sim.Server) {
 	imdsLeaf(srv, "/latest/meta-data/security-groups", imdsAlways(func(inst EC2Instance) string {
 		return strings.Join(imdsGroupNames(inst.SecurityGroupIds), "\n")
 	}))
+	imdsLeaf(srv, "/latest/meta-data/ipv6", imdsIPv6)
 	imdsLeaf(srv, "/latest/meta-data/public-ipv4", func(inst EC2Instance) (string, bool) {
 		return inst.PublicIpAddress, inst.PublicIpAddress != ""
 	})
@@ -618,4 +635,14 @@ func registerEC2IMDSIdentity(srv *sim.Server) {
 			"version":                 "2017-09-30",
 		})
 	})
+}
+
+// The first IPv6 address of the instance's device-0 interface; an instance
+// without one answers 404.
+func imdsIPv6(inst EC2Instance) (string, bool) {
+	eni, ok := ec2NetworkInterfaces.Get(inst.NetworkInterfaceId)
+	if !ok || len(eni.Ipv6Addresses) == 0 {
+		return "", false
+	}
+	return eni.Ipv6Addresses[0], true
 }

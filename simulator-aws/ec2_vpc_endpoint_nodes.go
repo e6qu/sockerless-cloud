@@ -45,9 +45,12 @@ func ec2EndpointServicePorts(serviceName string) []int {
 }
 
 // ec2EndpointServed reports whether the simulator serves the data plane of
-// an interface endpoint: its nodes, and the DNS names that lead to them.
+// an interface endpoint: its nodes, and the DNS names that lead to them. A
+// node stands on the VPC's engine network, where the engine gives every
+// endpoint an IPv4 address, so an endpoint whose interfaces hold IPv6
+// addresses alone has none.
 func ec2EndpointServed(ep EC2VpcEndpoint) bool {
-	return ep.VpcEndpointType == "Interface" && len(ec2EndpointServicePorts(ep.ServiceName)) > 0
+	return ep.VpcEndpointType == "Interface" && ep.IpAddressType != "ipv6" && len(ec2EndpointServicePorts(ep.ServiceName)) > 0
 }
 
 // ec2EndpointReadyState is the state an accepted endpoint enters: a Gateway
@@ -97,11 +100,12 @@ type ec2EndpointNodeDesign struct {
 	endpointID string
 	vpcID      string
 	address    string
+	address6   string
 	ports      []int
 }
 
 func (d ec2EndpointNodeDesign) signature() string {
-	return fmt.Sprintf("%s,%s,%s,%v", d.endpointID, d.vpcID, d.address, d.ports)
+	return fmt.Sprintf("%s,%s,%s,%s,%v", d.endpointID, d.vpcID, d.address, d.address6, d.ports)
 }
 
 type ec2EndpointNode struct {
@@ -157,7 +161,11 @@ func ec2DesiredEndpointNodes() map[string]ec2EndpointNodeDesign {
 			if !ok || eni.PrivateIpAddress == "" {
 				continue
 			}
-			desired[id] = ec2EndpointNodeDesign{endpointID: ep.VpcEndpointId, vpcID: ep.VpcId, address: eni.PrivateIpAddress, ports: ec2EndpointServicePorts(ep.ServiceName)}
+			design := ec2EndpointNodeDesign{endpointID: ep.VpcEndpointId, vpcID: ep.VpcId, address: eni.PrivateIpAddress, ports: ec2EndpointServicePorts(ep.ServiceName)}
+			if len(eni.Ipv6Addresses) > 0 {
+				design.address6 = eni.Ipv6Addresses[0]
+			}
+			desired[id] = design
 		}
 	}
 	return desired
@@ -218,6 +226,12 @@ func ec2StartEndpointNode(ctx context.Context, interfaceID string, design ec2End
 	if err != nil {
 		return err
 	}
+	var address6 netip.Addr
+	if design.address6 != "" {
+		if address6, err = netip.ParseAddr(design.address6); err != nil {
+			return err
+		}
+	}
 	origin, err := workloadhost.CallbackAddr(simCallbackListenAddr)
 	if err != nil {
 		return fmt.Errorf("workload callback: %w", err)
@@ -237,6 +251,7 @@ func ec2StartEndpointNode(ctx context.Context, interfaceID string, design ec2End
 		Name:         "sockerless-sim-vpce-" + interfaceID,
 		Network:      network.Name,
 		Address:      address,
+		Address6:     address6,
 		Ports:        design.ports,
 		HTTPUpstream: "http://" + origin,
 		Token:        token,
@@ -292,54 +307,48 @@ func ec2StopEndpointNodes() {
 
 // ec2EndpointDNSRecords answer every available served endpoint's Regional
 // name with the addresses of its network interfaces and each zonal name with
-// the address of its interface in that zone. They are public names, which
-// answer wherever the query comes from.
+// the addresses of its interface in that zone, in the families its DNS
+// record IP type names. They are public names, which answer wherever the
+// query comes from.
 func ec2EndpointDNSRecords() []dns.RR {
 	var out []dns.RR
 	for _, ep := range ec2VpcEndpoints.List() {
 		if !ec2EndpointServed(ep) || !ec2EndpointLive(ep) {
 			continue
 		}
-		byZone := map[string][]net.IP{}
-		var all []net.IP
-		for _, id := range ep.NetworkInterfaceIds {
-			eni, ok := ec2NetworkInterfaces.Get(id)
-			ip := net.ParseIP(eni.PrivateIpAddress).To4()
-			if !ok || ip == nil {
-				continue
-			}
-			all = append(all, ip)
+		enis := ec2EndpointInterfaces(ep)
+		byZone := map[string][]EC2NetworkInterface{}
+		for _, eni := range enis {
 			if subnet, ok := ec2Subnets.Get(eni.SubnetId); ok {
-				byZone[subnet.AvailabilityZone] = append(byZone[subnet.AvailabilityZone], ip)
+				byZone[subnet.AvailabilityZone] = append(byZone[subnet.AvailabilityZone], eni)
 			}
 		}
 		serviceID, _ := ec2EndpointServiceDNS(ep.ServiceName)
 		domain := "." + serviceID + "." + awsRegion() + ".vpce.amazonaws.com."
-		out = append(out, ec2EndpointARecords(ep.DnsLabel+domain, all)...)
-		for zone, ips := range byZone {
-			out = append(out, ec2EndpointARecords(ep.DnsLabel+"-"+zone+domain, ips)...)
+		out = append(out, ec2EndpointNameRecords(ep, ep.DnsLabel+domain, enis)...)
+		for zone, zoneENIs := range byZone {
+			out = append(out, ec2EndpointNameRecords(ep, ep.DnsLabel+"-"+zone+domain, zoneENIs)...)
 		}
 	}
 	return out
 }
 
-// ec2EndpointAddresses are the private addresses of ep's network interfaces.
-func ec2EndpointAddresses(ep EC2VpcEndpoint) []net.IP {
-	var ips []net.IP
-	for _, id := range ep.NetworkInterfaceIds {
-		if eni, ok := ec2NetworkInterfaces.Get(id); ok {
-			if ip := net.ParseIP(eni.PrivateIpAddress).To4(); ip != nil {
-				ips = append(ips, ip)
-			}
-		}
-	}
-	return ips
+// ec2EndpointNameRecords answer one of ep's names with the addresses of
+// enis its DNS record IP type names.
+func ec2EndpointNameRecords(ep EC2VpcEndpoint, owner string, enis []EC2NetworkInterface) []dns.RR {
+	return ec2EndpointARecords(owner, ec2EndpointRecordIPs(ep, owner, enis))
 }
 
+// ec2EndpointARecords answers owner with an A record for each IPv4 address
+// and an AAAA record for each IPv6 one.
 func ec2EndpointARecords(owner string, ips []net.IP) []dns.RR {
 	out := make([]dns.RR, 0, len(ips))
 	for _, ip := range ips {
-		out = append(out, &dns.A{Hdr: dns.RR_Header{Name: dns.CanonicalName(owner), Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ec2EndpointDNSTTL}, A: ip})
+		if v4 := ip.To4(); v4 != nil {
+			out = append(out, &dns.A{Hdr: dns.RR_Header{Name: dns.CanonicalName(owner), Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ec2EndpointDNSTTL}, A: v4})
+			continue
+		}
+		out = append(out, &dns.AAAA{Hdr: dns.RR_Header{Name: dns.CanonicalName(owner), Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: ec2EndpointDNSTTL}, AAAA: ip})
 	}
 	return out
 }
@@ -362,14 +371,14 @@ func ec2EndpointPrivateDNSZones(vpcID string) []dnsserver.Zone {
 		if publicName == "" {
 			continue
 		}
-		ips := ec2EndpointAddresses(ep)
+		enis := ec2EndpointInterfaces(ep)
 		apex := dns.CanonicalName(publicName)
 		var records []dns.RR
 		for _, set := range r53ApexRecords(apex) {
 			records = append(records, route53SetRecords(apex, set)...)
 		}
-		records = append(records, ec2EndpointARecords(apex, ips)...)
-		records = append(records, ec2EndpointARecords("*."+apex, ips)...)
+		records = append(records, ec2EndpointNameRecords(ep, apex, enis)...)
+		records = append(records, ec2EndpointNameRecords(ep, "*."+apex, enis)...)
 		zones = append(zones, dnsserver.Zone{Apex: apex, Records: records})
 	}
 	return zones

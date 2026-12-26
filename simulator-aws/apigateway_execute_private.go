@@ -69,7 +69,7 @@ func apigwPrivateAliasDNSRecords() []dns.RR {
 			if !ok || !ec2EndpointServed(ep) || !ec2EndpointLive(ep) {
 				continue
 			}
-			out = append(out, ec2EndpointARecords(api.Id+"-"+vpceID+".execute-api."+awsRegion()+".amazonaws.com", ec2EndpointAddresses(ep))...)
+			out = append(out, ec2EndpointNameRecords(ep, api.Id+"-"+vpceID+".execute-api."+awsRegion()+".amazonaws.com", ec2EndpointInterfaces(ep))...)
 		}
 	}
 	return out

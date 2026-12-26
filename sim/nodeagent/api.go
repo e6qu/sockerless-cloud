@@ -108,6 +108,11 @@ type GuestNetwork struct {
 	// Gateway is the network's own gateway, where the guest reaches the
 	// engine's host and the shares it serves.
 	Gateway string `json:"gateway"`
+	// Address6 is the guest's IPv6 address in CIDR notation, and Gateway6
+	// the network's IPv6 gateway its IPv6 default route goes through; a guest
+	// with no Address6 takes no IPv6 at all.
+	Address6 string `json:"address6,omitempty"`
+	Gateway6 string `json:"gateway6,omitempty"`
 	// DefaultRoute is where the guest's default route goes: empty for
 	// Gateway, an address on the network for another next hop, or
 	// NoDefaultRoute for none.

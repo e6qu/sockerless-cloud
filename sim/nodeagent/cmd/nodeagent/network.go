@@ -234,6 +234,7 @@ func renderIngressProgram(table, tap string, stages [][]packetRule) (string, err
 	fmt.Fprintf(&b, "\t\ttype filter hook forward priority filter; policy accept;\n")
 	if len(stages) > 0 {
 		fmt.Fprintf(&b, "\t\toifname %q ether type arp accept\n", tap)
+		fmt.Fprintf(&b, "\t\toifname %q icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, nd-redirect } accept\n", tap)
 		fmt.Fprintf(&b, "\t\toifname %q ct state established,related accept\n", tap)
 		for i := range stages {
 			fmt.Fprintf(&b, "\t\toifname %q jump stage%d\n", tap, i)
@@ -246,10 +247,23 @@ func renderIngressProgram(table, tap string, stages [][]packetRule) (string, err
 
 // renderIngressRule is one rule of a stage's chain: an accept returns the
 // frame to the forward chain, which hands it to the next stage.
+//
+// A rule's source names its family: an IPv4 source matches IPv4 frames, an
+// IPv6 one IPv6 frames, and a rule with none matches both.
 func renderIngressRule(rule packetRule) (string, error) {
 	var parts []string
+	protoMatch := []string{"meta", "l4proto"}
 	if rule.SourceCIDR != "" {
-		parts = append(parts, "ip", "saddr", rule.SourceCIDR)
+		source, err := netip.ParsePrefix(rule.SourceCIDR)
+		if err != nil {
+			return "", fmt.Errorf("packet rule source %q: %w", rule.SourceCIDR, err)
+		}
+		if source.Addr().Is4() {
+			parts = append(parts, "ip", "saddr", rule.SourceCIDR)
+			protoMatch = []string{"ip", "protocol"}
+		} else {
+			parts = append(parts, "ip6", "saddr", rule.SourceCIDR)
+		}
 	}
 	proto, err := packetProtocol(rule.Protocol)
 	if err != nil {
@@ -257,7 +271,8 @@ func renderIngressRule(rule packetRule) (string, error) {
 	}
 	switch proto {
 	case "tcp", "udp", "sctp":
-		parts = append(parts, "ip", "protocol", proto)
+		parts = append(parts, protoMatch...)
+		parts = append(parts, proto)
 		// FromPort may be 0; 0 to 0 names every port.
 		if from, to := max(rule.FromPort, 0), rule.ToPort; rule.FromPort > 0 || to > 0 {
 			if to <= 0 {
@@ -271,7 +286,8 @@ func renderIngressRule(rule packetRule) (string, error) {
 		}
 	case "":
 	default:
-		parts = append(parts, "ip", "protocol", proto)
+		parts = append(parts, protoMatch...)
+		parts = append(parts, proto)
 	}
 	switch action := strings.ToLower(rule.Action); action {
 	case "", "accept":
