@@ -325,6 +325,7 @@ var allowedNonSpecRoutes = map[string]string{
 	"GET /latest/meta-data/hostname":                                             "IMDS",
 	"GET /latest/meta-data/local-hostname":                                       "IMDS",
 	"GET /latest/meta-data/local-ipv4":                                           "IMDS",
+	"GET /latest/meta-data/ipv6":                                                 "IMDS",
 	"GET /latest/meta-data/public-keys/{$}":                                      "IMDS key pair listing",
 	"GET /latest/meta-data/public-keys/0/{$}":                                    "IMDS key formats",
 	"GET /latest/meta-data/public-keys/0/openssh-key":                            "IMDS",

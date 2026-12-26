@@ -285,7 +285,7 @@ func TestInstanceRunsItsCloudConfigInCloudInitsStages(t *testing.T) {
 
 // amazonLinuxImage carries no shadow-utils, which the accounts module does
 // without.
-const amazonLinuxImage = "mirror.gcr.io/library/amazonlinux:2023@sha256:0b8460a39462f1efd41152593a6aa68e48b6a203fe45784196656c0792bba11f"
+const amazonLinuxImage = "mirror.gcr.io/library/amazonlinux:2023@sha256:420626b3a88df1e5f87b9edb925aabe5ba35d1637b7ada340221f84895b61586"
 
 // On Amazon Linux 2023 the default user is ec2-user, in the wheel group,
 // holding the key pair's key, though the image has no useradd.

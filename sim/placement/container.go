@@ -100,6 +100,7 @@ func (ContainerBackend) placeInNamespace(ctx context.Context, w Workload, forwar
 		Network:        w.Network,
 		NetworkAliases: w.NetworkAliases,
 		IPv4Address:    w.IPv4Address,
+		IPv6Address:    w.IPv6Address,
 		MACAddress:     w.MACAddress,
 		Hostname:       w.Hostname,
 		ExtraHosts:     w.ExtraHosts,
@@ -147,7 +148,7 @@ func (ContainerBackend) placeInNamespace(ctx context.Context, w Workload, forwar
 		member.Labels[k] = v
 	}
 	member.Labels[ForwardedLabel] = forwarder.ContainerID
-	member.Network, member.NetworkAliases, member.IPv4Address, member.MACAddress = "", nil, "", ""
+	member.Network, member.NetworkAliases, member.IPv4Address, member.IPv6Address, member.MACAddress = "", nil, "", "", ""
 	member.Hostname, member.ExtraHosts, member.DNS, member.PublishPorts, member.ExtraNetworks = "", nil, nil, nil, nil
 	member.NetworkMode = "container:" + forwarder.ContainerID
 	if w.KeepOnExit {

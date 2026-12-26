@@ -607,6 +607,12 @@ func handleAssociateVpcCidrBlock(w http.ResponseWriter, r *http.Request) {
 		assoc := ec2AssociateVpcIpv6Block(vpcId, ipv6, "Amazon")
 		ipv6XML = "<ipv6CidrBlockAssociation>" + ec2VpcIpv6AssocBodyXML(assoc) + "</ipv6CidrBlockAssociation>"
 	}
+	if ipv6XML != "" {
+		if err := ec2ReshapeVPCNetwork(r.Context(), vpcId); err != nil {
+			ec2ErrorXML(w, "InternalError", err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<AssociateVpcCidrBlockResponse %s>
@@ -628,6 +634,10 @@ func handleDisassociateVpcCidrBlock(w http.ResponseWriter, r *http.Request) {
 		assoc.AssociationId, assoc.CidrBlock, assoc.State)
 	if assoc.Ipv6CidrBlock != "" {
 		association = "<ipv6CidrBlockAssociation>" + ec2VpcIpv6AssocBodyXML(assoc) + "</ipv6CidrBlockAssociation>"
+		if err := ec2ReshapeVPCNetwork(r.Context(), assoc.VpcId); err != nil {
+			ec2ErrorXML(w, "InternalError", err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "text/xml")
 	fmt.Fprintf(w, `<DisassociateVpcCidrBlockResponse %s>

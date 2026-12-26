@@ -55,6 +55,8 @@ type guestConfig struct {
 	Mounts     []shareMount      `json:"mounts"`
 	Interfaces []guestInterface  `json:"interfaces"`
 	Routes     []guestRoute      `json:"routes"`
+	Address6   string            `json:"address6"`
+	Gateway6   string            `json:"gateway6"`
 }
 
 // shareMount is a file share the guest mounts at Path over its network: an
@@ -97,6 +99,10 @@ func run() (int, error) {
 	writeResolvConf(cfg.DNS)
 	_ = os.WriteFile("/etc/hosts", []byte(hostsFile(cfg)), 0o644)
 	if err := configureInterfaces(cfg.Interfaces); err != nil {
+		reportExit("", exitResult{code: 127, message: err.Error()}, 0)
+		return 127, err
+	}
+	if err := configureIPv6("eth0", cfg.Address6, cfg.Gateway6); err != nil {
 		reportExit("", exitResult{code: 127, message: err.Error()}, 0)
 		return 127, err
 	}

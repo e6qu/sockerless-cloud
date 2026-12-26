@@ -171,6 +171,7 @@ func ec2InstanceSpec(ctx context.Context, inst EC2Instance) (vminstance.Spec, aw
 		Image:      rootfs,
 		Network:    network.Name,
 		Address:    inst.PrivateIpAddress,
+		Address6:   ec2InstanceIPv6(inst),
 		MAC:        ec2InstanceMAC(inst),
 		DNS:        network.DNS(),
 		UserData:   userData,
@@ -184,6 +185,12 @@ func ec2InstanceSpec(ctx context.Context, inst EC2Instance) (vminstance.Spec, aw
 	}
 	spec.Routes = network.LinkLocalRoutes(awsInstanceMetadataAddress)
 	return spec, network, nil
+}
+
+// The engine gives an endpoint one IPv6 address: the interface's first.
+func ec2InstanceIPv6(inst EC2Instance) string {
+	addr, _ := imdsIPv6(inst)
+	return addr
 }
 
 func ec2InstanceMAC(inst EC2Instance) string {

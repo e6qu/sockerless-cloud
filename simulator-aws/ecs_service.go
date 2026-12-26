@@ -32,6 +32,7 @@ type ECSService struct {
 	PropagateTags            string          `json:"propagateTags,omitempty"`
 	EnableExecuteCommand     bool            `json:"enableExecuteCommand,omitempty"`
 	CreatedAt                float64         `json:"createdAt"`
+	CreatedBy                string          `json:"createdBy,omitempty"`
 	NetworkConfiguration     json.RawMessage `json:"networkConfiguration,omitempty"`
 	LoadBalancers            json.RawMessage `json:"loadBalancers,omitempty"`
 	ServiceRegistries        json.RawMessage `json:"serviceRegistries,omitempty"`
@@ -402,6 +403,7 @@ func handleECSCreateService(w http.ResponseWriter, r *http.Request) {
 		PropagateTags:                 req.PropagateTags,
 		EnableExecuteCommand:          req.EnableExecuteCommand,
 		CreatedAt:                     now,
+		CreatedBy:                     awsCallerArn(r),
 		NetworkConfiguration:          req.NetworkConfiguration,
 		LoadBalancers:                 req.LoadBalancers,
 		ServiceRegistries:             req.ServiceRegistries,

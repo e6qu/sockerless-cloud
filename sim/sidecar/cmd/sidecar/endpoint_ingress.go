@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/google/nftables"
 	"github.com/google/nftables/binaryutil"
 	"github.com/google/nftables/expr"
+	"golang.org/x/sys/unix"
 
 	"github.com/e6qu/sockerless-cloud/sim/netrules"
 	"github.com/e6qu/sockerless-cloud/sim/sidecar/vpce"
@@ -36,9 +38,12 @@ type endpointIngress struct {
 	upstream *url.URL
 	token    string
 	client   *http.Client
-	program  func([][]netrules.PacketRule) error
-	version  string
-	certs    atomic.Pointer[[]endpointCertificate]
+	program  func(stages [][]netrules.PacketRule, ipv6 bool) error
+	// ipv6 marks a node at an IPv6 address, whose IPv6 traffic the groups
+	// filter too.
+	ipv6    bool
+	version string
+	certs   atomic.Pointer[[]endpointCertificate]
 }
 
 type endpointCertificate struct {
@@ -46,7 +51,7 @@ type endpointCertificate struct {
 	config *tls.Config
 }
 
-func newEndpointIngress(upstream *url.URL, token string, program func([][]netrules.PacketRule) error) *endpointIngress {
+func newEndpointIngress(upstream *url.URL, token string, program func(stages [][]netrules.PacketRule, ipv6 bool) error) *endpointIngress {
 	return &endpointIngress{upstream: upstream, token: token, client: &http.Client{Timeout: endpointStatePollWait}, program: program}
 }
 
@@ -75,7 +80,7 @@ func (e *endpointIngress) apply(ctx context.Context) error {
 		return errors.New("the state carries no certificate to serve")
 	}
 	e.certs.Store(&certs)
-	if err := e.program(state.Ingress); err != nil {
+	if err := e.program(state.Ingress, e.ipv6); err != nil {
 		return fmt.Errorf("program the network interface's security groups: %w", err)
 	}
 	e.version = state.Version
@@ -165,17 +170,30 @@ func (e *endpointIngress) fetch(ctx context.Context) (vpce.State, error) {
 	return state, nil
 }
 
-// programEndpointIngress replaces the node's input filter: return traffic of
-// connections the node opened and loopback always pass, and anything else
+// programEndpointIngress replaces the node's input filters: return traffic
+// of connections the node opened and loopback always pass, and anything else
 // goes through each stage's chain in turn, where an accept returns it to the
-// next stage and nothing matched drops it. No stages admits everything.
-func programEndpointIngress(stages [][]netrules.PacketRule) error {
+// next stage and nothing matched drops it. No stages admits everything. A
+// node at an IPv6 address filters its IPv6 traffic in a table of its own; the
+// inet family that would hold both needs an IPv6 kernel, which a node at an
+// IPv4 address alone does not.
+func programEndpointIngress(stages [][]netrules.PacketRule, ipv6 bool) error {
+	if err := programEndpointIngressFamily(nftables.TableFamilyIPv4, stages); err != nil {
+		return err
+	}
+	if !ipv6 {
+		return nil
+	}
+	return programEndpointIngressFamily(nftables.TableFamilyIPv6, stages)
+}
+
+func programEndpointIngressFamily(family nftables.TableFamily, stages [][]netrules.PacketRule) error {
 	c, err := nftables.New()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = c.CloseLasting() }()
-	table := &nftables.Table{Family: nftables.TableFamilyIPv4, Name: endpointIngressTable}
+	table := &nftables.Table{Family: family, Name: endpointIngressTable}
 	c.AddTable(table)
 	c.DelTable(table)
 	if len(stages) == 0 {
@@ -185,7 +203,7 @@ func programEndpointIngress(stages [][]netrules.PacketRule) error {
 	for i, rules := range stages {
 		chain := c.AddChain(&nftables.Chain{Name: fmt.Sprintf("stage%d", i), Table: table})
 		for _, rule := range rules {
-			exprs, ok, err := endpointRuleExprs(rule)
+			exprs, ok, err := endpointRuleExprs(rule, family == nftables.TableFamilyIPv6)
 			if err != nil {
 				return err
 			}
@@ -217,6 +235,17 @@ func programEndpointIngress(stages [][]netrules.PacketRule) error {
 		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: interfaceName("lo")},
 		&expr.Verdict{Kind: expr.VerdictAccept},
 	}})
+	if family == nftables.TableFamilyIPv6 {
+		// Neighbor discovery carries no connection the node opened, and
+		// without it nothing reaches the node's IPv6 address at all.
+		c.AddRule(&nftables.Rule{Table: table, Chain: input, Exprs: []expr.Any{
+			&expr.Meta{Key: expr.MetaKeyL4PROTO, Register: 1},
+			&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: []byte{unix.IPPROTO_ICMPV6}},
+			&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseTransportHeader, Offset: 0, Len: 1},
+			&expr.Range{Op: expr.CmpOpEq, Register: 1, FromData: []byte{133}, ToData: []byte{137}},
+			&expr.Verdict{Kind: expr.VerdictAccept},
+		}})
+	}
 	for i := range stages {
 		c.AddRule(&nftables.Rule{Table: table, Chain: input, Exprs: []expr.Any{
 			&expr.Verdict{Kind: expr.VerdictJump, Chain: fmt.Sprintf("stage%d", i)},
@@ -225,19 +254,24 @@ func programEndpointIngress(stages [][]netrules.PacketRule) error {
 	return c.Flush()
 }
 
-// endpointRuleExprs is one rule of a stage's chain, and false for a rule no
-// IPv4 packet can match: one whose source is an IPv6 prefix.
-func endpointRuleExprs(rule netrules.PacketRule) ([]expr.Any, bool, error) {
+// endpointRuleExprs is one rule of a stage's chain in the IPv4 or the IPv6
+// table, and false for a rule no packet of the table's family can match: one
+// whose source is a prefix of the other family.
+func endpointRuleExprs(rule netrules.PacketRule, ipv6 bool) ([]expr.Any, bool, error) {
 	var exprs []expr.Any
 	if rule.SourceCIDR != "" {
 		prefix, err := netip.ParsePrefix(rule.SourceCIDR)
 		if err != nil {
 			return nil, false, fmt.Errorf("packet rule source %q: %w", rule.SourceCIDR, err)
 		}
-		if !prefix.Addr().Is4() {
+		if prefix.Addr().Is4() == ipv6 {
 			return nil, false, nil
 		}
-		exprs = append(exprs, matchPrefix(12, prefix)...)
+		if ipv6 {
+			exprs = append(exprs, matchPrefix6(8, prefix)...)
+		} else {
+			exprs = append(exprs, matchPrefix(12, prefix)...)
+		}
 	}
 	number, named, err := netrules.ProtocolNumber(rule.Protocol)
 	if err != nil {
@@ -263,4 +297,14 @@ func endpointRuleExprs(rule netrules.PacketRule) ([]expr.Any, bool, error) {
 		return nil, false, fmt.Errorf("packet rule action %q is not accept or drop", rule.Action)
 	}
 	return exprs, true, nil
+}
+
+// matchPrefix6 matches an IPv6 header's address at offset against prefix.
+func matchPrefix6(offset uint32, prefix netip.Prefix) []expr.Any {
+	addr := prefix.Masked().Addr().As16()
+	return []expr.Any{
+		&expr.Payload{DestRegister: 1, Base: expr.PayloadBaseNetworkHeader, Offset: offset, Len: 16},
+		&expr.Bitwise{SourceRegister: 1, DestRegister: 1, Len: 16, Mask: net.CIDRMask(prefix.Bits(), 128), Xor: make([]byte, 16)},
+		&expr.Cmp{Op: expr.CmpOpEq, Register: 1, Data: addr[:]},
+	}
 }

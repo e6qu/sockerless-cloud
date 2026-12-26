@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -10,15 +11,6 @@ import (
 
 	"github.com/e6qu/sockerless-cloud/sim"
 )
-
-// EC2NetworkInterface has no IPv6 fields, so an ENI's IPv6 addresses and
-// prefixes live in this side store keyed by ENI id.
-type ec2ENIIPv6State struct {
-	Addresses []string
-	Prefixes  []string
-}
-
-var ec2ENIIPv6States sim.Store[ec2ENIIPv6State]
 
 var (
 	ec2ReplaceRootVolumeTasks sim.Store[EC2ReplaceRootVolumeTask]
@@ -44,7 +36,6 @@ type EC2MacSipSetting struct {
 func registerEC2VolumesMisc(r *AWSQueryRouter, srv *sim.Server) {
 	ec2ReplaceRootVolumeTasks = sim.MakeStore[EC2ReplaceRootVolumeTask](srv.DB(), "ec2_replace_root_volume_tasks")
 	ec2MacModificationTasks = sim.MakeStore[EC2MacModificationTask](srv.DB(), "ec2_mac_modification_tasks")
-	ec2ENIIPv6States = sim.MakeStore[ec2ENIIPv6State](srv.DB(), "ec2_eni_ipv6_states")
 	ec2DefaultCredit = sim.MakeStore[string](srv.DB(), "ec2_default_credit_specifications")
 	ec2ImportSnapshotTasks = sim.MakeStore[EC2ImportSnapshotTask](srv.DB(), "ec2_import_snapshot_tasks")
 
@@ -861,27 +852,97 @@ func handleModifyVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 	// An endpoint backed by network interfaces gains one in each added subnet
 	// and loses the one in each removed subnet.
 	backed := current.VpcEndpointType == "Interface" || current.VpcEndpointType == "GatewayLoadBalancer"
+	removed := ec2ParamList(r, "RemoveSubnetId")
+	ipRequest := ec2ReadEndpointIPRequest(r)
+	addSubnets := ec2ParamList(r, "AddSubnetId")
+	ipType, dns := current.IpAddressType, current.DnsOptions
+	if ipRequest.IpAddressType != "" {
+		ipType = ipRequest.IpAddressType
+	}
+	if ipRequest.DnsRecordIpType != "" {
+		dns.DnsRecordIpType = ipRequest.DnsRecordIpType
+	}
+	if ipRequest.PrivateDnsOnly != nil {
+		dns.PrivateDnsOnlyForInboundResolverEndpoint = *ipRequest.PrivateDnsOnly
+	}
+	var readdressed []EC2NetworkInterface
+	if backed {
+		for _, subnetID := range addSubnets {
+			if subnet, ok := ec2Subnets.Get(subnetID); !ok || subnet.VpcId != current.VpcId {
+				ec2ErrorXML(w, "InvalidSubnetID.NotFound", fmt.Sprintf("The subnet ID '%s' does not exist", subnetID), http.StatusBadRequest)
+				return
+			}
+		}
+		subnets := slices.DeleteFunc(append(slices.Clone(current.SubnetIds), addSubnets...), func(s string) bool { return slices.Contains(removed, s) })
+		if err := ec2CheckEndpointIPAddressType(current.ServiceName, ipType, subnets); err != nil {
+			ec2ErrorXML(w, "InvalidParameter", err.Error(), http.StatusBadRequest)
+			return
+		}
+		if current.VpcEndpointType == "Interface" {
+			// An address type change takes the record type with it unless the
+			// request names one the new type holds.
+			if ipRequest.IpAddressType != "" && ipRequest.DnsRecordIpType == "" && ec2CheckEndpointDNSRecordType(ipType, dns.DnsRecordIpType) != nil {
+				dns.DnsRecordIpType = ipType
+			}
+			if err := ec2CheckEndpointDNSRecordType(ipType, dns.DnsRecordIpType); err != nil {
+				ec2ErrorXML(w, "InvalidParameter", err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		for _, cfg := range ipRequest.SubnetConfigurations {
+			if !slices.Contains(subnets, cfg.SubnetId) {
+				ec2ErrorXML(w, "InvalidParameter", fmt.Sprintf("The subnet configuration names the subnet %s, which the endpoint is not in", cfg.SubnetId), http.StatusBadRequest)
+				return
+			}
+		}
+		for _, eniID := range current.NetworkInterfaceIds {
+			eni, ok := ec2NetworkInterfaces.Get(eniID)
+			if !ok || slices.Contains(removed, eni.SubnetId) {
+				continue
+			}
+			cfg, designated := ec2EndpointSubnetConfiguration(ipRequest.SubnetConfigurations, eni.SubnetId)
+			if !designated && ipType == current.IpAddressType {
+				continue
+			}
+			moved, err := ec2ReaddressEndpointInterface(eni, ipType, cfg, designated)
+			if err != nil {
+				ec2ErrorXML(w, "InvalidParameterValue", err.Error(), http.StatusBadRequest)
+				return
+			}
+			readdressed = append(readdressed, moved)
+		}
+	}
+	check := current
+	check.DnsOptions, check.PrivateDnsEnabled = dns, current.PrivateDnsEnabled
+	if v := r.FormValue("PrivateDnsEnabled"); v != "" {
+		check.PrivateDnsEnabled = v == "true"
+	}
+	if err := ec2CheckPrivateDNSOnly(check); err != nil {
+		ec2ErrorXML(w, "InvalidParameter", err.Error(), http.StatusBadRequest)
+		return
+	}
 	var added []string
 	if backed {
 		interfaceType := "vpc_endpoint"
 		if current.VpcEndpointType == "GatewayLoadBalancer" {
 			interfaceType = elbv2EndpointInterfaceType
 		}
-		for _, subnetID := range ec2ParamList(r, "AddSubnetId") {
-			subnet, ok := ec2Subnets.Get(subnetID)
-			if !ok || subnet.VpcId != current.VpcId {
-				ec2ErrorXML(w, "InvalidSubnetID.NotFound", fmt.Sprintf("The subnet ID '%s' does not exist", subnetID), http.StatusBadRequest)
-				return
-			}
-			eni, err := elbv2CreateManagedInterface(subnetID, "VPC Endpoint Interface "+id, interfaceType, current.SecurityGroupIds)
+		for _, subnetID := range addSubnets {
+			cfg, _ := ec2EndpointSubnetConfiguration(ipRequest.SubnetConfigurations, subnetID)
+			eni, err := ec2CreateEndpointInterface(id, subnetID, interfaceType, ipType, cfg, current.SecurityGroupIds)
 			if err != nil {
-				ec2ErrorXML(w, "InsufficientFreeAddressesInSubnet", err.Error(), http.StatusBadRequest)
+				for _, eniID := range added {
+					ec2NetworkInterfaces.Delete(eniID)
+				}
+				ec2ErrorXML(w, "InvalidParameterValue", err.Error(), http.StatusBadRequest)
 				return
 			}
 			added = append(added, eni.NetworkInterfaceId)
 		}
+		for _, eni := range readdressed {
+			ec2NetworkInterfaces.Put(eni.NetworkInterfaceId, eni)
+		}
 	}
-	removed := ec2ParamList(r, "RemoveSubnetId")
 	addGroups, removeGroups := ec2ParamList(r, "AddSecurityGroupId"), ec2ParamList(r, "RemoveSecurityGroupId")
 	if len(addGroups) > 0 || len(removeGroups) > 0 {
 		if current.VpcEndpointType != "Interface" {
@@ -906,9 +967,13 @@ func handleModifyVpcEndpoint(w http.ResponseWriter, r *http.Request) {
 				ec2NetworkInterfaces.Update(eniID, func(eni *EC2NetworkInterface) { eni.SecurityGroupIds = groups })
 			}
 		}
-		ep.SubnetIds = append(ep.SubnetIds, ec2ParamList(r, "AddSubnetId")...)
+		ep.SubnetIds = append(ep.SubnetIds, addSubnets...)
 		ep.NetworkInterfaceIds = append(ep.NetworkInterfaceIds, added...)
-		if len(added) > 0 && ep.State == "Available" {
+		if backed {
+			ep.IpAddressType = ipType
+		}
+		ep.DnsOptions = dns
+		if (len(added) > 0 || len(readdressed) > 0) && ep.State == "Available" {
 			ep.State = ec2EndpointReadyState(*ep)
 		}
 		if len(removed) > 0 {
@@ -1070,36 +1135,44 @@ func handleSendDiagnosticInterrupt(w http.ResponseWriter, r *http.Request) {
 
 func handleAssignIpv6Addresses(w http.ResponseWriter, r *http.Request) {
 	eniID := r.FormValue("NetworkInterfaceId")
-	if _, ok := ec2NetworkInterfaces.Get(eniID); !ok {
+	eni, ok := ec2NetworkInterfaces.Get(eniID)
+	if !ok {
 		ec2ErrorXML(w, "InvalidNetworkInterfaceID.NotFound", fmt.Sprintf("The network interface ID %q does not exist", eniID), http.StatusBadRequest)
 		return
 	}
-	requested := ec2ParamList(r, "Ipv6Addresses")
-	count := ec2AtoiOr(r.FormValue("Ipv6AddressCount"), 0)
+	assigned, err := ec2ClaimSubnetIPv6(eni.SubnetId, ec2ParamList(r, "Ipv6Addresses"), "")
+	if err != nil {
+		ec2ErrorXML(w, "InvalidParameterValue", err.Error(), http.StatusBadRequest)
+		return
+	}
+	if count := ec2AtoiOr(r.FormValue("Ipv6AddressCount"), 0); count > 0 {
+		more, err := AllocateSubnetIPv6(eni.SubnetId, count, assigned...)
+		if err != nil {
+			ec2ErrorXML(w, "InsufficientFreeAddressesInSubnet", err.Error(), http.StatusBadRequest)
+			return
+		}
+		assigned = append(assigned, more...)
+	}
 	prefixes := ec2ParamList(r, "Ipv6Prefix")
-	prefixCount := ec2AtoiOr(r.FormValue("Ipv6PrefixCount"), 0)
-
-	var assigned []string
-	var assignedPfx []string
-	ec2ENIIPv6States.Upsert(eniID, func(state *ec2ENIIPv6State) {
-		for _, a := range requested {
-			state.Addresses = append(state.Addresses, a)
-			assigned = append(assigned, a)
+	for _, p := range prefixes {
+		prefix, err := netip.ParsePrefix(p)
+		block, blockErr := ec2SubnetIPv6Block(eni.SubnetId)
+		if err != nil || blockErr != nil || prefix.Bits() != 80 || !block.Contains(prefix.Addr()) {
+			ec2ErrorXML(w, "InvalidParameterValue", fmt.Sprintf("The IPv6 prefix %s is not a /80 inside the subnet's IPv6 CIDR block", p), http.StatusBadRequest)
+			return
 		}
-		for i := 0; i < count; i++ {
-			a := fmt.Sprintf("2600:1f18:%x::%x", shortNum(eniID), len(state.Addresses)+1)
-			state.Addresses = append(state.Addresses, a)
-			assigned = append(assigned, a)
+	}
+	if count := ec2AtoiOr(r.FormValue("Ipv6PrefixCount"), 0); count > 0 {
+		more, err := AllocateSubnetIPv6Prefixes(eni.SubnetId, count)
+		if err != nil {
+			ec2ErrorXML(w, "InsufficientFreeAddressesInSubnet", err.Error(), http.StatusBadRequest)
+			return
 		}
-		for _, p := range prefixes {
-			state.Prefixes = append(state.Prefixes, p)
-			assignedPfx = append(assignedPfx, p)
-		}
-		for i := 0; i < prefixCount; i++ {
-			p := fmt.Sprintf("2600:1f18:%x:%x::/80", shortNum(eniID), len(state.Prefixes)+1)
-			state.Prefixes = append(state.Prefixes, p)
-			assignedPfx = append(assignedPfx, p)
-		}
+		prefixes = append(prefixes, more...)
+	}
+	ec2NetworkInterfaces.Update(eniID, func(e *EC2NetworkInterface) {
+		e.Ipv6Addresses = append(e.Ipv6Addresses, assigned...)
+		e.Ipv6Prefixes = append(e.Ipv6Prefixes, prefixes...)
 	})
 
 	w.Header().Set("Content-Type", "text/xml")
@@ -1110,7 +1183,7 @@ func handleAssignIpv6Addresses(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&b, `<item>%s</item>`, a)
 	}
 	b.WriteString(`</assignedIpv6Addresses><assignedIpv6PrefixSet>`)
-	for _, p := range assignedPfx {
+	for _, p := range prefixes {
 		fmt.Fprintf(&b, `<item>%s</item>`, p)
 	}
 	b.WriteString(`</assignedIpv6PrefixSet></AssignIpv6AddressesResponse>`)
@@ -1119,15 +1192,25 @@ func handleAssignIpv6Addresses(w http.ResponseWriter, r *http.Request) {
 
 func handleUnassignIpv6Addresses(w http.ResponseWriter, r *http.Request) {
 	eniID := r.FormValue("NetworkInterfaceId")
-	if _, ok := ec2NetworkInterfaces.Get(eniID); !ok {
+	eni, ok := ec2NetworkInterfaces.Get(eniID)
+	if !ok {
 		ec2ErrorXML(w, "InvalidNetworkInterfaceID.NotFound", fmt.Sprintf("The network interface ID %q does not exist", eniID), http.StatusBadRequest)
 		return
 	}
-	toRemove := ec2ParamList(r, "Ipv6Addresses")
-	pfxRemove := ec2ParamList(r, "Ipv6Prefix")
-	ec2ENIIPv6States.Update(eniID, func(state *ec2ENIIPv6State) {
-		state.Addresses = removeStrings(state.Addresses, toRemove)
-		state.Prefixes = removeStrings(state.Prefixes, pfxRemove)
+	held := func(want, have []string) []string {
+		var out []string
+		for _, v := range want {
+			if slices.Contains(have, v) {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	toRemove := held(ec2ParamList(r, "Ipv6Addresses"), eni.Ipv6Addresses)
+	pfxRemove := held(ec2ParamList(r, "Ipv6Prefix"), eni.Ipv6Prefixes)
+	ec2NetworkInterfaces.Update(eniID, func(e *EC2NetworkInterface) {
+		e.Ipv6Addresses = removeStrings(e.Ipv6Addresses, toRemove)
+		e.Ipv6Prefixes = removeStrings(e.Ipv6Prefixes, pfxRemove)
 	})
 	w.Header().Set("Content-Type", "text/xml")
 	var b strings.Builder
@@ -1295,13 +1378,4 @@ func removeStrings(src, remove []string) []string {
 		}
 	}
 	return kept
-}
-
-// Derives a stable number for synthesized IPv6 addresses.
-func shortNum(s string) uint16 {
-	var h uint16
-	for i := 0; i < len(s); i++ {
-		h = h*31 + uint16(s[i])
-	}
-	return h
 }

@@ -102,3 +102,40 @@ func TestHostRouteMessageNamesTheDestinationAndItsNextHop(t *testing.T) {
 		t.Fatal("a route with no IPv4 prefix was accepted")
 	}
 }
+
+func TestIPv6MessagesCarryTheAddressAndTheGateway(t *testing.T) {
+	addr := netip.MustParsePrefix("2600:1f18:4:5::1a/56")
+	parsed, err := syscall.ParseNetlinkMessage(newAddr6Message(4, addr))
+	if err != nil || len(parsed) != 1 || parsed[0].Header.Type != unix.RTM_NEWADDR {
+		t.Fatalf("address: %v %+v", err, parsed)
+	}
+	data := parsed[0].Data
+	if data[0] != unix.AF_INET6 || data[1] != 56 || data[2]&unix.IFA_F_NODAD == 0 || binary.NativeEndian.Uint32(data[4:]) != 4 {
+		t.Fatalf("ifaddrmsg %v", data[:unix.SizeofIfAddrmsg])
+	}
+	attrs, err := syscall.ParseNetlinkRouteAttr(&parsed[0])
+	want := addr.Addr().As16()
+	if err != nil || len(attrs) != 1 || attrs[0].Attr.Type != unix.IFA_ADDRESS || string(attrs[0].Value) != string(want[:]) {
+		t.Fatalf("attributes: %v %+v", err, attrs)
+	}
+	gateway := netip.MustParseAddr("2600:1f18:4::1")
+	parsed, err = syscall.ParseNetlinkMessage(newDefaultRoute6Message(4, gateway))
+	if err != nil || len(parsed) != 1 || parsed[0].Header.Type != unix.RTM_NEWROUTE {
+		t.Fatalf("route: %v %+v", err, parsed)
+	}
+	if parsed[0].Data[0] != unix.AF_INET6 || parsed[0].Data[1] != 0 {
+		t.Fatalf("rtmsg %v", parsed[0].Data[:unix.SizeofRtMsg])
+	}
+	attrs, err = syscall.ParseNetlinkRouteAttr(&parsed[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := gateway.As16()
+	seen := map[uint16]string{}
+	for _, a := range attrs {
+		seen[a.Attr.Type] = string(a.Value)
+	}
+	if seen[unix.RTA_GATEWAY] != string(gw[:]) || binary.NativeEndian.Uint32([]byte(seen[unix.RTA_OIF])) != 4 {
+		t.Fatalf("route attributes %v", seen)
+	}
+}

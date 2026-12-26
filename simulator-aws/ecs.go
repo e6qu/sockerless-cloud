@@ -267,6 +267,7 @@ type ECSNetworkBinding struct {
 type ECSNetworkInterface struct {
 	AttachmentId       string `json:"attachmentId"`
 	PrivateIpv4Address string `json:"privateIpv4Address"`
+	Ipv6Address        string `json:"ipv6Address,omitempty"`
 }
 
 type ECSAttachment struct {

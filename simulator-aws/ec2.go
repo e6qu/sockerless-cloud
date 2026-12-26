@@ -347,8 +347,16 @@ type EC2NetworkInterface struct {
 	SourceDestDisabled  bool
 	Description         string
 	SecondaryPrivateIps []string
-	SecurityGroupIds    []string
-	InterfaceType       string
+	Ipv6Addresses       []string
+	Ipv6Prefixes        []string
+	// PrimaryIpv6 makes the first of Ipv6Addresses the interface's primary
+	// IPv6 address, which RunInstances' EnablePrimaryIpv6 asks for.
+	PrimaryIpv6 bool
+	// DenyAllIgwTraffic marks an interface whose IPv6 addresses the internet
+	// cannot reach, as an endpoint network interface's.
+	DenyAllIgwTraffic bool
+	SecurityGroupIds  []string
+	InterfaceType     string
 	// RequesterManaged marks an interface an AWS service created on the
 	// account's behalf, such as a NAT gateway's.
 	RequesterManaged bool
@@ -533,6 +541,9 @@ func ec2AllocatedSubnetIPv4(subnetID string) map[string]struct{} {
 				add(ip)
 			}
 		}
+	}
+	for _, ip := range lambdaSubnetAllocations(subnetID, func(vpc *LambdaVpcConfig) []string { return vpc.SubnetIPv4Allocations }) {
+		add(ip)
 	}
 	if ec2NatGateways != nil {
 		for _, gateway := range ec2NatGateways.List() {

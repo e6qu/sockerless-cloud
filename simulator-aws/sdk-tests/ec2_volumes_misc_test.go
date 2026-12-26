@@ -1,6 +1,8 @@
 package aws_sdk_test
 
 import (
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -447,25 +449,39 @@ func TestEC2_Ipv6AddressesSDK(t *testing.T) {
 	t.Parallel()
 	c := ec2Client()
 
-	vpc, err := c.CreateVpc(ctx, &ec2.CreateVpcInput{CidrBlock: aws.String("10.214.0.0/16")})
-	require.NoError(t, err)
-	subnet := createSubnetFor(t, c, vpc.Vpc.VpcId, "10.214.1.0/24")
+	vpcID, block := dualStackVPC(t, c, "10.214.0.0/16")
+	v6 := subnet64(block, 3)
+	subnet := aws.String(dualStackSubnet(t, c, vpcID, "10.214.1.0/24", v6))
 	eni, err := c.CreateNetworkInterface(ctx, &ec2.CreateNetworkInterfaceInput{SubnetId: subnet})
 	require.NoError(t, err)
 	eniID := aws.ToString(eni.NetworkInterface.NetworkInterfaceId)
 
+	named := addressIn(v6, 0x60)
 	asn, err := c.AssignIpv6Addresses(ctx, &ec2.AssignIpv6AddressesInput{
-		NetworkInterfaceId: aws.String(eniID), Ipv6AddressCount: aws.Int32(2),
+		NetworkInterfaceId: aws.String(eniID), Ipv6AddressCount: aws.Int32(2), Ipv6Addresses: []string{named},
 	})
 	require.NoError(t, err)
-	require.Len(t, asn.AssignedIpv6Addresses, 2)
+	require.Len(t, asn.AssignedIpv6Addresses, 3)
+	assert.Contains(t, asn.AssignedIpv6Addresses, named)
 	assert.Equal(t, eniID, aws.ToString(asn.NetworkInterfaceId))
+	for _, a := range asn.AssignedIpv6Addresses {
+		assert.True(t, v6.Contains(netip.MustParseAddr(a)), "%s is in %s", a, v6)
+	}
+	described, err := c.DescribeNetworkInterfaces(ctx, &ec2.DescribeNetworkInterfacesInput{NetworkInterfaceIds: []string{eniID}})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, asn.AssignedIpv6Addresses, ipv6Of(described.NetworkInterfaces[0]))
+
+	prefixes, err := c.AssignIpv6Addresses(ctx, &ec2.AssignIpv6AddressesInput{NetworkInterfaceId: aws.String(eniID), Ipv6PrefixCount: aws.Int32(1)})
+	require.NoError(t, err)
+	require.Len(t, prefixes.AssignedIpv6Prefixes, 1)
+	assert.True(t, strings.HasSuffix(prefixes.AssignedIpv6Prefixes[0], "/80"), prefixes.AssignedIpv6Prefixes[0])
 
 	un, err := c.UnassignIpv6Addresses(ctx, &ec2.UnassignIpv6AddressesInput{
-		NetworkInterfaceId: aws.String(eniID), Ipv6Addresses: asn.AssignedIpv6Addresses,
+		NetworkInterfaceId: aws.String(eniID), Ipv6Addresses: asn.AssignedIpv6Addresses, Ipv6Prefixes: prefixes.AssignedIpv6Prefixes,
 	})
 	require.NoError(t, err)
-	assert.Len(t, un.UnassignedIpv6Addresses, 2)
+	assert.Len(t, un.UnassignedIpv6Addresses, 3)
+	assert.Equal(t, prefixes.AssignedIpv6Prefixes, un.UnassignedIpv6Prefixes)
 
 	_, err = c.UnassignPrivateIpAddresses(ctx, &ec2.UnassignPrivateIpAddressesInput{
 		NetworkInterfaceId: aws.String(eniID), PrivateIpAddresses: []string{"10.214.1.55"},

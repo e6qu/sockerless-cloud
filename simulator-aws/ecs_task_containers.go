@@ -352,6 +352,9 @@ func startECSTaskContainers(ctx context.Context, taskID string, td ECSTaskDefini
 			cfg.ExtraHosts = append(workloadhost.ExtraHosts(), elbv2WorkloadExtraHosts()...)
 			cfg.Network = taskNetwork.Name
 			cfg.IPv4Address = eniAddress
+			if eni, ok := ec2NetworkInterfaces.Get(ecsTaskENIDetail(taskID, "networkInterfaceId")); ok && len(eni.Ipv6Addresses) > 0 {
+				cfg.IPv6Address = eni.Ipv6Addresses[0]
+			}
 			cfg.MACAddress = ecsTaskENIDetail(taskID, "macAddress")
 			cfg.DNS = taskNetwork.DNS()
 			if groups, _, ok := ecsTaskENIGroups(taskID); ok {

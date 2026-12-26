@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -83,9 +84,11 @@ func delDefaultRouteMessage() []byte {
 
 // defaultRouteHeader is the rtmsg of the IPv4 default route in the main
 // table: destination length zero, unicast, universe scope.
-func defaultRouteHeader() []byte {
+func defaultRouteHeader() []byte { return routeHeader(unix.AF_INET) }
+
+func routeHeader(family byte) []byte {
 	payload := make([]byte, unix.SizeofRtMsg)
-	payload[0] = unix.AF_INET
+	payload[0] = family
 	payload[4] = unix.RT_TABLE_MAIN
 	payload[5] = unix.RTPROT_BOOT
 	payload[6] = unix.RT_SCOPE_UNIVERSE
@@ -123,6 +126,60 @@ func rtnetlink(msg []byte) error {
 		}
 	}
 	return nil
+}
+
+// configureIPv6 gives the interface its IPv6 address, with no duplicate
+// address detection to wait out, and the guest its IPv6 default route; an
+// interface given no address turns IPv6 off, so the guest holds only the
+// IPv6 addresses its cloud interface holds, as a container does.
+func configureIPv6(ifname, address, gateway string) error {
+	if address == "" {
+		return os.WriteFile("/proc/sys/net/ipv6/conf/"+ifname+"/disable_ipv6", []byte("1"), 0o644)
+	}
+	prefix, err := netip.ParsePrefix(address)
+	if err != nil || !prefix.Addr().Is6() || prefix.Addr().Is4In6() {
+		return fmt.Errorf("interface %s: address %q: an IPv6 prefix is required", ifname, address)
+	}
+	via, err := netip.ParseAddr(gateway)
+	if err != nil || !via.Is6() || via.Is4In6() {
+		return fmt.Errorf("interface %s: IPv6 gateway %q: an IPv6 address is required", ifname, gateway)
+	}
+	link, err := net.InterfaceByName(ifname)
+	if err != nil {
+		return fmt.Errorf("interface %s: %w", ifname, err)
+	}
+	if err := rtnetlink(newAddr6Message(link.Index, prefix)); err != nil {
+		return fmt.Errorf("interface %s: add %s: %w", ifname, prefix, err)
+	}
+	if err := rtnetlink(newDefaultRoute6Message(link.Index, via)); err != nil {
+		return fmt.Errorf("interface %s: IPv6 default route via %s: %w", ifname, via, err)
+	}
+	return nil
+}
+
+// newAddr6Message is RTM_NEWADDR for an IPv6 prefix on the interface.
+func newAddr6Message(index int, prefix netip.Prefix) []byte {
+	addr := prefix.Addr().As16()
+	payload := make([]byte, unix.SizeofIfAddrmsg)
+	payload[0] = unix.AF_INET6
+	payload[1] = byte(prefix.Bits())
+	payload[2] = unix.IFA_F_NODAD
+	payload[3] = unix.RT_SCOPE_UNIVERSE
+	binary.NativeEndian.PutUint32(payload[4:], uint32(index))
+	payload = append(payload, rtattr(unix.IFA_ADDRESS, addr[:])...)
+	return nlmsg(unix.RTM_NEWADDR, unix.NLM_F_REQUEST|unix.NLM_F_CREATE|unix.NLM_F_EXCL|unix.NLM_F_ACK, payload)
+}
+
+// newDefaultRoute6Message is RTM_NEWROUTE replacing the IPv6 default route
+// with one through the gateway on the interface.
+func newDefaultRoute6Message(index int, gateway netip.Addr) []byte {
+	addr := gateway.As16()
+	payload := routeHeader(unix.AF_INET6)
+	payload = append(payload, rtattr(unix.RTA_GATEWAY, addr[:])...)
+	oif := make([]byte, 4)
+	binary.NativeEndian.PutUint32(oif, uint32(index))
+	payload = append(payload, rtattr(unix.RTA_OIF, oif)...)
+	return nlmsg(unix.RTM_NEWROUTE, unix.NLM_F_REQUEST|unix.NLM_F_CREATE|unix.NLM_F_REPLACE|unix.NLM_F_ACK, payload)
 }
 
 // newAddrMessage is RTM_NEWADDR for an IPv4 prefix on the interface.

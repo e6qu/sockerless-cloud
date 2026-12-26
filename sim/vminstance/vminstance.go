@@ -35,9 +35,9 @@ type Spec struct {
 	Hostname string
 	Image    Image
 	// Network and Address are the engine network and the address the
-	// instance's interface holds; MAC the hardware address the cloud gave
-	// that interface.
-	Network, Address, MAC string
+	// instance's interface holds, Address6 its IPv6 address if it holds one;
+	// MAC the hardware address the cloud gave that interface.
+	Network, Address, Address6, MAC string
 	// DNS is the resolver the instance asks: its network's sidecar.
 	DNS []string
 	// UserData is what the cloud hands the instance's cloud-init at launch:
@@ -208,6 +208,7 @@ func Workload(spec Spec) (placement.Workload, error) {
 		Env:               spec.Env,
 		Network:           spec.Network,
 		IPv4Address:       spec.Address,
+		IPv6Address:       spec.Address6,
 		MACAddress:        spec.MAC,
 		DNS:               spec.DNS,
 		ExtraHosts:        spec.ExtraHosts,

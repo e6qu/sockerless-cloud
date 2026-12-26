@@ -113,7 +113,7 @@ func TestServeEndpointCarriesTheCallersHostAndAddress(t *testing.T) {
 	defer cancel()
 	pr, pw := io.Pipe()
 	programmed := make(chan [][]netrules.PacketRule, 2)
-	program := func(stages [][]netrules.PacketRule) error { programmed <- stages; return nil }
+	program := func(stages [][]netrules.PacketRule, _ bool) error { programmed <- stages; return nil }
 	done := make(chan error, 1)
 	go func() { done <- serveEndpointWith(ctx, pw, program); _ = pw.Close() }()
 	line, err := bufio.NewReader(pr).ReadString('\n')

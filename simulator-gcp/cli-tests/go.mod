@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/e6qu/sockerless-cloud/testutil v0.1.0
-	github.com/emmansun/gmsm v0.45.6
+	github.com/emmansun/gmsm v0.45.7
 	github.com/stretchr/testify v1.12.1
 )
 

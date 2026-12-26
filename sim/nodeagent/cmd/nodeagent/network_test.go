@@ -38,6 +38,7 @@ func TestRenderIngressProgramFiltersAtTheTap(t *testing.T) {
 		{Protocol: "tcp", SourceCIDR: "172.16.0.0/12", Action: "drop"},
 		{Protocol: "udp"},
 		{Protocol: "tcp", SourceCIDR: "10.9.0.0/16", FromPort: 0, ToPort: 65535},
+		{Protocol: "tcp", SourceCIDR: "2600:1f18:4:5::/64", FromPort: 443, ToPort: 443},
 	}, {
 		{Protocol: "-1", SourceCIDR: "10.0.0.0/8"},
 	}})
@@ -55,8 +56,10 @@ func TestRenderIngressProgramFiltersAtTheTap(t *testing.T) {
 		`ip saddr 10.0.0.0/8 ip protocol icmp return`,
 		`ip saddr 192.168.0.0/16 drop`,
 		"\t\tip saddr 172.16.0.0/12 ip protocol tcp drop\n",
-		"\t\tip protocol udp return\n",
+		"\t\tmeta l4proto udp return\n",
 		`ip saddr 10.9.0.0/16 ip protocol tcp tcp dport 0-65535 return`,
+		`ip6 saddr 2600:1f18:4:5::/64 meta l4proto tcp tcp dport 443 return`,
+		`oifname "tap0" icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert, nd-redirect } accept`,
 		"chain stage1 {\n\t\tip saddr 10.0.0.0/8 return\n\t\tdrop\n\t}",
 	} {
 		if !strings.Contains(program, want) {

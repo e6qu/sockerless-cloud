@@ -24,7 +24,7 @@
   stages and AWS Lambda functions trace into AWS X-Ray. Serve Google Cloud
   API Gateway's
   API keys, quotas, CORS and gRPC configs (BUG-4142), API Management's
-  other policies (BUG-4148), the interface endpoint IPv6 BUG-4182 lists,
+  other policies (BUG-4148), IPv6-only interface endpoints (BUG-4200),
   and the WebSocket API
   features BUG-4160 lists; `sim/netpath` follows. AWS AppConfig's
   experiments and remaining configuration sources are BUG-4154.
@@ -36,9 +36,9 @@
 
 - **Elastic Load Balancing's recalled messages, the Gateway Load Balancer's
   unsourced details, and IPv6 in VPCs** (BUG-3554): source the refusals'
-  messages and the data plane's details; on an engine with IPv6, give
-  dualstack VPCs IPv6 networks, workloads IPv6 addresses and routes, and carry
-  inner IPv6 through the Gateway Load Balancer.
+  messages and the data plane's details; give the workloads BUG-4201 lists
+  the IPv6 addresses their interfaces hold on a dual-stack VPC's network,
+  and carry inner IPv6 through the Gateway Load Balancer.
 - **Google Cloud methods without a sourced permission** (BUG-3769): the 380
   Owner-only methods whose reference pages state no usable permission take
   theirs from the other tables those services publish.

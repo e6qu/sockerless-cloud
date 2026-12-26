@@ -75,6 +75,7 @@ func handleECSStartTask(w http.ResponseWriter, r *http.Request) {
 			Count:                1,
 			Group:                req.Group,
 			LaunchType:           "EC2",
+			Principal:            awsCallerArn(r),
 			Tags:                 ecsStartTaskTags(req.Tags, req.EnableECSManagedTags, req.Cluster),
 			PropagateTags:        req.PropagateTags,
 			EnableExecuteCommand: req.EnableExecuteCommand,
