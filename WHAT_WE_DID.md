@@ -20,7 +20,10 @@ advertise the interface's addresses; an older engine fails the container's
 start on "failed to advertise addresses", so `sim.EnsureCloudNetwork`
 refuses a dual-stack network on any other engine with `ErrDualStackEngine`,
 and CI's AWS jobs replace the runner's Docker 28 with the release
-`scripts/install-docker-engine.sh` pins. Amazon EC2 draws interface addresses from a subnet's /64,
+`scripts/install-docker-engine.sh` pins. The vendored Amazon ECS model's `SettingName`
+enum omits `dualStackIPv6`, the account setting the ECS networking pages
+make a condition of a task's IPv6 address, so `ecs.supplement.json` adds it
+and the spec check keeps validating `Setting.name`. Amazon EC2 draws interface addresses from a subnet's /64,
 past its first four and before its last, as it does for IPv4. An interface
 endpoint's IP address type picks the families its interfaces take, its DNS
 record IP type the A and AAAA records its names answer, and a subnet

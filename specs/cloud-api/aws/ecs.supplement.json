@@ -1,0 +1,43 @@
+{
+  "_about": [
+    "Corrections to the vendored Amazon ECS Smithy model, for enum shapes",
+    "that omit a value Amazon ECS takes and answers with. A corrected enum",
+    "keeps the member validated against what Amazon ECS really returns; the",
+    "alternative, listing the field as an accepted violation, would stop",
+    "checking the value at all.",
+    "",
+    "Each correction pins the exact value set it extends. If a re-vendor",
+    "changes that set, the loader fails rather than applying a correction to",
+    "a model it was never written against."
+  ],
+  "shapes": {
+    "com.amazonaws.ecs#SettingName": {
+      "_evidence": [
+        "The vendored ecs-task-networking-awsvpc and",
+        "ecs-fargate-task-networking pages make the dualStackIPv6 account",
+        "setting a condition of a task taking an IPv6 address, and point to",
+        "the account settings that PutAccountSetting and",
+        "PutAccountSettingDefault set. Setting.name and the requests' name",
+        "member are SettingName, whose enum omits dualStackIPv6."
+      ],
+      "enum": {
+        "replaces": [
+          "awsvpcTrunking",
+          "containerInsights",
+          "containerInstanceLongArnFormat",
+          "defaultLogDriverMode",
+          "fargateEventWindows",
+          "fargateFIPSMode",
+          "fargateTaskRetirementWaitPeriod",
+          "guardDutyActivate",
+          "serviceLongArnFormat",
+          "tagResourceAuthorization",
+          "taskLongArnFormat"
+        ],
+        "adds": [
+          "dualStackIPv6"
+        ]
+      }
+    }
+  }
+}
