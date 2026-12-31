@@ -26,7 +26,7 @@ require (
 	github.com/e6qu/sockerless-cloud/testutil v0.1.0
 	github.com/emmansun/gmsm v0.45.7
 	github.com/go-sql-driver/mysql v1.11.0
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/api v0.319.0
@@ -69,7 +69,7 @@ require (
 	cloud.google.com/go/pubsub/v2 v2.10.0 // indirect
 	cloud.google.com/go/spanner v1.96.2
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
-	github.com/cncf/xds/go v0.0.0-20261218164300-4d933fe32d2f // indirect
+	github.com/cncf/xds/go v0.0.0-20261229163640-f084f7676d01 // indirect
 	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261014170222-9c4befd3c419 // indirect
 	github.com/envoyproxy/protoc-gen-validate v1.3.4 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
